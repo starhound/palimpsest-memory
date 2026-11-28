@@ -1,0 +1,313 @@
+#!/usr/bin/env python3
+"""Build and smoke-test the Python release from the committed source tree."""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import configparser
+import csv
+import hashlib
+import io
+import os
+import re
+import subprocess
+import sys
+import tarfile
+import tempfile
+import zipfile
+from email.parser import BytesParser
+from importlib.metadata import PackageNotFoundError, version
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+PACKAGE_MODULE = re.compile(r"(?:adapters|contracts|palimpsest)/[A-Za-z_][A-Za-z0-9_]*\.py\Z")
+FIXED_SOURCE = frozenset({
+    "LICENSE", "README.md", "pyproject.toml",
+    "adapters/local_ui.html", "adapters/local_ui.js", "adapters/mcp_presentation.json",
+    "adapters/local_ui_assets/app.min.css",
+    "adapters/local_ui_assets/app.min.js",
+    "adapters/local_ui_assets/app.min.js.LEGAL.txt",
+    "adapters/local_ui_assets/fonts/IBM-Plex-Mono-OFL.txt",
+    "adapters/local_ui_assets/fonts/Inter-OFL.txt",
+    "adapters/local_ui_assets/fonts/inter-latin.woff2",
+    "adapters/local_ui_assets/fonts/plex-mono-latin-medium.woff2",
+    "adapters/local_ui_assets/fonts/plex-mono-latin-regular.woff2",
+    "adapters/local_ui_assets/fonts/plex-mono-latin-semibold.woff2",
+    "adapters/local_ui_assets/map/memory-marker.svg",
+    "adapters/local_ui_assets/map/repository-marker.svg",
+    "adapters/local_ui_assets/providers/github.svg",
+    "adapters/local_ui_assets/providers/gitlab.svg",
+    "adapters/local_ui_assets/providers/google-drive.png",
+    "adapters/local_ui_assets/providers/onedrive.svg",
+    "palimpsest/data/coding_corpus.json",
+    "palimpsest/data/service-extensions-v1.json",
+    "palimpsest/data/store-legacy-predecessors.json",
+    "palimpsest/data/store-legacy-v2-reconstruction-v1.json",
+})
+
+
+def git(repo: Path, *args: str) -> bytes:
+    return subprocess.check_output(["git", "-C", str(repo), *args])
+
+
+def stage_source(repo: Path, commit: str, stage: Path) -> set[str]:
+    """Materialize only allowed committed regular files, never the working tree."""
+    selected = set()
+    for entry in git(repo, "ls-tree", "-rz", "--name-only", commit).split(b"\0"):
+        name = entry.decode("utf-8", errors="surrogateescape")
+        if name in FIXED_SOURCE or PACKAGE_MODULE.fullmatch(name):
+            selected.add(name)
+    required = FIXED_SOURCE | {f"{name}/__init__.py" for name in ("palimpsest", "adapters", "contracts")}
+    if missing := required - selected:
+        raise ValueError(f"missing required source files: {sorted(missing)}")
+    data = git(repo, "archive", "--format=tar", commit, "--", *sorted(selected))
+    with tarfile.open(fileobj=io.BytesIO(data)) as archive:
+        regular = set()
+        for item in archive:
+            if item.isdir():
+                continue
+            if not item.isfile() or item.name not in selected or item.name in regular:
+                raise ValueError(f"unexpected Git archive member: {item.name}")
+            contents = archive.extractfile(item)
+            assert contents is not None
+            dest = stage / item.name
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            dest.write_bytes(contents.read())
+            regular.add(item.name)
+        if missing := selected - regular:
+            raise ValueError(f"missing Git archive members: {sorted(missing)}")
+    return selected
+
+
+def check_members(actual: list[str], expected: set[str]) -> None:
+    unexpected, missing = set(actual) - expected, expected - set(actual)
+    if unexpected or missing or len(actual) != len(set(actual)):
+        raise ValueError(f"unexpected or duplicate archive members: {sorted(unexpected)}; missing: {sorted(missing)}")
+
+
+def verify_metadata(raw: bytes, project: dict) -> None:
+    from packaging.requirements import Requirement
+
+    metadata = BytesParser().parsebytes(raw)
+    for header, key in (("Name", "name"), ("Version", "version"), ("Requires-Python", "requires-python")):
+        if metadata.get_all(header) != [project[key]]:
+            raise ValueError(f"unexpected package metadata {header}: {metadata.get_all(header)}")
+    extras = project.get("optional-dependencies", {})
+    if sorted(metadata.get_all("Provides-Extra", [])) != sorted(extras):
+        raise ValueError("package metadata extras differ from pyproject.toml")
+    expected = [Requirement(req) for req in project.get("dependencies", [])]
+    for extra, requirements in extras.items():
+        for requirement in requirements:
+            base, separator, marker = requirement.partition(";")
+            condition = f"({marker.strip()}) and " if separator else ""
+            expected.append(Requirement(f'{base.strip()}; {condition}extra == "{extra}"'))
+    actual = [Requirement(req) for req in metadata.get_all("Requires-Dist", [])]
+    if sorted(map(str, actual)) != sorted(map(str, expected)):
+        raise ValueError("package metadata dependencies differ from pyproject.toml")
+
+
+def verify_sdist(path: Path, source: dict[str, bytes], project: dict) -> None:
+    stem = f"{project['name'].replace('-', '_')}-{project['version']}"
+    if path.name != f"{stem}.tar.gz":
+        raise ValueError(f"unexpected sdist filename: {path.name}")
+    egg_info = {f"{stem.split('-', 1)[0]}.egg-info/{name}" for name in (
+        "PKG-INFO", "SOURCES.txt", "dependency_links.txt", "entry_points.txt", "requires.txt", "top_level.txt",
+    )}
+    expected = set(source) | egg_info | {"PKG-INFO", "setup.cfg"}
+    directories = {parent.as_posix() for name in expected for parent in Path(stem, name).parents} - {"."}
+    with tarfile.open(path, "r:gz") as archive:
+        members = archive.getmembers()
+        for member in members:
+            if not (member.isfile() or (member.isdir() and member.name in directories)):
+                raise ValueError(f"unexpected sdist member: {member.name}")
+        files = [member.name for member in members if member.isfile()]
+        check_members(files, {f"{stem}/{name}" for name in expected})
+
+        def read(name: str) -> bytes:
+            file = archive.extractfile(f"{stem}/{name}")
+            assert file is not None
+            return file.read()
+
+        for name, contents in source.items():
+            if read(name) != contents:
+                raise ValueError(f"sdist member differs from Git source: {name}")
+        verify_metadata(read("PKG-INFO"), project)
+
+
+def verify_wheel(path: Path, source: dict[str, bytes], project: dict) -> None:
+    stem = f"{project['name'].replace('-', '_')}-{project['version']}"
+    if path.name != f"{stem}-py3-none-any.whl":
+        raise ValueError(f"unexpected wheel filename: {path.name}")
+    info = f"{stem}.dist-info"
+    tree = {name: data for name, data in source.items() if "/" in name}
+    tree[f"{info}/licenses/LICENSE"] = source["LICENSE"]
+    expected = set(tree) | {f"{info}/{name}" for name in ("METADATA", "WHEEL", "entry_points.txt", "top_level.txt", "RECORD")}
+    with zipfile.ZipFile(path) as archive:
+        check_members(archive.namelist(), expected)
+        verify_record(archive, f"{info}/RECORD")
+        for name, contents in tree.items():
+            if archive.read(name) != contents:
+                raise ValueError(f"wheel member differs from Git source: {name}")
+        verify_metadata(archive.read(f"{info}/METADATA"), project)
+        entry_points = configparser.ConfigParser(interpolation=None)
+        entry_points.read_string(archive.read(f"{info}/entry_points.txt").decode())
+        if entry_points.sections() != ["console_scripts"] or dict(entry_points["console_scripts"]) != project["scripts"]:
+            raise ValueError("wheel entry points differ from pyproject.toml")
+
+
+def verify_record(archive: zipfile.ZipFile, record: str) -> None:
+    rows = list(csv.reader(io.StringIO(archive.read(record).decode())))
+    if any(len(row) != 3 for row in rows):
+        raise ValueError("invalid wheel RECORD row")
+    check_members([name for name, _, _ in rows], set(archive.namelist()))
+    for name, digest, size in rows:
+        contents = archive.read(name)
+        encoded = base64.urlsafe_b64encode(hashlib.sha256(contents).digest()).decode().rstrip("=")
+        expected = ("", "") if name == record else (f"sha256={encoded}", str(len(contents)))
+        if (digest, size) != expected:
+            raise ValueError(f"wheel RECORD mismatch for {name}")
+
+
+SMOKE = r"""
+import asyncio
+import http.client
+import runpy
+import sys
+import threading
+from importlib.metadata import distribution
+from pathlib import Path
+
+target, version = Path(sys.argv[1]), sys.argv[2]
+sys.path.insert(0, str(target))
+import adapters.local_ui as ui
+import adapters.palimpsest_mcp as mcp
+import adapters.palimpsest_mcp_http as mcp_http
+import contracts
+import palimpsest.cli as cli
+
+for module in (ui, mcp, mcp_http, contracts, cli):
+    if not Path(module.__file__).resolve().is_relative_to(target):
+        raise RuntimeError(f'not imported from the artifact: {module.__file__}')
+assert distribution('palimpsest-memory').version == version
+assert 'memory_search' in {tool.name for tool in asyncio.run(mcp.mcp.list_tools())}
+with ui.Viewer(0, 'http://127.0.0.1:1', Path('not-used')) as viewer:
+    thread = threading.Thread(target=viewer.serve_forever, daemon=True)
+    thread.start()
+    try:
+        for url, filename in {
+            '/': 'local_ui.html', '/app.js': 'local_ui.js',
+            '/local_ui_assets/app.min.js': 'local_ui_assets/app.min.js',
+            '/local_ui_assets/app.min.css': 'local_ui_assets/app.min.css',
+            '/local_ui_assets/fonts/inter-latin.woff2': 'local_ui_assets/fonts/inter-latin.woff2',
+            '/local_ui_assets/map/memory-marker.svg': 'local_ui_assets/map/memory-marker.svg',
+            '/local_ui_assets/providers/google-drive.png': 'local_ui_assets/providers/google-drive.png',
+        }.items():
+            conn = http.client.HTTPConnection('127.0.0.1', viewer.server_port, timeout=5)
+            try:
+                conn.request('GET', url)
+                result = conn.getresponse()
+                assert result.status == 200, (url, result.status)
+                assert result.read() == (Path(ui.__file__).parent / filename).read_bytes(), url
+            finally:
+                conn.close()
+    finally:
+        viewer.shutdown()
+        thread.join(timeout=5)
+
+script = target / 'bin' / 'palimpsest-cli'
+sys.argv = [str(script), '--db', 'smoke.sqlite3', 'remember', 'Python release smoke', '--source', 'release-smoke']
+runpy.run_path(str(script), run_name='__main__')
+"""
+
+
+def sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def isolated_environment(home: Path) -> dict[str, str]:
+    env = {key: value for key, value in os.environ.items()
+           if not key.startswith(("PALIMPSEST_", "SETUPTOOLS_", "DISTUTILS_", "XDG_"))}
+    return {**env, "HOME": str(home), "PIP_CONFIG_FILE": os.devnull}
+
+
+def smoke_install(path: Path, digest: str, scratch: Path, project_version: str) -> None:
+    if sha256(path) != digest:
+        raise ValueError(f"SHA-256 mismatch for {path.name}")
+    target = scratch / "installed"
+    scratch.mkdir()
+    requirements = scratch / "artifact.requirements"
+    requirements.write_text(f"palimpsest-memory @ {path.as_uri()} --hash=sha256:{digest}\n", encoding="utf-8")
+    env = isolated_environment(scratch)
+    python = [sys.executable, "-I"]
+    subprocess.run([*python, "-m", "pip", "--isolated", "install", "--no-index", "--no-cache-dir",
+                    "--no-deps", "--no-build-isolation", "--require-hashes", "--target", str(target),
+                    "-r", str(requirements)], check=True, cwd=scratch, env=env, timeout=90)
+    subprocess.run([*python, "-c", SMOKE, str(target), project_version], check=True, cwd=scratch, env=env, timeout=45)
+    if not (scratch / "smoke.sqlite3").is_file():
+        raise ValueError("installed CLI did not create its smoke database")
+
+
+def build(output: Path) -> None:
+    import tomllib
+
+    commit = git(ROOT, "rev-parse", "--verify", "HEAD^{commit}").decode().strip()
+    lock = git(ROOT, "show", f"{commit}:requirements-ci.lock").decode()
+    for package in ("setuptools", "packaging", "mcp"):
+        pin = re.search(rf"(?m)^{package}==([^\s]+)\s+\\\n\s+--hash=sha256:[0-9a-f]{{64}}", lock)
+        try:
+            installed = version(package)
+        except PackageNotFoundError:
+            installed = "missing"
+        if not pin or pin[1] != installed:
+            raise ValueError(f"{package} ({installed}) must match the hashed CI lock; install CI dependencies first")
+    with tempfile.TemporaryDirectory(prefix="palimpsest-python-release-") as temporary:
+        scratch = Path(temporary)
+        stage, dist = scratch / "source", scratch / "dist"
+        stage.mkdir()
+        dist.mkdir()
+        source = {name: (stage / name).read_bytes() for name in stage_source(ROOT, commit, stage)}
+        project = tomllib.loads(source["pyproject.toml"].decode())["project"]
+        if project["name"] != "palimpsest-memory":
+            raise ValueError("unexpected project name")
+        stem = f"palimpsest_memory-{project['version']}"
+        sdist, wheel = dist / f"{stem}.tar.gz", dist / f"{stem}-py3-none-any.whl"
+        for hook in ("build_sdist", "build_wheel"):
+            subprocess.run([sys.executable, "-I", "-c",
+                            f"from setuptools.build_meta import {hook}; {hook}({str(dist)!r})"],
+                           cwd=stage, env=isolated_environment(scratch), check=True, timeout=90)
+        check_members([path.name for path in dist.iterdir()], {sdist.name, wheel.name})
+        verify_sdist(sdist, source, project)
+        verify_wheel(wheel, source, project)
+        artifacts = {path: sha256(path) for path in (sdist, wheel)}
+        for path, digest in artifacts.items():
+            smoke_install(path, digest, scratch / f"smoke-{path.suffix[1:]}", project["version"])
+            print(f"Install smoke passed: {path.name}")
+        output.mkdir(parents=True, exist_ok=True)
+        for path, digest in artifacts.items():
+            with tempfile.NamedTemporaryFile(dir=output, prefix=".python-release-", delete=False) as stream:
+                destination = Path(stream.name)
+                try:
+                    stream.write(path.read_bytes())
+                    stream.close()
+                    if sha256(destination) != digest:
+                        raise ValueError(f"SHA-256 mismatch while copying {path.name}")
+                    destination.chmod(0o644)
+                    destination.replace(output / path.name)
+                finally:
+                    destination.unlink(missing_ok=True)
+            print(f"{digest}  {path.name}")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--output-dir", type=Path, default=Path("dist"))
+    args = parser.parse_args()
+    try:
+        build(args.output_dir.resolve())
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        parser.exit(1, f"Python release build failed: {exc}\n")
+
+
+if __name__ == "__main__":
+    main()

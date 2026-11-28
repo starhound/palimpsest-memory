@@ -1,0 +1,201 @@
+name: Tagged release gates
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+env:
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  PIP_NO_INPUT: "1"
+  PALIMPSEST_HERMES_SOURCE: ${{ github.workspace }}/.ci-hermes-source
+  RUFF_BIN: ${{ github.workspace }}/.venv-release/bin/ruff
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Check out the pinned Hermes test source
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+        with:
+          repository: NousResearch/hermes-agent
+          ref: eb8421ba9864cd58b0cf246cdffc6d45f6949372
+          path: .ci-hermes-source
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        with:
+          python-version: '3.14'
+      - name: Create the release venv
+        run: python -m venv .venv-release
+      - name: Install the project in the release venv
+        run: |
+          .venv-release/bin/python scripts/install_ci_dependencies.py --lint-only
+          .venv-release/bin/python scripts/install_ci_dependencies.py --extras mcp,audit,code,documents,ui-sso
+      - name: Verify the pinned Hermes prerequisites
+        run: .venv-release/bin/python -c "import mcp, httpx"
+      - name: Show the pinned release linter
+        run: |
+          .venv-release/bin/ruff --version
+      - name: Whitespace check
+        run: git diff --check
+      - name: Run the static release contract
+        run: |
+          .venv-release/bin/python scripts/check_release_contract.py
+      - name: Run the full test suite
+        env:
+          TMPDIR: /dev/shm
+        run: |
+          .venv-release/bin/python -m unittest discover -s tests -p 'test_*.py' -q
+      - name: Run deterministic evaluation
+        run: env -u REMOTE_GPU_EMBEDDING_URL PYTHONPATH=. .venv-release/bin/python scripts/evaluate.py
+      - name: Self-index the tagged revision
+        run: |
+          .venv-release/bin/python scripts/index_self.py --deadline-seconds 180 --json > self-index.json
+          .venv-release/bin/python - self-index.json <<'PY'
+          import json, sys
+          result = json.load(open(sys.argv[1], encoding="utf-8"))
+          if result.get("ingestion_deadline_seconds") != 180:
+              raise SystemExit("self-index did not honor the release ingestion deadline")
+          if result.get("files_without_parser_outcome"):
+              raise SystemExit("self-index left files without a parser outcome")
+          outcomes = result.get("parser_outcome_counts", {})
+          if sum(outcomes.values()) != result.get("file_count"):
+              raise SystemExit("self-index parser outcome counts disagree with file_count")
+          PY
+      - name: Validate compose configuration
+        env:
+          PALIMPSEST_TOKEN: local-release-check
+        run: docker compose config --quiet
+      - name: Run versioned adversarial-v1 gate
+        run: env -u REMOTE_GPU_EMBEDDING_URL PYTHONPATH=. .venv-release/bin/python -m evaluation.adversarial --corpus evaluation/adversarial_v1.json > adversarial-v1.json
+
+      - name: Build the release image
+        id: release-image
+        env:
+          PALIMPSEST_TOKEN: local-release-check
+        run: |
+          export DOCKER_DEFAULT_PLATFORM=linux/amd64 COMPOSE_FILE=compose.yaml COMPOSE_ENV_FILES=/dev/null
+          export PALIMPSEST_SOURCE_COMMIT="$(git rev-parse HEAD)"
+          PALIMPSEST_PACKAGE_VERSION=$(.venv-release/bin/python -c 'import pathlib,tomllib; print(tomllib.loads(pathlib.Path("pyproject.toml").read_text())["project"]["version"])')
+          export PALIMPSEST_PACKAGE_VERSION
+          context=$(mktemp -d)
+          trap 'rm -rf -- "$context"' EXIT
+          # Never send the runner checkout, Hermes checkout, build products, or runtime state to Docker.
+          git archive HEAD -- Dockerfile .dockerignore compose.yaml pyproject.toml README.md LICENSE \
+            palimpsest adapters contracts | tar -xf - -C "$context"
+          unsafe=$(find "$context" -mindepth 1 \( \
+            \! -type d \! -type f -o \
+            -name '.*' \! -path "$context/.dockerignore" -o \
+            -iname '*.key' -o -iname '*.pem' -o -iname '*.p12' -o -iname '*-key' -o \
+            -iname '*.db' -o -iname '*.db-*' -o -iname '*.sqlite*' -o \
+            -iname '*.pyc' -o -name __pycache__ \
+          \) -print -quit)
+          if [[ -n "$unsafe" ]]; then
+            printf '%s\n' 'unsafe file in tagged Docker context' >&2
+            exit 1
+          fi
+          cd "$context"
+          docker compose build palimpsest
+          image=$(docker compose config --images)
+          [[ "$image" =~ ^palimpsest-memory:[a-zA-Z0-9_][a-zA-Z0-9_.-]*$ ]]
+          [[ "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$image")" == linux/amd64 ]]
+          printf 'image=%s\n' "$image" >> "$GITHUB_OUTPUT"
+
+      - name: Build the Python release artifacts
+        run: PYTHONPATH=. .venv-release/bin/python scripts/build_release_python.py --output-dir dist
+
+      - name: Export the standalone release image
+        env:
+          IMAGE_REF: ${{ steps.release-image.outputs.image }}
+        run: |
+          staging=$(mktemp dist/.image.XXXXXX)
+          trap 'rm -f -- "$staging"' EXIT
+          # Save the built image, not the smoke container or its ephemeral data.
+          docker image save --platform linux/amd64 "$IMAGE_REF" | gzip -n -1 > "$staging"
+          gzip -t "$staging"
+          tar -tzf "$staging" manifest.json >/dev/null
+          mv -- "$staging" dist/palimpsest-memory-linux-amd64.tar.gz
+
+      - name: Reload the standalone release image
+        env:
+          IMAGE_REF: ${{ steps.release-image.outputs.image }}
+        run: |
+          docker image rm "$IMAGE_REF"
+          docker image load --input "dist/palimpsest-memory-linux-amd64.tar.gz"
+          [[ "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$IMAGE_REF")" == linux/amd64 ]]
+          revision=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$IMAGE_REF")
+          version=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "$IMAGE_REF")
+          [[ "$revision" == "$(git rev-parse HEAD)" && "$version" == "${IMAGE_REF##*:}" ]]
+
+      - name: Smoke the standalone release image
+        env:
+          IMAGE_REF: ${{ steps.release-image.outputs.image }}
+        run: |
+          # Run the installed CLI and the image's default entrypoint independently of Compose.
+          # Neither container gets host mounts, network access, or production settings.
+          isolation=(--network none --read-only --tmpfs /data:uid=10001,gid=10001,mode=0700)
+          docker run --rm "${isolation[@]}" --entrypoint palimpsest-cli "$IMAGE_REF" \
+            --db /data/cli.sqlite3 health | .venv-release/bin/python -c \
+            'import json,sys; x=json.load(sys.stdin); sys.exit(0 if x.get("engine") == "Palimpsest" and x.get("native_engine") is True else "unexpected CLI health response")'
+          container=$(docker run --detach "${isolation[@]}" \
+            --env PALIMPSEST_TOKEN=local-release-smoke-only "$IMAGE_REF")
+          trap 'docker rm --force --volumes "$container" >/dev/null' EXIT
+          if ! docker exec -i "$container" python - <<'PY'
+          import json, os, time, urllib.error, urllib.request
+          url = "http://127.0.0.1:15400/v1/health"
+          request = urllib.request.Request(url, headers={"Authorization": "Bearer " + os.environ["PALIMPSEST_TOKEN"]})
+          deadline = time.monotonic() + 30
+          while True:
+              try:
+                  with urllib.request.urlopen(request, timeout=2) as response:
+                      payload = json.load(response)
+                  break
+              except (TimeoutError, urllib.error.URLError):
+                  if time.monotonic() >= deadline:
+                      raise
+                  time.sleep(0.5)
+          if payload.get("engine") != "Palimpsest" or payload.get("native_engine") is not True:
+              raise SystemExit("unexpected image HTTP health response")
+          PY
+          then
+            docker logs "$container"
+            exit 1
+          fi
+
+      - name: Assemble release checksums
+        run: |
+          cd dist
+          export LC_ALL=C
+          shopt -s nullglob dotglob
+          files=(*)
+          wheels=(palimpsest_memory-*.whl)
+          sdists=(palimpsest[_-]memory-[0-9]*.tar.gz)
+          image=palimpsest-memory-linux-amd64.tar.gz
+          if [[ ${#files[@]} != 3 || ${#wheels[@]} != 1 || ${#sdists[@]} != 1 || ! -f "$image" ]]; then
+            printf '%s\n' 'Expected only a release wheel, sdist, and Linux amd64 image archive in dist/' >&2
+            exit 1
+          fi
+          for file in "${files[@]}"; do
+            [[ -f "$file" && ! -L "$file" && -s "$file" ]]
+          done
+          sha256sum -- "${files[@]}" > SHA256SUMS
+          sha256sum --check --strict SHA256SUMS
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        if: ${{ success() && github.event.repository.private }}
+        with:
+          name: palimpsest-release-${{ github.sha }}-${{ github.run_attempt }}
+          path: dist/
+          retention-days: 14
+          if-no-files-found: error
+          compression-level: 0

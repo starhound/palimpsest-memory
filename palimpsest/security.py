@@ -1,0 +1,116 @@
+"""Server-owned credential and principal registry for multi-agent deployments."""
+from __future__ import annotations
+
+import hashlib
+import secrets
+import uuid
+from dataclasses import dataclass
+from datetime import datetime, timezone
+
+ROLES = {"agent", "read-write", "admin"}
+
+@dataclass(frozen=True)
+class Principal:
+    principal_id: str
+    agent: str
+    deployment: str
+    workspace: str
+    role: str
+    credential_id: str
+
+class SecurityError(PermissionError):
+    code = "forbidden"
+class AuthenticationError(SecurityError):
+    code = "unauthorized"
+    status = 401
+class RoleError(SecurityError):
+    code = "forbidden"
+    status = 403
+
+class CredentialRegistry:
+    """SQLite-backed registry; plaintext credentials are never stored or logged."""
+    def __init__(self, store):
+        self.store = store
+        if not getattr(store, 'read_only', False):
+            self.ensure_schema()
+
+    def ensure_schema(self):
+        with self.store._connection(write=True) as db:
+            db.executescript("""
+            CREATE TABLE IF NOT EXISTS principals (
+              id TEXT PRIMARY KEY, agent TEXT NOT NULL, deployment TEXT NOT NULL,
+              role TEXT NOT NULL CHECK(role IN ('agent','read-write','admin')),
+              created_at TEXT NOT NULL, revoked_at TEXT,
+              UNIQUE(agent, deployment)
+            );
+            CREATE TABLE IF NOT EXISTS principal_workspaces (
+              principal_id TEXT NOT NULL REFERENCES principals(id), workspace TEXT NOT NULL,
+              PRIMARY KEY(principal_id, workspace)
+            );
+            CREATE TABLE IF NOT EXISTS credentials (
+              id TEXT PRIMARY KEY, principal_id TEXT NOT NULL REFERENCES principals(id),
+              token_hash TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL,
+              rotated_at TEXT, revoked_at TEXT
+            );
+            CREATE INDEX IF NOT EXISTS credentials_active ON credentials(token_hash, revoked_at);
+            """)
+
+    @staticmethod
+    def _hash(token):
+        return hashlib.sha256(token.encode("utf-8")).hexdigest()
+    @staticmethod
+    def _now():
+        return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+
+    def provision(self, agent, deployment, workspace, role="agent", token=None):
+        if role not in ROLES: raise ValueError("invalid role")
+        for value in (agent, deployment, workspace):
+            if not isinstance(value, str) or not value.strip(): raise ValueError("identity values must be non-empty")
+        token = token or secrets.token_urlsafe(32)
+        principal_id, credential_id, now = str(uuid.uuid4()), str(uuid.uuid4()), self._now()
+        with self.store._connection(write=True) as db:
+            db.execute("INSERT INTO principals VALUES(?,?,?,?,?,NULL)", (principal_id,agent,deployment,role,now))
+            db.execute("INSERT INTO principal_workspaces VALUES(?,?)", (principal_id,workspace))
+            db.execute("INSERT INTO credentials VALUES(?,?,?,?,NULL,NULL)", (credential_id,principal_id,self._hash(token),now))
+        return {"credential_id": credential_id, "principal_id": principal_id, "token": token,
+                "agent": agent, "deployment": deployment, "workspace": workspace, "role": role}
+
+    def authenticate(self, token, workspace=None):
+        if not isinstance(token, str) or not token: raise AuthenticationError("unauthorized")
+        with self.store._connection() as db:
+            row = db.execute("""SELECT c.id credential_id,p.id principal_id,p.agent,p.deployment,p.role,pw.workspace
+              FROM credentials c JOIN principals p ON p.id=c.principal_id
+              JOIN principal_workspaces pw ON pw.principal_id=p.id
+              WHERE c.token_hash=? AND c.revoked_at IS NULL AND p.revoked_at IS NULL""", (self._hash(token),)).fetchone()
+        if row is None or (workspace is not None and row["workspace"] != workspace): raise AuthenticationError("unauthorized")
+        return Principal(row["principal_id"],row["agent"],row["deployment"],row["workspace"],row["role"],row["credential_id"])
+
+    def rotate(self, credential_id, *, actor):
+        self.require(actor, "admin")
+        token, now, new_id = secrets.token_urlsafe(32), self._now(), str(uuid.uuid4())
+        with self.store._connection(write=True) as db:
+            row=db.execute("SELECT principal_id FROM credentials WHERE id=? AND revoked_at IS NULL",(credential_id,)).fetchone()
+            if row is None: raise ValueError("credential not found")
+            db.execute("UPDATE credentials SET rotated_at=?,revoked_at=? WHERE id=?",(now,now,credential_id))
+            db.execute("INSERT INTO credentials VALUES(?,?,?,?,NULL,NULL)",(new_id,row["principal_id"],self._hash(token),now))
+        return {"credential_id":new_id,"token":token}
+
+    def revoke(self, credential_id, *, actor):
+        self.require(actor, "admin")
+        with self.store._connection(write=True) as db:
+            cur=db.execute("UPDATE credentials SET revoked_at=? WHERE id=? AND revoked_at IS NULL",(self._now(),credential_id))
+            if not cur.rowcount: raise ValueError("credential not found")
+        return {"credential_id":credential_id,"revoked":True}
+
+    @staticmethod
+    def require(principal, role, workspace=None):
+        if principal is None: raise AuthenticationError("unauthorized")
+        ranks={"agent":0,"read-write":1,"admin":2}
+        if ranks.get(principal.role,-1) < ranks[role]: raise RoleError("insufficient role")
+        if workspace is not None and principal.workspace != workspace: raise RoleError("workspace not permitted")
+        return principal
+
+    def authorize(self, principal, operation, workspace=None):
+        spec = {"read": {"agent","read-write","admin"}, "write": {"read-write","admin"}, "admin": {"admin"}, "diagnostic": {"admin"}}[operation]
+        if principal is None or principal.role not in spec: raise RoleError("insufficient role")
+        return self.require(principal, principal.role, workspace)

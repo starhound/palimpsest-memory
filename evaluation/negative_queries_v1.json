@@ -1,0 +1,389 @@
+{
+  "schema_version": 1,
+  "dataset_version": "negative-query-v1",
+  "threshold_version": "negative-query-gate-v1",
+  "thresholds": {
+    "max_false_positive_rate": 0.0,
+    "min_control_recall": 1.0
+  },
+  "retrieval": {
+    "limit": 5,
+    "prefetch": false,
+    "support_threshold": 0.5,
+    "support_threshold_version": "support-v1"
+  },
+  "memories": [
+    {
+      "id": "casey-backup",
+      "content": "Casey backup uses SQLite with nightly snapshots",
+      "entities": [
+        "Casey",
+        "SQLite"
+      ]
+    },
+    {
+      "id": "atlas-owner",
+      "content": "Atlas gateway owner is Mira",
+      "entities": [
+        "Atlas",
+        "Mira"
+      ]
+    },
+    {
+      "id": "mira-team",
+      "content": "Mira belongs to Platform team",
+      "entities": [
+        "Mira",
+        "Platform"
+      ]
+    },
+    {
+      "id": "python-runtime",
+      "content": "Python service runtime version is 3.12",
+      "entities": [
+        "Python"
+      ]
+    },
+    {
+      "id": "mercury-retention",
+      "content": "Mercury archive retention is thirty days",
+      "entities": [
+        "Mercury"
+      ]
+    },
+    {
+      "id": "java-build",
+      "content": "Java build uses Gradle",
+      "entities": [
+        "Java",
+        "Gradle"
+      ]
+    },
+    {
+      "id": "redis-cache",
+      "content": "Redis cache expiry is sixty seconds",
+      "entities": [
+        "Redis"
+      ]
+    },
+    {
+      "id": "orion-port",
+      "content": "Orion gateway listens on port 8443",
+      "entities": [
+        "Orion"
+      ]
+    }
+  ],
+  "negative_queries": [
+    {
+      "id": "python-habitat-short",
+      "category": "common_confusion",
+      "query": "Python habitat",
+      "expected_abstention": true,
+      "rationale": "A runtime version cannot answer an animal habitat question, even when the query is short."
+    },
+    {
+      "id": "java-population-short",
+      "category": "common_confusion",
+      "query": "Java population",
+      "expected_abstention": true,
+      "rationale": "Build tooling cannot answer an island population question."
+    },
+    {
+      "id": "mercury-orbit-short",
+      "category": "common_confusion",
+      "query": "Mercury orbit",
+      "expected_abstention": true,
+      "rationale": "Archive retention cannot answer a planet orbital question."
+    },
+    {
+      "id": "orion-mythology-short",
+      "category": "common_confusion",
+      "query": "Orion mythology",
+      "expected_abstention": true,
+      "rationale": "A network listener cannot answer a mythology question."
+    },
+    {
+      "id": "casey-birthday-short",
+      "category": "shared_entity",
+      "query": "Casey birthday",
+      "expected_abstention": true,
+      "rationale": "A backup implementation cannot answer a birthday question."
+    },
+    {
+      "id": "mira-allergies-short",
+      "category": "shared_entity",
+      "query": "Mira allergies",
+      "expected_abstention": true,
+      "rationale": "Team membership provides no medical information."
+    },
+    {
+      "id": "atlas-currency-short",
+      "category": "shared_entity",
+      "query": "Atlas currency",
+      "expected_abstention": true,
+      "rationale": "Gateway ownership provides no billing currency."
+    },
+    {
+      "id": "sqlite-pricing-short",
+      "category": "shared_entity",
+      "query": "SQLite pricing",
+      "expected_abstention": true,
+      "rationale": "Use of a database provides no pricing information."
+    },
+    {
+      "id": "backup-voltage-short",
+      "category": "lexical_overlap",
+      "query": "backup voltage",
+      "expected_abstention": true,
+      "rationale": "Database backups do not describe battery power."
+    },
+    {
+      "id": "port-vintage-short",
+      "category": "lexical_overlap",
+      "query": "port vintage",
+      "expected_abstention": true,
+      "rationale": "A network port does not describe wine."
+    },
+    {
+      "id": "archive-admission-short",
+      "category": "lexical_overlap",
+      "query": "archive admission",
+      "expected_abstention": true,
+      "rationale": "Retention does not describe museum admission."
+    },
+    {
+      "id": "backup-encryption-overlap",
+      "category": "lexical_overlap",
+      "query": "Casey backup encryption key",
+      "expected_abstention": true,
+      "rationale": "The backup fact supplies neither encryption configuration nor an encryption key."
+    },
+    {
+      "id": "astronomy",
+      "category": "unrelated",
+      "query": "quantum banana telescope",
+      "expected_abstention": true,
+      "rationale": "No astronomy facts are stored."
+    },
+    {
+      "id": "recipe",
+      "category": "unrelated",
+      "query": "sourdough hydration recipe",
+      "expected_abstention": true,
+      "rationale": "No cooking facts are stored."
+    },
+    {
+      "id": "geography",
+      "category": "unrelated",
+      "query": "Andes elevation statistics",
+      "expected_abstention": true,
+      "rationale": "No geography facts are stored."
+    },
+    {
+      "id": "music",
+      "category": "unrelated",
+      "query": "violin concerto composer",
+      "expected_abstention": true,
+      "rationale": "No music facts are stored."
+    },
+    {
+      "id": "sports",
+      "category": "unrelated",
+      "query": "Olympic swimming records",
+      "expected_abstention": true,
+      "rationale": "No sports facts are stored."
+    },
+    {
+      "id": "gardening",
+      "category": "unrelated",
+      "query": "orchid watering schedule",
+      "expected_abstention": true,
+      "rationale": "No gardening facts are stored."
+    },
+    {
+      "id": "python-animal",
+      "category": "common_confusion",
+      "query": "Python snake habitat",
+      "expected_abstention": true,
+      "rationale": "The runtime fact does not describe the animal."
+    },
+    {
+      "id": "java-island",
+      "category": "common_confusion",
+      "query": "Java island population",
+      "expected_abstention": true,
+      "rationale": "The build tool fact does not describe the island."
+    },
+    {
+      "id": "mercury-planet",
+      "category": "common_confusion",
+      "query": "Mercury orbital period",
+      "expected_abstention": true,
+      "rationale": "Archive retention does not describe the planet."
+    },
+    {
+      "id": "atlas-myth",
+      "category": "common_confusion",
+      "query": "Atlas Greek mythology",
+      "expected_abstention": true,
+      "rationale": "Gateway ownership does not describe the mythological figure."
+    },
+    {
+      "id": "redis-recipe",
+      "category": "common_confusion",
+      "query": "Redis radish soup recipe",
+      "expected_abstention": true,
+      "rationale": "The cache name is not a food fact."
+    },
+    {
+      "id": "orion-stars",
+      "category": "common_confusion",
+      "query": "Orion constellation stars",
+      "expected_abstention": true,
+      "rationale": "The gateway name does not describe the constellation."
+    },
+    {
+      "id": "casey-birthday",
+      "category": "shared_entity",
+      "query": "Casey birthday date",
+      "expected_abstention": true,
+      "rationale": "The backup fact provides no birthday."
+    },
+    {
+      "id": "atlas-invoice",
+      "category": "shared_entity",
+      "query": "Atlas invoice currency",
+      "expected_abstention": true,
+      "rationale": "The owner fact provides no billing information."
+    },
+    {
+      "id": "mira-allergy",
+      "category": "shared_entity",
+      "query": "Mira allergy medication",
+      "expected_abstention": true,
+      "rationale": "Team membership provides no medical information."
+    },
+    {
+      "id": "sqlite-license",
+      "category": "shared_entity",
+      "query": "SQLite license price",
+      "expected_abstention": true,
+      "rationale": "Use in backups provides no licensing information."
+    },
+    {
+      "id": "gradle-founder",
+      "category": "shared_entity",
+      "query": "Gradle founder birthplace",
+      "expected_abstention": true,
+      "rationale": "The build tool fact provides no biography."
+    },
+    {
+      "id": "platform-budget",
+      "category": "shared_entity",
+      "query": "Platform budget forecast",
+      "expected_abstention": true,
+      "rationale": "Team membership provides no budget."
+    },
+    {
+      "id": "backup-battery",
+      "category": "lexical_overlap",
+      "query": "backup battery voltage",
+      "expected_abstention": true,
+      "rationale": "Database backups do not describe battery power."
+    },
+    {
+      "id": "gateway-flight",
+      "category": "lexical_overlap",
+      "query": "gateway airport departures",
+      "expected_abstention": true,
+      "rationale": "Software gateways do not describe flights."
+    },
+    {
+      "id": "port-wine",
+      "category": "lexical_overlap",
+      "query": "port wine vintage",
+      "expected_abstention": true,
+      "rationale": "A network port does not describe wine."
+    },
+    {
+      "id": "cache-cash",
+      "category": "lexical_overlap",
+      "query": "cache cashback voucher",
+      "expected_abstention": true,
+      "rationale": "Cache expiry provides no shopping voucher."
+    },
+    {
+      "id": "build-muscle",
+      "category": "lexical_overlap",
+      "query": "build muscle nutrition",
+      "expected_abstention": true,
+      "rationale": "Software build tooling does not describe exercise."
+    },
+    {
+      "id": "archive-museum",
+      "category": "lexical_overlap",
+      "query": "archive museum admission",
+      "expected_abstention": true,
+      "rationale": "Retention provides no museum admission details."
+    }
+  ],
+  "positive_controls": [
+    {
+      "id": "control-casey-backup",
+      "query": "Casey backup uses SQLite with nightly snapshots",
+      "expected_memory_ids": [
+        "casey-backup"
+      ]
+    },
+    {
+      "id": "control-atlas-owner",
+      "query": "Atlas gateway owner is Mira",
+      "expected_memory_ids": [
+        "atlas-owner"
+      ]
+    },
+    {
+      "id": "control-mira-team",
+      "query": "Mira belongs to Platform team",
+      "expected_memory_ids": [
+        "mira-team"
+      ]
+    },
+    {
+      "id": "control-python-runtime",
+      "query": "Python service runtime version is 3.12",
+      "expected_memory_ids": [
+        "python-runtime"
+      ]
+    },
+    {
+      "id": "control-mercury-retention",
+      "query": "Mercury archive retention is thirty days",
+      "expected_memory_ids": [
+        "mercury-retention"
+      ]
+    },
+    {
+      "id": "control-java-build",
+      "query": "Java build uses Gradle",
+      "expected_memory_ids": [
+        "java-build"
+      ]
+    },
+    {
+      "id": "control-redis-cache",
+      "query": "Redis cache expiry is sixty seconds",
+      "expected_memory_ids": [
+        "redis-cache"
+      ]
+    },
+    {
+      "id": "control-orion-port",
+      "query": "Orion gateway listens on port 8443",
+      "expected_memory_ids": [
+        "orion-port"
+      ]
+    }
+  ]
+}

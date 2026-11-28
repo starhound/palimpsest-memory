@@ -1,0 +1,16 @@
+# Milestone one: a positive ownership list, not a repository-wide suppression.
+required-version = "==0.14.3"
+target-version = "py310"
+line-length = 88
+include = [
+    "contracts/execution.py",
+    "palimpsest/storage.py",
+    "palimpsest/vector_invalidation.py",
+    "palimpsest/vector_identity.py",
+    "scripts/lint.py",
+    "tests/test_lint_gate.py",
+    "tests/test_lint_invariants.py",
+]
+
+[lint]
+select = ["E4", "E7", "E9", "F", "I", "B", "UP", "RUF", "SIM905"]

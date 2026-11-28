@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 650" role="img" aria-labelledby="title desc">
+  <title id="title">Evidence authority and optional retrieval components</title>
+  <desc id="desc">Clients enter the Service. SQLite owns facts, evidence, scope and lifecycle. Native retrieval and optional vector indexes provide candidates, which must pass SQLite eligibility. An optional embedding provider produces vectors but stores no authoritative facts. Native OpenSearch supports an optional guarded derived lifecycle with explicit destination identity and readback.</desc>
+  <defs><marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="3" orient="auto"><path d="M0 0 L8 3 L0 6" fill="#334155"/></marker></defs>
+  <rect width="960" height="650" fill="#f8fafc"/>
+  <g font-family="sans-serif" fill="#0f172a">
+    <text x="35" y="38" font-size="24" font-weight="bold">Evidence is authoritative; similarity is not</text>
+    <rect x="35" y="65" width="890" height="72" rx="10" fill="#dbeafe" stroke="#334155"/>
+    <text x="55" y="94" font-size="19">CLI / agent / HTTP clients → Service</text>
+    <text x="55" y="119" font-size="16">Remote identity and scope come from authenticated credentials</text>
+    <path d="M245 137 V185" stroke="#334155" stroke-width="2" marker-end="url(#arrow)"/>
+    <path d="M705 137 V185" stroke="#334155" stroke-width="2" marker-end="url(#arrow)"/>
+    <rect x="35" y="190" width="425" height="150" rx="10" fill="#dcfce7" stroke="#166534" stroke-width="2"/>
+    <text x="55" y="222" font-size="20" font-weight="bold">SQLite: evidence authority</text>
+    <text x="55" y="253" font-size="17">Facts, source and review lineage</text>
+    <text x="55" y="280" font-size="17">Scope, correction, forgetting, retention</text>
+    <text x="55" y="310" font-size="16">Local storage + identity-bound recovery unit</text>
+    <rect x="505" y="190" width="420" height="150" rx="10" fill="#e0e7ff" stroke="#334155"/>
+    <text x="525" y="222" font-size="20" font-weight="bold">Retrieval candidates</text>
+    <text x="525" y="253" font-size="17">Native lexical / HDC paths</text>
+    <text x="525" y="280" font-size="17">Optional vector / index projections</text>
+    <text x="525" y="310" font-size="16">Derived lookup, not truth or authorization</text>
+    <path d="M715 430 V345" stroke="#334155" stroke-width="2" marker-end="url(#arrow)"/>
+    <rect x="505" y="435" width="420" height="85" rx="10" fill="#fef3c7" stroke="#334155"/>
+    <text x="525" y="467" font-size="19">Optional embedding provider</text>
+    <text x="525" y="496" font-size="16">Produces vectors; separate from index storage</text>
+    <path d="M245 340 V380 H455" fill="none" stroke="#334155" stroke-width="2" marker-end="url(#arrow)"/>
+    <path d="M715 340 V380 H505" fill="none" stroke="#334155" stroke-width="2" marker-end="url(#arrow)"/>
+    <rect x="35" y="435" width="425" height="85" rx="10" fill="#dbeafe" stroke="#334155"/>
+    <text x="55" y="467" font-size="19">Eligible, scoped context only</text>
+    <text x="55" y="496" font-size="16">Candidate IDs must pass evidence/lifecycle gates</text>
+    <path d="M480 383 V415 H245 V430" fill="none" stroke="#334155" stroke-width="2" marker-end="url(#arrow)"/>
+    <rect x="35" y="555" width="890" height="66" rx="10" fill="#f1f5f9" stroke="#64748b" stroke-dasharray="7 5"/>
+    <text x="55" y="582" font-size="18">Optional: native OpenSearch materialization and cleanup</text>
+    <text x="55" y="607" font-size="16">Explicit destination + operator setup; SQLite remains the evidence authority</text>
+  </g>
+</svg>

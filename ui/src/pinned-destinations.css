@@ -1,0 +1,35 @@
+.pinned-sidebar-nav{display:grid;gap:5px;margin:14px 0 8px;padding:12px;border:1px solid var(--ws-line);border-radius:var(--ws-radius-control);background:var(--ws-subtle)}
+.pinned-sidebar-nav>strong,.mobile-pinned-menu>strong{padding:2px 8px;color:var(--ws-dim);font-size:10px;font-weight:600;letter-spacing:.07em;text-transform:uppercase}
+.sidebar .pinned-sidebar-nav button{min-height:38px;padding:7px 9px;border:1px solid transparent;border-radius:var(--ws-radius-control);background:transparent;color:var(--ws-muted);font-size:12px;text-align:left}
+.sidebar .pinned-sidebar-nav button[aria-current=page]{border-color:var(--ws-positive-border);background:var(--ws-positive-bg);color:var(--ws-positive)}
+.sidebar .pinned-manager-open{width:100%;min-height:var(--ws-control-size);margin:0 0 var(--ws-space-3);padding:8px 10px;border:1px solid var(--ws-line);border-radius:var(--ws-radius-control);background:var(--ws-raised);color:var(--ws-text);font-size:12px;text-align:left}
+.mobile-pinned-menu{display:grid;gap:4px;padding:8px 0;border-bottom:1px solid var(--ws-line)}
+.mobile-pinned-menu>strong{padding:5px 10px}
+.pinned-destinations-heading h1{font-size:32px;line-height:1.35}
+.pinned-destinations-page{display:grid;gap:var(--ws-space-4);min-width:0}
+.pinned-destination-panel{display:grid;gap:var(--ws-space-4);padding:var(--ws-space-6);border:1px solid var(--ws-line);border-radius:var(--ws-radius-surface);background:var(--ws-surface);color:var(--ws-text)}
+.pinned-destination-panel>h2{margin:0;color:var(--ws-text);font-size:14px;font-weight:600;line-height:1.5}
+.pinned-destination-list{display:grid;gap:var(--ws-space-3);margin:0;padding:0;list-style:none}
+.pinned-destination-list>li{display:grid;grid-template-columns:minmax(0,1fr) 396px;align-items:center;gap:var(--ws-space-3);min-width:0}
+.pinned-destination-name{min-width:0;color:var(--ws-text);font-size:14px;line-height:1.5;overflow-wrap:anywhere}
+.pinned-destination-actions{display:grid;grid-template-columns:repeat(3,minmax(0,120px));gap:var(--ws-space-3)}
+.pinned-destinations-page button{min-height:var(--ws-control-size)}
+.pinned-destination-actions button,.pinned-destination-buttons button,.pinned-add-confirm{box-sizing:border-box;min-width:0;min-height:var(--ws-control-size);padding:8px 12px;border:1px solid var(--ws-line);border-radius:var(--ws-radius-control);background:var(--ws-raised);color:var(--ws-text);font-size:var(--ws-type-caption)}
+.pinned-destination-actions button:disabled{color:var(--ws-dim);opacity:.65;cursor:not-allowed}
+.pinned-destination-actions button:hover:not(:disabled),.pinned-destination-buttons button:hover:not(:disabled),.pinned-add-confirm:hover:not(:disabled){border-color:var(--ws-control-border)}
+.pinned-empty{margin:0;padding:var(--ws-space-3) 0;color:var(--ws-muted);font-size:var(--ws-type-body)}
+.pinned-destination-footer{display:grid;justify-items:start;gap:var(--ws-space-3)}
+.pinned-destination-buttons{display:grid;grid-template-columns:300px 300px;gap:var(--ws-space-3)}
+.pinned-destination-buttons .pinned-another,.pinned-add-confirm{background:var(--ws-mint);border-color:var(--ws-mint);color:var(--ws-onaccent);font-weight:600}
+.pinned-destination-buttons button:disabled,.pinned-add-confirm:disabled{cursor:not-allowed;opacity:.55}
+.pinned-session-note{margin:0;color:var(--ws-dim);font-size:var(--ws-type-caption)}
+.pinned-limit-note{margin:0;padding:var(--ws-space-3) var(--ws-space-4);border:1px solid var(--ws-line);border-radius:var(--ws-radius-control);background:var(--ws-raised);color:var(--ws-text);font-size:var(--ws-type-caption);line-height:1.5}
+.pinned-add-panel{display:grid;grid-template-columns:minmax(220px,1fr) 220px;align-items:end;gap:var(--ws-space-3);width:min(620px,100%);padding:var(--ws-space-4);border:1px solid var(--ws-line);border-radius:var(--ws-radius-control);background:var(--ws-subtle)}
+.pinned-add-panel label{display:grid;gap:6px;color:var(--ws-muted);font-size:var(--ws-type-caption)}
+.pinned-add-panel select{box-sizing:border-box;width:100%;min-height:var(--ws-control-size);padding:8px 12px;border:1px solid var(--ws-control-border);border-radius:var(--ws-radius-control);background:var(--ws-input);color:var(--ws-text);font-size:var(--ws-type-caption)}
+.pinned-destinations-page :focus-visible,.pinned-sidebar-nav :focus-visible{outline:3px solid var(--ws-focus);outline-offset:3px}
+@media(max-width:700px){.pinned-destinations-heading h1{font-size:26px}.pinned-destination-panel{gap:var(--ws-space-3);padding:var(--ws-space-4)}.pinned-destination-list{gap:var(--ws-space-4)}.pinned-destination-list>li{grid-template-columns:minmax(0,1fr);gap:var(--ws-space-2);padding-bottom:var(--ws-space-3);border-bottom:1px solid var(--ws-line)}.pinned-destination-list>li:last-child{padding-bottom:0;border-bottom:0}.pinned-destination-actions{grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--ws-space-2)}.pinned-destination-actions button{width:100%;padding:8px 6px}.pinned-destination-buttons{grid-template-columns:1fr;width:100%}.pinned-destination-buttons button{width:100%}.pinned-add-panel{grid-template-columns:minmax(0,1fr)}.pinned-add-confirm{width:100%}.pinned-manager-open,.pinned-sidebar-nav{display:none!important}}
+@media(prefers-reduced-motion:reduce){.pinned-destinations-page *{scroll-behavior:auto!important;transition:none!important}}
+@media(forced-colors:active){.pinned-sidebar-nav,.pinned-destination-panel,.pinned-limit-note,.pinned-add-panel,.pinned-destination-list>li{border:1px solid CanvasText;background:Canvas;color:CanvasText}.pinned-destinations-page button,.pinned-add-panel select{border:1px solid ButtonText;background:ButtonFace;color:ButtonText}.pinned-destinations-page .pinned-another,.pinned-destinations-page .pinned-add-confirm{border:1px solid Highlight;background:Highlight;color:HighlightText}.pinned-destinations-page :focus-visible,.pinned-sidebar-nav :focus-visible{outline:3px solid Highlight}}
+.pinned-destinations-page button:disabled{background:var(--ws-raised);color:var(--ws-muted);border-color:var(--ws-line);opacity:1;cursor:not-allowed}
+@media(forced-colors:active){.pinned-destinations-page button:disabled{background:ButtonFace;color:GrayText;border-color:ButtonText}}

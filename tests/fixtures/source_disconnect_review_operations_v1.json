@@ -1,0 +1,84 @@
+{
+  "source_disconnect_preview": {
+    "args": [
+      "source_id"
+    ],
+    "required": [
+      "source_id"
+    ],
+    "mutating": false,
+    "principal_required": true,
+    "idempotent": false,
+    "permission": "read",
+    "owner": "service",
+    "handler": "source_disconnect_preview",
+    "principal_arg": null,
+    "result_key": null,
+    "audit_owner": "none",
+    "error_audit": "service",
+    "redact_audit": false
+  },
+  "source_disconnect_apply": {
+    "args": [
+      "expected_generation",
+      "preview_sha256",
+      "source_id"
+    ],
+    "required": [
+      "expected_generation",
+      "preview_sha256",
+      "source_id"
+    ],
+    "mutating": true,
+    "principal_required": true,
+    "idempotent": false,
+    "permission": "write",
+    "owner": "service",
+    "handler": "source_disconnect_apply",
+    "principal_arg": null,
+    "result_key": null,
+    "audit_owner": "store",
+    "error_audit": "service",
+    "redact_audit": false
+  },
+  "source_account_disconnect_preview": {
+    "args": [
+      "account_id"
+    ],
+    "required": [
+      "account_id"
+    ],
+    "mutating": false,
+    "principal_required": true,
+    "idempotent": false,
+    "permission": "read",
+    "owner": "service",
+    "handler": "source_account_disconnect_preview",
+    "principal_arg": null,
+    "result_key": null,
+    "audit_owner": "none",
+    "error_audit": "service",
+    "redact_audit": false
+  },
+  "source_account_disconnect": {
+    "args": [
+      "account_id",
+      "preview_sha256"
+    ],
+    "required": [
+      "account_id",
+      "preview_sha256"
+    ],
+    "mutating": true,
+    "principal_required": true,
+    "idempotent": false,
+    "permission": "write",
+    "owner": "service",
+    "handler": "source_account_disconnect",
+    "principal_arg": null,
+    "result_key": null,
+    "audit_owner": "store",
+    "error_audit": "service",
+    "redact_audit": false
+  }
+}

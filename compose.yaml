@@ -1,0 +1,45 @@
+services:
+  palimpsest:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        PALIMPSEST_SOURCE_COMMIT: "${PALIMPSEST_SOURCE_COMMIT:-unknown}"
+        PALIMPSEST_PACKAGE_VERSION: "${PALIMPSEST_PACKAGE_VERSION:-unknown}"
+        PALIMPSEST_SCHEMA_FINGERPRINT: "${PALIMPSEST_SCHEMA_FINGERPRINT:-unknown}"
+        PALIMPSEST_SURFACE_FINGERPRINT: "${PALIMPSEST_SURFACE_FINGERPRINT:-unknown}"
+    image: palimpsest-memory:0.14.8
+    restart: unless-stopped
+    init: true
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    user: "${PALIMPSEST_UID:-10001}:${PALIMPSEST_GID:-10001}"
+    environment:
+      PALIMPSEST_TOKEN: "${PALIMPSEST_TOKEN:?Set PALIMPSEST_TOKEN in .env or the shell}"
+      PALIMPSEST_AGENT: "${PALIMPSEST_AGENT:-local-agent}"
+      PALIMPSEST_DEPLOYMENT: "${PALIMPSEST_DEPLOYMENT:-local-deployment}"
+      PALIMPSEST_NAMESPACE: "${PALIMPSEST_NAMESPACE:-cloud-hermes/default}"
+      PALIMPSEST_WORKSPACE: "${PALIMPSEST_WORKSPACE:-global}"
+      PALIMPSEST_COMMIT: "${PALIMPSEST_COMMIT:-unknown}"
+      REMOTE_GPU_EMBEDDING_URL: "${REMOTE_GPU_EMBEDDING_URL:-}"
+      REMOTE_GPU_EMBEDDING_MODEL: "${REMOTE_GPU_EMBEDDING_MODEL:-}"
+      REMOTE_GPU_API_KEY: "${REMOTE_GPU_API_KEY:-}"
+      REMOTE_GPU_EMBEDDING_ALLOW_REMOTE: "${REMOTE_GPU_EMBEDDING_ALLOW_REMOTE:-0}"
+    ports:
+      - "127.0.0.1:15400:15400"
+    volumes:
+      - "${PALIMPSEST_DATA_DIR:-./data}:/data"
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - >-
+          import os,urllib.request;
+          r=urllib.request.Request('http://127.0.0.1:15400/v1/health',headers={'Authorization':'Bearer '+os.environ['PALIMPSEST_TOKEN']});
+          x=urllib.request.urlopen(r,timeout=3);
+          raise SystemExit(0 if x.status == 200 else 1)
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 10s

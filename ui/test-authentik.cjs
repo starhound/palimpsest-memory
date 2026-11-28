@@ -1,0 +1,17 @@
+// Actual disposable TLS issuer→authorization-code PKCE→signed JWT→viewer session.
+const{chromium}=require('playwright'),{spawn}=require('node:child_process'),path=require('node:path'),readline=require('node:readline'),assert=require('node:assert/strict');
+(async()=>{const child=spawn(process.env.PALIMPSEST_TEST_PYTHON||'python',['-u','-m','tests.oidc_browser_fixture'],{cwd:path.resolve(__dirname,'..'),stdio:['pipe','pipe','pipe']});let stderr='';child.stderr.on('data',d=>stderr+=d);const exited=new Promise(r=>child.on('exit',r));const lines=readline.createInterface({input:child.stdout});let browser;
+try{
+ const f=await new Promise((resolve,reject)=>{const t=setTimeout(()=>reject(new Error('fixture timeout '+stderr)),15000);lines.once('line',s=>{clearTimeout(t);resolve(JSON.parse(s))})});
+ browser=await chromium.launch({headless:true,args:['--no-sandbox'],...(process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE?{executablePath:process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE}:{})});const context=await browser.newContext({ignoreHTTPSErrors:true});const page=await context.newPage();page.setDefaultTimeout(5000);const errors=[];page.on('pageerror',e=>errors.push(e.message));
+ await page.goto(f.origin,{waitUntil:'domcontentloaded'});await page.getByRole('link',{name:'Continue with Authentik',exact:true}).waitFor();assert.equal(await page.getByLabel('Local login code').isVisible(),false);
+ await page.getByRole('link',{name:'Continue with Authentik',exact:true}).click();await page.getByRole('button',{name:'Brain map',exact:true}).waitFor().catch(async e=>{console.error('SYNTHETIC_SSO_DIAGNOSTIC',new URL(page.url()).pathname,await page.locator('body').innerText(),stderr);throw e});
+  await require('./workspace-navigation.cjs').assertSafeRouteStorage(page); const cookies=await context.cookies(f.origin),session=cookies.find(c=>c.name==='pm_session');assert(session&&session.httpOnly&&session.secure&&session.sameSite==='Strict');assert.equal(await page.evaluate(()=>[localStorage.length,Object.keys(sessionStorage).filter(key=>key!=='palimpsest-view').length].join(',')),'0,0');
+ await page.getByRole('button',{name:'Brain map',exact:true}).click();await page.getByRole('img',{name:'Orbitable 3D chart of all authorized stored memories',exact:true}).waitFor();
+ await page.reload();await page.getByRole('button',{name:'Brain map',exact:true}).waitFor();
+ const refused=await page.evaluate(async()=>{const r=await fetch('/api/settings-update',{method:'POST',headers:{'Content-Type':'application/json','X-Palimpsest-UI':'1'},body:'{}'});return r.status});assert.equal(refused,403);
+ await page.getByRole('button',{name:'Sign out',exact:true}).click();await page.getByRole('link',{name:'Continue with Authentik',exact:true}).waitFor();
+ const denied=await page.evaluate(async()=>{const r=await fetch('/api/overview',{method:'POST',headers:{'Content-Type':'application/json','X-Palimpsest-UI':'1'},body:'{}'});return r.status});assert.equal(denied,401);assert.equal(await page.locator('[data-brain-node],.whole-stage canvas').count(),0);assert.deepEqual(errors,[]);
+ console.log('PASS native SSO actual synthetic TLS IdP/browser code+PKCE+signed JWT: no typed code, reload session,read-only settings,logout refusal,no token persistence');
+}finally{if(browser)await browser.close();child.stdin.end('stop\n');const code=await Promise.race([exited,new Promise(r=>setTimeout(()=>r(null),7000))]);if(code===null){child.kill('SIGKILL');throw new Error('fixture cleanup timeout '+stderr)}assert.equal(code,0,stderr)}
+})().catch(e=>{console.error(e);process.exitCode=1});

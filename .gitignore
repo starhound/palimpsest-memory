@@ -1,0 +1,60 @@
+__pycache__/
+*.py[cod]
+*.sqlite3
+*.sqlite3-*
+.venv/
+.env
+.DS_Store
+*.palimpsest-backup
+
+.palimpsest/
+*.palimpsest-install.json
+
+build/
+dist/
+*.egg-info/
+
+# Local Seere extraction and development scratch artifacts (not project source)
+/backend/
+/scratch_extract/
+/scratch.py
+/scratch_debug.py
+/scratch_import.py
+/scratch_test.py
+/evaluation/test_replay_harness.CONFLICT.py
+/test.db
+
+# Capture commitment keys must never be committed or bundled with SQL dumps.
+*.capture-key
+
+# Rendered documentation
+/site/
+
+# Private operator state must not enter public source history.
+.env.*
+!.env.example
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+*.pem
+*.key
+*.attribution-key
+*.log
+/private-audit/
+/public-audit/
+
+# Evaluation output belongs in private or explicitly reviewed release artifacts.
+/evaluation/reports/
+.venv-release/
+
+# Dependency directories may also be linked from an isolated build environment.
+/ui/node_modules
+
+# Generated measurement snapshots are not source fixtures.
+/benchmarks/capability_artifact.json
+/docs/*-observed.json
+/evaluation/*_observed_v*.json
+/evaluation/negative_query_baseline_v1.json
+/evaluation/support_calibration_evidence_v1.json
+/evaluation.json

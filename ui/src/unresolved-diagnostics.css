@@ -1,0 +1,13 @@
+[data-testid="unresolved-edge-diagnostics"] {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+[data-testid="unresolved-edge-diagnostics"] ul {
+  padding-left: 1.25rem;
+}
+
+[data-testid="unresolved-edge-diagnostics"] code {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}

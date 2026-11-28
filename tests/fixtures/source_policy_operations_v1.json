@@ -1,0 +1,18 @@
+{
+  "source_policy_preview": {
+    "args": ["proposed_policy", "source_id"],
+    "required": ["proposed_policy", "source_id"],
+    "mutating": false,
+    "principal_required": true,
+    "idempotent": false,
+    "permission": "read"
+  },
+  "source_policy_apply": {
+    "args": ["expected_generation", "preview_sha256", "proposed_policy", "source_id"],
+    "required": ["expected_generation", "preview_sha256", "proposed_policy", "source_id"],
+    "mutating": true,
+    "principal_required": true,
+    "idempotent": false,
+    "permission": "write"
+  }
+}

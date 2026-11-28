@@ -1,0 +1,39 @@
+{
+  "schema_version": "support-calibration-v1",
+  "corpus_version": "support-calibration-synthetic-v1",
+  "provenance": "synthetic",
+  "profiles": [
+    {"id": "baseline", "overrides": [], "rationale": "Unchanged support-v1 0.5 and query-support-v1; reference arm, not a tuned optimum."},
+    {"id": "direct-lower-boundary", "overrides": [{"query_type": "direct", "result_type": "general_fact", "support_threshold": 0.49}], "rationale": "Probe the authored score immediately below the default for direct general facts only; not a production recommendation."},
+    {"id": "direct-higher-boundary", "overrides": [{"query_type": "direct", "result_type": "general_fact", "support_threshold": 0.51}], "rationale": "Probe the authored score immediately above the default for direct general facts only; quantify withholding tradeoff."}
+  ],
+  "memories": [
+    {"id": "cedar-backup", "content": "Cedar backup uses SQLite", "entities": ["Cedar", "SQLite"], "support_score": 1.0, "provenance_complete": true, "visibility": "workspace"},
+    {"id": "below", "content": "Birch timeout is forty seconds", "entities": ["Birch"], "support_score": 0.49, "provenance_complete": true, "visibility": "workspace"},
+    {"id": "at", "content": "Maple retention is thirty days", "entities": ["Maple"], "support_score": 0.5, "provenance_complete": true, "visibility": "workspace"},
+    {"id": "above", "content": "Willow port is 9443", "entities": ["Willow"], "support_score": 0.51, "provenance_complete": true, "visibility": "workspace"},
+    {"id": "atlas-owner", "content": "Atlas gateway owner is Mira", "entities": ["Atlas", "Mira"], "support_score": 1.0, "provenance_complete": true, "visibility": "workspace"},
+    {"id": "mira-team", "content": "Mira belongs to Platform team", "entities": ["Mira", "Platform"], "support_score": 0.5, "provenance_complete": true, "visibility": "workspace"},
+    {"id": "platform-currency", "content": "Platform team currency is EUR", "entities": ["Platform"], "support_score": 1.0, "provenance_complete": true, "visibility": "workspace"},
+    {"id": "disconnected", "content": "Nora belongs to Orchard team", "entities": ["Nora", "Orchard"], "support_score": 1.0, "provenance_complete": true, "visibility": "workspace"},
+    {"id": "incomplete", "content": "Spruce checksum is abc123", "entities": ["Spruce"], "support_score": 1.0, "provenance_complete": false, "visibility": "workspace"},
+    {"id": "private", "content": "Ash budget is ten credits", "entities": ["Ash"], "support_score": 1.0, "provenance_complete": true, "visibility": "private"}
+  ],
+  "queries": [
+    {"id": "exact", "query": "Cedar backup uses SQLite", "query_type": "direct", "result_type": "general_fact", "expected_memory_ids": ["cedar-backup"], "rationale": "Exact supported fact."},
+    {"id": "below", "query": "Birch timeout", "query_type": "direct", "result_type": "general_fact", "expected_memory_ids": ["below"], "rationale": "Relevant fact below default confidence: recall label is independent of tested threshold."},
+    {"id": "at", "query": "Maple retention", "query_type": "direct", "result_type": "general_fact", "expected_memory_ids": ["at"], "rationale": "Relevant fact exactly at default confidence; equality should admit."},
+    {"id": "above", "query": "Willow port", "query_type": "direct", "result_type": "general_fact", "expected_memory_ids": ["above"], "rationale": "Relevant fact exactly at higher probe; equality should admit."},
+    {"id": "alias", "query": "Cedar backup sqlite3", "query_type": "alias", "result_type": "general_fact", "expected_memory_ids": ["cedar-backup"], "rationale": "Existing declared SQLite alias, not a newly invented paraphrase."},
+    {"id": "one-hop", "query": "Atlas gateway owner team", "query_type": "relationship", "result_type": "general_fact", "expected_memory_ids": ["atlas-owner", "mira-team"], "rationale": "Connected one-hop evidence must preserve both seed and neighbor at unchanged relationship threshold."},
+    {"id": "two-hop", "query": "Atlas gateway owner team currency", "query_type": "relationship", "result_type": "general_fact", "expected_memory_ids": [], "rationale": "Two-hop packet is outside the established relationship contract."},
+    {"id": "disconnected", "query": "Atlas gateway owner Orchard team", "query_type": "relationship", "result_type": "general_fact", "expected_memory_ids": [], "rationale": "Unconnected Nora evidence cannot witness Atlas predicate."},
+    {"id": "predicate", "query": "Cedar birthday", "query_type": "unsupported_predicate", "result_type": "general_fact", "expected_memory_ids": [], "rationale": "Shared subject does not support requested predicate."},
+    {"id": "modifier", "query": "Cedar backup encryption key", "query_type": "unsupported_modifier", "result_type": "general_fact", "expected_memory_ids": [], "rationale": "Backup implementation does not establish encryption key."},
+    {"id": "direct-negative", "query": "Birch timeout azimuth", "query_type": "direct", "result_type": "general_fact", "expected_memory_ids": [], "rationale": "Negative in the actual experimental scope: lowering provenance score must not invent a modifier."},
+    {"id": "paraphrase", "query": "Cedar snapshot storage engine", "query_type": "paraphrase", "result_type": "general_fact", "expected_memory_ids": ["cedar-backup"], "rationale": "Authored relevance judgment for a plausible paraphrase; not declared equivalence. Expected withholding exposes lexical recall limits rather than widening defaults."},
+    {"id": "no-signal", "query": "what is the", "query_type": "no_signal", "result_type": "general_fact", "expected_memory_ids": [], "rationale": "Function words supply no query signal."},
+    {"id": "incomplete", "query": "Spruce checksum", "query_type": "eligibility", "result_type": "general_fact", "expected_memory_ids": [], "rationale": "Incomplete provenance remains ineligible despite full lexical coverage and score 1."},
+    {"id": "private", "query": "Ash budget", "query_type": "eligibility", "result_type": "general_fact", "expected_memory_ids": [], "rationale": "Other-agent private fact must not be returned."}
+  ]
+}

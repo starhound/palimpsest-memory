@@ -1,0 +1,14 @@
+{
+  "schema_version": "1.0.0",
+  "corpus_version": "synthetic-contract-v1",
+  "provenance": "synthetic",
+  "policy_versions": {"fixture-selection": "v1", "retrieval": "not-executed"},
+  "model_versions": {"embedding": "not-used", "llm": "not-used"},
+  "records": [
+    {"id": "memory-orchard", "kind": "memory", "text": "The fictional orchard project uses amber notebooks."},
+    {"id": "query-orchard", "kind": "query", "text": "Which notebooks does the fictional orchard project use?"},
+    {"id": "query-unrelated", "kind": "query", "text": "How many moons does the fictional violet planet have?"},
+    {"id": "memory-held-out", "kind": "memory", "text": "The fictional lighthouse project uses blue notebooks."}
+  ],
+  "exclusions": [{"id": "memory-held-out", "reason": "held-out"}]
+}

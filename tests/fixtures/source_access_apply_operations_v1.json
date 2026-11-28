@@ -1,0 +1,25 @@
+{
+  "source_access_apply": {
+    "args": [
+      "acl",
+      "expected_generation",
+      "source_id"
+    ],
+    "required": [
+      "acl",
+      "expected_generation",
+      "source_id"
+    ],
+    "mutating": true,
+    "principal_required": true,
+    "idempotent": false,
+    "permission": "write",
+    "owner": "service",
+    "handler": "source_access_apply",
+    "principal_arg": null,
+    "result_key": null,
+    "audit_owner": "store",
+    "error_audit": "service",
+    "redact_audit": false
+  }
+}

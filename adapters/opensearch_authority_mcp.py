@@ -1,0 +1,191 @@
+"""Bounded authenticated MCP surface for the OpenSearch-authoritative core."""
+from __future__ import annotations
+
+import hashlib
+import hmac
+from ipaddress import ip_address
+import json
+import logging
+import re
+import time
+from uuid import uuid4
+
+import anyio
+from mcp.server.fastmcp import FastMCP
+from mcp.server.fastmcp.exceptions import ToolError
+from mcp.types import ToolAnnotations
+from pydantic import StrictInt
+from starlette.responses import JSONResponse
+
+from palimpsest.opensearch_authority import SCHEMA, WriteConflict
+from palimpsest.authority_usage import AuthorityUsage
+from palimpsest.security import AuthenticationError
+from .http_admission import validate_body_limit, validate_body_timeout, validate_worker_limit
+from .mcp_http_admission import McpBodyAdmissionMiddleware, McpHttpAdmissionMiddleware
+
+_AUDIT = logging.getLogger('palimpsest.authority.audit')
+
+
+class AuthorityCredentials:
+    """One operator-managed credential per role, both bound to one scope."""
+
+    def __init__(self, read_token, write_token, workspace, *, writer_label='authority-writer'):
+        for token in (read_token, write_token):
+            if (not isinstance(token, str) or not 32 <= len(token) <= 8192
+                    or any(not 33 <= ord(c) <= 126 for c in token)):
+                raise ValueError('authority requires separate read and write tokens of at least 32 ASCII characters')
+        if read_token == write_token:
+            raise ValueError('authority read and write tokens must differ')
+        if not re.fullmatch(r'[a-zA-Z0-9_.-]{1,64}', writer_label):
+            raise ValueError('invalid authority writer credential label')
+        self.writer_label = writer_label
+        self.workspace = workspace
+        self._read, self._write = (hashlib.sha256(t.encode()).digest() for t in (read_token, write_token))
+
+    def authenticate(self, token, workspace=None):
+        if not isinstance(token, str) or not 32 <= len(token) <= 8192 or workspace != self.workspace:
+            raise AuthenticationError('unauthorized')
+        digest = hashlib.sha256(token.encode()).digest()
+        if hmac.compare_digest(digest, self._write):
+            return 'write'
+        if hmac.compare_digest(digest, self._read):
+            return 'read'
+        raise AuthenticationError('unauthorized')
+
+
+class LoopbackOnly:
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope['type'] == 'http':
+            client = scope.get('client')
+            try:
+                local = client is not None and ip_address(client[0]).is_loopback
+            except ValueError:
+                local = False
+            if not local:
+                await JSONResponse({'error': 'loopback transport required'}, status_code=403)(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
+
+
+class AuthorityToolServer(FastMCP):
+    async def list_tools(self):
+        tools = [tool.model_copy(deep=True) for tool in await super().list_tools()]
+        for tool in tools:
+            tool.inputSchema = dict(tool.inputSchema, additionalProperties=False)
+        return tools
+
+    async def call_tool(self, name, arguments):
+        known = next((tool for tool in await self.list_tools() if tool.name == name), None)
+        if known is None or not isinstance(arguments, dict) or set(arguments) - set(known.inputSchema.get('properties', {})):
+            raise ToolError('unsupported memory operation or arguments in OpenSearch authority mode')
+        return await super().call_tool(name, arguments)
+
+
+def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=1048576,
+                         body_timeout=10., shutdown_event=None):
+    from .palimpsest_mcp_http import RegistryAuthMiddleware, _request_authorization
+
+    validate_worker_limit(max_requests, 'max_requests')
+    validate_body_limit(max_body_bytes)
+    validate_body_timeout(body_timeout)
+    # The existing middleware expects the service to expose these two attributes.
+    from types import SimpleNamespace
+    service = SimpleNamespace(store=store, security=credentials)
+    server = AuthorityToolServer('palimpsest-opensearch', stateless_http=True, json_response=True)
+    limiter = anyio.CapacityLimiter(max_requests)
+    usage = AuthorityUsage()
+
+    async def run(method, *args, write=False, operation=None):
+        context = _request_authorization.get()
+        if context is None or context[0] is not service:
+            raise ToolError('unauthorized')
+        role = credentials.authenticate(context[1], workspace=store.workspace)
+        if write and role != 'write':
+            raise ToolError('write credential required')
+        start = time.monotonic()
+        outcome = 'error'
+        audit = None
+        if write:
+            audit = {'event_id': uuid4().hex, 'credential': credentials.writer_label,
+                     'namespace': store.namespace, 'workspace': store.workspace, 'operation': operation}
+            _AUDIT.warning('%s', json.dumps({**audit, 'phase': 'started'}))
+        try:
+            result = await anyio.to_thread.run_sync(method, *args, limiter=limiter)
+            outcome = 'empty' if operation in ('prefetch','search') and not result else 'ok'
+            if audit is not None:
+                _AUDIT.warning('%s', json.dumps({**audit, 'phase': 'confirmed',
+                                                'record_id': result['id'], 'revision': result['revision']}))
+            return result
+        except WriteConflict:
+            raise ToolError('memory revision conflict; inspect before retrying') from None
+        except ValueError:
+            raise ToolError('memory unavailable or invalid arguments') from None
+        except RuntimeError:
+            raise ToolError('OpenSearch authority unavailable or outcome unconfirmed; inspect before retrying') from None
+        finally:
+            if audit is not None and outcome == 'error':
+                _AUDIT.warning('%s', json.dumps({**audit, 'phase': 'not_confirmed'}))
+            if operation is not None:
+                usage.record(operation, outcome, int((time.monotonic()-start)*1000))
+
+    def check_health():
+        store.verify()
+        return {'status': 'ok', 'engine': 'Palimpsest', 'memory_backend': 'opensearch',
+                'authoritative': True, 'schema': SCHEMA, **store.scope, 'embedding_dimension': store.backend.dimension}
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
+    async def memory_health() -> dict:
+        """Verify the authoritative OpenSearch index mapping and scope."""
+        return await run(check_health)
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
+    async def memory_usage() -> dict:
+        """Report bounded, content-free operation counters for this service process."""
+        return await run(usage.report)
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
+    async def memory_search_hybrid(query: str, limit: StrictInt = 5, prefetch: bool = False) -> dict:
+        """Recall via OpenSearch vector, lexical, BSC and entity signals; prefetch returns at most eight facts."""
+        if not 1 <= limit <= 20:
+            raise ToolError('limit must be 1 through 20')
+        if prefetch:
+            limit = min(8, limit)
+        rows = await run(store.search, query, limit, operation='prefetch' if prefetch else 'search')
+        return {'results': rows, 'retrieval_status': 'supported' if rows else 'insufficient_evidence',
+                'abstention_reason': None if rows else 'no_eligible_evidence',
+                'retrieval_metadata_version': 'opensearch-authority-v1', 'as_of': None}
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
+    async def memory_browse(limit: StrictInt = 20, offset: StrictInt = 0) -> dict:
+        """List the most recent active memories in the current authority scope."""
+        return await run(store.browse, limit, offset, operation='browse')
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
+    async def memory_inspect(id: str) -> dict:
+        """Read an active memory and its current revision."""
+        return await run(store.inspect, id, operation='inspect')
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=False))
+    async def memory_remember(content: str, source: str, category: str = 'general', request_id: str | None = None) -> dict:
+        """Commit one memory with its embedding; use request_id to make initial creation retryable."""
+        return await run(store.remember, content, source, category, request_id, write=True, operation='remember')
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=False))
+    async def memory_correct(id: str, content: str, source: str, expected_revision: StrictInt) -> dict:
+        """Replace the current content and vector only if the inspected revision still matches."""
+        return await run(store.correct, id, content, source, expected_revision, write=True, operation='correct')
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=False))
+    async def memory_forget(id: str, expected_revision: StrictInt) -> dict:
+        """Tombstone the current version and remove its searchable content and vector."""
+        return await run(store.forget, id, expected_revision, write=True, operation='forget')
+
+    app = server.streamable_http_app()
+    app.add_middleware(McpBodyAdmissionMiddleware, max_body_bytes=max_body_bytes, body_timeout=body_timeout)
+    app.add_middleware(RegistryAuthMiddleware, service=service)
+    app.add_middleware(McpHttpAdmissionMiddleware, max_requests=max_requests, shutdown_event=shutdown_event)
+    app.add_middleware(LoopbackOnly)
+    return app

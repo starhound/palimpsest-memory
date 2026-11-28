@@ -1,0 +1,394 @@
+{
+  "knowledge_status": {
+    "args": [],
+    "required": [],
+    "mutating": false,
+    "principal_required": true,
+    "idempotent": false,
+    "permission": "read",
+    "owner": "service",
+    "handler": "knowledge_status",
+    "principal_arg": null,
+    "result_key": null,
+    "audit_owner": "none",
+    "error_audit": "service",
+    "redact_audit": false
+  },
+  "source_accounts": {
+    "args": [],
+    "required": [],
+    "mutating": false,
+    "principal_required": true,
+    "idempotent": false,
+    "permission": "read",
+    "owner": "service",
+    "handler": "source_accounts",
+    "principal_arg": null,
+    "result_key": null,
+    "audit_owner": "none",
+    "error_audit": "service",
+    "redact_audit": false
+  },
+  "source_acl_update": {
+    "args": [
+      "acl",
+      "source_id"
+    ],
+    "required": [
+      "acl",
+      "source_id"
+    ],
+    "mutating": true,
+    "principal_required": true,
+    "idempotent": false,
+    "permission": "write",
+    "owner": "service",
+    "handler": "source_acl_update",
+    "principal_arg": null,
+    "result_key": null,
+    "audit_owner": "store",
+    "error_audit": "service",
+    "redact_audit": false
+  },
+  "source_attach": {
+    "args": [
+      "account_id",
+      "label",
+      "selection_id",
+      "share_with_workspace"
+    ],
+    "required": [
+      "account_id",
+      "selection_id"
+    ],
+    "mutating": true,
+    "principal_required": true,
+    "idempotent": false,
+    "permission": "write",
+    "owner": "service",
+    "handler": "source_attach",
+    "principal_arg": null,
+    "result_key": null,
+    "audit_owner": "service_observed",
+    "error_audit": "service",
+    "redact_audit": false
+  },
+  "source_authorization": {
+    "args": [
+      "authorization_id"
+    ],
+    "required": [
+      "authorization_id"
+    ],
+    "mutating": true,
+    "principal_required": true,
+    "idempotent": false,
+    "permission": "write",
+    "owner": "service",
+    "handler": "source_authorization",
+    "principal_arg": null,
+    "result_key": null,
+    "audit_owner": "service_observed",
+    "error_audit": "service",
+    "redact_audit": false
+  },
+  "source_authorize": {
+    "args": [
+      "provider"
+    ],
+    "required": [
+      "provider"
+    ],
+    "mutating": true,
+    "principal_required": true,
+    "idempotent": false,
+    "permission": "write",
+    "owner": "service",
+    "handler": "source_authorize",
+    "principal_arg": null,
+    "result_key": null,
+    "audit_owner": "service_observed",
+    "error_audit": "service",
+    "redact_audit": false
+  },
+  "source_browse": {
+    "args": [
+      "account_id",
+      "kind",
+      "parent_selection_id",
+      "repository_selection_id"
+    ],
+    "required": [
+      "account_id",
+      "kind"
+    ],
+    "mutating": true,
+    "principal_required": true,
+    "idempotent": false,
+    "permission": "write",
+    "owner": "service",
+    "handler": "source_browse",
+    "principal_arg": null,
+    "result_key": null,
+    "audit_owner": "service_observed",
+    "error_audit": "service",
+    "redact_audit": false
+  },
+  "source_disconnect": {
+    "args": [
+      "source_id"
+    ],
+    "required": [
+      "source_id"
+    ],
+    "mutating": true,
+    "principal_required": true,
+    "idempotent": false,
+    "permission": "write",
+    "owner": "service",
+    "handler": "source_disconnect",
+    "principal_arg": null,
+    "result_key": null,
+    "audit_owner": "store",
+    "error_audit": "service",
+    "redact_audit": false
+  },
+  "source_document": {
+    "args": [
+      "document_id"
+    ],
+    "required": [
+      "document_id"
+    ],
+    "mutating": false,
+    "principal_required": true,
+    "idempotent": false,
+    "permission": "read",
+    "owner": "service",
+    "handler": "source_document",
+    "principal_arg": null,
+    "result_key": null,
+    "audit_owner": "none",
+    "error_audit": "service",
+    "redact_audit": false
+  },
+  "source_documents": {
+    "args": [
+      "source_id"
+    ],
+    "required": [
+      "source_id"
+    ],
+    "mutating": false,
+    "principal_required": true,
+    "idempotent": false,
+    "permission": "read",
+    "owner": "service",
+    "handler": "source_documents",
+    "principal_arg": null,
+    "result_key": null,
+    "audit_owner": "none",
+    "error_audit": "service",
+    "redact_audit": false
+  },
+  "source_graph": {
+    "args": [],
+    "required": [],
+    "mutating": false,
+    "principal_required": true,
+    "idempotent": false,
+    "permission": "read",
+    "owner": "service",
+    "handler": "source_graph",
+    "principal_arg": null,
+    "result_key": null,
+    "audit_owner": "none",
+    "error_audit": "service",
+    "redact_audit": false
+  },
+  "source_inspect": {
+    "args": [
+      "source_id"
+    ],
+    "required": [
+      "source_id"
+    ],
+    "mutating": false,
+    "principal_required": true,
+    "idempotent": false,
+    "permission": "read",
+    "owner": "service",
+    "handler": "source_inspect",
+    "principal_arg": null,
+    "result_key": null,
+    "audit_owner": "none",
+    "error_audit": "service",
+    "redact_audit": false
+  },
+  "source_list": {
+    "args": [],
+    "required": [],
+    "mutating": false,
+    "principal_required": true,
+    "idempotent": false,
+    "permission": "read",
+    "owner": "service",
+    "handler": "source_list",
+    "principal_arg": null,
+    "result_key": null,
+    "audit_owner": "none",
+    "error_audit": "service",
+    "redact_audit": false
+  },
+  "source_memory_list": {
+    "args": [
+      "state"
+    ],
+    "required": [],
+    "mutating": false,
+    "principal_required": true,
+    "idempotent": false,
+    "permission": "read",
+    "owner": "service",
+    "handler": "source_memory_list",
+    "principal_arg": null,
+    "result_key": null,
+    "audit_owner": "none",
+    "error_audit": "service",
+    "redact_audit": false
+  },
+  "source_memory_propose": {
+    "args": [
+      "evidence",
+      "extractor",
+      "statement"
+    ],
+    "required": [
+      "evidence",
+      "statement"
+    ],
+    "mutating": true,
+    "principal_required": true,
+    "idempotent": false,
+    "permission": "write",
+    "owner": "service",
+    "handler": "source_memory_propose",
+    "principal_arg": null,
+    "result_key": null,
+    "audit_owner": "store",
+    "error_audit": "service",
+    "redact_audit": false
+  },
+  "source_memory_review": {
+    "args": [
+      "decision",
+      "evidence_hash",
+      "proposal_id",
+      "visibility"
+    ],
+    "required": [
+      "decision",
+      "evidence_hash",
+      "proposal_id"
+    ],
+    "mutating": true,
+    "principal_required": true,
+    "idempotent": false,
+    "permission": "write",
+    "owner": "service",
+    "handler": "source_memory_review",
+    "principal_arg": null,
+    "result_key": null,
+    "audit_owner": "store",
+    "error_audit": "service",
+    "redact_audit": false
+  },
+  "source_refresh": {
+    "args": [
+      "expected_generation",
+      "source_id"
+    ],
+    "required": [
+      "expected_generation",
+      "source_id"
+    ],
+    "mutating": true,
+    "principal_required": true,
+    "idempotent": false,
+    "permission": "write",
+    "owner": "service",
+    "handler": "source_refresh",
+    "principal_arg": null,
+    "result_key": null,
+    "audit_owner": "service_observed",
+    "error_audit": "service",
+    "redact_audit": false
+  },
+  "source_register": {
+    "args": [
+      "acl",
+      "label",
+      "provider"
+    ],
+    "required": [],
+    "mutating": true,
+    "principal_required": true,
+    "idempotent": false,
+    "permission": "write",
+    "owner": "service",
+    "handler": "source_register",
+    "principal_arg": null,
+    "result_key": null,
+    "audit_owner": "store",
+    "error_audit": "service",
+    "redact_audit": false
+  },
+  "source_search": {
+    "args": [
+      "limit",
+      "query",
+      "source_id"
+    ],
+    "required": [
+      "query"
+    ],
+    "mutating": false,
+    "principal_required": true,
+    "idempotent": false,
+    "permission": "read",
+    "owner": "service",
+    "handler": "source_search",
+    "principal_arg": null,
+    "result_key": null,
+    "audit_owner": "none",
+    "error_audit": "service",
+    "redact_audit": false
+  },
+  "source_upload": {
+    "args": [
+      "content_b64",
+      "expected_generation",
+      "filename",
+      "mime_type",
+      "source_id"
+    ],
+    "required": [
+      "content_b64",
+      "expected_generation",
+      "filename",
+      "mime_type",
+      "source_id"
+    ],
+    "mutating": true,
+    "principal_required": true,
+    "idempotent": false,
+    "permission": "write",
+    "owner": "service",
+    "handler": "source_upload",
+    "principal_arg": null,
+    "result_key": null,
+    "audit_owner": "store",
+    "error_audit": "service",
+    "redact_audit": false
+  }
+}

@@ -1,0 +1,174 @@
+import copy
+import unittest
+from unittest.mock import patch
+
+from palimpsest.embedding_provider import EmbeddingBatch
+from palimpsest.native_search_backends import NativeOpenSearchVectorStore
+from palimpsest.opensearch_authority import OpenSearchAuthority, WriteConflict
+
+
+class Embeddings:
+    model_id = 'fixture-v1'
+    failed = False
+
+    def embed(self, texts):
+        if self.failed:
+            raise RuntimeError('embedding offline')
+        return EmbeddingBatch(self.model_id, 2, tuple((1., 0.) if 'Orchid' in t else (0., 1.) for t in texts))
+
+
+class OpenSearchFixture:
+    index = 'authority-fixture'
+    dimension = 2
+    vector_field = 'vector'
+    _lifecycle_ack = NativeOpenSearchVectorStore._lifecycle_ack
+
+    def __init__(self):
+        self.mapping = None
+        self.index_uuid = 'index-a'
+        self.documents = {}
+        self.next_sequence = 0
+        self.stale = None
+
+    def _request(self, method, path, body=None, **kwargs):
+        route, _, query = path.partition('?')
+        if route == '/' and kwargs.get('root'):
+            return {'cluster_uuid': 'cluster-a', 'version': {'distribution': 'opensearch'}}
+        if route == '':
+            if method == 'PUT':
+                assert body is not None
+                self.mapping = copy.deepcopy(body['mappings'])
+                return {'acknowledged': True}
+            return {self.index: {'mappings': copy.deepcopy(self.mapping), 'aliases': {},
+                    'settings': {'index': {'uuid': self.index_uuid, 'knn': 'true',
+                                           'knn.derived_source.enabled': 'false'}}}} if self.mapping else {
+                'status': 404, 'error': {'type': 'index_not_found_exception'}}
+        if route == '/_search':
+            hits = self.stale if self.stale is not None else list(self.documents.values())
+            if body and 'sort' in body:
+                filters = body['query']['bool']['filter']
+                hits = sorted((hit for hit in hits if all(
+                    hit['_source'].get(key) == value for f in filters for key, value in f['term'].items())),
+                    key=lambda hit: hit['_source']['updated_at'], reverse=True)
+                hits = hits[body['from']:body['from'] + body['size']]
+            return {'timed_out': False, '_shards': {'failed': 0}, 'hits': {'hits': copy.deepcopy(hits)}}
+        if route == '/_mget':
+            assert body is not None
+            return {'docs': [copy.deepcopy(self.documents.get(i, {'_id': i, '_index': self.index, 'found': False})) for i in body['ids']]}
+        kind, ident = route.strip('/').split('/')
+        previous = self.documents.get(ident)
+        if method == 'GET':
+            return copy.deepcopy(previous or {'_id': ident, '_index': self.index, 'found': False})
+        if previous and (kind == '_create' or f'if_seq_no={previous["_seq_no"]}' not in query
+                         or f'if_primary_term={previous["_primary_term"]}' not in query):
+            raise WriteConflict('test CAS conflict')
+        seq = self.next_sequence
+        self.next_sequence += 1
+        self.documents[ident] = {'found': True, '_id': ident, '_index': self.index,
+                                 '_source': copy.deepcopy(body), '_seq_no': seq, '_primary_term': 1}
+        return {'result': 'updated' if previous else 'created', '_index': self.index, '_id': ident,
+                '_seq_no': seq, '_primary_term': 1, '_shards': {'failed': 0, 'total': 1, 'successful': 1}}
+
+
+class AuthorityTests(unittest.TestCase):
+    def setUp(self):
+        self.backend = OpenSearchFixture()
+        self.provider = Embeddings()
+        self.store = OpenSearchAuthority(self.backend, self.provider, 'vm', 'default')
+        self.store.initialize()
+
+    def remember(self):
+        return self.store.remember('Copper Orchid is a test project.', 'test', request_id='create-1')
+
+    def test_no_sqlite_vector_written_in_same_document_and_reopened(self):
+        with patch('sqlite3.connect', side_effect=AssertionError('SQLite must not open')):
+            record = self.remember()
+            saved = self.backend.documents[record['id']]['_source']
+            self.assertEqual(saved['vector'], [1., 0.])
+            self.assertEqual(saved['content'], record['content'])
+            reopened = OpenSearchAuthority(self.backend, self.provider, 'vm', 'default')
+            reopened.verify()
+            self.assertEqual(reopened.inspect(record['id'])['content'], record['content'])
+            rows = reopened.search('Copper Orchid', 3)
+            self.assertEqual(rows[0]['id'], record['id'])
+            self.assertIn('bsc_similarity', rows[0])
+            self.assertIn('embedding_score', rows[0])
+            self.assertIn('entity_score', rows[0])
+
+    def test_failed_embedding_does_not_commit(self):
+        self.provider.failed = True
+        with self.assertRaises(RuntimeError):
+            self.remember()
+        self.assertEqual(self.backend.documents, {})
+
+    def test_write_replay_and_stale_revision_conflict(self):
+        original = self.remember()
+        self.assertEqual(self.remember()['id'], original['id'])
+        with self.assertRaises(ValueError):
+            self.store.remember('Other content', 'test', request_id='create-1')
+        corrected = self.store.correct(original['id'], 'Silver Orchid is the new project.', 'test', 1)
+        self.assertEqual(corrected['revision'], 2)
+        with self.assertRaises(WriteConflict):
+            self.store.correct(original['id'], 'Wrong', 'test', 1)
+
+    def test_stale_search_hit_cannot_resurrect_deleted_memory(self):
+        ident = self.remember()['id']
+        self.backend.stale = [copy.deepcopy(self.backend.documents[ident])]
+        self.store.forget(ident, 1)
+        self.assertFalse(self.store.search('Copper Orchid', 3))
+        with self.assertRaises(ValueError):
+            self.store.inspect(ident)
+        self.assertNotIn('vector', self.backend.documents[ident]['_source'])
+        self.assertNotIn('content', self.backend.documents[ident]['_source'])
+        with self.assertRaises(ValueError):
+            self.remember()
+
+    def test_scope_and_legacy_mapping_rejected(self):
+        with self.assertRaises(ValueError):
+            OpenSearchAuthority(self.backend, self.provider, 'other', 'default').verify()
+        self.backend.mapping = {'properties': {'vector': {'type': 'knn_vector'}}}
+        with self.assertRaises(ValueError):
+            self.store.initialize()
+
+    def test_separate_vector_backend_refused(self):
+        with self.assertRaisesRegex(ValueError, 'separate vector backend'):
+            OpenSearchAuthority.from_environment({'PALIMPSEST_NATIVE_VECTOR_BACKEND': 'sqlite3'}, 'vm', 'default')
+
+    def test_replaced_index_is_not_served(self):
+        original = self.remember()
+        self.backend.index_uuid = 'recreated-index'
+        with self.assertRaisesRegex(RuntimeError, 'index or cluster changed'):
+            self.store.inspect(original['id'])
+
+    def test_library_paginates_and_omits_forgotten_records(self):
+        first = self.remember()
+        second = self.store.remember('Second memory', 'test')
+        third = self.store.remember('Third memory', 'test')
+        self.store.forget(second['id'], 1)
+        page = self.store.browse(1)
+        self.assertEqual([r['id'] for r in page['results']], [third['id']])
+        self.assertEqual(page['next_offset'], 1)
+        tail = self.store.browse(1, 1)
+        self.assertEqual([r['id'] for r in tail['results']], [first['id']])
+        self.assertIsNone(tail['next_offset'])
+
+    def test_bad_record_does_not_break_other_recall(self):
+        valid = self.remember()
+        other = self.store.remember('Another Orchid', 'test')
+        del self.backend.documents[other['id']]['_source']['source']
+        self.assertEqual([r['id'] for r in self.store.search('Copper Orchid', 4)], [valid['id']])
+
+    def test_remote_credentials_embedding_tls_and_typo_required(self):
+        prefix = 'PALIMPSEST_OPENSEARCH_AUTHORITY_'
+        base = {prefix + 'URL': 'https://example.test', prefix + 'INDEX': 'test-index',
+                prefix + 'DIMENSION': '2', prefix + 'ALLOW_REMOTE': 'true',
+                'REMOTE_GPU_EMBEDDING_URL': 'http://127.0.0.1:11434/v1', 'REMOTE_GPU_EMBEDDING_MODEL': 'test'}
+        with self.assertRaisesRegex(ValueError, 'authenticated credentials'):
+            OpenSearchAuthority.from_environment(base, 'vm', 'default')
+        base[prefix + 'API_KEY'] = 'test-placeholder'
+        base['REMOTE_GPU_EMBEDDING_URL'] = 'http://example.test/v1'
+        with self.assertRaisesRegex(ValueError, 'embedding requests require TLS'):
+            OpenSearchAuthority.from_environment(base, 'vm', 'default')
+        base[prefix + 'DIMENSIONS'] = '2'
+        with self.assertRaisesRegex(ValueError, 'unknown.*setting'):
+            OpenSearchAuthority.from_environment(base, 'vm', 'default')

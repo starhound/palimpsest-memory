@@ -1,0 +1,28 @@
+{
+  "name": "palimpsest-local-ui",
+  "private": true,
+  "version": "1.0.0",
+  "scripts": {
+    "build": "node build.mjs",
+    "test": "node --test test-review-decision-receipt.mjs test-review-source-grouping.mjs && node test-browser.cjs && npm run test:record-workflows && node test-candidate-rejection-browser.cjs && node test-candidate-review-browser.cjs && node test-workspace-overview-browser.cjs && node test-workspace-skip-link-browser.cjs && npm run test:shell-settings && npm run test:lifecycle-overview && npm run test:brain && node test-brain-inspector.cjs && npm run test:brain:experience && node test-registration-preview.cjs && node test-registration-confirmation.cjs && node test-brain-polish.cjs && node --test test-response-probe.cjs && node test-overview-recovery.cjs && node test-collection-stream.cjs && node --test test-atlas-spacing.mjs && node test-atlas-spacing.cjs && node test-authentik.cjs && node test-authentik-management.cjs && node test-source-cli-browser.cjs && node --test test-whole-atlas.mjs && node test-whole-atlas.cjs && node --test test-atlas-traces.mjs && node test-atlas-ambient.cjs && npm run test:atlas:appearance && npm run test:knowledge && node --test test-workflow-ledger.mjs && node test-lifecycle-scene-baseline.cjs",
+    "test:review-inbox": "node --test test-review-decision-receipt.mjs test-review-source-grouping.mjs && node test-candidate-rejection-browser.cjs && node test-candidate-review-browser.cjs",
+    "test:brain": "node --test prototypes/brain-map/graph.test.mjs && node prototypes/brain-map/browser.cjs",
+    "test:brain:experience": "node --test test-brain-model.mjs && node --test test-brain-clusters.mjs && node test-brain-clusters-browser.cjs && node test-brain-experience.cjs && node test-brain-states.cjs && node --test test-lifecycle-model.mjs && node test-lifecycle-browser.cjs && node --test test-brain-viewport.mjs && node test-brain-viewport.cjs && node test-brain-renderer.cjs && node --test test-brain-neighborhood.mjs && node test-brain-neighborhood.cjs && node test-brain-server-neighborhood.cjs && node --test test-brain-frame-budget.mjs && node test-brain-frame-budget.cjs && node --test test-brain-response.mjs && node test-brain-response.cjs && node test-brain-cancellation.cjs && node --test test-brain-activity.mjs && node test-brain-observed-search.cjs",
+    "test:render-benchmark": "node test-brain-render-benchmark.cjs",
+    "test:atlas:appearance": "node --test test-atlas-appearance.mjs && node --test test-atlas-node-surface.mjs && node test-atlas-node-surface.cjs && node --test test-atlas-exploration.mjs && node test-atlas-exploration.cjs && node --test test-atlas-metadata-lens.mjs && node --test test-atlas-render-budget.mjs && node test-whole-atlas-replay.mjs && node test-atlas-metadata-lens.cjs && node test-atlas-receipt-replay.cjs && node --test test-atlas-bsc-space.mjs && node --test test-atlas-frame-diagnostic.mjs && node test-atlas-bsc-representation.cjs && node --test test-atlas-exploration-controls.mjs && node --test test-atlas-view-bookmarks.mjs && node test-atlas-view-bookmarks.cjs && node test-atlas-sphere-issues.cjs && node test-atlas-source-truncation-browser.cjs && node test-atlas-endpoint-paths.cjs && node test-atlas-edge-direction.cjs && npm run test:atlas:overlap-picker && node --test test-atlas-parallel-edges.mjs && node test-atlas-parallel-edges.cjs && node --test test-atlas-filter-recipe.mjs && node test-atlas-filter-recipe.cjs && node --test test-atlas-pinned-pair.mjs && node test-atlas-pinned-pair.cjs && node --test test-atlas-view-link.mjs && node test-atlas-view-link.cjs && node --test test-atlas-export-preview.mjs && node test-atlas-export-preview.cjs",
+    "test:atlas:overlap-picker": "node --test test-atlas-overlap-picker.mjs && node test-atlas-overlap-picker.cjs",
+    "test:knowledge": "node --test test-request-admission.mjs test-knowledge-reader.mjs test-knowledge-search-state.mjs test-citation-entry.mjs test-source-onboarding.mjs && node --test test-atlas-knowledge.mjs && node --test test-project-aggregate-status.mjs && node test-search-result-retention-browser.cjs && node test-workspace-overhaul-browser.cjs && node --test src/cloud-selection-preview.test.mjs src/source-policy-ui.test.mjs && node test-cloud-selection-browser.cjs && node test-source-policy-browser.cjs && node test-source-policy-engine-browser.cjs && node test-source-access-review-browser.cjs && node test-source-onboarding-browser.cjs && node test-citation-entry-browser.cjs && node test-knowledge-engine-browser.cjs && node test-source-refresh-history-browser.cjs && node test-source-document-filter-browser.cjs && node test-source-document-pagination-browser.cjs && node test-repository-brainmap-study.cjs",
+    "test:lifecycle-scenes": "node test-brain-lifecycle-scenes.cjs",
+    "test:shell-settings": "node --test test-shell-settings-model.mjs test-command-destinations.mjs test-pinned-destinations.mjs test-context-help.mjs && node test-shell-settings-browser.cjs && node test-session-denial-browser.cjs && node test-pinned-destinations-browser.cjs && node test-context-help-browser.cjs",
+    "test:lifecycle-overview": "node --test test-lifecycle-overview.mjs test-library-intent.mjs && node test-lifecycle-overview-browser.cjs && node test-lifecycle-library-browser.cjs",
+    "test:record-workflows": "node --test test-library-range.mjs src/local-search-filters.test.mjs src/search-receipt.test.mjs && node test-record-workflows-browser.cjs && node test-search-lifecycle-browser.cjs && node test-search-local-filters-browser.cjs"
+  },
+  "dependencies": {
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "playwright": "1.63.0"
+  }
+}

@@ -1,0 +1,235 @@
+{
+  "source_commit": "331f755b416d9929a5900cb22b2846121a4e73c4",
+  "extensions": {
+    "security": [
+      [
+        "table",
+        "credentials",
+        "credentials",
+        "CREATE TABLE credentials (\n              id TEXT PRIMARY KEY, principal_id TEXT NOT NULL REFERENCES principals(id),\n              token_hash TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL,\n              rotated_at TEXT, revoked_at TEXT\n            )"
+      ],
+      [
+        "index",
+        "credentials_active",
+        "credentials",
+        "CREATE INDEX credentials_active ON credentials(token_hash, revoked_at)"
+      ],
+      [
+        "table",
+        "principal_workspaces",
+        "principal_workspaces",
+        "CREATE TABLE principal_workspaces (\n              principal_id TEXT NOT NULL REFERENCES principals(id), workspace TEXT NOT NULL,\n              PRIMARY KEY(principal_id, workspace)\n            )"
+      ],
+      [
+        "table",
+        "principals",
+        "principals",
+        "CREATE TABLE principals (\n              id TEXT PRIMARY KEY, agent TEXT NOT NULL, deployment TEXT NOT NULL,\n              role TEXT NOT NULL CHECK(role IN ('agent','read-write','admin')),\n              created_at TEXT NOT NULL, revoked_at TEXT,\n              UNIQUE(agent, deployment)\n            )"
+      ]
+    ],
+    "improvements": [
+      [
+        "table",
+        "attribution_events",
+        "attribution_events",
+        "CREATE TABLE attribution_events (id TEXT PRIMARY KEY, namespace TEXT, workspace TEXT, memory_id TEXT, query TEXT, event TEXT, usefulness REAL, factuality REAL, request_key TEXT UNIQUE, created_at TEXT DEFAULT CURRENT_TIMESTAMP)"
+      ],
+      [
+        "table",
+        "attribution_feedback",
+        "attribution_feedback",
+        "CREATE TABLE attribution_feedback (id TEXT PRIMARY KEY, namespace TEXT, workspace TEXT, attribution_id TEXT, usefulness REAL, factuality REAL, note TEXT, request_key TEXT UNIQUE, created_at TEXT DEFAULT CURRENT_TIMESTAMP)"
+      ],
+      [
+        "table",
+        "evidence_memory_links",
+        "evidence_memory_links",
+        "CREATE TABLE evidence_memory_links (evidence_id TEXT, memory_id TEXT, relation TEXT DEFAULT 'supports', PRIMARY KEY(evidence_id,memory_id,relation))"
+      ],
+      [
+        "index",
+        "evidence_scope_digest",
+        "immutable_evidence",
+        "CREATE UNIQUE INDEX evidence_scope_digest ON immutable_evidence(namespace,workspace,digest)"
+      ],
+      [
+        "table",
+        "immutable_evidence",
+        "immutable_evidence",
+        "CREATE TABLE immutable_evidence (id TEXT PRIMARY KEY, namespace TEXT, workspace TEXT, content TEXT, source TEXT, digest TEXT, prev_hash TEXT, chain_hash TEXT, provenance_json TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP)"
+      ],
+      [
+        "table",
+        "prospective_memory",
+        "prospective_memory",
+        "CREATE TABLE prospective_memory (id TEXT PRIMARY KEY, namespace TEXT, workspace TEXT, content TEXT, due TEXT, status TEXT NOT NULL DEFAULT 'open', source TEXT, session_id TEXT, created_at TEXT DEFAULT CURRENT_TIMESTAMP, completed_at TEXT)"
+      ],
+      [
+        "index",
+        "prospective_scope",
+        "prospective_memory",
+        "CREATE INDEX prospective_scope ON prospective_memory(namespace,workspace,status,due)"
+      ],
+      [
+        "table",
+        "session_pins",
+        "session_pins",
+        "CREATE TABLE session_pins (session_id TEXT, content TEXT, PRIMARY KEY(session_id,content))"
+      ],
+      [
+        "table",
+        "sessions",
+        "sessions",
+        "CREATE TABLE sessions (id TEXT PRIMARY KEY, namespace TEXT, workspace TEXT, status TEXT NOT NULL DEFAULT 'open', created_at TEXT DEFAULT CURRENT_TIMESTAMP, closed_at TEXT)"
+      ],
+      [
+        "table",
+        "usefulness_feedback_events",
+        "usefulness_feedback_events",
+        "CREATE TABLE usefulness_feedback_events (id TEXT PRIMARY KEY, namespace TEXT, workspace TEXT, attribution_id TEXT, memory_id TEXT, usefulness REAL, factuality REAL, note TEXT, request_key TEXT UNIQUE, created_at TEXT DEFAULT CURRENT_TIMESTAMP)"
+      ],
+      [
+        "table",
+        "workflows",
+        "workflows",
+        "CREATE TABLE workflows (id TEXT PRIMARY KEY, namespace TEXT, workspace TEXT, name TEXT, steps_json TEXT, status TEXT NOT NULL DEFAULT 'active', created_at TEXT DEFAULT CURRENT_TIMESTAMP)"
+      ]
+    ],
+    "research": [
+      [
+        "table",
+        "clarification_links",
+        "clarification_links",
+        "CREATE TABLE clarification_links (clarification_id TEXT NOT NULL, link_type TEXT NOT NULL, link_id TEXT NOT NULL, PRIMARY KEY(clarification_id,link_type,link_id))"
+      ],
+      [
+        "table",
+        "clarifications",
+        "clarifications",
+        "CREATE TABLE clarifications (id TEXT PRIMARY KEY, namespace TEXT, workspace TEXT, question TEXT, fact_ids TEXT, status TEXT, priority INTEGER NOT NULL DEFAULT 0, due_at TEXT, reason TEXT, created_at TEXT, updated_at TEXT)"
+      ],
+      [
+        "table",
+        "gist_sources",
+        "gist_sources",
+        "CREATE TABLE gist_sources (gist_id TEXT, fact_id TEXT, PRIMARY KEY(gist_id,fact_id))"
+      ],
+      [
+        "table",
+        "gists",
+        "gists",
+        "CREATE TABLE gists (id TEXT PRIMARY KEY, namespace TEXT, workspace TEXT, gist TEXT, created_at TEXT)"
+      ],
+      [
+        "table",
+        "graph_edges",
+        "graph_edges",
+        "CREATE TABLE graph_edges (src TEXT, dst TEXT, kind TEXT, weight REAL DEFAULT 1.0, PRIMARY KEY(src,dst,kind))"
+      ],
+      [
+        "table",
+        "learning_events",
+        "learning_events",
+        "CREATE TABLE learning_events (id TEXT PRIMARY KEY, namespace TEXT, workspace TEXT, episode_id TEXT, attribution_id TEXT, usefulness REAL, factual_confirmation REAL, task_success REAL, note TEXT, request_id TEXT UNIQUE, created_at TEXT)"
+      ],
+      [
+        "table",
+        "reconsolidation_events",
+        "reconsolidation_events",
+        "CREATE TABLE reconsolidation_events (\n                id TEXT PRIMARY KEY, namespace TEXT NOT NULL, workspace TEXT NOT NULL,\n                episode_id TEXT NOT NULL, cited_fact_ids TEXT NOT NULL,\n                before_confidence TEXT NOT NULL, after_confidence TEXT NOT NULL,\n                policy_version TEXT NOT NULL, conflict_snapshot TEXT NOT NULL,\n                actor TEXT NOT NULL, request_id TEXT, idempotency_key TEXT,\n                created_at TEXT NOT NULL\n            )"
+      ],
+      [
+        "index",
+        "reconsolidation_request",
+        "reconsolidation_events",
+        "CREATE UNIQUE INDEX reconsolidation_request ON reconsolidation_events(namespace,workspace,request_id) WHERE request_id IS NOT NULL"
+      ],
+      [
+        "table",
+        "uncertainty",
+        "uncertainty",
+        "CREATE TABLE uncertainty (fact_id TEXT PRIMARY KEY, confidence REAL, status TEXT, reason TEXT, updated_at TEXT)"
+      ]
+    ],
+    "code": [
+      [
+        "table",
+        "code_context_documents",
+        "code_context_documents",
+        "CREATE TABLE code_context_documents (\n      symbol_id INTEGER PRIMARY KEY, repository_id INTEGER NOT NULL,\n      fingerprint TEXT NOT NULL, names TEXT NOT NULL, path_terms TEXT NOT NULL,\n      body_terms TEXT NOT NULL, identifiers TEXT NOT NULL\n    )"
+      ],
+      [
+        "table",
+        "code_context_postings",
+        "code_context_postings",
+        "CREATE TABLE code_context_postings (\n      repository_id INTEGER NOT NULL, symbol_id INTEGER NOT NULL, term TEXT NOT NULL,\n      field TEXT NOT NULL, PRIMARY KEY(repository_id,symbol_id,term,field)\n    )"
+      ],
+      [
+        "table",
+        "code_edges",
+        "code_edges",
+        "CREATE TABLE code_edges (\n                id INTEGER PRIMARY KEY, repository_id INTEGER NOT NULL, source_symbol_id INTEGER,\n                target_name TEXT NOT NULL, kind TEXT NOT NULL, file_id INTEGER NOT NULL, line INTEGER NOT NULL,\n                resolved_symbol_id INTEGER, resolution TEXT NOT NULL DEFAULT 'unresolved', precision REAL NOT NULL DEFAULT 0.0\n            )"
+      ],
+      [
+        "index",
+        "code_edges_target",
+        "code_edges",
+        "CREATE INDEX code_edges_target ON code_edges(repository_id,target_name)"
+      ],
+      [
+        "table",
+        "code_files",
+        "code_files",
+        "CREATE TABLE code_files (\n                id INTEGER PRIMARY KEY, repository_id INTEGER NOT NULL, path TEXT NOT NULL,\n                hash TEXT NOT NULL, size INTEGER NOT NULL, language TEXT, revision TEXT,\n                indexed_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),\n                UNIQUE(repository_id,path)\n            )"
+      ],
+      [
+        "table",
+        "code_memory_links",
+        "code_memory_links",
+        "CREATE TABLE code_memory_links (\n                id INTEGER PRIMARY KEY, namespace TEXT NOT NULL, workspace TEXT NOT NULL,\n                memory_id TEXT NOT NULL, repository_id INTEGER NOT NULL, file_id INTEGER NOT NULL,\n                path TEXT NOT NULL, line INTEGER NOT NULL, revision TEXT NOT NULL,\n                content_hash TEXT NOT NULL, relation TEXT NOT NULL DEFAULT 'supports',\n                agent TEXT NOT NULL, deployment TEXT NOT NULL,\n                status TEXT NOT NULL DEFAULT 'grounded', invalidated_at TEXT, invalidation_reason TEXT,\n                UNIQUE(namespace,workspace,memory_id,repository_id,path,line,relation)\n            )"
+      ],
+      [
+        "table",
+        "code_repositories",
+        "code_repositories",
+        "CREATE TABLE code_repositories (\n                id INTEGER PRIMARY KEY, path TEXT UNIQUE NOT NULL, name TEXT NOT NULL,\n                revision TEXT, branch TEXT, last_indexed TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))\n            )"
+      ],
+      [
+        "table",
+        "code_repository_scopes",
+        "code_repository_scopes",
+        "CREATE TABLE code_repository_scopes (\n                repository_id INTEGER NOT NULL, namespace TEXT NOT NULL, workspace TEXT NOT NULL,\n                PRIMARY KEY(repository_id,namespace,workspace)\n            )"
+      ],
+      [
+        "table",
+        "code_symbols",
+        "code_symbols",
+        "CREATE TABLE code_symbols (\n                id INTEGER PRIMARY KEY, repository_id INTEGER NOT NULL, file_id INTEGER NOT NULL,\n                name TEXT NOT NULL, qualified_name TEXT NOT NULL, kind TEXT NOT NULL,\n                line INTEGER NOT NULL, end_line INTEGER NOT NULL, signature TEXT\n            )"
+      ],
+      [
+        "index",
+        "code_symbols_name",
+        "code_symbols",
+        "CREATE INDEX code_symbols_name ON code_symbols(repository_id,name)"
+      ],
+      [
+        "table",
+        "code_upstream_backends",
+        "code_upstream_backends",
+        "CREATE TABLE code_upstream_backends (\n                repository_id INTEGER PRIMARY KEY, backend TEXT NOT NULL,\n                version TEXT NOT NULL, snapshot TEXT NOT NULL\n            )"
+      ],
+      [
+        "table",
+        "code_upstream_symbols",
+        "code_upstream_symbols",
+        "CREATE TABLE code_upstream_symbols (\n                repository_id INTEGER NOT NULL, external_id TEXT NOT NULL,\n                symbol_id INTEGER NOT NULL, PRIMARY KEY(repository_id,external_id)\n            )"
+      ],
+      [
+        "index",
+        "context_posting_lookup",
+        "code_context_postings",
+        "CREATE INDEX context_posting_lookup ON code_context_postings(repository_id,term)"
+      ]
+    ]
+  }
+}

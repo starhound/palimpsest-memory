@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Palimpsest · Constellation study</title><link rel="stylesheet" href="style.css"></head>
+<body><main>
+<header><span class="brand">PALIMPSEST / INTERFACE STUDY 01</span><span class="badge">SYNTHETIC FIXTURE · OFFLINE</span><h1>Memory constellation</h1><p class="intro">A map of remembered things and their evidence. Explore connections, not a simulation of thought.</p></header>
+<div class="workspace"><section class="canvas-panel" aria-label="Constellation explorer">
+<div class="toolbar"><div><strong>Ten nodes. Eight authored links.</strong><p>Seed 29 · decorative force layout</p></div><div class="buttons"><button id="zoom-in" aria-label="Zoom in">+</button><button id="zoom-out" aria-label="Zoom out">−</button><button id="reset">Reset view</button></div></div>
+<svg id="map" viewBox="0 0 1000 700" role="img" aria-label="Synthetic memory constellation; use the node list to inspect" data-playing="false"><defs><radialGradient id="halo"><stop stop-color="#776aff" stop-opacity=".16"/><stop offset="1" stop-color="#776aff" stop-opacity="0"/></radialGradient></defs><ellipse cx="500" cy="350" rx="420" ry="310" fill="url(#halo)"/><g id="scene"></g></svg>
+<div class="legend"><span class="memory">● Memory</span><span class="entity">◆ Entity</span><span class="citation">■ Citation</span><span class="bsc">⬡ Experimental BSC</span></div>
+<div class="motion"><button id="play">Play illustrative pulses</button><label>Speed <select id="speed"><option value="4">Slow</option><option value="2">Normal</option></select></label><button id="pan-left" aria-label="Pan left">←</button><button id="pan-right" aria-label="Pan right">→</button><span id="motion-state" role="status">Paused by default</span></div>
+<p class="disclaimer">All links are authored fixture relationships. Pulses, if enabled, are illustrative—not recorded retrieval, neural activity or live telemetry. Distance and brightness express no evidence strength or truth score.</p></section>
+<aside><span class="eyebrow">INSPECT / WITHOUT GUESSWORK</span><div id="detail" aria-live="polite"><h2>Select a node</h2><p>Use the map or the equivalent node list below.</p></div><div class="boundary"><h3>What BSC means here</h3><p>Binary Spatter Codes: an experimental representation, not a trained neural embedding. This prototype computes no BSC vectors or similarity scores.</p></div></aside></div>
+<section class="inventory"><h2>Node list <span>Same ten nodes · keyboard accessible</span></h2><div id="node-list"></div></section>
+<footer>Design review prototype only. No engine connection, production memories, API credentials or automatic writes. Real scoped graph integration is tracked separately in #254.</footer>
+</main><script type="module" src="app.mjs"></script></body></html>

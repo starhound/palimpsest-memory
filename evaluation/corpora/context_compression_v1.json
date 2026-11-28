@@ -1,0 +1,28 @@
+{
+  "schema_version": "context-compression-fixture-v1",
+  "query": "Cedar compression record",
+  "source": "synthetic:context-compression-v1",
+  "records": [
+    "Cedar compression record shard 00: owner Mira; retention durable; source note repeats the exact qualifier for serialization accounting.",
+    "Cedar compression record shard 01: owner Mira; retention durable; source note repeats the exact qualifier for serialization accounting.",
+    "Cedar compression record shard 02: owner Mira; retention durable; source note repeats the exact qualifier for serialization accounting.",
+    "Cedar compression record shard 03: owner Mira; retention durable; source note repeats the exact qualifier for serialization accounting.",
+    "Cedar compression record shard 04: owner Mira; retention durable; source note repeats the exact qualifier for serialization accounting.",
+    "Cedar compression record shard 05: owner Mira; retention durable; source note repeats the exact qualifier for serialization accounting.",
+    "Cedar compression record shard 06: owner Mira; retention durable; source note repeats the exact qualifier for serialization accounting.",
+    "Cedar compression record shard 07: owner Mira; retention durable; source note repeats the exact qualifier for serialization accounting.",
+    "Cedar compression record shard 08: owner Mira; retention durable; source note repeats the exact qualifier for serialization accounting.",
+    "Cedar compression record shard 09: owner Mira; retention durable; source note repeats the exact qualifier for serialization accounting.",
+    "Cedar compression record shard 10: owner Mira; retention durable; source note repeats the exact qualifier for serialization accounting.",
+    "Cedar compression record shard 11: owner Mira; retention durable; source note repeats the exact qualifier for serialization accounting.",
+    "Cedar compression record shard 12: owner Mira; retention durable; source note repeats the exact qualifier for serialization accounting.",
+    "Cedar compression record shard 13: owner Mira; retention durable; source note repeats the exact qualifier for serialization accounting.",
+    "Cedar compression record shard 14: owner Mira; retention durable; source note repeats the exact qualifier for serialization accounting.",
+    "Cedar compression record shard 15: owner Mira; retention durable; source note repeats the exact qualifier for serialization accounting.",
+    "Cedar compression record shard 16: owner Mira; retention durable; source note repeats the exact qualifier for serialization accounting.",
+    "Cedar compression record shard 17: owner Mira; retention durable; source note repeats the exact qualifier for serialization accounting.",
+    "Cedar compression record shard 18: owner Mira; retention durable; source note repeats the exact qualifier for serialization accounting.",
+    "Cedar compression record shard 19: owner Mira; retention durable; source note repeats the exact qualifier for serialization accounting."
+  ],
+  "budgets_bytes": [4000, 8000, 16000]
+}

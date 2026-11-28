@@ -1,0 +1,90 @@
+{
+  "acceptance": "Identical admitted candidates, executed native scoring, no excluded evidence. No ranking-uplift threshold or model-usefulness claim.",
+  "labels": "Hand-authored literal task relevance, not semantic entailment. Inverse-role and negation losses must be retained.",
+  "limit": 3,
+  "queries": [
+    {
+      "id": "encrypted",
+      "query": "Cedar backup encrypted snapshots",
+      "relevant": [
+        "encrypted"
+      ]
+    },
+    {
+      "id": "mirrored",
+      "query": "Cedar backup mirrored snapshots",
+      "relevant": [
+        "mirrored"
+      ]
+    },
+    {
+      "id": "owner",
+      "query": "Cedar archive owner Mira",
+      "relevant": [
+        "owner"
+      ]
+    },
+    {
+      "id": "reversed",
+      "query": "Mira archive owner Cedar",
+      "relevant": [
+        "reversed"
+      ]
+    },
+    {
+      "id": "negated",
+      "query": "Cedar archive compression not enabled",
+      "relevant": [
+        "disabled"
+      ]
+    },
+    {
+      "id": "unrelated",
+      "query": "quasar banking password",
+      "relevant": []
+    },
+    {
+      "id": "shared-token",
+      "query": "Cedar banking password",
+      "relevant": []
+    },
+    {
+      "id": "garden",
+      "query": "Willow garden irrigation sunrise",
+      "relevant": [
+        "unrelated"
+      ]
+    }
+  ],
+  "records": [
+    {
+      "content": "Cedar backup uses encrypted snapshots",
+      "id": "encrypted"
+    },
+    {
+      "content": "Cedar backup uses mirrored snapshots",
+      "id": "mirrored"
+    },
+    {
+      "content": "Cedar archive owner is Mira",
+      "id": "owner"
+    },
+    {
+      "content": "Mira archive owner is Cedar",
+      "id": "reversed"
+    },
+    {
+      "content": "Cedar archive compression is enabled",
+      "id": "enabled"
+    },
+    {
+      "content": "Cedar archive compression is not enabled",
+      "id": "disabled"
+    },
+    {
+      "content": "Willow garden irrigation starts at sunrise",
+      "id": "unrelated"
+    }
+  ],
+  "version": "bsc-ablation-corpus-v1"
+}

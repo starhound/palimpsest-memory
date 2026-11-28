@@ -1,0 +1,42 @@
+name: Engine smoke checks
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+env:
+  PIP_DISABLE_PIP_VERSION_CHECK: "1"
+  PIP_NO_INPUT: "1"
+jobs:
+  engine-and-docs:
+    runs-on: ${{ vars.PALIMPSEST_CI_RUNNER || 'ubuntu-24.04' }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        with:
+          python-version: '3.14'
+      - name: Restore hash-locked pip cache
+        id: pip-cache
+        uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809  # v4.2.4
+        with:
+          path: ${{ runner.temp }}/palimpsest-pip-cache
+          key: py3.14-ci-${{ hashFiles('requirements-ci.lock') }}
+      - name: Install hash-locked CI dependencies
+        env:
+          PIP_CACHE_DIR: ${{ runner.temp }}/palimpsest-pip-cache
+        run: >-
+          python scripts/install_ci_dependencies.py
+          --extras mcp,audit,code,documents,ui-sso
+          --cache-result ${{ steps.pip-cache.outputs.cache-hit == 'true' && 'hit' || 'miss' }}
+      - name: Verify engine and transport
+        run: >-
+          python -m unittest tests.test_opensearch_authority tests.test_opensearch_authority_mcp
+          tests.test_native_search_backends tests.test_hms_vector_fusion tests.test_originals
+          tests.test_docs_information_architecture tests.test_ci_dependency_lock
+          tests.test_authority_viewer tests.test_viewer_login_limits tests.test_local_ui_oidc
+          tests.test_sensitive_path_parity_isolation
+      - name: Verify documentation
+        run: |
+          mkdocs build --strict
+          python scripts/check_docs.py

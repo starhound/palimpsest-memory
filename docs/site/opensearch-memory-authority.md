@@ -1,0 +1,555 @@
+# OpenSearch as the authoritative memory backend
+
+`--storage-backend opensearch` is a second, **experimental** storage mode for the
+MCP HTTP server. In this mode OpenSearch is the system of record: the process
+opens no SQLite database, runs no SQLite source-refresh scheduler, and never
+falls back to a local store. One versioned OpenSearch document holds each
+record's text, metadata, entity keys and vector together.
+
+This is not the same feature as pointing SQLite at a derived OpenSearch vector
+projection. In SQLite mode, `PALIMPSEST_NATIVE_VECTOR_BACKEND=opensearch` selects
+only a derived index; SQLite remains authoritative. In authority mode
+`--storage-backend opensearch` makes OpenSearch authoritative, rejects an
+explicit `--db`, and rejects a separate vector selector.
+
+!!! warning "Evaluate before you depend on it"
+    This is a bounded core, not SQLite feature parity. History, attribution,
+    source connectors, document sync, candidate review and Hermes's automatic
+    memory flows are not implemented here. Do not cut over a live Hermes
+    profile or remove an existing SQLite store until the missing integration
+    and migration paths are proven. See [Limitations and migration](#limitations-and-migration).
+
+## At a glance: SQLite mode versus OpenSearch authority
+
+| Concern | SQLite mode (default) | OpenSearch authority mode |
+| --- | --- | --- |
+| Authoritative store | One local SQLite database selected with `--db` | One concrete OpenSearch index named by `PALIMPSEST_OPENSEARCH_AUTHORITY_INDEX` |
+| Storage dependency | Local filesystem | Reachable OpenSearch cluster with k-NN, plus an embedding endpoint |
+| Local database opened | Yes | No; the SQLite code path and refresh scheduler are not started |
+| Vector indexing | Optional derived projection selected separately | The `vector` field in the same authoritative document |
+| Main interfaces | Local CLI/Python, JSON HTTP, MCP, viewer | MCP HTTP only (`/mcp`) |
+| Capture/review candidates | Yes | No |
+| Source evidence, history, attribution | Yes | No; `source` is a bounded label, not a provenance graph |
+| Source connectors and document sync | Yes | No |
+| Retention preview/execute, audit checkpoints | Yes | No |
+| Automatic Hermes memory capture | Yes, against the local SQLite service | Not shipped |
+| Backup tooling | `palimpsest.recovery_drill` for SQLite | No application-level backup; use OpenSearch snapshots |
+| Supervised drain (`--drain-on-exit`) | Supported | Rejected |
+| Status | Default, full feature set | Experimental, bounded core |
+
+Choose **SQLite mode** when one host is the trust boundary, when you need
+capture/review, provenance, retention or the dashboard, or when you want the
+simplest recoverable deployment. Choose **OpenSearch authority** only when you
+specifically need the authoritative memory in an existing, replicated
+OpenSearch cluster and you accept the reduced surface above. If you are unsure,
+stay on SQLite.
+
+## What the authority mode actually stores
+
+The index mapping is `palimpsest-authority-v1`. Each document has:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `namespace`, `workspace` | keyword | Scope, fixed in the mapping metadata and checked on every operation |
+| `state` | keyword | `active` or `forgotten` |
+| `revision` | integer | Starts at 1; increments on correction or forget |
+| `updated_at` | date | Server-generated UTC timestamp |
+| `content` | text | At most 4096 characters |
+| `source` | keyword | At most 256 characters; a label, not a full evidence record |
+| `category` | keyword | One of `general`, `user_pref`, `fact`, `procedure`, `preference` |
+| `entity_keys` | keyword | Case-folded entity keys extracted from content (at most 16) |
+| `model` | keyword | Pinned embedding model ID |
+| `creation_digest` | keyword | Stable digest used to validate idempotent replay |
+| `vector` | knn_vector | Cosine HNSW vector with the configured dimension |
+
+The index is created with `knn: true`, `knn.derived_source.enabled: false`, no
+aliases, no required routing, and `dynamic: strict`. The mapping `_meta` records
+the schema, embedding model, namespace and workspace. Startup and every tool
+call compare the live mapping against those expectations; a mismatch refuses
+instead of adapting or migrating the index.
+
+The running process asks OpenSearch for the cluster UUID and index UUID on
+startup and pins them. If the index is swapped, recreated or pointed at a
+different cluster while the process is running, later operations refuse. That
+is deliberate: silently reading a different corpus is worse than failing.
+
+## Prerequisites
+
+- OpenSearch reachable from the MCP server host, with the k-NN plugin enabled.
+  The adapter targets the OpenSearch 2.x REST dialect; the mapping requires a
+  `knn_vector` field and cosine similarity.
+- A **new, concrete, dedicated index** for exactly one namespace/workspace
+  pair. Do not reuse an alias, a wildcard, the old vector projection, or an
+  index shared with another application.
+- An OpenSearch identity scoped to that index: index-create permission for the
+  one-time initialization, and document read/write only for daily operation.
+- An OpenAI-compatible embedding endpoint that accepts `{"model": ..., "input": [...]}`
+  and returns embeddings matching the configured dimension and model ID.
+- A Python installation with the `mcp` extra, and the `palimpsest-mcp-http`
+  entry point (or `python -m adapters.palimpsest_mcp_http`).
+- TLS for any non-loopback OpenSearch or embedding endpoint. HTTP is accepted
+  only for explicit loopback origins in development.
+
+## Configuration
+
+Supply configuration through a private environment or secret manager. Do not
+put these values in a command line, a URL, a repository file or chat. Unknown
+`PALIMPSEST_OPENSEARCH_AUTHORITY_*` settings are rejected at startup rather
+than ignored.
+
+| Setting | Required | Purpose |
+| --- | --- | --- |
+| `PALIMPSEST_OPENSEARCH_AUTHORITY_URL` | Yes | OpenSearch origin, e.g. `https://opensearch.example.internal:9200`; no path |
+| `PALIMPSEST_OPENSEARCH_AUTHORITY_ALLOW_REMOTE` | For non-loopback | Explicit boolean (`1`, `true` or `yes`) allowing a remote origin |
+| `PALIMPSEST_OPENSEARCH_AUTHORITY_INDEX` | Yes | Exact dedicated index name, e.g. `palimpsest-authority-example-v1` |
+| `PALIMPSEST_OPENSEARCH_AUTHORITY_DIMENSION` | Yes | Vector size pinned to the embedding model, e.g. `768`; integer 1–4096 |
+| `PALIMPSEST_OPENSEARCH_AUTHORITY_AUTH_MODE` | Yes in practice | `bearer`, `api_key`, `basic` or `none`; omitted mode selects bearer when a key is supplied and none otherwise. Explicit bearer and API-key modes require a key. |
+| `PALIMPSEST_OPENSEARCH_AUTHORITY_WRITER_LABEL` | No | Non-secret audit label for the write credential (default `authority-writer`). Audit records identify the credential, not a person using it. |
+| `PALIMPSEST_OPENSEARCH_AUTHORITY_API_KEY` | For `api_key`/`bearer` | Already-encoded key; bearer mode sends `Bearer`, api_key mode sends `ApiKey` |
+| `PALIMPSEST_OPENSEARCH_AUTHORITY_USERNAME`, `..._PASSWORD` | For `basic` | Basic credentials; username cannot contain `:` |
+| `PALIMPSEST_OPENSEARCH_AUTHORITY_CA_FILE` | For private TLS | PEM trust root for the OpenSearch endpoint |
+| `PALIMPSEST_OPENSEARCH_AUTHORITY_TIMEOUT` | No | Per-request timeout as a number |
+| `PALIMPSEST_OPENSEARCH_AUTHORITY_READ_TOKEN` | Yes | MCP read credential, at least 32 printable ASCII characters |
+| `PALIMPSEST_OPENSEARCH_AUTHORITY_WRITE_TOKEN` | Yes | Separate MCP write credential, at least 32 printable ASCII characters, different from the read token |
+| `REMOTE_GPU_EMBEDDING_URL` | Yes | OpenAI-compatible embedding endpoint |
+| `REMOTE_GPU_EMBEDDING_MODEL` | Yes | Exact pinned model ID; it is stored in the mapping and every document |
+| `REMOTE_GPU_EMBEDDING_ALLOW_REMOTE` | For non-loopback | Explicit boolean allowing a remote embedding endpoint |
+
+Notes that matter in practice:
+
+- The URL must be an origin. A path such as `https://host:9200/opensearch`
+  refuses.
+- A non-loopback OpenSearch origin requires HTTPS **and** credentials. An
+  unauthenticated remote endpoint refuses at startup.
+- A non-loopback embedding endpoint requires HTTPS.
+- `auth_mode=none` is only coherent for a loopback OpenSearch origin, and
+  supplying a key alongside `none` refuses.
+- The model ID and dimension are not free to change after initialization. They
+  are part of the mapping identity; a different value requires a new index (and
+  new embeddings). Do not try to repoint the process at an index built for
+  another model.
+- Both MCP tokens are required at startup even if you only intend to read. The
+  server binds them to the process; it does not provision or rotate them.
+
+## Security model
+
+Authority mode has four distinct credentials. Keep them separate:
+
+| Credential | Used for | Recommended scope |
+| --- | --- | --- |
+| OpenSearch initialization identity | Creating and verifying the index once | Index create/manage for that one index; not used by the daily process |
+| OpenSearch runtime identity | Reading and writing documents | Read/write on that one index; no index create or delete, no administrative writes |
+| MCP read token | Read-only MCP tool calls | One role, one workspace |
+| MCP write token | Mutating MCP tool calls | One role, one workspace |
+| Embedding API key (if required) | Computing query and document vectors | The embedding service only |
+
+The MCP listener is loopback-only. It binds `127.0.0.1` or `::1`, rejects other
+bind hosts, and the application additionally rejects any request whose client
+address is not loopback. Do not put it behind a reverse proxy to make it
+"remote"; use an approved relay on the host, or run the MCP server where the
+client is. The OpenSearch endpoint may be remote, but the MCP endpoint may not.
+
+Every MCP request must carry exactly one `Authorization: Bearer <token>` header.
+The server hashes the presented token, compares it in constant time against the
+configured read/write hashes, and rejects a workspace mismatch. Scope is
+server-controlled: `x-palimpsest-*` scope headers are refused with 403. Tool
+arguments are checked against the advertised schema, and unknown arguments or
+unsupported operations are refused rather than delegated to SQLite.
+
+Tokens are held in memory for the life of the process. Rotation or revocation
+requires a restart; there is no credential administration tool in this mode.
+Because the MCP endpoint is loopback-only, local filesystem/process access is
+still a trust boundary. TLS protects remote OpenSearch and embedding traffic;
+it does not encrypt the memory at rest. Use OpenSearch's own access control,
+TLS, disk encryption and snapshot protection for data at rest.
+
+Operational cautions:
+
+- Keep secrets in the service's secret environment, not in shell history.
+- Do not reuse an MCP token across workspaces; the token is bound to one.
+- Do not let the runtime identity create or delete indexes. A compromised
+  runtime token should be able to read/write documents, not rebuild the corpus.
+- The embedding endpoint sees memory text and queries in transit. Treat it as a
+  data processor, not just a utility.
+
+## Initialize the index explicitly
+
+Initialization is a separate operator step. Run it with the index-create
+identity, then switch the service to the least-privilege runtime identity. The
+command creates the index if it is absent, or verifies it if it already exists,
+prints `OpenSearch authority index verified`, and exits 0. It never rewrites an
+incompatible index.
+
+```bash
+palimpsest-mcp-http --storage-backend opensearch --initialize-authority \
+  --namespace memory-example --workspace project-alpha
+```
+
+Use the same `--namespace` and `--workspace` that the serving process will use.
+Both are written into the mapping metadata and checked later; they are not
+interchangeable labels. A second run is a verification, not a migration.
+
+Initialization fails with a fixed error if:
+
+- the index exists but its mapping, model, schema, namespace, workspace,
+  dynamic mode, k-NN settings, aliases or routing differ;
+- the cluster is not OpenSearch or identity values are unusable;
+- the endpoint cannot be authenticated or reached;
+- creation is not acknowledged.
+
+If the outcome is ambiguous (for example a timeout during creation), inspect the
+index and its mapping before retrying. Do not delete an index to make an error
+go away unless you have independently established that it contains no data you
+need.
+
+## Start the server
+
+Run the serving process with the runtime identity and both MCP tokens already
+supplied:
+
+```bash
+palimpsest-mcp-http --storage-backend opensearch \
+  --namespace memory-example --workspace project-alpha --port 15301
+```
+
+The MCP endpoint is `http://127.0.0.1:15301/mcp`. Do not use the JSON HTTP
+`/v1/dispatch` endpoint or point the viewer at this process; neither interface
+exists in authority mode. Startup verifies the mapping and pins the cluster and
+index UUIDs before accepting requests. It refuses if the index is missing,
+incompatible, or built for another model, dimension or scope.
+
+Admission limits still apply: `--max-requests` (1–256, default 32),
+`--max-body-bytes` (default 1 MiB) and `--body-timeout` (default 10 seconds).
+`--db`, non-loopback `--host`, `--drain-on-exit` and `--shutdown-timeout-ms` are
+rejected in this mode. Stop the process with SIGINT/SIGTERM and verify any
+in-flight mutation by inspection; there is no supervised drain.
+
+## Verify: handshake, health, CRUD and readback
+
+Do not treat a successful TCP connection or an index-create message as proof
+that recall works. Run an authenticated protocol probe from the MCP server
+host, then exercise one write and one negative control. The following stdlib
+script performs the MCP handshake, lists the advertised tools, checks health,
+and walks a synthetic record through create, inspect, search, correct and
+forget. It reads tokens from the environment and never prints them.
+
+```bash
+python - <<'PY'
+import json, os, urllib.request
+
+BASE = "http://127.0.0.1:15301/mcp"
+READ = os.environ["PALIMPSEST_OPENSEARCH_AUTHORITY_READ_TOKEN"]
+WRITE = os.environ["PALIMPSEST_OPENSEARCH_AUTHORITY_WRITE_TOKEN"]
+
+def rpc(method, params, token=READ, ident=1):
+    body = {"jsonrpc": "2.0", "id": ident, "method": method, "params": params}
+    request = urllib.request.Request(BASE, data=json.dumps(body).encode(), headers={
+        "Authorization": "Bearer " + token,
+        "Content-Type": "application/json",
+        "Accept": "application/json, text/event-stream"})
+    with urllib.request.urlopen(request, timeout=15) as response:
+        document = json.load(response)
+    if "error" in document:
+        raise RuntimeError(document["error"])
+    return document["result"]
+
+def call(name, arguments, token=READ):
+    result = rpc("tools/call", {"name": name, "arguments": arguments}, token)
+    if result.get("isError"):
+        raise RuntimeError(result)
+    return result.get("structuredContent") or json.loads(result["content"][0]["text"])
+
+print(rpc("initialize", {"protocolVersion": "2025-06-18", "capabilities": {},
+                         "clientInfo": {"name": "authority-probe", "version": "1"}})["serverInfo"])
+print([tool["name"] for tool in rpc("tools/list", {})["tools"]])
+print(call("memory_health", {}))
+
+created = call("memory_remember", {
+    "content": "Cedar | step:0 | Verify backup",
+    "source": "onboarding-fixture",
+    "request_id": "authority-smoke-1"}, WRITE)
+ident = created["id"]
+print(call("memory_inspect", {"id": ident}))
+print(call("memory_search_hybrid", {"query": "Cedar", "limit": 5}))
+print(call("memory_correct", {
+    "id": ident, "content": "Cedar | step:0 | Verify restore",
+    "source": "onboarding-fixture", "expected_revision": 1}, WRITE))
+print(call("memory_forget", {"id": ident, "expected_revision": 2}, WRITE))
+print(call("memory_search_hybrid", {"query": "Cedar", "limit": 5}))
+print(call("memory_search_hybrid", {"query": "Unknown", "limit": 5}))
+PY
+```
+
+Expected results:
+
+- `memory_health` reports `memory_backend: opensearch`, `authoritative: true`,
+  the schema, scope and embedding dimension.
+- The tool list contains exactly seven tools: `memory_health`,
+  `memory_search_hybrid`, `memory_browse`, `memory_inspect`, `memory_remember`,
+  `memory_correct` and `memory_forget`.
+- `memory_remember` returns the new ID and revision 1; `memory_inspect` returns
+  the same content.
+- The first search returns the record; after the correction the record reports
+  revision 2; after forget, search returns no eligible results and inspection
+  refuses.
+- The unrelated query returns an empty result set with
+  `retrieval_status: insufficient_evidence`, not a fabricated match.
+
+A write is acknowledged only after the configured shard copies are active, a
+refresh has completed, and a readback matches the returned sequence number,
+primary term and stored source. If the client sees a timeout or an unconfirmed
+outcome, do not blindly retry with a new `request_id`. Call `memory_inspect`
+with the original ID, or replay the same `request_id`, before deciding.
+
+Restart the process and repeat `memory_health` plus the positive/negative
+search. That checks process startup against the pinned index; it does not prove
+cluster reboot survival, snapshot restorability or embedding availability.
+
+## Tool and lifecycle reference
+
+| Tool | Role | Important bounds and behavior |
+| --- | --- | --- |
+| `memory_health` | read | Verifies mapping, model, scope and cluster/index identity |
+| `memory_search_hybrid` | read | `limit` 1–20; `prefetch` caps at 8; query ≤ 1024 characters; abstains when nothing is eligible |
+| `memory_usage` | read | Content-free counters for recall, searches, reads and writes; rolling hour/day and since restart. |
+| `memory_browse` | read | `limit` 1–25; `offset` 0–1000; newest-first active records only |
+| `memory_inspect` | read | Returns the current active revision; a forgotten record refuses |
+| `memory_remember` | write | Content ≤ 4096 chars; source ≤ 256 chars; category must be supported; stable `request_id` makes creation retryable |
+| `memory_correct` | write | Requires `expected_revision`; compare-and-swap; increments revision |
+| `memory_forget` | write | Requires `expected_revision`; writes a payload-free tombstone; increments revision |
+
+Lifecycle in this mode is deliberately small:
+
+1. `memory_remember` writes an active document at revision 1. The text, source,
+   category, entity keys, model and vector are committed in one document. The
+   vector is computed before the write; an embedding failure aborts the
+   operation with no partial document.
+2. `memory_correct` reads the current revision, checks it equals
+   `expected_revision`, writes the new content and vector with
+   `if_seq_no`/`if_primary_term`, and returns revision `n+1`. The previous text
+   is overwritten; it is not retained as history.
+3. `memory_forget` performs the same compare-and-swap but writes only scope,
+   `state: forgotten`, `revision` and `updated_at`. The payload-free tombstone
+   prevents ordinary recall and inspection. It is **not** proof of erasure from
+   OpenSearch segments, replicas, snapshots or backups.
+4. `memory_browse` and search filter to `state: active` and the current model,
+   reread current documents with realtime `_mget`, and reject stale versions.
+
+Writes require all configured shard copies to be active. A yellow index (for
+example, a single-node cluster configured with replicas) therefore refuses
+writes. Reads and searches also require no failed shards and no timeout; a
+partial result is an error, not a silent success.
+
+`request_id` is hashed with the namespace and workspace to derive the document
+ID. Replaying the same ID with the same content/source/category returns the
+original revision-1 record. Reusing it with different content, or after the
+record has moved past revision 1, refuses. Use a new request ID only for a new
+intended creation.
+
+## Retrieval behavior
+
+Recall is not a single vector lookup. For a query, the server:
+
+1. embeds the query with the pinned model;
+2. runs a lexical `match` on `content`, a k-NN search on `vector`, and, when
+   entities are present, an entity-key filter — all restricted to the current
+   namespace, workspace, active state and model;
+3. rereads every candidate by ID with realtime `_mget`, discards documents whose
+   sequence number or primary term changed, and revalidates shape, scope,
+   vector and revision;
+4. applies admission: a candidate needs a lexical hit, an entity match, or a
+   cosine score of at least `0.70`;
+5. fuses the surviving rows with BSC and scores them as 30% lexical rank, 40%
+   embedding cosine, 20% BSC similarity and 10% entity overlap.
+
+Those weights, the 0.70 semantic floor and the candidate window are provisional.
+A smoke test proves the path executes; it does not establish retrieval quality
+on a real corpus. There is no threshold setting, query-expansion policy,
+retention filter or candidate-review queue in this mode. If a search misses a
+record that browse shows, check the model, dimension, scope and the source
+label; do not assume a tunable relevance bug.
+
+## Storage choice and capacity planning
+
+**SQLite mode** keeps the entire authority in one local file. It is easy to
+operate, supports the full feature set, and has an application-level recovery
+drill. Keep it on local storage; do not place the database on NFS or a shared
+NAS mount. Backups, schema migrations and key sidecars are part of that mode's
+operating model.
+
+**OpenSearch authority** trades that simplicity for a remote, replicated
+system of record. It is appropriate only when the cluster already exists, its
+operators understand shard/replica health, TLS and snapshots, and the reduced
+tool surface is acceptable. There is no local copy: if the index is lost and no
+snapshot exists, the memory is lost.
+
+Capacity notes:
+
+- One index serves one namespace/workspace. Provision a new index per scope;
+  do not multiplex scopes in one index.
+- Every document carries a full vector. A 768-dimension float vector is about
+  3 KiB before JSON and index overhead; HNSW adds segment and memory cost.
+  Benchmark with your dimension and record sizes instead of extrapolating.
+- Forgotten records remain as tombstones and are not compacted by the
+  application. The index grows with corrections and forgets as well as new
+  records. Plan periodic reindexing into a fresh index as an operator
+  procedure, with the same scope and mapping, and accept that tombstones older
+  than the reindex window disappear from the new index.
+- Replica count affects write availability: `wait_for_active_shards=all` means
+  a degraded replica blocks writes. For a disposable single-node evaluation,
+  zero replicas may be appropriate; for production, align replicas with the
+  cluster's actual node count and failure policy.
+- The embedding endpoint is write-critical **and** read-critical: both
+  `memory_remember`/`memory_correct` and `memory_search_hybrid` compute a
+  vector. An embedding outage does not degrade to lexical-only search.
+- Changing the embedding model or dimension requires a new index and complete
+  re-embedding. There is no in-place model migration.
+
+## Backup, restore and index lifecycle
+
+Application-level `palimpsest.recovery_drill` is SQLite-specific and does not
+back up this mode. Use OpenSearch's snapshot repository for the authoritative
+index, protect the repository credentials separately, and test a restore into
+an isolated cluster or a new index. A snapshot is not verified merely because
+it completed.
+
+Before pointing a new process at a restored index, confirm:
+
+- the mapping `_meta` schema, model, namespace and workspace match the serving
+  arguments;
+- the dimension and `knn_vector` mapping match the configured embedding model;
+- the index has no aliases or required routing;
+- the expected documents, revisions and tombstones are present;
+- positive and negative recall work from a fresh process.
+
+Restoring a snapshot can reintroduce records forgotten after the snapshot was
+taken. Reconcile post-snapshot corrections and forgets before promoting a
+restore. A tombstone in the current index is not a retroactive erasure order for
+older snapshots, replicas or backups.
+
+Index recreation is an operator action, not a tool. There is no `memory_*` tool
+to delete, reindex, resize or change mappings. If the index or cluster UUID
+changes under a running process, the process refuses; restart only after you
+have verified what changed and why.
+
+## Troubleshooting
+
+| Symptom | Likely cause and safe check | Do not |
+| --- | --- | --- |
+| Startup: requires URL, INDEX and DIMENSION | Missing core environment | Guess an index or dimension; fix the configuration |
+| Startup: requires embedding endpoint and model | `REMOTE_GPU_EMBEDDING_URL`/`MODEL` absent | Start without embeddings; every write and search needs them |
+| Startup: unknown OpenSearch authority setting | A misspelled `PALIMPSEST_OPENSEARCH_AUTHORITY_*` key | Ignore it; remove or correct the key |
+| Startup: remote authority requires TLS and credentials | Remote URL is HTTP or has no auth | Relax TLS; configure HTTPS and a scoped identity |
+| Startup: index not found / schema, model or scope does not match | Wrong index, or index built for another model/scope/dimension | Edit the mapping or delete data to silence it; create/verify the correct dedicated index |
+| Startup: index settings do not match | Aliases, required routing, k-NN disabled or derived source enabled | Reuse an alias or legacy vector index |
+| Runtime: index or cluster changed | Someone recreated/swapped the index or failed over to a different cluster | Continue serving; stop, inspect, then restart deliberately |
+| HTTP 401 on every call | Missing/duplicate `Authorization`, non-Bearer scheme, wrong token, or wrong workspace binding | Borrow another profile's token or add a second auth header |
+| HTTP 403 `scope is server-controlled` | A client sent `x-palimpsest-*` headers | Spoof scope; let the server derive it |
+| HTTP 403 `loopback transport required` | Request arrived through a proxy or non-loopback interface | Expose the MCP port; use an approved local relay |
+| HTTP 503 `overloaded` | Admission ceiling reached | Raise `--max-requests` without measuring; retry writes blindly |
+| Tool error: write credential required | Used the read token for a mutation | Provision the write token for that client role |
+| Tool error: revision conflict | Another writer changed the record | Retry with a guessed revision; inspect first |
+| Tool error: write could not be confirmed | Ambiguous network or acknowledgment outcome | Retry with a new `request_id`; inspect the original ID first |
+| Tool error: unsupported operation or arguments | Tool not in the seven-tool surface, or extra arguments | Expect SQLite operations here |
+| Write refused, index yellow | A configured replica is unassigned | Ignore it; restore shard health or adjust replicas deliberately |
+| Search is empty but browse has records | Model/dimension mismatch, scope mismatch, stale candidate, or admission floor | Lower a threshold that does not exist; verify identity and eligibility |
+| `--db` rejected | Authority mode never uses a SQLite database | Add a database path; remove the flag |
+| `--drain-on-exit` rejected | Supervised drain is not implemented for this mode | Assume graceful drain; verify in-flight writes by inspection |
+| Embedding timeout | Remote embedding host slow/unreachable/TLS failure | Treat the write as successful; it is aborted and unconfirmed |
+
+Error messages are intentionally fixed and content-free. They should not echo
+tokens, endpoints or record text. If a message includes a secret, treat that as
+a bug and rotate the exposed credential.
+
+## Limitations and migration
+
+### No full SQLite parity
+
+| Capability | SQLite mode | OpenSearch authority |
+| --- | --- | --- |
+| Active record CRUD with revision CAS | Yes | Yes |
+| Hybrid lexical/vector/BSC/entity recall | Yes | Yes, with provisional weights |
+| Browse and inspect | Yes | Yes, bounded |
+| Request-ID replay for creation | Yes | Yes, for creation only |
+| Capture turns and review candidates | Yes | No |
+| Evidence records, provenance graph, stale revalidation | Yes | No; `source` is a short label |
+| Revision history and retrieval attribution | Yes | No; corrections overwrite |
+| Retention preview/execute and expiry | Yes | No |
+| Source connectors and `memory_doc_sync` | Yes | No |
+| Scoped audit chain and checkpoints | Yes | No |
+| SQLite schema migrations | Yes | Not applicable; mapping is fixed |
+| Credential provisioning/rotation API | Yes | No; tokens are process configuration |
+| JSON HTTP `/v1/dispatch` and viewer backend | Yes | No; MCP only |
+| Supervised drain | Yes | No |
+| Hermes built-in/background memory flows | Yes, against SQLite | **Not shipped; local-only integration** |
+| Derived vector projections | Yes | Not used; the vector is authoritative |
+
+Hermes's built-in and background memory capture is implemented against the
+local SQLite service. No equivalent integration is shipped for authority mode.
+Attaching a Hermes MCP client gives that client the seven tools above; it does
+not enable automatic background capture, transcript ingestion or context
+injection through the built-in memory path. Treat those as separate,
+unimplemented work.
+
+### Migration
+
+There is no supported automatic migration, backfill, dual-write or fallback
+path from SQLite to this mode. Nothing copies facts, vectors, evidence,
+candidates, history or credentials into the index. Pointing the authority
+process at SQLite's derived vector index is wrong: that index is a projection,
+not an authority corpus, and it will fail the mapping checks.
+
+If you are evaluating a future cutover:
+
+1. Keep SQLite authoritative and keep its backup/recovery evidence current.
+2. Create a **separate** new authority index for the target scope.
+3. Re-ingest a reviewed, synthetic or explicitly approved subset with
+   `memory_remember`, using stable `request_id` values that you record.
+4. Compare record counts, sampled content and positive/negative recall against
+   the SQLite source. Expect provenance, history and candidate state to be
+   absent; decide whether that loss is acceptable.
+5. Exercise restart, embedding outage, index degradation and an isolated
+   snapshot restore.
+6. Freeze writes, repeat the comparison under change control, and keep the old
+   store intact for rollback.
+
+Do not cut over a live Hermes profile or delete the SQLite store while any of
+the following remain true: no parity for the operations you depend on, no
+automated migration/backfill, no tested restore path for the authority index,
+or no rollback plan for writes accepted only in authority mode. Reverting to
+SQLite does not merge authority-mode writes back; those records must be
+reconciled explicitly.
+
+## Production readiness checklist
+
+- [ ] The index is dedicated, concrete, and named for exactly one
+      namespace/workspace; no aliases or wildcards are involved.
+- [ ] Initialization was run with a create-capable identity, and the runtime
+      identity has no index-create/delete or cluster-admin permission.
+- [ ] Remote OpenSearch and embedding endpoints use TLS with a verified trust
+      root; the MCP listener is loopback-only.
+- [ ] Read and write MCP tokens are distinct, at least 32 printable ASCII
+      characters, stored in the secret manager, and bound to the intended
+      workspace.
+- [ ] The embedding model and dimension match the mapping and are recorded.
+- [ ] A fresh process passes health, positive recall and a negative control.
+- [ ] A write was confirmed by readback, a correction used the inspected
+      revision, and a forget suppressed recall.
+- [ ] Shard/replica health is understood and writes are not silently blocked by
+      a yellow index.
+- [ ] Snapshot backup and an isolated restore have been tested; the tombstone
+      and snapshot retention boundary is documented.
+- [ ] Capacity, tombstone growth and reindex ownership are assigned.
+- [ ] Operators know that token rotation needs a restart and that there is no
+      supervised drain.
+- [ ] No dependent workflow requires candidate review, provenance, history,
+      retention, source sync or Hermes background memory.
+
+## Related
+
+- [Storage backends and derived projections](backends.md)
+- [Deployment](deployment.md)
+- [Security and privacy](security.md)
+- [Recovery requirements](recovery.md)
+- [Operations](operations.md)
+- [Attach an MCP client](getting-started.md#route-b-attach-hermes-to-an-existing-service)

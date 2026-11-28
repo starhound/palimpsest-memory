@@ -1,0 +1,18 @@
+/* Keep content readable; Material owns navigation and breakpoint behavior. */
+.md-grid { max-width: 76rem; }
+.md-typeset { line-height: 1.7; }
+.md-typeset h1 { color: var(--md-default-fg-color); font-weight: 740; letter-spacing: -.025em; margin-bottom: .65em; }
+.md-typeset h2 { font-weight: 680; letter-spacing: -.015em; margin-top: 2em; }
+.md-typeset > p:first-of-type { font-size: 1.08em; }
+.md-typeset .pm-lead { border-left: .2rem solid var(--md-accent-fg-color); background: var(--md-code-bg-color); border-radius: .2rem; padding: .85rem 1rem; margin: 1.3rem 0; }
+.md-typeset .grid.cards > ul > li { border-radius: .55rem; padding: 1rem; }
+.md-typeset .grid.cards > ul > li > p:first-child { font-size: 1.08em; }
+.md-typeset img[src$=".svg"] { display: block; width: 100%; height: auto; border-radius: .6rem; margin: 1.2rem 0; }
+.md-typeset .pm-next { display: flex; flex-wrap: wrap; gap: .4rem 1.2rem; padding: 1rem 0; border-top: .05rem solid var(--md-default-fg-color--lightest); margin-top: 2rem; }
+.md-nav__link { line-height: 1.5; }
+.md-tabs__link { font-weight: 650; }
+@media (max-width: 44.9375em) {
+  .md-typeset h1 { font-size: 1.85em; }
+  .md-typeset img[src$=".svg"] { margin: .8rem 0; }
+  .md-typeset .pm-lead { padding: .7rem; }
+}

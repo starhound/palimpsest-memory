@@ -1,0 +1,57 @@
+{
+  "dataset_version": "changed-code-test-impact-v1",
+  "repository": {
+    "files": {
+      "src/math_ops.py": "def add(left, right):\n    return left + right\n",
+      "src/parser.py": "class Parser:\n    def parse(self, text):\n        return text.strip()\n",
+      "src/isolated.py": "def tokenize(value):\n    return value.split()\n",
+      "tests/test_math_ops.py": "import unittest\nfrom src.math_ops import add\n\nclass MathOpsTests(unittest.TestCase):\n    def test_add(self):\n        self.assertEqual(add(2, 3), 5)\n",
+      "tests/test_parser.py": "import unittest\nfrom src.parser import Parser\n\nclass ParserTests(unittest.TestCase):\n    def test_parse(self):\n        self.assertEqual(Parser().parse(' x '), 'x')\n",
+      "tests/test_isolated.py": "import unittest\n\nclass IsolatedTests(unittest.TestCase):\n    def test_placeholder(self):\n        self.assertTrue(True)\n",
+      "README.md": "Synthetic fixture; no production source or user data.\n"
+    }
+  },
+  "sequences": [
+    {
+      "id": "math-logic-change-v1",
+      "change": {
+        "write": {
+          "src/math_ops.py": "def add(left, right):\n    result = left + right\n    return result\n"
+        }
+      },
+      "expected_impacted_tests": ["tests/test_math_ops.py"],
+      "label_basis": "fixture-authored-direct-call-impact"
+    },
+    {
+      "id": "parser-move-refactor-v1",
+      "change": {
+        "rename": {"src/parser.py": "src/decoder.py"},
+        "write": {
+          "src/decoder.py": "class Parser:\n    def parse(self, text):\n        normalized = text.strip()\n        return normalized\n"
+        }
+      },
+      "expected_impacted_tests": ["tests/test_parser.py"],
+      "label_basis": "fixture-authored-import-and-call-impact"
+    },
+    {
+      "id": "isolated-logic-change-v1",
+      "change": {
+        "write": {
+          "src/isolated.py": "def tokenize(value):\n    return [part for part in value.split() if part]\n"
+        }
+      },
+      "expected_impacted_tests": [],
+      "label_basis": "fixture-authored-no-reference-negative"
+    },
+    {
+      "id": "documentation-only-change-v1",
+      "change": {
+        "write": {
+          "README.md": "Synthetic fixture; documentation-only change; no code impact label.\n"
+        }
+      },
+      "expected_impacted_tests": [],
+      "label_basis": "fixture-authored-non-code-negative"
+    }
+  ]
+}

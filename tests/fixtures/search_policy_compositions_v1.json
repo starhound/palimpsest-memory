@@ -1,0 +1,71 @@
+{
+  "version": "search-policy-compositions-v1",
+  "policy_rules": {
+    "search": "zero or one of relationship_policy, diversity_policy, normalization_policy, typo_policy, expansion_policy; as_of composes with one; intervals do not compose with as_of or a policy",
+    "search_hybrid": "same policy-set and interval rules as search",
+    "search_page": "no optional search policies; as_of remains supported",
+    "context_packet": "expansion_policy composes with negative, as_of, and prefetch; typo_policy and relationship policies are refused",
+    "retrieval_attribution": "expansion_policy composes with negative, as_of, and prefetch; typo_policy and relationship policies are refused",
+    "embedding_search": "no optional search policies are accepted"
+  },
+  "counterexamples": [
+    {
+      "id": "expansion-and-typo",
+      "operation": "search",
+      "features": ["expansion_policy", "typo_policy"],
+      "expected": "refuse_invalid_request",
+      "minimal_query": "Cedar postgres database"
+    },
+    {
+      "id": "relationship-and-interval",
+      "operation": "search",
+      "features": ["relationship_policy", "overlap_start"],
+      "expected": "refuse_invalid_request",
+      "minimal_query": "Atlas owner manager role"
+    },
+    {
+      "id": "page-and-expansion",
+      "operation": "search_page",
+      "features": ["expansion_policy"],
+      "expected": "refuse_unsupported_argument",
+      "minimal_query": "Cedar postgres database"
+    },
+    {
+      "id": "context-negative-expansion",
+      "operation": "context_packet",
+      "features": ["expansion_policy", "negative", "as_of", "prefetch"],
+      "expected": "supported_if_valid",
+      "minimal_query": "Cedar postgres database",
+      "negative": ["replication"]
+    }
+  ],
+  "evidence_variants": [
+    {
+      "id": "protected-quote",
+      "query": "Cedar postgres database \"Sol\"",
+      "evidence": "Cedar postgresql database Mira",
+      "expected": "no_match"
+    },
+    {
+      "id": "explicit-negative",
+      "query": "Cedar postgres database replication",
+      "evidence": "Cedar postgresql database replication enabled",
+      "negative": ["replication"],
+      "expected": "abstain"
+    },
+    {
+      "id": "foreign-workspace",
+      "query": "Cedar postgres database",
+      "evidence": "Cedar postgresql database",
+      "evidence_workspace": "other",
+      "request_workspace": "w",
+      "expected": "no_leak"
+    }
+  ],
+  "budget_case": {
+    "id": "relationship-work-budget-one",
+    "policy": {"max_hops": 2, "max_work": 1},
+    "expected": "empty_truncated",
+    "transports": ["service", "authenticated_http", "mcp", "cli"]
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "code_revision_snapshots": {
+    "args": ["limit", "path"],
+    "required": ["path"],
+    "mutating": false,
+    "principal_required": true,
+    "idempotent": false,
+    "permission": "read"
+  },
+  "code_revision_compare": {
+    "args": ["from_snapshot_id", "limit", "path", "to_snapshot_id"],
+    "required": ["from_snapshot_id", "path", "to_snapshot_id"],
+    "mutating": false,
+    "principal_required": true,
+    "idempotent": false,
+    "permission": "read"
+  }
+}

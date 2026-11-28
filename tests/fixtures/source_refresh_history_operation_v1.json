@@ -1,0 +1,22 @@
+{
+  "source_refresh_history": {
+    "args": [
+      "limit",
+      "source_id"
+    ],
+    "required": [
+      "source_id"
+    ],
+    "mutating": false,
+    "principal_required": true,
+    "idempotent": false,
+    "permission": "read",
+    "owner": "service",
+    "handler": "source_refresh_history",
+    "principal_arg": null,
+    "result_key": null,
+    "audit_owner": "none",
+    "error_audit": "service",
+    "redact_audit": false
+  }
+}

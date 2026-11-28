@@ -1,0 +1,13 @@
+{
+  "schema_version": "matched-vector-corpus-v1",
+  "baseline_version": "matched-vector-baseline-v1",
+  "owners": ["Nora", "Mira", "Sol"],
+  "queries": [
+    {"id": "gateway", "query": "Cedar gateway owner", "relevant_owner": "Mira"},
+    {"id": "queue", "query": "Cedar queue owner", "relevant_owner": "Nora"},
+    {"id": "backup", "query": "Cedar backup owner", "relevant_owner": "Mira"},
+    {"id": "retention", "query": "Cedar retention owner", "relevant_owner": "Sol"},
+    {"id": "archive", "query": "Cedar archive owner", "relevant_owner": "Mira"},
+    {"id": "export", "query": "Cedar export owner", "relevant_owner": "Mira"}
+  ]
+}

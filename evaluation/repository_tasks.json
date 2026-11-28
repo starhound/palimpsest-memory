@@ -1,0 +1,102 @@
+{
+  "version": "1.0.0",
+  "description": "Historical Palimpsest defects. Exploratory self-repository corpus; never held out after tuning.",
+  "cases": [
+    {
+      "id": "invalid-turn-role",
+      "fix": "66d10f886a2a95890ba8722585a30dd016bda6ca",
+      "target": "evaluation/replay_harness.py",
+      "test_file": "evaluation/test_replay_harness.py",
+      "test": "InvalidRoleTypeTests.test_non_string_role_is_rejected_as_invalid_turn",
+      "task": "Fix validate_episode so a non-string turn role is rejected with the documented invalid turn role/text ValueError instead of a TypeError. Preserve valid roles."
+    },
+    {
+      "id": "duplicate-corpus-keys",
+      "fix": "87b795ca892b9c689fd19612c834fb3dea9d917c",
+      "target": "evaluation/replay_harness.py",
+      "test_file": "evaluation/test_replay_harness.py",
+      "test": "DuplicateJsonKeyTests.test_jsonl_rejects_duplicate_object_keys_instead_of_silently_overwriting",
+      "task": "Fix load_jsonl to reject duplicate JSON object keys in a replay corpus rather than silently using the last value. Report duplicate JSON key and preserve normal validation."
+    },
+    {
+      "id": "nonfinite-usage",
+      "fix": "be257afd56dc8436bd5cda62dcaa491989300bd0",
+      "target": "evaluation/replay_harness.py",
+      "test_file": "evaluation/test_replay_harness.py",
+      "test": "UsageFiniteNumberTests.test_non_finite_usage_metrics_are_rejected",
+      "task": "Fix _valid_usage to reject NaN and positive or negative infinity in numeric usage metrics. Valid finite counts must still be accepted."
+    },
+    {
+      "id": "integral-usage",
+      "fix": "7cb38e4e019eb50f33167473ebd7d6d26a48e075",
+      "target": "evaluation/replay_harness.py",
+      "test_file": "evaluation/test_replay_harness.py",
+      "test": "UsageIntegerContractTests.test_usage_rejects_fractional_token_and_api_call_counts",
+      "task": "Fix _valid_usage so token and API-call counts cannot be fractional. Preserve legitimate nonnegative integral usage and reject malformed values."
+    },
+    {
+      "id": "positive-timeout",
+      "fix": "8ca977c7617e528a58868249fb3007949c9a09fe",
+      "target": "evaluation/replay_harness.py",
+      "test_file": "evaluation/test_replay_harness.py",
+      "test": "ReplayTimeoutValidationTests.test_non_positive_timeout_is_rejected_when_replay_is_configured",
+      "task": "Fix Replay initialization to reject a non-positive timeout with ValueError stating timeout must be a positive number before creating fixture directories."
+    },
+    {
+      "id": "preserve-config",
+      "fix": "9c90d00e5c4b9b66c50dca52702f62d20a57c65f",
+      "target": "evaluation/replay_harness.py",
+      "test_file": "evaluation/test_replay_harness.py",
+      "test": "ExistingHermesConfigSafetyTests.test_preexisting_isolated_config_is_preserved_and_replay_blocked",
+      "task": "Fix Replay.run to preserve an existing isolated Hermes config.yaml and block with Hermes config already exists. Do not spawn the CLI or overwrite that config."
+    },
+    {
+      "id": "completion-report",
+      "fix": "151864f3ed15ac20f6f99b0155f49303bb3a49ab",
+      "target": "evaluation/replay_harness.py",
+      "test_file": "evaluation/test_replay_harness.py",
+      "test": "FailedReportAccuracyTests.test_report_does_not_claim_cli_execution_when_episode_failed",
+      "task": "Fix replay report wording so a failed CLI episode does not claim execution. State how many episodes completed successfully, including 0/1 episodes completed successfully when the sole episode fails."
+    },
+    {
+      "id": "concurrent-report",
+      "fix": "19bdab76087a3ead4b0d856a10e6921251dad4b3",
+      "target": "evaluation/replay_harness.py",
+      "test_file": "evaluation/test_replay_harness.py",
+      "test": "OutputCreatedDuringReplayTests.test_report_created_during_cli_execution_is_not_overwritten",
+      "task": "Fix replay evidence publication so an events report created concurrently during CLI execution is preserved. Refuse overwrite with FileExistsError, including in the atomic write helper."
+    },
+    {
+      "id": "usage-symlink-race",
+      "fix": "7c56db88c90a1b823bc3cea735d24ffe25d46c93",
+      "target": "evaluation/replay_harness.py",
+      "test_file": "evaluation/test_replay_harness.py",
+      "test": "UsageFileSymlinkRaceTests.test_usage_symlink_created_during_cli_is_not_followed",
+      "task": "Fix Replay.run so a usage-file symlink created during CLI execution is not followed. Fail the episode with no usage metadata and never copy the referenced private model into reports."
+    },
+    {
+      "id": "corpus-preflight",
+      "fix": "e31b3628828e57406b1acba54f2269b393dc31d1",
+      "target": "evaluation/replay_harness.py",
+      "test_file": "evaluation/test_replay_harness.py",
+      "test": "CorpusPreflightSideEffectTests.test_invalid_corpus_is_rejected_before_fixture_or_output_creation",
+      "task": "Fix Replay.run to validate an invalid JSONL corpus before creating fixture or output directories. Preserve the JSONDecodeError and leave both directories absent."
+    },
+    {
+      "id": "budget-abstention",
+      "fix": "f406c8393f43f400a2a8cd92824ba8bee4d8d5fb",
+      "target": "palimpsest/improvements.py",
+      "test_file": "tests/test_p1_memory_semantics.py",
+      "test": "P1MemorySemanticsTests.test_context_packet_abstains_when_budget_excludes_all_candidates",
+      "task": "Fix context_packet so when the byte budget excludes all candidate evidence it returns no items, zero confidence and abstained=true, even if retrieval found candidates."
+    },
+    {
+      "id": "remote-search-envelope",
+      "fix": "ab05cefe9556d82f154c85c94d63833bf83ebda9",
+      "target": "palimpsest/client.py",
+      "test_file": "tests/test_global_server.py",
+      "test": "RemoteClientContractTests.test_search_returns_result_rows_not_transport_envelope",
+      "task": "Fix RemoteClient.search to return result rows rather than the transport envelope when the server sends a results object. Preserve the list-returning client API."
+    }
+  ]
+}

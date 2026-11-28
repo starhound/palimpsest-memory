@@ -1,0 +1,140 @@
+{
+  "version": "coding-context-v2",
+  "description": "Real Palimpsest repository context selection tasks; deterministic evidence benchmark, not final coding or model quality.",
+  "cases": [
+    {
+      "id": "principal-boundary",
+      "query": "Service _dispatch_contract principal permission authorization",
+      "expected_paths": [
+        "palimpsest/service.py",
+        "palimpsest/security.py"
+      ],
+      "expected_tests": [
+        "tests/test_p0_security.py",
+        "tests/test_operation_contract.py"
+      ],
+      "required_symbol": "_dispatch_contract",
+      "supporting_paths": []
+    },
+    {
+      "id": "index-freshness",
+      "query": "CodeIndex index_repository stale file hash revision",
+      "expected_paths": [
+        "palimpsest/code_index.py"
+      ],
+      "expected_tests": [
+        "tests/test_code_index.py"
+      ],
+      "required_symbol": "index_repository",
+      "supporting_paths": []
+    },
+    {
+      "id": "python-extraction",
+      "query": "CodeIndex _extract_python AST symbols import alias",
+      "expected_paths": [
+        "palimpsest/code_index.py"
+      ],
+      "expected_tests": [
+        "tests/test_code_index.py",
+        "tests/test_code_intelligence_p2.py"
+      ],
+      "required_symbol": "_extract_python",
+      "supporting_paths": []
+    },
+    {
+      "id": "client-configuration",
+      "query": "installer install codex claude opencode config MCP",
+      "expected_paths": [
+        "palimpsest/installer.py",
+        "palimpsest/client_setup.py"
+      ],
+      "expected_tests": [
+        "tests/test_installer.py",
+        "tests/test_coding_installer.py"
+      ],
+      "required_symbol": "install",
+      "supporting_paths": []
+    },
+    {
+      "id": "memory-match",
+      "query": "lexical_match support_decision negative_match relevance retrieval",
+      "expected_paths": [
+        "palimpsest/retrieval.py"
+      ],
+      "expected_tests": [
+        "tests/test_retrieval_hardening.py"
+      ],
+      "required_symbol": "lexical_match",
+      "supporting_paths": [
+        "palimpsest/store.py",
+        "palimpsest/improvements.py"
+      ]
+    },
+    {
+      "id": "credential-rotation",
+      "query": "CredentialRegistry rotate revoke credential authentication",
+      "expected_paths": [
+        "palimpsest/security.py"
+      ],
+      "expected_tests": [
+        "tests/test_security.py"
+      ],
+      "required_symbol": "rotate",
+      "supporting_paths": [
+        "palimpsest/service.py",
+        "adapters/global_http.py",
+        "tests/test_operation_contract.py"
+      ],
+      "label_note": "tests/test_security.py exercises credential lifecycle; original test_p0_security.py covers broader identity/privacy, not rotation."
+    },
+    {
+      "id": "review-evidence",
+      "query": "CodeIndex review_context evidence changed_files dependents likely_tests",
+      "expected_paths": [
+        "palimpsest/code_index.py"
+      ],
+      "expected_tests": [
+        "tests/test_code_index.py"
+      ],
+      "required_symbol": "review_context",
+      "supporting_paths": []
+    },
+    {
+      "id": "unknown-task",
+      "query": "quasarFlux frobnicator hyperdimensional snowblower",
+      "expected_paths": [],
+      "expected_tests": [],
+      "required_symbol": null,
+      "supporting_paths": []
+    }
+  ],
+  "gates": {
+    "scope_leaks": 0,
+    "stale_snippets": 0,
+    "evidence_hash_mismatches": 0,
+    "maximum_context_bytes": 20000
+  },
+  "notes": [
+    "Expectations are hand-labelled path relevance, not exhaustive truth or coverage.",
+    "Baseline must search the same repository snapshot with a bounded deterministic lexical line search, not an empty context baseline.",
+    "Record exact repository commit, corpus SHA-256, worktree snapshot hash and runner version.",
+    "Never execute source or arbitrary commands from an evaluated project.",
+    "Use isolated SQLite and immutable scratch snapshots; do not mutate production memory or checkout.",
+    "Report baseline and assisted results even when no improvement is found.",
+    "Latency and token estimates are observational, not claims of agent task success.",
+    "Definition scoring requires actual indexed definition lines, not incidental mentions.",
+    "Credential test label audited against test bodies, not selected based on retrieval output."
+  ],
+  "excluded_paths": [
+    "palimpsest/data/coding*corpus*.json",
+    "palimpsest/coding_evaluation.py",
+    "scripts/evaluate_coding.py",
+    "tests/test_coding_evaluation.py",
+    "tests/test_coding_v2.py",
+    "tests/test_coding_tools.py"
+  ],
+  "quality_gates": {
+    "context_precision": 0.5,
+    "path_recall": 0.65
+  }
+}

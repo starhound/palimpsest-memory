@@ -1,0 +1,18 @@
+{
+  "code_architecture_preview": {
+    "args": ["limit", "path", "snapshot_id"],
+    "required": ["path", "snapshot_id"],
+    "mutating": false,
+    "principal_required": true,
+    "idempotent": false,
+    "permission": "read"
+  },
+  "code_architecture_propose": {
+    "args": ["manual_statements", "observation_ids", "path", "snapshot_id"],
+    "required": ["manual_statements", "observation_ids", "path", "snapshot_id"],
+    "mutating": true,
+    "principal_required": true,
+    "idempotent": false,
+    "permission": "write"
+  }
+}

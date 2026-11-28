@@ -1,0 +1,11 @@
+.cloud-selection-review{display:grid;gap:12px;padding:14px;border:1px solid var(--knowledge-line);border-radius:10px;background:#0a1219}
+.cloud-selection-review h3,.cloud-selection-review h4,.cloud-selection-review p{margin:0}
+.cloud-selection-review .panel-heading{align-items:start}
+.cloud-selection-review ul{display:grid;gap:8px}
+.cloud-selection-review li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:center;padding:9px;border:1px solid var(--knowledge-line);border-radius:8px;background:var(--ws-subtle);overflow-wrap:anywhere}
+.cloud-selection-review li button{width:auto}
+.cloud-selection-review li small{font-family:var(--font-mono,monospace);font-size:11px;color:var(--knowledge-muted);overflow-wrap:anywhere}
+.eligibility-preview{display:grid;gap:8px;padding:12px;border-left:3px solid var(--knowledge-accent);background:#101a22}
+.eligibility-preview h4{font-size:13px}
+.eligibility-preview p{line-height:1.5}
+@media(max-width:700px){.cloud-selection-review li{grid-template-columns:1fr}.cloud-selection-review li button{text-align:left}}

@@ -1,0 +1,32 @@
+{
+  "dataset_version": "code-rename-citation-history-v1",
+  "scenarios": [
+    {
+      "id": "baseline-v1",
+      "path": "app.py",
+      "content": "def render_widget(value):\n    \"\"\"Render widget values.\"\"\"\n    normalized = value.strip()\n    return normalized\n",
+      "query": "render_widget widget rendering",
+      "expected_symbol": "render_widget",
+      "expected_line_start": 1,
+      "expected_line_end": 4
+    },
+    {
+      "id": "move-v1",
+      "path": "src/rendering.py",
+      "content": "def render_widget(value):\n    \"\"\"Render widget values.\"\"\"\n    normalized = value.strip()\n    return normalized\n",
+      "query": "render_widget widget rendering",
+      "expected_symbol": "render_widget",
+      "expected_line_start": 1,
+      "expected_line_end": 4
+    },
+    {
+      "id": "refactor-v1",
+      "path": "src/rendering.py",
+      "content": "# Refactored widget renderer\n\n\ndef draw_widget(value):\n    \"\"\"Draw a widget value.\"\"\"\n    normalized = value.strip()\n    return normalized\n",
+      "query": "draw_widget widget rendering",
+      "expected_symbol": "draw_widget",
+      "expected_line_start": 4,
+      "expected_line_end": 7
+    }
+  ]
+}

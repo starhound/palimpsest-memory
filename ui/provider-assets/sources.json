@@ -1,0 +1,20 @@
+{
+  "google-drive.png": {
+    "source": "https://www.gstatic.com/images/branding/productlogos/drive_2026/v2/web-64dp/logo_drive_2026_color_2x_web_64dp.png",
+    "sha256": "39e2c15449e7fa75ebe3a29f3f99e2e9ee11b5ef36aebf4dda3d30e484635495"
+  },
+  "gitlab.svg": {
+    "source": "https://about.gitlab.com/images/press/gitlab-logo-500-rgb.svg",
+    "sha256": "b2e826d13dfc2839607a998708fd6ba1f7b337bf997ca131dc73b9b9a3990dc0",
+    "original_sha256": "d8522f9bb83b35bcf0ab6e7fc25a312c26120028af308bec1dd9d20e15c1a615",
+    "presentation": "Tight square viewport around unmodified official paths; surrounding UI supplies clear space."
+  },
+  "github.svg": {
+    "source": "https://brand.github.com/GitHub_Logos.zip",
+    "sha256": "ccd84c89b1056345608fc3489357f8acc7397e49a3cdc2d418b6c8016911d47b"
+  },
+  "onedrive.svg": {
+    "source": "https://res.cdn.office.net/files/fabric/assets/brand-icons/product/svg/onedrive_48x1.svg",
+    "sha256": "393fe3509c33de52e4dcfb7aece1a5ea41d8114ac1be0d68b13948cc28962f6a"
+  }
+}

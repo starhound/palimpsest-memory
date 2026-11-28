@@ -1,0 +1,441 @@
+#!/usr/bin/env python3
+"""Credential-authenticated MCP HTTP. Loopback/relay addresses grant no authority."""
+import argparse
+import ctypes
+import os
+import signal
+import sys
+import subprocess
+import threading
+import time
+from contextvars import ContextVar
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+from starlette.responses import JSONResponse
+
+from adapters import palimpsest_mcp  # one canonical tool registry/module instance
+from adapters.http_admission import (
+    validate_body_limit,
+    validate_body_timeout,
+    validate_worker_limit,
+)
+from adapters.mcp_execution import validate_drain_timeout
+from adapters.mcp_http_admission import (
+    McpBodyAdmissionMiddleware,
+    McpHttpAdmissionMiddleware,
+)
+from contracts.operations import validate
+from palimpsest.security import AuthenticationError
+from palimpsest.service import Service
+from palimpsest.store import Store  # noqa: F401 - retained import seam for embedders/tests
+
+_request_authorization = ContextVar('palimpsest_mcp_http_authorization', default=None)
+_SCOPE_HEADERS = {b'x-palimpsest-' + field for field in (
+    b'agent', b'deployment', b'workspace', b'namespace', b'principal')}
+_SUPERVISOR_PARENT_ENV = 'PALIMPSEST_MCP_SUPERVISOR_PID'
+
+
+class RequestAuthorizedService:
+    """Bind every dispatch to live registry authority, never to tool arguments."""
+
+    def dispatch(self, operation, args):
+        authorization = _request_authorization.get()
+        if authorization is None:
+            raise AuthenticationError('unauthorized')
+        service, token = authorization
+        if operation in ('engine_settings_read', 'engine_settings_update'):
+            # Serialize before authentication reads; never hold an outer SQLite
+            # snapshot while a concurrent CAS winner commits its audit event.
+            with service.engine_settings.lock:
+                principal = service.security.authenticate(token, workspace=service.store.workspace)
+                canonical, args, spec = validate(operation, args)
+                service.security.authorize(principal, spec.permission, service.store.workspace)
+                return service.dispatch(canonical, args, principal=principal)
+        # Recheck even after middleware: revocation/role changes between calls
+        # must not inherit a cached Principal, including multi-dispatch tools.
+        # The recheck, authorization and dispatch read one validated snapshot.
+        with service.store.read_session():
+            principal = service.security.authenticate(token, workspace=service.store.workspace)
+            canonical, args, spec = validate(operation, args)
+            service.security.authorize(principal, spec.permission, service.store.workspace)
+            return service.dispatch(canonical, args, principal=principal)
+
+
+class RegistryAuthMiddleware:
+    def __init__(self, app, service):
+        self.app = app
+        self.service = service
+
+    async def __call__(self, scope, receive, send):
+        if scope['type'] != 'http':
+            await self.app(scope, receive, send)
+            return
+        headers = scope.get('headers', [])
+        credentials = [value for name, value in headers if name.lower() == b'authorization']
+        token = None
+        if len(credentials) == 1:
+            scheme, separator, value = credentials[0].partition(b' ')
+            if scheme.lower() == b'bearer' and separator and value and not any(
+                    character in value for character in (b' ', b'\t', b'\r', b'\n')):
+                try:
+                    token = value.decode('ascii')
+                except UnicodeDecodeError:
+                    pass
+        try:
+            self.service.security.authenticate(token, workspace=self.service.store.workspace)
+        except AuthenticationError:
+            await JSONResponse({'error': 'unauthorized'}, status_code=401,
+                               headers={'WWW-Authenticate': 'Bearer'})(scope, receive, send)
+            return
+        if any(name.lower() in _SCOPE_HEADERS for name, _ in headers):
+            await JSONResponse({'error': 'scope is server-controlled'}, status_code=403)(scope, receive, send)
+            return
+        context_token = _request_authorization.set((self.service, token))
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            _request_authorization.reset(context_token)
+
+
+def create_app(service, *, max_requests=32, max_body_bytes=1048576, body_timeout=10.0,
+               drain_on_exit=False, drain_timeout_ms=1000, shutdown_event=None):
+    """Construct the protected ASGI entry point; no credential bootstrapping.
+
+    Stateless requests avoid a session server task retaining the initializing
+    caller's context when another bearer sends a later tools/call request.
+    """
+    validate_worker_limit(max_requests, "max_requests")
+    validate_body_limit(max_body_bytes)
+    validate_body_timeout(body_timeout)
+    if type(drain_on_exit) is not bool:
+        raise ValueError("invalid MCP drain option; require boolean")
+    validate_drain_timeout(drain_timeout_ms)
+    if service.security is None:
+        raise ValueError('MCP HTTP requires a credential registry')
+    palimpsest_mcp._service = RequestAuthorizedService()
+    palimpsest_mcp.mcp.settings.stateless_http = True
+    palimpsest_mcp.mcp.settings.json_response = True
+    app = palimpsest_mcp.mcp.streamable_http_app(
+        drain_on_exit=drain_on_exit, drain_timeout_ms=drain_timeout_ms)
+    if not palimpsest_mcp.mcp.session_manager.stateless:
+        raise RuntimeError('MCP HTTP requires a fresh stateless session manager')
+    app.add_middleware(McpBodyAdmissionMiddleware, max_body_bytes=max_body_bytes,
+                       body_timeout=body_timeout)
+    app.add_middleware(RegistryAuthMiddleware, service=service)
+    app.add_middleware(McpHttpAdmissionMiddleware, max_requests=max_requests,
+                       shutdown_event=shutdown_event)
+    return app
+
+
+def create_uvicorn_server(app, *, host, port, shutdown_event=None,
+                          drain_timeout_ms=1000, max_requests=32):
+    """Build a bounded Uvicorn server with optional signal-entry draining."""
+    import asyncio
+
+    import uvicorn
+
+    validate_drain_timeout(drain_timeout_ms)
+    validate_worker_limit(max_requests, "max_requests")
+
+    # The protocol caps admitted sockets at max_requests + 1. Uvicorn's own
+    # concurrency counter also sees the active ASGI task, so leave that
+    # counter one additional slot above the socket bound. Otherwise a single
+    # idle keep-alive socket plus one partial request trips Uvicorn's 503
+    # before the body-deadline middleware can return its bounded 408.
+    request_limit = max_requests + 1
+    concurrency_limit = max_requests + 2
+    config = uvicorn.Config(
+        app,
+        host=host,
+        port=port,
+        http=_bounded_http_protocol(request_limit),
+        limit_concurrency=concurrency_limit,
+        timeout_graceful_shutdown=(
+            drain_timeout_ms / 1000 if shutdown_event is not None else None
+        ),
+    )
+
+    class DrainingUvicornServer(uvicorn.Server):
+        async def serve(self, sockets=None):
+            self._serve_loop = asyncio.get_running_loop()
+            await super().serve(sockets=sockets)
+
+        def handle_exit(self, sig, frame):
+            if shutdown_event is not None:
+                shutdown_event.set()
+                loop = getattr(self, "_serve_loop", None)
+                if loop is not None and not loop.is_closed():
+                    loop.call_soon_threadsafe(palimpsest_mcp.mcp.begin_execution_drain)
+            super().handle_exit(sig, frame)
+
+    return DrainingUvicornServer(config)
+
+
+def _bounded_http_protocol(max_connections):
+    """Drop new sockets once this listener's owned connection set is full."""
+    from uvicorn.protocols.http.auto import AutoHTTPProtocol
+
+    class BoundedHTTPProtocol(AutoHTTPProtocol):
+        def connection_made(self, transport):
+            if len(self.connections) >= max_connections:
+                self.transport = transport
+                transport.close()
+                return
+            super().connection_made(transport)
+
+    return BoundedHTTPProtocol
+
+
+class _SupervisorSignalState:
+    """Signal callback state changed only by plain integer assignment."""
+
+    def __init__(self):
+        self.count = 0
+
+    def request(self, _signum, _frame):
+        self.count += 1
+
+
+def _install_supervisor_parent_watchdog():
+    """Make an orphaned supervised server child terminate itself."""
+    raw_parent = os.environ.pop(_SUPERVISOR_PARENT_ENV, None)
+    try:
+        expected_parent = int(raw_parent)
+    except (TypeError, ValueError) as exc:
+        raise RuntimeError('supervised MCP child is missing its parent identity') from exc
+
+    if sys.platform.startswith('linux'):
+        try:
+            libc = ctypes.CDLL(None, use_errno=True)
+            libc.prctl(1, signal.SIGKILL, 0, 0, 0)
+        except (AttributeError, OSError):
+            # The polling watchdog below remains active if PDEATHSIG is absent.
+            pass
+
+    def watch_parent():
+        while os.getppid() == expected_parent:
+            time.sleep(0.05)
+        os.kill(os.getpid(), signal.SIGKILL)
+
+    if os.getppid() != expected_parent:
+        os.kill(os.getpid(), signal.SIGKILL)
+    threading.Thread(
+        target=watch_parent, name='palimpsest-mcp-supervisor-watchdog', daemon=True,
+    ).start()
+
+
+def _supervise_cli_child(argv, timeout_ms):
+    """Run the opted-in server in an owned process group with a total deadline."""
+    if os.name != 'posix':
+        raise RuntimeError('bounded MCP CLI process shutdown requires POSIX process groups')
+    state = _SupervisorSignalState()
+    previous_handlers = {}
+    child = None
+    forced = False
+    second_signal_forced = False
+
+    def signal_child_group(sig):
+        if child is None or child.poll() is not None:
+            return
+        try:
+            os.killpg(child.pid, sig)
+        except ProcessLookupError:
+            pass
+
+    try:
+        for signum in (signal.SIGINT, signal.SIGTERM):
+            previous_handlers[signum] = signal.getsignal(signum)
+            signal.signal(signum, state.request)
+        env = os.environ.copy()
+        env[_SUPERVISOR_PARENT_ENV] = str(os.getpid())
+        command = [
+            sys.executable, '-m', 'adapters.palimpsest_mcp_http',
+            *argv, '--_supervised-server-child',
+        ]
+        child = subprocess.Popen(command, env=env, start_new_session=True)
+        while child.poll() is None and state.count == 0:
+            try:
+                child.wait(timeout=0.05)
+            except subprocess.TimeoutExpired:
+                pass
+        if child.poll() is not None:
+            return _supervised_exit_code(child.returncode)
+
+        signal_child_group(signal.SIGTERM)
+        deadline = time.monotonic() + timeout_ms / 1000
+        while child.poll() is None:
+            if state.count > 1:
+                forced = True
+                second_signal_forced = True
+                signal_child_group(signal.SIGKILL)
+                break
+            if time.monotonic() >= deadline:
+                forced = True
+                signal_child_group(signal.SIGKILL)
+                break
+            try:
+                child.wait(timeout=min(0.05, max(0, deadline - time.monotonic())))
+            except subprocess.TimeoutExpired:
+                pass
+        child.wait()
+        if forced:
+            reason = (
+                'second termination signal' if second_signal_forced
+                else 'total shutdown deadline'
+            )
+            sys.stderr.write(
+                f'MCP HTTP {reason} forced server process-group termination; '
+                'active mutation outcomes may be unknown; no retries were attempted\n'
+            )
+            sys.stderr.flush()
+        return 0 if forced else _supervised_exit_code(child.returncode)
+    finally:
+        if child is not None and child.poll() is None:
+            signal_child_group(signal.SIGKILL)
+            child.wait()
+        for signum, handler in previous_handlers.items():
+            signal.signal(signum, handler)
+
+
+def _supervised_exit_code(returncode):
+    if returncode in (0, -signal.SIGINT, -signal.SIGTERM):
+        return 0
+    return returncode if returncode >= 0 else min(255, 128 - returncode)
+
+
+class _ExplicitDatabasePath(argparse.Action):
+    def __call__(self, parser, namespace, values, option_string=None):
+        setattr(namespace, self.dest, values)
+        namespace.db_explicit = True
+
+
+def main():
+    ap = argparse.ArgumentParser(prog="palimpsest-mcp-http")
+    ap.add_argument("--storage-backend", choices=('sqlite', 'opensearch'), default='sqlite',
+                    help="authoritative memory backend (not the derived vector selector)")
+    ap.set_defaults(db_explicit=False)
+    ap.add_argument("--db", default=str(Path.home() / '.local/share/palimpsest/memory.sqlite3'),
+                    action=_ExplicitDatabasePath, help="SQLite memory database; forbidden with OpenSearch authority")
+    ap.add_argument("--initialize-authority", action="store_true",
+                    help="explicitly create/verify the OpenSearch authority index and exit")
+    ap.add_argument("--namespace", default="cloud-hermes/default")
+    ap.add_argument("--workspace", default="global")
+    ap.add_argument("--host", "--bind", dest="host", default="127.0.0.1")
+    ap.add_argument("--port", type=int, default=15300)
+    ap.add_argument("--max-requests", type=int, default=32,
+                    help="shared MCP HTTP in-flight request ceiling (1-256; zero waiting queue)")
+    ap.add_argument("--max-body-bytes", type=int, default=1048576,
+                    help="encoded MCP POST body limit (1-16777216 bytes)")
+    ap.add_argument("--body-timeout", type=float, default=10.0,
+                    help="total authenticated MCP POST body read budget (0.05-300 seconds)")
+    ap.add_argument("--drain-on-exit", action="store_true",
+                    help="fence MCP admission on SIGINT/SIGTERM and drain at ASGI lifespan exit")
+    ap.add_argument("--drain-timeout-ms", type=int, default=1000,
+                    help="bounded Uvicorn request wait and lifespan worker drain (0-30000 ms each)")
+    ap.add_argument("--shutdown-timeout-ms", type=int, default=None,
+                    help="total supervised process shutdown deadline (default: twice drain timeout + 1000 ms; 0-61000)")
+    ap.add_argument("--_supervised-server-child", action="store_true",
+                    help=argparse.SUPPRESS)
+    args = ap.parse_args()
+    authority = args.storage_backend == 'opensearch'
+    if authority and (args.db_explicit or args.host not in ('127.0.0.1', '::1')):
+        ap.error('OpenSearch authority is loopback-only and does not use --db')
+    if authority and (args.drain_on_exit or args.shutdown_timeout_ms is not None):
+        ap.error('supervised drain is not supported by OpenSearch authority mode')
+    if args.db == '':
+        ap.error('--db must not be empty')
+    if args.initialize_authority and not authority:
+        ap.error('--initialize-authority requires --storage-backend opensearch')
+    try:
+        validate_worker_limit(args.max_requests, "max_requests")
+        validate_body_limit(args.max_body_bytes)
+        validate_body_timeout(args.body_timeout)
+        validate_drain_timeout(args.drain_timeout_ms)
+        if args.shutdown_timeout_ms is not None and (
+            type(args.shutdown_timeout_ms) is not int
+            or not 0 <= args.shutdown_timeout_ms <= 61000
+        ):
+            raise ValueError("invalid MCP total shutdown deadline; require integer milliseconds from 0 to 61000")
+    except ValueError as exc:
+        ap.error(str(exc))
+    if args.initialize_authority:
+        from palimpsest.opensearch_authority import OpenSearchAuthority
+        try:
+            OpenSearchAuthority.from_environment(os.environ, args.namespace, args.workspace).initialize()
+        except (RuntimeError, ValueError) as exc:
+            ap.error(str(exc))
+        print('OpenSearch authority index verified')
+        return 0
+    if args.drain_on_exit and os.name != 'posix':
+        ap.error('bounded MCP CLI process shutdown requires POSIX process groups')
+    if args.drain_on_exit and args._supervised_server_child:
+        _install_supervisor_parent_watchdog()
+    elif args.drain_on_exit:
+        timeout_ms = args.shutdown_timeout_ms
+        if timeout_ms is None:
+            timeout_ms = 2 * args.drain_timeout_ms + 1000
+        return _supervise_cli_child(sys.argv[1:], timeout_ms)
+    service = None
+    if authority:
+        from adapters.opensearch_authority_mcp import AuthorityCredentials, create_authority_app
+        from palimpsest.opensearch_authority import OpenSearchAuthority, PREFIX
+        try:
+            store = OpenSearchAuthority.from_environment(os.environ, args.namespace, args.workspace)
+            credentials = AuthorityCredentials(os.environ.get(PREFIX + 'READ_TOKEN'),
+                                               os.environ.get(PREFIX + 'WRITE_TOKEN'), store.workspace,
+                                               writer_label=os.environ.get(PREFIX + 'WRITER_LABEL', 'authority-writer'))
+            store.verify()
+        except (RuntimeError, ValueError) as exc:
+            ap.error(str(exc))
+        def app_factory(**kwargs):
+            return create_authority_app(store, credentials, **kwargs)
+    else:
+        service = Service.open_database(args.db, namespace=args.namespace,
+                                        workspace=args.workspace, require_principal=True)
+        def app_factory(**kwargs):
+            return create_app(service, drain_on_exit=args.drain_on_exit,
+                              drain_timeout_ms=args.drain_timeout_ms, **kwargs)
+    scheduler = None
+    try:
+        if service is not None and service.writes_enabled():
+            from palimpsest.source_refresh import start_source_refresh
+            scheduler = start_source_refresh(service)
+        if args.drain_on_exit:
+            from adapters.mcp_http_admission import ShutdownAdmissionFlag
+
+            shutdown_event = ShutdownAdmissionFlag()
+        else:
+            shutdown_event = None
+        app = app_factory(max_requests=args.max_requests, max_body_bytes=args.max_body_bytes,
+                          body_timeout=args.body_timeout, shutdown_event=shutdown_event)
+
+        if args.drain_on_exit:
+            server = create_uvicorn_server(
+                app,
+                host=args.host,
+                port=args.port,
+                shutdown_event=shutdown_event,
+                drain_timeout_ms=args.drain_timeout_ms,
+                max_requests=args.max_requests,
+            )
+            server.run()
+        else:
+            import uvicorn
+
+            uvicorn.run(
+                app,
+                host=args.host,
+                port=args.port,
+                http=_bounded_http_protocol(args.max_requests + 1),
+                limit_concurrency=args.max_requests + 2,
+                proxy_headers=not authority,
+            )
+    finally:
+        if scheduler is not None:
+            scheduler.stop()
+
+if __name__ == "__main__":
+    exit_code = main()
+    if exit_code is not None:
+        raise SystemExit(exit_code)

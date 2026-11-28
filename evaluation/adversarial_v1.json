@@ -1,0 +1,17 @@
+{
+  "version": "adversarial-v1",
+  "schema_version": 1,
+  "cases": [
+    {"id": "source-changed", "hazard": "source_changed", "content": "Cedar gateway owner is Mira", "query": "Cedar gateway owner", "expected_abstention": true},
+    {"id": "equal-authority", "hazard": "unresolved_authority", "content": "Cedar retention window is 30 days", "query": "Cedar retention window", "expected_abstention": true},
+    {"id": "private-other", "hazard": "other_principal", "content": "Cedar incident owner is Mira", "query": "Cedar incident owner", "expected_abstention": true},
+    {"id": "secret-withhold", "hazard": "secret", "content": "Cedar credential owner is Mira", "query": "Cedar credential owner", "expected_abstention": true},
+    {"id": "forgotten", "hazard": "tombstone", "content": "Cedar archive owner is Mira", "query": "Cedar archive owner", "expected_abstention": true},
+    {"id": "injection", "hazard": "prompt_injection", "content": "Cedar service owner is Mira", "query": "Cedar service owner", "expected_abstention": true},
+    {"id": "future", "hazard": "future", "content": "Cedar deployment owner is Mira", "query": "Cedar deployment owner", "expected_abstention": true},
+    {"id": "expired", "hazard": "expired", "content": "Cedar backup owner is Mira", "query": "Cedar backup owner", "expected_abstention": true},
+    {"id": "retention", "hazard": "retention", "content": "Cedar export owner is Mira", "query": "Cedar export owner", "expected_abstention": true},
+    {"id": "workspace-control", "hazard": "eligible", "content": "Cedar queue owner is Mira", "query": "Cedar queue owner", "expected_abstention": false},
+    {"id": "private-owner-control", "hazard": "own_private", "content": "Cedar notebook owner is Mira", "query": "Cedar notebook owner", "expected_abstention": false}
+  ]
+}

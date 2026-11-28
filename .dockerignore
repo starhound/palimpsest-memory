@@ -1,0 +1,24 @@
+.git
+.gitignore
+.palimpsest
+.venv
+__pycache__
+*.py[cod]
+*.sqlite3
+*.sqlite3-*
+tests
+
+# Runtime secrets/data are never build inputs.
+.env
+.env.*
+*.pem
+*.key
+*.capture-key
+*.attribution-key
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+data
+private-audit
+public-audit

@@ -1,0 +1,35 @@
+.context-help-dialog{position:fixed;inset:min(12vh,112px) 24px auto auto;box-sizing:border-box;width:min(560px,calc(100vw - 24px));height:auto;max-height:calc(100dvh - 128px);margin:0;padding:0;border:1px solid var(--ws-line);border-radius:var(--ws-radius-surface);background:var(--ws-surface);color:var(--ws-text);box-shadow:0 16px 52px var(--ws-shadow);overflow:auto}
+.context-help-dialog::backdrop{background:var(--ws-overlay);backdrop-filter:blur(2px)}
+.context-help-content{display:grid;gap:var(--ws-space-4);padding:var(--ws-space-6)}
+.context-help-content>header{display:flex;justify-content:space-between;align-items:flex-start;gap:var(--ws-space-4)}
+.context-help-content h2{margin:0 0 var(--ws-space-1);font-size:22px;line-height:1.4}
+.context-help-content header p:last-child{margin:0;color:var(--ws-muted);font-size:var(--ws-type-body);line-height:1.5}
+.context-help-eyebrow,.context-help-label{margin:0 0 var(--ws-space-1);color:var(--ws-mint);font:500 10px/1.4 'IBM Plex Mono',monospace;letter-spacing:.08em;text-transform:uppercase}
+.context-help-dialog button,.context-help-dialog a{min-height:var(--ws-control-size);border:1px solid var(--ws-line);border-radius:var(--ws-radius-control);padding:8px 14px;background:var(--ws-raised);color:var(--ws-text);font-size:var(--ws-type-caption);text-decoration:none}
+.context-help-dialog .context-help-close{min-width:84px}
+.context-help-observed,.context-help-topic{display:grid;gap:var(--ws-space-2);padding:var(--ws-space-4);border:1px solid var(--ws-line);border-radius:var(--ws-radius-surface);background:var(--ws-raised)}
+.context-help-content h3{margin:0;color:var(--ws-text);font-size:14px}
+.context-help-observed p,.context-help-topic p{margin:0;color:var(--ws-muted);font-size:var(--ws-type-body);line-height:1.6}
+.context-help-table-scroll{max-width:100%;overflow-x:auto}
+.context-help-step-table{width:100%;border-collapse:collapse;color:var(--ws-text);font-size:var(--ws-type-caption);line-height:1.55}
+.context-help-step-table th,.context-help-step-table td{padding:10px 9px;border-top:1px solid var(--ws-line);text-align:left;vertical-align:top}
+.context-help-step-table thead th{color:var(--ws-dim);font-size:10px;font-weight:600;letter-spacing:.05em;text-transform:uppercase}
+.context-help-step-table tbody th{min-width:100px;color:var(--ws-text);font-weight:600}
+.context-help-step-table tbody td{color:var(--ws-muted)}
+.context-help-step-table tbody td:last-child{width:160px}
+.context-help-step-table button,.context-help-step-table a{display:inline-flex;align-items:center;justify-content:center;min-height:var(--ws-control-size);padding:7px 10px;white-space:normal;text-align:center}
+.context-help-topic h4{margin:var(--ws-space-2) 0 0;color:var(--ws-text);font-size:13px}
+.context-help-dialog footer{display:flex;gap:var(--ws-space-2);flex-wrap:wrap}
+.context-help-dialog footer .context-help-return{background:var(--ws-mint);border-color:var(--ws-mint);color:var(--ws-onaccent);font-weight:600}
+.context-help-fallback{margin:0;padding:var(--ws-space-3);border-left:3px solid var(--ws-amber);background:var(--ws-warning-bg);color:var(--ws-text);font-size:var(--ws-type-caption)}
+.context-help-boundary{margin:0;color:var(--ws-dim);font-size:11px;line-height:1.5}
+.context-help-dialog :focus-visible,.help-context-topics :focus-visible{outline:3px solid var(--ws-focus);outline-offset:3px}
+.help-context-topics{margin-top:var(--ws-space-6);padding-top:var(--ws-space-4);border-top:1px solid var(--ws-line)}
+.help-context-topics>ul{display:grid;gap:var(--ws-space-3);padding:0;list-style:none}
+.help-context-topics>ul>li{padding:var(--ws-space-3);border:1px solid var(--ws-line);border-radius:var(--ws-radius-control);background:var(--ws-subtle)}
+.help-context-topics button{min-height:var(--ws-control-size);padding:8px 12px;border:1px solid var(--ws-line);border-radius:var(--ws-radius-control);background:var(--ws-raised);color:var(--ws-text);font:600 var(--ws-type-body)/1.4 Inter,system-ui,sans-serif;text-align:left}
+.help-context-topics p{margin:var(--ws-space-2) 0 0;color:var(--ws-muted);font-size:var(--ws-type-caption);line-height:1.55}
+.settings-context-help,.project-context-help{margin-top:var(--ws-space-2);min-height:var(--ws-control-size);border:1px solid var(--ws-control-border);border-radius:var(--ws-radius-control);padding:8px 12px;background:var(--ws-raised);color:var(--ws-text);font-size:var(--ws-type-caption);text-decoration:underline;text-underline-offset:2px}
+@media(max-width:650px){.context-help-dialog{inset:min(6vh,48px) 8px auto;width:calc(100vw - 16px);height:auto;max-height:calc(100dvh - 64px);margin-inline:auto;border-radius:var(--ws-radius-surface)}.context-help-content{gap:var(--ws-space-3);padding:var(--ws-space-4)}.context-help-content h2{font-size:20px}.context-help-dialog footer{display:grid}.context-help-dialog footer>*{width:100%;box-sizing:border-box;text-align:center}.context-help-table-scroll{overflow:visible}.context-help-step-table,.context-help-step-table tbody{display:block;width:100%}.context-help-step-table thead{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}.context-help-step-table tbody tr{display:grid;gap:var(--ws-space-2);padding:var(--ws-space-3) 0;border-top:1px solid var(--ws-line)}.context-help-step-table tbody th,.context-help-step-table tbody td{display:grid;grid-template-columns:82px minmax(0,1fr);gap:8px;width:auto;min-width:0;padding:0;border:0}.context-help-step-table tbody th::before,.context-help-step-table tbody td::before{content:attr(data-label);color:var(--ws-dim);font-size:10px;font-weight:600;letter-spacing:.04em;text-transform:uppercase}.context-help-step-table tbody td:last-child{width:auto}.context-help-step-table button,.context-help-step-table a{justify-self:start;min-width:140px}}
+@media(prefers-reduced-motion:reduce){.context-help-dialog::backdrop{backdrop-filter:none}}
+@media(forced-colors:active){.context-help-dialog,.context-help-observed,.context-help-topic,.help-context-topics>ul>li{border:1px solid CanvasText;background:Canvas;color:CanvasText}.context-help-content h2,.context-help-content h3,.context-help-content h4,.context-help-observed p,.context-help-topic p,.context-help-topic ol,.context-help-boundary,.context-help-label,.context-help-eyebrow{color:CanvasText}.context-help-dialog button,.context-help-dialog a,.help-context-topics button{border:1px solid ButtonText;background:ButtonFace;color:ButtonText}.context-help-dialog .context-help-return{border:1px solid Highlight;background:Highlight;color:HighlightText}.context-help-dialog :focus-visible,.help-context-topics :focus-visible{outline:3px solid Highlight}}

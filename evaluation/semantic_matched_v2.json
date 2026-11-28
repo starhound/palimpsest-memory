@@ -1,0 +1,29 @@
+{
+  "schema_version": "semantic-matched-corpus-v2",
+  "baseline_version": "semantic-matched-baseline-v2",
+  "owners": ["Nora", "Mira", "Sol"],
+  "topics": ["gateway", "queue", "backup", "retention", "archive", "export"],
+  "fact_template": "Cedar {topic} owner is {owner}",
+  "broad_candidate_query": "Cedar owner",
+  "relevance": "topic-group: every fact of the query topic is relevant; the owner is not inferable from any query and is not scored",
+  "queries": [
+    {"id": "gateway-lexical", "topic": "gateway", "slice": "lexical-exact", "query": "Cedar gateway owner"},
+    {"id": "queue-lexical", "topic": "queue", "slice": "lexical-exact", "query": "Cedar queue owner"},
+    {"id": "backup-lexical", "topic": "backup", "slice": "lexical-exact", "query": "Cedar backup owner"},
+    {"id": "retention-lexical", "topic": "retention", "slice": "lexical-exact", "query": "Cedar retention owner"},
+    {"id": "archive-lexical", "topic": "archive", "slice": "lexical-exact", "query": "Cedar archive owner"},
+    {"id": "export-lexical", "topic": "export", "slice": "lexical-exact", "query": "Cedar export owner"},
+    {"id": "gateway-paraphrase", "topic": "gateway", "slice": "paraphrase", "query": "Cedar owner for the reverse proxy and ingress"},
+    {"id": "queue-paraphrase", "topic": "queue", "slice": "paraphrase", "query": "Cedar owner for the job scheduler and task backlog"},
+    {"id": "backup-paraphrase", "topic": "backup", "slice": "paraphrase", "query": "Cedar owner for snapshot copies kept in case of data loss"},
+    {"id": "retention-paraphrase", "topic": "retention", "slice": "paraphrase", "query": "Cedar owner deciding how long records are kept before deletion"},
+    {"id": "archive-paraphrase", "topic": "archive", "slice": "paraphrase", "query": "Cedar owner for the cold storage vault of old records"},
+    {"id": "export-paraphrase", "topic": "export", "slice": "paraphrase", "query": "Cedar owner for shipping data out to external systems"},
+    {"id": "gateway-broad", "topic": "gateway", "slice": "paraphrase-broad-packet", "query": "Cedar owner for the reverse proxy and ingress"},
+    {"id": "queue-broad", "topic": "queue", "slice": "paraphrase-broad-packet", "query": "Cedar owner for the job scheduler and task backlog"},
+    {"id": "backup-broad", "topic": "backup", "slice": "paraphrase-broad-packet", "query": "Cedar owner for snapshot copies kept in case of data loss"},
+    {"id": "retention-broad", "topic": "retention", "slice": "paraphrase-broad-packet", "query": "Cedar owner deciding how long records are kept before deletion"},
+    {"id": "archive-broad", "topic": "archive", "slice": "paraphrase-broad-packet", "query": "Cedar owner for the cold storage vault of old records"},
+    {"id": "export-broad", "topic": "export", "slice": "paraphrase-broad-packet", "query": "Cedar owner for shipping data out to external systems"}
+  ]
+}

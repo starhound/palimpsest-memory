@@ -1,0 +1,44 @@
+[project]
+name = "palimpsest-memory"
+version = "0.14.8"
+description = "A transactional, auditable, multi-agent memory engine with native deterministic HDC/VSA retrieval"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+dependencies = ["tomli>=2; python_version < '3.11'"]
+
+[project.optional-dependencies]
+documents = ["pypdf>=6.21.4,<7"]
+ui-sso = ["PyJWT[crypto]>=2.10,<3"]
+mongodb = ["pymongo>=4.6,<5"]
+audit = ["cryptography>=41"]
+mcp = ["mcp>=1.12,<2"]
+code = ["tree-sitter>=0.25,<0.27", "tree-sitter-javascript>=0.23,<0.26", "tree-sitter-typescript>=0.23,<0.24", "tree-sitter-go>=0.23,<0.26", "tree-sitter-rust>=0.23,<0.25", "tree-sitter-java>=0.23,<0.24"]
+# The former optional upstream-engine extras were retired in 0.6.0: every
+# capability is native (see docs/native-engine.md).
+all = ["pypdf>=6.21.4,<7", "PyJWT[crypto]>=2.10,<3", "mcp>=1.12,<2", "tree-sitter>=0.25,<0.27", "tree-sitter-javascript>=0.23,<0.26", "tree-sitter-typescript>=0.23,<0.24", "tree-sitter-go>=0.23,<0.26", "tree-sitter-rust>=0.23,<0.25", "tree-sitter-java>=0.23,<0.24", "cryptography>=41"]
+
+[project.scripts]
+palimpsest = "palimpsest.installer:main"
+palimpsest-cli = "palimpsest.cli:main"
+palimpsest-mcp = "adapters.palimpsest_mcp:main"
+palimpsest-mcp-http = "adapters.palimpsest_mcp_http:main"
+palimpsest-global = "adapters.global_http:main"
+palimpsest-ui = "adapters.local_ui:main"
+palimpsest-source-connect = "palimpsest.source_connect_cli:main"
+palimpsest-audit = "palimpsest.audit_cli:main"
+palimpsest-deployment-plan = "palimpsest.deployment_plan:main"
+palimpsest-loop = "palimpsest.autonomous_loop:main"
+
+[project.urls]
+Homepage = "https://github.com/starhound/palimpsest-memory"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["palimpsest", "adapters", "contracts"]
+
+[tool.setuptools.package-data]
+palimpsest = ["data/*.json"]
+adapters = ["mcp_presentation.json", "local_ui.html", "local_ui.js", "local_ui_assets/*.js", "local_ui_assets/*.css", "local_ui_assets/*.txt", "local_ui_assets/map/*.svg", "local_ui_assets/providers/*.svg", "local_ui_assets/providers/*.png", "local_ui_assets/fonts/*.woff2", "local_ui_assets/fonts/*.txt"]

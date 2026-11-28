@@ -1,0 +1,47 @@
+{
+  "dataset_version": "candidate-review-burden-sequences-v1",
+  "scope": "synthetic-only",
+  "reviewer_action_labels": {
+    "retain_for_explicit_review": "Keep this candidate pending for its own explicit decision.",
+    "dismiss_as_duplicate": "Reject this specific candidate after reviewing its source.",
+    "retain_distinct_value": "Keep a similar-topic candidate because its value or condition differs.",
+    "recheck_survivor_after_membership_change": "Reinspect a previously seen member after group membership changes.",
+    "recheck_new_context": "Review a new member independently even when its text matches a dismissed signature."
+  },
+  "sequences": [
+    {
+      "id": "exact-repeats-v1",
+      "rule_expected": "whitespace_exact_v1",
+      "candidates": [
+        {"key": "a", "content": "Synthetic cache interval is 15 minutes.", "source": "synthetic:config-a", "label": "retain_for_explicit_review"},
+        {"key": "b", "content": "Synthetic cache interval is 15 minutes.", "source": "synthetic:config-b", "label": "dismiss_as_duplicate"},
+        {"key": "c", "content": "Synthetic cache interval is 15 minutes.", "source": "synthetic:config-c", "label": "dismiss_as_duplicate"},
+        {"key": "d", "content": "Synthetic cache interval is 15 minutes.", "source": "synthetic:config-d", "label": "dismiss_as_duplicate"}
+      ],
+      "review_order": ["b", "c", "d"]
+    },
+    {
+      "id": "repeated-topic-distinct-values-v1",
+      "rule_expected": null,
+      "candidates": [
+        {"key": "short", "content": "Synthetic export expires after 10 days.", "source": "synthetic:policy-a", "label": "retain_distinct_value"},
+        {"key": "long", "content": "Synthetic export expires after 30 days.", "source": "synthetic:policy-b", "label": "retain_distinct_value"},
+        {"key": "conditional", "content": "Synthetic export expires after 30 days only after review.", "source": "synthetic:policy-c", "label": "retain_distinct_value"}
+      ]
+    },
+    {
+      "id": "changed-membership-context-v1",
+      "rule_expected": "explicit_preference_frame_v1",
+      "candidates": [
+        {"key": "anchor", "content": "I prefer synthetic tea.", "source": "synthetic:context-a", "label": "retain_for_explicit_review"},
+        {"key": "first-duplicate", "content": "My preference is synthetic tea.", "source": "synthetic:context-b", "label": "dismiss_as_duplicate"},
+        {"key": "new-context", "content": "I prefer synthetic tea.", "source": "synthetic:context-c", "label": "recheck_new_context"}
+      ],
+      "initial_members": ["anchor", "first-duplicate"],
+      "rejected_member": "first-duplicate",
+      "added_member": "new-context",
+      "reviewed_survivor": "anchor",
+      "new_member_label_is_distinct": true
+    }
+  ]
+}

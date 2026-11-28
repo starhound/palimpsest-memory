@@ -1,0 +1,57 @@
+name: Browser runtime artifact
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Build rootless runtime and deterministic archive
+        env:
+          BROWSER_RUNTIME_ROOT: ${{ runner.temp }}/palimpsest-browser-libs
+          BROWSER_RUNTIME_FULL_APT_CLOSURE: "1"
+        run: |
+          bash scripts/prepare-browser-libs.sh
+          python scripts/browser_runtime_artifact.py pack \
+            --runtime-root "$BROWSER_RUNTIME_ROOT" \
+            --debs "$BROWSER_RUNTIME_ROOT/archives" \
+            --output browser-runtime.tar
+      - name: Read pinned browser artifact trust mode
+        id: trust-mode
+        run: |
+          python - "$GITHUB_OUTPUT" <<'PY'
+          import sys
+          from scripts.browser_runtime_artifact import _load_trust_config
+          from pathlib import Path
+          selected = _load_trust_config(Path("scripts/browser-runtime-trust.json"))
+          with open(sys.argv[1], "a", encoding="utf-8") as stream:
+              stream.write(f"mode={selected['mode']}\n")
+          PY
+      # Private staging validates the build without publishing an unverified artifact.
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6  # v2.0.0
+        if: steps.trust-mode.outputs.mode == 'native' && !github.event.repository.private
+        with:
+          subject-path: browser-runtime.tar
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
+        if: steps.trust-mode.outputs.mode == 'native' && !github.event.repository.private
+        with:
+          name: browser-runtime
+          path: browser-runtime.tar
+          retention-days: 30
+          if-no-files-found: error

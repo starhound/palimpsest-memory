@@ -1,0 +1,113 @@
+site_name: Palimpsest Memory
+site_description: Learn, use and operate evidence-backed agent memory
+repo_url: https://github.com/starhound/palimpsest-memory
+repo_name: starhound/palimpsest-memory
+edit_uri: edit/main/docs/site/
+docs_dir: docs/site
+site_dir: site
+strict: true
+theme:
+  name: material
+  palette:
+    - scheme: default
+      primary: indigo
+      accent: teal
+      toggle:
+        icon: material/brightness-4
+        name: Switch to dark mode
+    - scheme: slate
+      primary: indigo
+      accent: teal
+      toggle:
+        icon: material/brightness-7
+        name: Switch to light mode
+  features:
+    - navigation.tabs
+    - navigation.tabs.sticky
+    - navigation.indexes
+    - navigation.sections
+    - navigation.tracking
+    - navigation.top
+    - navigation.footer
+    - toc.follow
+    - content.code.copy
+    - search.suggest
+    - search.highlight
+extra_css:
+  - assets/stylesheets/docs.css
+  - assets/stylesheets/home.css
+plugins:
+  - search
+markdown_extensions:
+  - admonition
+  - attr_list
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.highlight
+  - pymdownx.superfences:
+      custom_fences:
+        - name: mermaid
+          class: mermaid
+          format: !!python/name:pymdownx.superfences.fence_code_format
+nav:
+  - Start:
+      - index.md
+      - Product tour: product-tour.md
+      - Install and first memory: getting-started.md
+  - Guides:
+      - guides.md
+      - Search in the local UI: local-ui.md
+      - Workspace workflows: workspace-workflows.md
+      - Capture and review: memory.md
+      - Connected sources and RAG: sources.md
+      - Provider setup: source-connections.md
+      - Connect an agent: agents.md
+      - Hermes credentials: hermes-credentials.md
+      - Memory graph preview: brain-map.md
+      - Graph activity receipts: graph-activity.md
+      - Sessions and handoffs: sessions.md
+      - Code intelligence: coding.md
+      - Autonomous-loop receipts: autonomous-loop.md
+  - Engine:
+      - engine.md
+      - Architecture: architecture.md
+      - Retrieval flow: retrieval.md
+      - Reviewed lexical aliases: lexical-alias-packs.md
+      - Retrieval policy rollback: retrieval-policy-rollback.md
+      - Techniques and algorithms: engine-techniques.md
+  - Operate:
+      - operations.md
+      - Global HTTP shutdown: global-http-shutdown.md
+      - MCP HTTP shutdown: mcp-http-shutdown.md
+      - Deploy a service: deployment.md
+      - Degraded read-only mode: degraded-read-only-mode.md
+      - Read overload handling: read-overload.md
+      - Security and privacy: security.md
+      - Admin settings authorization: admin-settings-authorization.md
+      - Backup and recovery: recovery.md
+      - Snapshot verification: snapshot-verification.md
+      - CI runner scale probe: ci-runner-scale-zero.md
+      - CI browser runtime: ci-browser-runtime.md
+      - Browser artifact trust and keys: ci-browser-runtime-trust.md
+      - CI dependency caches: ci-dependency-caches.md
+  - Reference:
+      - reference/index.md
+      - HTTP and Python API: api.md
+      - Operation catalog: reference/operations.md
+      - Optional backends:
+          - Overview: backends.md
+          - Vector validation: vector-validation.md
+          - Explicit projection: backend-projection.md
+          - Switching and parity: backend-switching.md
+          - OpenSearch memory authority: opensearch-memory-authority.md
+          - Vendor safeguards: vendor-safeguards.md
+          - MongoDB: mongodb.md
+          - Weaviate: weaviate.md
+      - Contributing: development.md
+  - Evidence:
+      - evidence.md
+      - Evaluation method: evaluation.md
+      - Feature acceptance: feature-acceptance.md
+      - Handoff validation: handoff-validation.md

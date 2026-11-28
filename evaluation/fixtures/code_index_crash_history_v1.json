@@ -1,0 +1,26 @@
+{
+  "dataset_version": "code-index-crash-history-v1",
+  "repository": "synthetic-disposable-git",
+  "commits": [
+    {
+      "id": "baseline-v1",
+      "files": {
+        "base.py": "def existing(value):\n    return value\n"
+      }
+    },
+    {
+      "id": "target-v1",
+      "files": {
+        "base.py": "def existing(value):\n    return value\n",
+        "added.py": "def added(value):\n    return helper(value)\n\ndef helper(value):\n    return value\n"
+      }
+    }
+  ],
+  "crash_phases": [
+    "before_first_file_write",
+    "after_first_file_write",
+    "before_first_edge_write",
+    "after_first_edge_write",
+    "after_commit"
+  ]
+}

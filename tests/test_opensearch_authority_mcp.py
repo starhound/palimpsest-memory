@@ -1,0 +1,78 @@
+import json
+import unittest
+from unittest.mock import patch
+
+from starlette.testclient import TestClient
+
+from adapters.opensearch_authority_mcp import AuthorityCredentials, create_authority_app
+from palimpsest.opensearch_authority import OpenSearchAuthority
+from tests.test_opensearch_authority import Embeddings, OpenSearchFixture
+
+
+class NativeMcpTests(unittest.TestCase):
+    def test_app_itself_denies_non_loopback_with_valid_token(self):
+        store = OpenSearchAuthority(OpenSearchFixture(), Embeddings(), 'vm', 'default')
+        app = create_authority_app(store, AuthorityCredentials('r' * 32, 'w' * 32, 'default'))
+        with TestClient(app, base_url='http://127.0.0.1:15301', client=('192.0.2.5', 12345)) as c:
+            response = c.post('/mcp', headers={'Authorization': 'Bearer ' + 'r' * 32}, json={})
+        self.assertEqual(response.status_code, 403)
+        self.assertEqual(response.json()['error'], 'loopback transport required')
+
+    def test_authenticated_crud_is_sqlite_free_and_fail_closed(self):
+        read = 'fixture-read-' + 'r' * 32
+        write = 'fixture-write-' + 'w' * 32
+        store = OpenSearchAuthority(OpenSearchFixture(), Embeddings(), 'vm', 'default')
+        store.initialize()
+        app = create_authority_app(store, AuthorityCredentials(read, write, 'default'))
+        with patch('sqlite3.connect', side_effect=AssertionError('SQLite must not open')), TestClient(
+                app, base_url='http://127.0.0.1:15301', client=('127.0.0.1', 12345)) as c:
+            def request(method, params, token=read, **extra):
+                return c.post('/mcp', headers={'Accept': 'application/json, text/event-stream',
+                               'Authorization': 'Bearer ' + token, **extra},
+                              json={'jsonrpc': '2.0', 'id': 1, 'method': method, 'params': params})
+
+            def call(name, arguments=None, token=read):
+                response = request('tools/call', {'name': name, 'arguments': arguments or {}}, token)
+                self.assertEqual(response.status_code, 200, response.text)
+                data = response.json()
+                result = data.get('result', data.get('error'))
+                if not result.get('isError') and 'structuredContent' not in result:
+                    result['structuredContent'] = json.loads(result['content'][0]['text'])
+                return result
+
+            self.assertEqual(request('tools/list', {}, 'unknown').status_code, 401)
+            self.assertEqual(request('tools/list', {}, **{'x-palimpsest-workspace': 'other'}).status_code, 403)
+            tools = request('tools/list', {}).json()['result']['tools']
+            self.assertEqual({t['name'] for t in tools}, {'memory_health', 'memory_usage', 'memory_search_hybrid', 'memory_inspect', 'memory_browse',
+                             'memory_remember', 'memory_correct', 'memory_forget'})
+            self.assertTrue(call('memory_health')['structuredContent']['authoritative'])
+            payload = {'content': 'Copper Orchid is the fixture project.', 'source': 'test', 'request_id': 'http-fixture'}
+            self.assertTrue(call('memory_remember', payload)['isError'])
+            self.assertTrue(call('memory_remember', dict(payload, workspace='forged'), write)['isError'])
+            with self.assertLogs('palimpsest.authority.audit', level='INFO') as audit:
+                created = call('memory_remember', payload, write)['structuredContent']
+            ident = created['id']
+            events = [json.loads(event.getMessage()) for event in audit.records]
+            self.assertEqual([e['phase'] for e in events], ['started', 'confirmed'])
+            self.assertEqual(events[0]['event_id'], events[1]['event_id'])
+            self.assertEqual(events[1]['credential'], 'authority-writer')
+            self.assertEqual(events[1]['operation'], 'remember')
+            self.assertEqual(events[1]['record_id'], ident)
+            self.assertNotIn(payload['content'], str(events))
+            self.assertNotIn(write, str(events))
+            self.assertEqual(call('memory_browse')['structuredContent']['results'][0]['id'], ident)
+            search = call('memory_search_hybrid', {'query': 'Copper Orchid'})['structuredContent']
+            self.assertEqual(search['results'][0]['id'], ident)
+            corrected = call('memory_correct', {'id': ident, 'expected_revision': 1,
+                             'content': 'Silver Orchid is the fixture project.', 'source': 'test'}, write)['structuredContent']
+            self.assertEqual(corrected['revision'], 2)
+            self.assertTrue(call('memory_forget', {'id': ident, 'expected_revision': 1}, write)['isError'])
+            self.assertEqual(call('memory_forget', {'id': ident, 'expected_revision': 2}, write)['structuredContent']['status'], 'deleted')
+            self.assertTrue(call('memory_inspect', {'id': ident})['isError'])
+            self.assertEqual(call('memory_search_hybrid', {'query':'Copper Orchid','prefetch':True})['structuredContent']['results'], [])
+            usage = call('memory_usage')['structuredContent']['windows']['since_start']
+            self.assertEqual(usage['remember']['calls'], 1)  # unauthorized attempt excluded
+            self.assertEqual(usage['prefetch']['empty'], 1)
+            self.assertEqual(usage['search']['ok'], 1)
+            self.assertEqual(usage['forget']['errors'], 1)
+            self.assertEqual(usage['forget']['ok'], 1)

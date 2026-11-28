@@ -1,0 +1,203 @@
+<div class="pm-hero" markdown>
+
+<p class="pm-kicker">Evidence-backed agent memory</p>
+
+# Memory that keeps its evidence
+
+<p class="pm-hero__lead">Palimpsest gives agents durable, scoped knowledge across conversations—and keeps the source, revision history and review state beside every claim. Remembering a sentence does not by itself make it trustworthy context.</p>
+
+<div class="pm-hero__actions" markdown>
+
+[Start with a first record](getting-started.md){ .md-button .md-button--primary } [See the whole workflow](product-tour.md){ .md-button }
+
+</div>
+
+<p class="pm-hero__note">One evidence authority per deployment—local SQLite by default · Python, HTTP and MCP adapters · eligibility before ranking · explicit refusal when evidence cannot support an answer</p>
+
+</div>
+
+## What it is—and what it refuses to be
+
+Palimpsest is a memory **engine**, not a chat log with a search box. It stores
+what a client asked to remember, what a reviewer approved, and what a later
+caller may legitimately receive—as separate states with different permissions.
+The [product tour](product-tour.md) follows one claim from capture to review,
+later-session recall, code investigation, outcome feedback and handoff.
+
+<div class="grid cards" markdown>
+
+-   **Durable, reviewed facts**
+
+    Scoped assertions with source linkage, revision history and an inspectable
+    review decision—not an unreviewed sentence promoted to truth.
+
+    [Capture and review →](memory.md)
+
+-   **Candidates stay candidates**
+
+    Capture produces proposals and receipts. A proposal becomes context only
+    after an explicit approval bound to supported evidence.
+
+    [How review works →](memory.md#capture-review-recall)
+
+-   **Working sessions, kept separate**
+
+    Bounded task state, pins and versioned handoffs for an investigation.
+    Resuming work does not silently create durable facts.
+
+    [Sessions and handoffs →](sessions.md)
+
+-   **Eligibility before ranking**
+
+    Retrieval admits eligible evidence first, then orders it. Plain lexical
+    search, ordinary hybrid recall and explicit policy routes keep distinct
+    contracts.
+
+    [Follow the retrieval route →](retrieval.md)
+
+-   **Code and document evidence**
+
+    Hash-checked repository snippets with revision, path and line identity, and
+    cited passages from indexed sources—evidence, not a coverage claim.
+
+    [Code intelligence →](coding.md) · [Connected sources →](sources.md)
+
+-   **One contract, several surfaces**
+
+    The same Service boundary behind Python, HTTP and MCP, plus a workspace
+    viewer with read-only defaults that reads an existing engine over
+    authenticated HTTP.
+
+    [Agent clients →](agents.md) · [Local viewer →](local-ui.md)
+
+</div>
+
+## Four kinds of memory, four different rules
+
+The distinction that matters most: **a candidate, a source passage and a
+working note are not durable knowledge**. Only reviewed facts enter ordinary
+recall by default; everything else must be asked for explicitly.
+
+| Record | What it holds, and the rule that governs it |
+| --- | --- |
+| **Source turn evidence** | Redacted conversation evidence with identity and a replayable receipt. It is provenance, not an assertion, so it is never returned as ordinary context by itself. [Capture](memory.md) |
+| **Candidate** | A proposed claim plus the evidence it claims to rest on. It stays out of ordinary recall until an explicit review binds the exact candidate; caller-supplied text is not authenticated authority. [Capture and review](memory.md) |
+| **Durable fact** | A reviewed, scoped assertion with lineage. It may return when eligible for the caller's scope and query; correction and forgetting keep history instead of overwriting it. [Lifecycle](memory.md#correction-and-stale-evidence) |
+| **Working session** | Task state, pins and handoff context. It returns only through an explicit session operation or import, and promotion to durable memory is a separate mutation that still follows review policy. [Sessions](sessions.md) |
+
+!!! warning "Do not infer durable memory from activity"
+    Indexing a file, storing a vector or writing a session note does not
+    authorize recall. See the [promise table](#what-this-project-promises)
+    for the boundaries this project asks you to hold.
+
+## Pick the path that matches your situation
+
+<div class="grid cards" markdown>
+
+-   **Nothing installed yet**
+
+    Create a disposable SQLite database, save a synthetic record, review it and
+    observe a negative control—without a model API or a vector server.
+
+    [Start the walkthrough →](getting-started.md)
+
+-   **An engine already runs; I need an agent attached**
+
+    Install the MCP client integration against the existing database instead of
+    creating a second one, then verify scoped recall from the real client.
+
+    [Connect an agent →](agents.md)
+
+-   **I want to inspect and review what is stored**
+
+    Sign in to the responsive workspace for inventory, eligible search, exact
+    evidence and reviewed actions—with read-only defaults.
+
+    [Use the workspace UI →](local-ui.md) · [Workspace workflows →](workspace-workflows.md)
+
+-   **I need documents and repositories as evidence**
+
+    Index selected sources, retrieve cited passages, then approve exact
+    proposals into durable memory.
+
+    [Connected sources →](sources.md) · [Provider setup →](source-connections.md)
+
+-   **I operate the service**
+
+    Deploy an authenticated endpoint, keep SQLite on local storage, secure
+    credentials, then rehearse recovery and snapshot verification.
+
+    [Run and maintain →](operations.md) · [Deployment →](deployment.md)
+
+-   **I am judging quality claims**
+
+    Separate unit, contract, full-suite, deployment and task-outcome evidence
+    before repeating any statement about reliability.
+
+    [Evidence and limits →](evidence.md) · [Evaluation method →](evaluation.md)
+
+</div>
+
+Engine internals, optional backends and exact operation schemas are deliberately
+kept off this page: start with the [engine reading order](engine.md) or go
+straight to the [reference](reference/index.md) when you need a contract.
+
+## How a claim earns its way into context
+
+![Lifecycle: source evidence may create a proposal, explicit review may produce an eligible fact, and correction, conflict or forgetting have distinct guarded transitions.](assets/diagrams/lifecycle.svg)
+
+[Open diagram at full size](assets/diagrams/lifecycle.svg) · The steps are explained below.
+
+1. **Capture** records explicit conversation, session and turn identity, redacted
+   source evidence and a replayable receipt.
+2. **Propose** lets supported explicit directives create pending candidates.
+   Ordinary conversation does not become durable knowledge.
+3. **Review** inspects the exact claim and its recorded evidence, then approves
+   or declines. Caller-provided text is not authenticated authority.
+4. **Recall** returns eligible reviewed evidence with citations inside the
+   caller's scope; an unrelated negative control abstains.
+5. **Correct or forget** moves through guarded transitions that retain lineage
+   rather than overwriting the past.
+
+The [capture guide](memory.md) contains a runnable disposable workflow ending in
+later-process recall; the [retrieval guide](retrieval.md) explains why an empty
+result should be diagnosed before lowering thresholds.
+
+## Default SQLite architecture
+
+![Architecture: clients enter Service authorization, SQLite owns durable evidence, eligible retrieval returns bounded context, and derived indexes supply candidates only.](assets/diagrams/system.svg)
+
+[Open diagram at full size](assets/diagrams/system.svg) · The steps and boundaries are explained in the text below.
+
+**In SQLite mode**, clients do not write around the authority boundary, and a
+vector hit is only a candidate—not permission to return a fact. Derived indexes
+stay rebuildable; the local SQLite store owns evidence and admission.
+[Walk through the architecture →](architecture.md). In [OpenSearch authority mode](opensearch-memory-authority.md), the OpenSearch index is the durable store, not a derived index, and SQLite is not opened.
+
+## What this project promises
+
+| It provides | Do not infer |
+| --- | --- |
+| Scoped records, source linkage and revision history | Every stored claim is true or current |
+| Deterministic retrieval and optional configured ranking | General semantic recall or a learned memory model |
+| Bounded context and citations | Proof that using memory improves every task |
+| Default native BSC scoring in ordinary public hybrid recall, plus explicit association and sequence operations | Plain lexical search, policy-specific queries or graph representations prove BSC executed |
+| Tests, evaluation reports and recovery checks | Every vendor or boot scenario has passed live acceptance |
+
+## Check before you trust
+
+A returned memory, a passing algebra test and a completed agent task are
+different observations, and a lower evidence level never establishes a higher
+one. Use [Evidence and limits](evidence.md) to judge a claim, the
+[evaluation method](evaluation.md) to see how measurements are produced,
+[feature acceptance](feature-acceptance.md) for what a release is claimed to
+support, and [handoff validation](handoff-validation.md) for what a handoff
+document does and does not carry.
+
+<div class="pm-next" markdown>
+
+**Next:** [Install and first memory](getting-started.md) ·
+[Product tour](product-tour.md) · [All guides](guides.md) ·
+[Reference](reference/index.md) · [Run and maintain](operations.md)
+
+</div>

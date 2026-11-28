@@ -1,0 +1,8 @@
+{
+  "version": "1.1.0",
+  "runner_version": "1.1.0",
+  "description": "Sanitized deterministic contract corpus; not a semantic quality benchmark.",
+  "thresholds": {"minimum_passed": 8},
+  "cases": ["lexical_recall", "unrelated_query_rejection", "freshness_bitemporal", "privacy_isolation", "conflict_localization", "abstention", "temporal_normalization", "code_evidence_grounding"],
+  "sanitized": true
+}

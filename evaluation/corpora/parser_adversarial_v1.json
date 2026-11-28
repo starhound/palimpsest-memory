@@ -1,0 +1,69 @@
+{
+  "schema_version": "parser-adversarial-fixtures-v1",
+  "limits": {
+    "max_source_bytes": 2000000,
+    "max_worker_output_rows": 5000,
+    "max_declaration_count": 12000,
+    "nested_depth": 600,
+    "python_nested_depth": 80,
+    "malformed_prefix_declarations": 200,
+    "worker_wall_deadline_seconds": 6.0,
+    "worker_cpu_limit_seconds": 4
+  },
+  "languages": {
+    "python": {
+      "suffix": ".py",
+      "parser": "stdlib-ast",
+      "fixtures": {
+        "nested": {"version": "python-nested-functions-v1", "depth": 80},
+        "generated": {"version": "python-flat-declarations-v1", "declarations": 12000},
+        "malformed": {"version": "python-truncated-declaration-v1", "valid_prefix_declarations": 200}
+      }
+    },
+    "javascript": {
+      "suffix": ".js",
+      "parser": "tree-sitter-javascript",
+      "fixtures": {
+        "nested": {"version": "javascript-nested-functions-v1", "depth": 600},
+        "generated": {"version": "javascript-flat-declarations-v1", "declarations": 12000},
+        "malformed": {"version": "javascript-truncated-function-v1", "valid_prefix_declarations": 200}
+      }
+    },
+    "typescript": {
+      "suffix": ".ts",
+      "parser": "tree-sitter-typescript",
+      "fixtures": {
+        "nested": {"version": "typescript-nested-namespaces-v1", "depth": 600},
+        "generated": {"version": "typescript-flat-declarations-v1", "declarations": 12000},
+        "malformed": {"version": "typescript-truncated-function-v1", "valid_prefix_declarations": 200}
+      }
+    },
+    "java": {
+      "suffix": ".java",
+      "parser": "tree-sitter-java",
+      "fixtures": {
+        "nested": {"version": "java-nested-classes-v1", "depth": 600},
+        "generated": {"version": "java-flat-declarations-v1", "declarations": 12000},
+        "malformed": {"version": "java-truncated-method-v1", "valid_prefix_declarations": 200}
+      }
+    },
+    "go": {
+      "suffix": ".go",
+      "parser": "tree-sitter-go",
+      "fixtures": {
+        "nested": {"version": "go-nested-call-expression-v1", "depth": 600},
+        "generated": {"version": "go-flat-declarations-v1", "declarations": 12000},
+        "malformed": {"version": "go-truncated-function-v1", "valid_prefix_declarations": 200}
+      }
+    },
+    "rust": {
+      "suffix": ".rs",
+      "parser": "tree-sitter-rust",
+      "fixtures": {
+        "nested": {"version": "rust-nested-modules-v1", "depth": 600},
+        "generated": {"version": "rust-flat-declarations-v1", "declarations": 12000},
+        "malformed": {"version": "rust-truncated-function-v1", "valid_prefix_declarations": 200}
+      }
+    }
+  }
+}

@@ -1,0 +1,612 @@
+{
+  "source_commit": "59f4af3cfa6d2aaae22a0b0558c9528e3c9e60cb",
+  "core_fingerprint": "7fa9c29128afa9c984ecf30da0c8935c920efb3c8e039b465cbcc8d2b0ebe403",
+  "ddl": [
+    [
+      "table",
+      "audit_chain",
+      "audit_chain",
+      "CREATE TABLE audit_chain (\n                event_id INTEGER PRIMARY KEY, namespace TEXT NOT NULL,\n                workspace TEXT NOT NULL, sequence INTEGER NOT NULL,\n                previous_hash TEXT, event_hash TEXT NOT NULL, entry_hash TEXT NOT NULL,\n                UNIQUE(namespace,workspace,sequence)\n            )"
+    ],
+    [
+      "trigger",
+      "audit_chain_no_delete",
+      "audit_chain",
+      "CREATE TRIGGER audit_chain_no_delete BEFORE DELETE ON audit_chain\n                BEGIN SELECT RAISE(ABORT, 'audit chain is append-only'); END"
+    ],
+    [
+      "trigger",
+      "audit_chain_no_update",
+      "audit_chain",
+      "CREATE TRIGGER audit_chain_no_update BEFORE UPDATE ON audit_chain\n                BEGIN SELECT RAISE(ABORT, 'audit chain is append-only'); END"
+    ],
+    [
+      "table",
+      "audit_events",
+      "audit_events",
+      "CREATE TABLE audit_events (\n                    id INTEGER PRIMARY KEY AUTOINCREMENT,\n                    namespace TEXT NOT NULL, workspace TEXT NOT NULL,\n                    request_id TEXT, principal TEXT NOT NULL, operation TEXT NOT NULL,\n                    resource TEXT NOT NULL, outcome TEXT NOT NULL,\n                    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))\n                , details_json TEXT NOT NULL DEFAULT '{}')"
+    ],
+    [
+      "trigger",
+      "audit_events_no_delete",
+      "audit_events",
+      "CREATE TRIGGER audit_events_no_delete BEFORE DELETE ON audit_events\n                    BEGIN SELECT RAISE(ABORT, 'audit events are append-only'); END"
+    ],
+    [
+      "trigger",
+      "audit_events_no_update",
+      "audit_events",
+      "CREATE TRIGGER audit_events_no_update BEFORE UPDATE ON audit_events\n                    BEGIN SELECT RAISE(ABORT, 'audit events are append-only'); END"
+    ],
+    [
+      "index",
+      "audit_scope",
+      "audit_events",
+      "CREATE INDEX audit_scope ON audit_events(namespace,workspace,id)"
+    ],
+    [
+      "table",
+      "backup_metadata",
+      "backup_metadata",
+      "CREATE TABLE backup_metadata (\n                    id INTEGER PRIMARY KEY AUTOINCREMENT,\n                    source TEXT NOT NULL, destination TEXT NOT NULL,\n                    status TEXT NOT NULL, integrity TEXT NOT NULL,\n                    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),\n                    verified_at TEXT\n                )"
+    ],
+    [
+      "table",
+      "canaries",
+      "canaries",
+      "CREATE TABLE canaries (\n                    id TEXT PRIMARY KEY, namespace TEXT NOT NULL, workspace TEXT NOT NULL,\n                    token TEXT NOT NULL, planted_at TEXT\n                )"
+    ],
+    [
+      "table",
+      "capture_consent_events",
+      "capture_consent_events",
+      "CREATE TABLE capture_consent_events (\n            namespace TEXT NOT NULL, workspace TEXT NOT NULL,\n            actor_json TEXT NOT NULL, version INTEGER NOT NULL,\n            policy_json TEXT NOT NULL,\n            PRIMARY KEY(namespace,workspace,actor_json,version)\n        )"
+    ],
+    [
+      "trigger",
+      "capture_consent_no_delete",
+      "capture_consent_events",
+      "CREATE TRIGGER capture_consent_no_delete\n            BEFORE DELETE ON capture_consent_events BEGIN\n            SELECT RAISE(ABORT, 'consent events are immutable'); END"
+    ],
+    [
+      "trigger",
+      "capture_consent_no_replace",
+      "capture_consent_events",
+      "CREATE TRIGGER capture_consent_no_replace\n            BEFORE INSERT ON capture_consent_events WHEN EXISTS (\n                SELECT 1 FROM capture_consent_events WHERE namespace=NEW.namespace\n                AND workspace=NEW.workspace AND actor_json=NEW.actor_json AND version=NEW.version)\n            BEGIN SELECT RAISE(ABORT, 'consent events are immutable'); END"
+    ],
+    [
+      "trigger",
+      "capture_consent_no_update",
+      "capture_consent_events",
+      "CREATE TRIGGER capture_consent_no_update\n            BEFORE UPDATE ON capture_consent_events BEGIN\n            SELECT RAISE(ABORT, 'consent events are immutable'); END"
+    ],
+    [
+      "index",
+      "chain_idx",
+      "memories",
+      "CREATE INDEX chain_idx ON memories(chain_root)"
+    ],
+    [
+      "table",
+      "citations",
+      "citations",
+      "CREATE TABLE citations (\n                    episode_id TEXT NOT NULL, fact_id TEXT NOT NULL,\n                    PRIMARY KEY (episode_id, fact_id)\n                )"
+    ],
+    [
+      "table",
+      "conflict_events",
+      "conflict_events",
+      "CREATE TABLE conflict_events (\n                    event_id TEXT PRIMARY KEY, namespace TEXT NOT NULL, workspace TEXT NOT NULL,\n                    conflict_group TEXT NOT NULL, left_id TEXT NOT NULL, right_id TEXT NOT NULL,\n                    winner_id TEXT NOT NULL, authority TEXT NOT NULL, rationale TEXT NOT NULL,\n                    citations_json TEXT NOT NULL, source_snapshot_json TEXT NOT NULL,\n                    actor TEXT NOT NULL, request_id TEXT, policy_version TEXT NOT NULL,\n                    created_at TEXT NOT NULL\n                )"
+    ],
+    [
+      "trigger",
+      "conflict_events_no_delete",
+      "conflict_events",
+      "CREATE TRIGGER conflict_events_no_delete BEFORE DELETE ON conflict_events BEGIN SELECT RAISE(ABORT, 'conflict events are immutable'); END"
+    ],
+    [
+      "trigger",
+      "conflict_events_no_update",
+      "conflict_events",
+      "CREATE TRIGGER conflict_events_no_update BEFORE UPDATE ON conflict_events BEGIN SELECT RAISE(ABORT, 'conflict events are immutable'); END"
+    ],
+    [
+      "index",
+      "conflict_events_pair",
+      "conflict_events",
+      "CREATE INDEX conflict_events_pair ON conflict_events(namespace,workspace,left_id,right_id,created_at)"
+    ],
+    [
+      "table",
+      "correction_events",
+      "correction_events",
+      "CREATE TABLE correction_events (\n                    event_id TEXT PRIMARY KEY, namespace TEXT NOT NULL, workspace TEXT NOT NULL,\n                    old_fact_id TEXT NOT NULL, new_fact_id TEXT NOT NULL, old_source TEXT,\n                    source_ref TEXT NOT NULL, old_content_sha256 TEXT NOT NULL,\n                    new_content_sha256 TEXT NOT NULL, actor TEXT NOT NULL, request_id TEXT,\n                    policy_version TEXT NOT NULL, effective_at TEXT NOT NULL, created_at TEXT NOT NULL\n                )"
+    ],
+    [
+      "index",
+      "correction_events_new",
+      "correction_events",
+      "CREATE INDEX correction_events_new ON correction_events(namespace,workspace,new_fact_id,created_at)"
+    ],
+    [
+      "trigger",
+      "correction_events_no_delete",
+      "correction_events",
+      "CREATE TRIGGER correction_events_no_delete BEFORE DELETE ON correction_events BEGIN SELECT RAISE(ABORT, 'correction events are immutable'); END"
+    ],
+    [
+      "trigger",
+      "correction_events_no_update",
+      "correction_events",
+      "CREATE TRIGGER correction_events_no_update BEFORE UPDATE ON correction_events BEGIN SELECT RAISE(ABORT, 'correction events are immutable'); END"
+    ],
+    [
+      "index",
+      "correction_events_old",
+      "correction_events",
+      "CREATE INDEX correction_events_old ON correction_events(namespace,workspace,old_fact_id,created_at)"
+    ],
+    [
+      "table",
+      "documents",
+      "documents",
+      "CREATE TABLE documents (\n                    name TEXT PRIMARY KEY, content TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 0,\n                    sha256 TEXT NOT NULL, updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))\n                )"
+    ],
+    [
+      "table",
+      "embeddings",
+      "embeddings",
+      "CREATE TABLE embeddings (fact_id TEXT PRIMARY KEY, vector TEXT, model TEXT)"
+    ],
+    [
+      "table",
+      "entities",
+      "entities",
+      "CREATE TABLE entities (name TEXT PRIMARY KEY)"
+    ],
+    [
+      "table",
+      "episodes",
+      "episodes",
+      "CREATE TABLE episodes (\n                    id TEXT PRIMARY KEY, namespace TEXT NOT NULL, workspace TEXT NOT NULL,\n                    kind TEXT NOT NULL, content TEXT NOT NULL, event_time TEXT,\n                    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))\n                )"
+    ],
+    [
+      "table",
+      "fact_rehearsal",
+      "fact_rehearsal",
+      "CREATE TABLE fact_rehearsal (\n                    fact_id TEXT PRIMARY KEY,\n                    count INTEGER NOT NULL DEFAULT 0,\n                    last_at TEXT,\n                    last_source TEXT\n                )"
+    ],
+    [
+      "table",
+      "fact_rehearsal_events",
+      "fact_rehearsal_events",
+      "CREATE TABLE fact_rehearsal_events (\n                    id TEXT PRIMARY KEY, fact_id TEXT NOT NULL, source TEXT NOT NULL,\n                    request_id TEXT UNIQUE, created_at TEXT NOT NULL\n                )"
+    ],
+    [
+      "table",
+      "fact_trust",
+      "fact_trust",
+      "CREATE TABLE fact_trust (\n                    fact_id TEXT PRIMARY KEY,\n                    trust REAL NOT NULL DEFAULT 0.0,\n                    evidence_count INTEGER NOT NULL DEFAULT 0,\n                    updated_at TEXT\n                )"
+    ],
+    [
+      "table",
+      "fact_trust_events",
+      "fact_trust_events",
+      "CREATE TABLE fact_trust_events (\n                    id TEXT PRIMARY KEY, fact_id TEXT NOT NULL, episode_id TEXT NOT NULL,\n                    positive INTEGER NOT NULL, magnitude REAL NOT NULL,\n                    trust_before REAL NOT NULL, trust_after REAL NOT NULL,\n                    created_at TEXT NOT NULL\n                )"
+    ],
+    [
+      "table",
+      "forget_cleanup_jobs",
+      "forget_cleanup_jobs",
+      "CREATE TABLE forget_cleanup_jobs (\n                    job_id TEXT PRIMARY KEY, namespace TEXT NOT NULL, workspace TEXT NOT NULL,\n                    fact_id TEXT NOT NULL, resource TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'pending',\n                    retry_count INTEGER NOT NULL DEFAULT 0, last_error TEXT,\n                    created_at TEXT NOT NULL, updated_at TEXT NOT NULL, completed_at TEXT, generation TEXT NOT NULL DEFAULT '', not_before TEXT,\n                    UNIQUE(namespace,workspace,fact_id,resource)\n                )"
+    ],
+    [
+      "index",
+      "forget_cleanup_pending",
+      "forget_cleanup_jobs",
+      "CREATE INDEX forget_cleanup_pending ON forget_cleanup_jobs(namespace,workspace,status,created_at)"
+    ],
+    [
+      "table",
+      "forget_events",
+      "forget_events",
+      "CREATE TABLE forget_events (\n                    event_id TEXT PRIMARY KEY, namespace TEXT NOT NULL, workspace TEXT NOT NULL,\n                    fact_id TEXT NOT NULL, affected_ids_json TEXT NOT NULL,\n                    actor TEXT NOT NULL, request_id TEXT, policy_version TEXT NOT NULL,\n                    created_at TEXT NOT NULL\n                )"
+    ],
+    [
+      "trigger",
+      "forget_events_no_delete",
+      "forget_events",
+      "CREATE TRIGGER forget_events_no_delete BEFORE DELETE ON forget_events BEGIN SELECT RAISE(ABORT, 'forget events are immutable'); END"
+    ],
+    [
+      "trigger",
+      "forget_events_no_update",
+      "forget_events",
+      "CREATE TRIGGER forget_events_no_update BEFORE UPDATE ON forget_events BEGIN SELECT RAISE(ABORT, 'forget events are immutable'); END"
+    ],
+    [
+      "index",
+      "fre_fact",
+      "fact_rehearsal_events",
+      "CREATE INDEX fre_fact ON fact_rehearsal_events(fact_id, created_at)"
+    ],
+    [
+      "index",
+      "fte_fact",
+      "fact_trust_events",
+      "CREATE INDEX fte_fact ON fact_trust_events(fact_id, created_at)"
+    ],
+    [
+      "index",
+      "me_entity",
+      "memory_entities",
+      "CREATE INDEX me_entity ON memory_entities(entity_name)"
+    ],
+    [
+      "table",
+      "memories",
+      "memories",
+      "CREATE TABLE memories (\n                    id TEXT PRIMARY KEY, namespace TEXT NOT NULL, workspace TEXT NOT NULL,\n                    content TEXT NOT NULL, source TEXT NOT NULL, category TEXT NOT NULL,\n                    memory_type TEXT NOT NULL DEFAULT 'fact',\n                    preference_state TEXT,\n                    status TEXT NOT NULL DEFAULT 'active',\n                    parent_id TEXT, superseded_by TEXT, document_name TEXT,\n                    t_valid TEXT, t_invalid TEXT, chain_root TEXT,\n                    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))\n                , support_score TEXT, provenance_complete TEXT, threshold_version TEXT, rejection_reason TEXT, visibility TEXT NOT NULL DEFAULT 'global', owner_agent TEXT, owner_deployment TEXT, provenance_status TEXT NOT NULL DEFAULT 'legacy', provenance_ref TEXT, provenance_hash TEXT, provenance_version TEXT, stale_status TEXT NOT NULL DEFAULT 'current', stale_checked_at TEXT, stale_source_hash TEXT, stale_source_version TEXT, conflict_status TEXT, conflict_group TEXT, filtered_reason TEXT, vector_revision TEXT NOT NULL DEFAULT '')"
+    ],
+    [
+      "table",
+      "memory_entities",
+      "memory_entities",
+      "CREATE TABLE memory_entities (\n                    memory_id TEXT NOT NULL, entity_name TEXT NOT NULL,\n                    PRIMARY KEY (memory_id, entity_name)\n                )"
+    ],
+    [
+      "table",
+      "memory_fts",
+      "memory_fts",
+      "CREATE VIRTUAL TABLE memory_fts USING fts5(content)"
+    ],
+    [
+      "table",
+      "memory_fts_config",
+      "memory_fts_config",
+      "CREATE TABLE 'memory_fts_config'(k PRIMARY KEY, v) WITHOUT ROWID"
+    ],
+    [
+      "table",
+      "memory_fts_content",
+      "memory_fts_content",
+      "CREATE TABLE 'memory_fts_content'(id INTEGER PRIMARY KEY, c0)"
+    ],
+    [
+      "table",
+      "memory_fts_data",
+      "memory_fts_data",
+      "CREATE TABLE 'memory_fts_data'(id INTEGER PRIMARY KEY, block BLOB)"
+    ],
+    [
+      "table",
+      "memory_fts_docsize",
+      "memory_fts_docsize",
+      "CREATE TABLE 'memory_fts_docsize'(id INTEGER PRIMARY KEY, sz BLOB)"
+    ],
+    [
+      "table",
+      "memory_fts_idx",
+      "memory_fts_idx",
+      "CREATE TABLE 'memory_fts_idx'(segid, term, pgno, PRIMARY KEY(segid, term)) WITHOUT ROWID"
+    ],
+    [
+      "trigger",
+      "memory_insert",
+      "memories",
+      "CREATE TRIGGER memory_insert AFTER INSERT ON memories BEGIN\n                    INSERT INTO memory_fts(rowid,content) VALUES(new.rowid,new.content);\n                END"
+    ],
+    [
+      "index",
+      "memory_type_idx",
+      "memories",
+      "CREATE INDEX memory_type_idx ON memories(namespace, workspace, memory_type, preference_state)"
+    ],
+    [
+      "table",
+      "promotion_events",
+      "promotion_events",
+      "CREATE TABLE promotion_events (id TEXT PRIMARY KEY, namespace TEXT NOT NULL, workspace TEXT NOT NULL, candidate_id TEXT NOT NULL, memory_id TEXT NOT NULL, source_turn_id TEXT, actor TEXT NOT NULL, scope TEXT NOT NULL, created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')), UNIQUE(candidate_id))"
+    ],
+    [
+      "trigger",
+      "promotion_events_no_delete",
+      "promotion_events",
+      "CREATE TRIGGER promotion_events_no_delete BEFORE DELETE ON promotion_events BEGIN SELECT RAISE(ABORT, 'promotion events are immutable'); END"
+    ],
+    [
+      "trigger",
+      "promotion_events_no_replace",
+      "promotion_events",
+      "CREATE TRIGGER promotion_events_no_replace BEFORE INSERT ON promotion_events WHEN EXISTS (SELECT 1 FROM promotion_events WHERE id=NEW.id OR candidate_id=NEW.candidate_id) BEGIN SELECT RAISE(ABORT, 'promotion events are immutable'); END"
+    ],
+    [
+      "trigger",
+      "promotion_events_no_update",
+      "promotion_events",
+      "CREATE TRIGGER promotion_events_no_update BEFORE UPDATE ON promotion_events BEGIN SELECT RAISE(ABORT, 'promotion events are immutable'); END"
+    ],
+    [
+      "table",
+      "requests",
+      "requests",
+      "CREATE TABLE requests (\n                    request_id TEXT PRIMARY KEY, operation TEXT NOT NULL, payload_hash TEXT NOT NULL,\n                    result_json TEXT NOT NULL,\n                    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))\n                )"
+    ],
+    [
+      "table",
+      "retention",
+      "retention",
+      "CREATE TABLE retention (fact_id TEXT PRIMARY KEY, expires_at TEXT, policy TEXT)"
+    ],
+    [
+      "table",
+      "retention_receipts",
+      "retention_receipts",
+      "CREATE TABLE retention_receipts (\n            request_id TEXT PRIMARY KEY, namespace TEXT NOT NULL,\n            workspace TEXT NOT NULL, actor_json TEXT NOT NULL,\n            receipt_json TEXT NOT NULL, audit_event_id INTEGER NOT NULL\n        )"
+    ],
+    [
+      "trigger",
+      "retention_receipts_no_delete",
+      "retention_receipts",
+      "CREATE TRIGGER retention_receipts_no_delete\n            BEFORE DELETE ON retention_receipts BEGIN\n            SELECT RAISE(ABORT, 'retention receipts are immutable'); END"
+    ],
+    [
+      "trigger",
+      "retention_receipts_no_update",
+      "retention_receipts",
+      "CREATE TRIGGER retention_receipts_no_update\n            BEFORE UPDATE ON retention_receipts BEGIN\n            SELECT RAISE(ABORT, 'retention receipts are immutable'); END"
+    ],
+    [
+      "table",
+      "retrieval_log",
+      "retrieval_log",
+      "CREATE TABLE retrieval_log (\n                    fact_id TEXT NOT NULL, workspace TEXT NOT NULL,\n                    query TEXT, at TEXT\n                )"
+    ],
+    [
+      "index",
+      "rl_fact",
+      "retrieval_log",
+      "CREATE INDEX rl_fact ON retrieval_log(fact_id)"
+    ],
+    [
+      "table",
+      "schema_meta",
+      "schema_meta",
+      "CREATE TABLE schema_meta (\n                    key TEXT PRIMARY KEY, value TEXT NOT NULL\n                )"
+    ],
+    [
+      "index",
+      "scope_status",
+      "memories",
+      "CREATE INDEX scope_status ON memories(namespace,workspace,status)"
+    ],
+    [
+      "table",
+      "semantic_candidates",
+      "semantic_candidates",
+      "CREATE TABLE semantic_candidates (\n                    id TEXT PRIMARY KEY, namespace TEXT NOT NULL, workspace TEXT NOT NULL,\n                    content TEXT NOT NULL, source TEXT NOT NULL, category TEXT NOT NULL DEFAULT 'general',\n                    status TEXT NOT NULL DEFAULT 'pending', agent TEXT, deployment TEXT, session TEXT, provenance TEXT, source_turn_id TEXT, claim_type TEXT, proposed_scope TEXT,\n                    created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),\n                    updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),\n                    retry_count INTEGER NOT NULL DEFAULT 0, error TEXT, embedding TEXT, embedding_provider TEXT,\n                    memory_id TEXT UNIQUE, expires_at TEXT, idempotency_key TEXT UNIQUE,\n                    CHECK(status IN ('pending','approved','rejected','failed','expired'))\n                )"
+    ],
+    [
+      "index",
+      "semantic_candidates_memory",
+      "semantic_candidates",
+      "CREATE INDEX semantic_candidates_memory ON semantic_candidates(memory_id)"
+    ],
+    [
+      "index",
+      "semantic_candidates_scope_status",
+      "semantic_candidates",
+      "CREATE INDEX semantic_candidates_scope_status ON semantic_candidates(namespace,workspace,status,created_at)"
+    ],
+    [
+      "table",
+      "source_turn_receipts",
+      "source_turn_receipts",
+      "CREATE TABLE source_turn_receipts (\n            source_turn_id TEXT PRIMARY KEY, actor_json TEXT NOT NULL,\n            payload_hash TEXT NOT NULL, receipt_json TEXT NOT NULL\n        )"
+    ],
+    [
+      "trigger",
+      "source_turn_receipts_no_delete",
+      "source_turn_receipts",
+      "CREATE TRIGGER source_turn_receipts_no_delete\n            BEFORE DELETE ON source_turn_receipts BEGIN\n            SELECT RAISE(ABORT, 'source receipts are immutable'); END"
+    ],
+    [
+      "trigger",
+      "source_turn_receipts_no_replace",
+      "source_turn_receipts",
+      "CREATE TRIGGER source_turn_receipts_no_replace\n            BEFORE INSERT ON source_turn_receipts\n            WHEN EXISTS (SELECT 1 FROM source_turn_receipts WHERE source_turn_id=NEW.source_turn_id)\n            BEGIN SELECT RAISE(ABORT, 'source receipts are immutable'); END"
+    ],
+    [
+      "trigger",
+      "source_turn_receipts_no_update",
+      "source_turn_receipts",
+      "CREATE TRIGGER source_turn_receipts_no_update\n            BEFORE UPDATE ON source_turn_receipts BEGIN\n            SELECT RAISE(ABORT, 'source receipts are immutable'); END"
+    ],
+    [
+      "index",
+      "source_turn_scope",
+      "source_turns",
+      "CREATE INDEX source_turn_scope ON source_turns(namespace,workspace,conversation_id,session_id)"
+    ],
+    [
+      "table",
+      "source_turns",
+      "source_turns",
+      "CREATE TABLE source_turns (id TEXT PRIMARY KEY, namespace TEXT NOT NULL, workspace TEXT NOT NULL, conversation_id TEXT NOT NULL, session_id TEXT NOT NULL, turn_id TEXT NOT NULL, actor TEXT NOT NULL, observed_at TEXT NOT NULL, content_hash TEXT NOT NULL, redacted_content TEXT NOT NULL, retention TEXT NOT NULL, extractor_version TEXT NOT NULL, status TEXT NOT NULL, redaction TEXT NOT NULL, candidate_id TEXT, created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')), UNIQUE(namespace,workspace,conversation_id,session_id,turn_id))"
+    ],
+    [
+      "trigger",
+      "source_turns_no_delete",
+      "source_turns",
+      "CREATE TRIGGER source_turns_no_delete BEFORE DELETE ON source_turns BEGIN SELECT RAISE(ABORT, 'source turns are immutable'); END"
+    ],
+    [
+      "trigger",
+      "source_turns_no_replace",
+      "source_turns",
+      "CREATE TRIGGER source_turns_no_replace\n            BEFORE INSERT ON source_turns\n            WHEN EXISTS (SELECT 1 FROM source_turns WHERE id=NEW.id OR\n                (namespace=NEW.namespace AND workspace=NEW.workspace AND\n                 conversation_id=NEW.conversation_id AND session_id=NEW.session_id AND turn_id=NEW.turn_id))\n            BEGIN SELECT RAISE(ABORT, 'source turns are immutable'); END"
+    ],
+    [
+      "trigger",
+      "source_turns_no_update",
+      "source_turns",
+      "CREATE TRIGGER source_turns_no_update BEFORE UPDATE ON source_turns BEGIN SELECT RAISE(ABORT, 'source turns are immutable'); END"
+    ],
+    [
+      "table",
+      "stale_revalidation_events",
+      "stale_revalidation_events",
+      "CREATE TABLE stale_revalidation_events (\n                    event_id TEXT PRIMARY KEY, namespace TEXT NOT NULL, workspace TEXT NOT NULL,\n                    fact_id TEXT NOT NULL, prior_state TEXT NOT NULL, new_state TEXT NOT NULL,\n                    evidence_json TEXT NOT NULL, actor TEXT NOT NULL, request_id TEXT,\n                    payload_hash TEXT, policy_version TEXT NOT NULL,\n                    created_at TEXT NOT NULL, result_json TEXT NOT NULL\n                )"
+    ],
+    [
+      "index",
+      "stale_revalidation_fact",
+      "stale_revalidation_events",
+      "CREATE INDEX stale_revalidation_fact\n                    ON stale_revalidation_events(namespace,workspace,fact_id,created_at,event_id)"
+    ],
+    [
+      "trigger",
+      "stale_revalidation_no_delete",
+      "stale_revalidation_events",
+      "CREATE TRIGGER stale_revalidation_no_delete\n                    BEFORE DELETE ON stale_revalidation_events BEGIN\n                    SELECT RAISE(ABORT, 'stale revalidation events are immutable');\n                END"
+    ],
+    [
+      "trigger",
+      "stale_revalidation_no_update",
+      "stale_revalidation_events",
+      "CREATE TRIGGER stale_revalidation_no_update\n                    BEFORE UPDATE ON stale_revalidation_events BEGIN\n                    SELECT RAISE(ABORT, 'stale revalidation events are immutable');\n                END"
+    ],
+    [
+      "index",
+      "stale_revalidation_request",
+      "stale_revalidation_events",
+      "CREATE UNIQUE INDEX stale_revalidation_request\n                    ON stale_revalidation_events(namespace,workspace,request_id)\n                    WHERE request_id IS NOT NULL"
+    ],
+    [
+      "table",
+      "store_schema_checkpoints",
+      "store_schema_checkpoints",
+      "CREATE TABLE store_schema_checkpoints (\n    migration_id TEXT NOT NULL, phase TEXT NOT NULL,\n    state TEXT NOT NULL, reader_version INTEGER NOT NULL,\n    writer_version INTEGER NOT NULL, database_id TEXT NOT NULL,\n    precondition TEXT NOT NULL, postcondition TEXT NOT NULL,\n    PRIMARY KEY(migration_id,phase)\n)"
+    ],
+    [
+      "trigger",
+      "store_schema_no_delete",
+      "store_schema_checkpoints",
+      "CREATE TRIGGER store_schema_no_delete\n        BEFORE DELETE ON store_schema_checkpoints BEGIN\n        SELECT RAISE(ABORT, 'schema checkpoints are immutable'); END"
+    ],
+    [
+      "trigger",
+      "store_schema_no_replace",
+      "store_schema_checkpoints",
+      "CREATE TRIGGER store_schema_no_replace\n        BEFORE INSERT ON store_schema_checkpoints WHEN EXISTS (\n            SELECT 1 FROM store_schema_checkpoints\n            WHERE migration_id=NEW.migration_id AND phase=NEW.phase)\n        BEGIN SELECT RAISE(ABORT, 'schema checkpoints are immutable'); END"
+    ],
+    [
+      "trigger",
+      "store_schema_no_update",
+      "store_schema_checkpoints",
+      "CREATE TRIGGER store_schema_no_update\n        BEFORE UPDATE ON store_schema_checkpoints BEGIN\n        SELECT RAISE(ABORT, 'schema checkpoints are immutable'); END"
+    ],
+    [
+      "trigger",
+      "vector_retention_delete",
+      "retention",
+      "CREATE TRIGGER vector_retention_delete\n                AFTER DELETE ON retention BEGIN\n                UPDATE memories SET vector_revision=lower(hex(randomblob(16)))\n                    WHERE id=OLD.fact_id;\n                INSERT INTO forget_cleanup_jobs\n                    (job_id,namespace,workspace,fact_id,resource,created_at,updated_at,generation)\n                SELECT lower(hex(randomblob(16))),namespace,workspace,id,'vector_store',\n                    strftime('%Y-%m-%dT%H:%M:%fZ','now'),strftime('%Y-%m-%dT%H:%M:%fZ','now'),\n                    lower(hex(randomblob(16))) FROM memories WHERE id=OLD.fact_id\n                ON CONFLICT(namespace,workspace,fact_id,resource) DO UPDATE SET\n                    status='pending',generation=excluded.generation,not_before=NULL,\n                    last_error=NULL,completed_at=NULL,updated_at=excluded.updated_at;\n                DELETE FROM embeddings WHERE fact_id=OLD.fact_id;\n                UPDATE schema_meta SET value=CAST(value AS INTEGER)+1 WHERE key='vector_mutation_generation';\n            END"
+    ],
+    [
+      "trigger",
+      "vector_retention_insert",
+      "retention",
+      "CREATE TRIGGER vector_retention_insert\n                AFTER INSERT ON retention BEGIN\n                UPDATE memories SET vector_revision=lower(hex(randomblob(16)))\n                    WHERE id=NEW.fact_id;\n                INSERT INTO forget_cleanup_jobs\n                    (job_id,namespace,workspace,fact_id,resource,created_at,updated_at,generation)\n                SELECT lower(hex(randomblob(16))),namespace,workspace,id,'vector_store',\n                    strftime('%Y-%m-%dT%H:%M:%fZ','now'),strftime('%Y-%m-%dT%H:%M:%fZ','now'),\n                    lower(hex(randomblob(16))) FROM memories WHERE id=NEW.fact_id\n                ON CONFLICT(namespace,workspace,fact_id,resource) DO UPDATE SET\n                    status='pending',generation=excluded.generation,not_before=NULL,\n                    last_error=NULL,completed_at=NULL,updated_at=excluded.updated_at;\n                DELETE FROM embeddings WHERE fact_id=NEW.fact_id;\n                UPDATE schema_meta SET value=CAST(value AS INTEGER)+1 WHERE key='vector_mutation_generation';\n            END"
+    ],
+    [
+      "trigger",
+      "vector_retention_update",
+      "retention",
+      "CREATE TRIGGER vector_retention_update\n                AFTER UPDATE ON retention BEGIN\n                UPDATE memories SET vector_revision=lower(hex(randomblob(16)))\n                    WHERE id=NEW.fact_id;\n                INSERT INTO forget_cleanup_jobs\n                    (job_id,namespace,workspace,fact_id,resource,created_at,updated_at,generation)\n                SELECT lower(hex(randomblob(16))),namespace,workspace,id,'vector_store',\n                    strftime('%Y-%m-%dT%H:%M:%fZ','now'),strftime('%Y-%m-%dT%H:%M:%fZ','now'),\n                    lower(hex(randomblob(16))) FROM memories WHERE id=NEW.fact_id\n                ON CONFLICT(namespace,workspace,fact_id,resource) DO UPDATE SET\n                    status='pending',generation=excluded.generation,not_before=NULL,\n                    last_error=NULL,completed_at=NULL,updated_at=excluded.updated_at;\n                DELETE FROM embeddings WHERE fact_id=NEW.fact_id;\n                UPDATE schema_meta SET value=CAST(value AS INTEGER)+1 WHERE key='vector_mutation_generation';\n            END"
+    ],
+    [
+      "trigger",
+      "vector_source_delete",
+      "memories",
+      "CREATE TRIGGER vector_source_delete AFTER DELETE ON memories BEGIN\n            DELETE FROM embeddings WHERE fact_id=OLD.id;\n            INSERT INTO forget_cleanup_jobs\n            (job_id,namespace,workspace,fact_id,resource,created_at,updated_at,generation)\n            VALUES(lower(hex(randomblob(16))),OLD.namespace,OLD.workspace,\n                   OLD.id,'vector_store',strftime('%Y-%m-%dT%H:%M:%fZ','now'),\n                   strftime('%Y-%m-%dT%H:%M:%fZ','now'),lower(hex(randomblob(16))))\n            ON CONFLICT(namespace,workspace,fact_id,resource) DO UPDATE SET\n                status='pending',generation=excluded.generation,not_before=NULL,\n                last_error=NULL,completed_at=NULL,updated_at=excluded.updated_at;\n            UPDATE schema_meta SET value=CAST(value AS INTEGER)+1 WHERE key='vector_mutation_generation';\n        END"
+    ],
+    [
+      "trigger",
+      "vector_source_id_change",
+      "memories",
+      "CREATE TRIGGER vector_source_id_change AFTER UPDATE OF id ON memories\n            WHEN OLD.id IS NOT NEW.id BEGIN\n            INSERT INTO forget_cleanup_jobs\n            (job_id,namespace,workspace,fact_id,resource,created_at,updated_at,generation)\n            VALUES(lower(hex(randomblob(16))),OLD.namespace,OLD.workspace,\n                   OLD.id,'vector_store',strftime('%Y-%m-%dT%H:%M:%fZ','now'),\n                   strftime('%Y-%m-%dT%H:%M:%fZ','now'),lower(hex(randomblob(16))))\n            ON CONFLICT(namespace,workspace,fact_id,resource) DO UPDATE SET\n                status='pending',generation=excluded.generation,not_before=NULL,\n                last_error=NULL,completed_at=NULL,updated_at=excluded.updated_at;\n        END"
+    ],
+    [
+      "trigger",
+      "vector_source_insert",
+      "memories",
+      "CREATE TRIGGER vector_source_insert AFTER INSERT ON memories BEGIN\n            UPDATE memories SET vector_revision=lower(hex(randomblob(16))) WHERE id=NEW.id;\n            UPDATE schema_meta SET value=CAST(value AS INTEGER)+1 WHERE key='vector_mutation_generation';\n        END"
+    ],
+    [
+      "trigger",
+      "vector_source_update",
+      "memories",
+      "CREATE TRIGGER vector_source_update AFTER UPDATE OF id,content,namespace,workspace,status,source,category,memory_type,preference_state,t_valid,t_invalid,parent_id,document_name,chain_root,created_at,stale_checked_at,superseded_by,visibility,owner_agent,owner_deployment,provenance_status,provenance_complete,provenance_ref,provenance_hash,provenance_version,stale_status,stale_source_hash,stale_source_version,conflict_status,conflict_group,filtered_reason,support_score,threshold_version,rejection_reason\n            ON memories WHEN OLD.id IS NOT NEW.id OR OLD.content IS NOT NEW.content OR OLD.namespace IS NOT NEW.namespace OR OLD.workspace IS NOT NEW.workspace OR OLD.status IS NOT NEW.status OR OLD.source IS NOT NEW.source OR OLD.category IS NOT NEW.category OR OLD.memory_type IS NOT NEW.memory_type OR OLD.preference_state IS NOT NEW.preference_state OR OLD.t_valid IS NOT NEW.t_valid OR OLD.t_invalid IS NOT NEW.t_invalid OR OLD.parent_id IS NOT NEW.parent_id OR OLD.document_name IS NOT NEW.document_name OR OLD.chain_root IS NOT NEW.chain_root OR OLD.created_at IS NOT NEW.created_at OR OLD.stale_checked_at IS NOT NEW.stale_checked_at OR OLD.superseded_by IS NOT NEW.superseded_by OR OLD.visibility IS NOT NEW.visibility OR OLD.owner_agent IS NOT NEW.owner_agent OR OLD.owner_deployment IS NOT NEW.owner_deployment OR OLD.provenance_status IS NOT NEW.provenance_status OR OLD.provenance_complete IS NOT NEW.provenance_complete OR OLD.provenance_ref IS NOT NEW.provenance_ref OR OLD.provenance_hash IS NOT NEW.provenance_hash OR OLD.provenance_version IS NOT NEW.provenance_version OR OLD.stale_status IS NOT NEW.stale_status OR OLD.stale_source_hash IS NOT NEW.stale_source_hash OR OLD.stale_source_version IS NOT NEW.stale_source_version OR OLD.conflict_status IS NOT NEW.conflict_status OR OLD.conflict_group IS NOT NEW.conflict_group OR OLD.filtered_reason IS NOT NEW.filtered_reason OR OLD.support_score IS NOT NEW.support_score OR OLD.threshold_version IS NOT NEW.threshold_version OR OLD.rejection_reason IS NOT NEW.rejection_reason BEGIN\n            UPDATE memories SET vector_revision=lower(hex(randomblob(16))) WHERE id=NEW.id;\n            DELETE FROM embeddings WHERE fact_id=OLD.id;\n            INSERT INTO forget_cleanup_jobs\n            (job_id,namespace,workspace,fact_id,resource,created_at,updated_at,generation)\n            VALUES(lower(hex(randomblob(16))),NEW.namespace,NEW.workspace,\n                   NEW.id,'vector_store',strftime('%Y-%m-%dT%H:%M:%fZ','now'),\n                   strftime('%Y-%m-%dT%H:%M:%fZ','now'),lower(hex(randomblob(16))))\n            ON CONFLICT(namespace,workspace,fact_id,resource) DO UPDATE SET\n                status='pending',generation=excluded.generation,not_before=NULL,\n                last_error=NULL,completed_at=NULL,updated_at=excluded.updated_at;\n            UPDATE schema_meta SET value=CAST(value AS INTEGER)+1 WHERE key='vector_mutation_generation';\n        END"
+    ],
+    [
+      "table",
+      "working_memory",
+      "working_memory",
+      "CREATE TABLE working_memory (\n                    session_id TEXT NOT NULL, seq INTEGER PRIMARY KEY AUTOINCREMENT,\n                    memory_id TEXT NOT NULL\n                )"
+    ],
+    [
+      "index",
+      "working_memory_session",
+      "working_memory",
+      "CREATE INDEX working_memory_session ON working_memory(session_id, seq)"
+    ]
+  ],
+  "metadata": [
+    [
+      "audit_chain_legacy_max_id",
+      "0"
+    ],
+    [
+      "audit_chain_version",
+      "audit-chain-v1"
+    ],
+    [
+      "database_id",
+      "00133706-708c-400c-9e30-93e8d40175cf"
+    ],
+    [
+      "migration_id",
+      "p2-operations-reliability-1"
+    ],
+    [
+      "schema_version",
+      "2"
+    ],
+    [
+      "vector_mutation_generation",
+      "0"
+    ]
+  ],
+  "checkpoints": [
+    [
+      "store-startup-v1",
+      "post",
+      "complete",
+      1,
+      1,
+      "00133706-708c-400c-9e30-93e8d40175cf",
+      "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "7fa9c29128afa9c984ecf30da0c8935c920efb3c8e039b465cbcc8d2b0ebe403"
+    ],
+    [
+      "store-startup-v1",
+      "pre",
+      "complete",
+      1,
+      1,
+      "00133706-708c-400c-9e30-93e8d40175cf",
+      "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
+      "7fa9c29128afa9c984ecf30da0c8935c920efb3c8e039b465cbcc8d2b0ebe403"
+    ]
+  ]
+}
