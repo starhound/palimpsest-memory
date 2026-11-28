@@ -1,4 +1,4 @@
-"""Regression checks for the private tagged-release artifact contract."""
+"""Regression checks for the tagged-release artifact contract."""
 
 import hashlib
 import os
@@ -60,7 +60,7 @@ class ReleaseArtifactWorkflowTests(unittest.TestCase):
                          for name, contents in payloads.items()},
                     )
 
-    def test_only_private_successful_runs_upload_after_all_gates(self):
+    def test_successful_runs_upload_after_all_gates_in_private_and_public_repos(self):
         text = WORKFLOW.read_text()
         action = "uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02"
         self.assertEqual(text.count(action), 1)
@@ -74,7 +74,7 @@ class ReleaseArtifactWorkflowTests(unittest.TestCase):
             "Assemble release checksums",
         ):
             self.assertIn(f"- name: {name}\n", before)
-        self.assertIn("if: ${{ success() && github.event.repository.private }}", upload)
+        self.assertIn("if: ${{ success() }}", upload)
         self.assertRegex(upload, r"retention-days: (?:[1-9]|[12][0-9]|30)\b")
         self.assertIn("if-no-files-found: error", upload)
         self.assertIn("path: dist/", upload)
@@ -94,6 +94,7 @@ class ReleaseArtifactWorkflowTests(unittest.TestCase):
         self.assertIn('docker image load --input "dist/palimpsest-memory-linux-amd64.tar.gz"', command)
         self.assertIn('org.opencontainers.image.revision', command)
         self.assertIn('org.opencontainers.image.version', command)
+        self.assertIn('org.opencontainers.image.source', command)
 
     def test_compose_build_context_does_not_inherit_workspace_files(self):
         command = self.run_command("Build the release image")

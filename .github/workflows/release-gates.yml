@@ -136,6 +136,7 @@ jobs:
           revision=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' "$IMAGE_REF")
           version=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "$IMAGE_REF")
           [[ "$revision" == "$(git rev-parse HEAD)" && "$version" == "${IMAGE_REF##*:}" ]]
+          [[ "$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.source"}}' "$IMAGE_REF")" == https://github.com/starhound/palimpsest-memory ]]
 
       - name: Smoke the standalone release image
         env:
@@ -192,7 +193,7 @@ jobs:
           sha256sum --check --strict SHA256SUMS
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4.6.2
-        if: ${{ success() && github.event.repository.private }}
+        if: ${{ success() }}
         with:
           name: palimpsest-release-${{ github.sha }}-${{ github.run_attempt }}
           path: dist/
