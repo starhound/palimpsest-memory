@@ -370,10 +370,18 @@ gh() {
         printf '%s\\n' 'environment not configured yet' >&2; return 99
       fi ;;
     'api '*releases/tags/*)
+      jq -e '.draft == false' release.json >/dev/null || { printf 'tag read cannot see a draft\\n' >&2; return 1; }
       jq --slurpfile assets <(for f in attached/*.json; do cat "$f"; done) '.assets = $assets' release.json ;;
     'run download '*) touch downloaded; cp fixture-assets/* "${@: -1}" ;;
-    'api --paginate '*releases\\?per_page=100*) [[ ! -e release.json ]] || cat release.json ;;
+    'api --paginate '*releases\\?per_page=100*)
+      if [[ ! -e release.json || -f hide-release-list ]]; then :; else cat release.json; fi ;;
+    'api --method POST repos/starhound/palimpsest-memory/releases --input '*)
+      mkdir -p attached
+      jq -e --arg tag "v$VERSION" --arg sha "$GITHUB_SHA" 'select(.tag_name==$tag and .target_commitish==$sha and .draft==true and .prerelease==false) + {id:51}' "${@: -1}" > release.json || return 99
+      printf 'create\\n' >> writes
+      if [[ -f wrong-create-response ]]; then jq '.body = "unowned draft"' release.json; else cat release.json; fi ;;
     'release create '*) mkdir -p attached; jq -n --rawfile body "${@: -1}" --arg tag "v$VERSION" '{id:51,tag_name:$tag,draft:true,prerelease:false,body:$body}' > release.json; printf 'create\\n' >> writes ;;
+    'api repos/starhound/palimpsest-memory/releases/51') printf '%s\\n' "$2" >> draft-reads; cat release.json ;;
     'api --paginate '*releases/51/assets\\?*) for a in attached/*.json; do [[ ! -e "$a" ]] || cat "$a"; done ;;
     'api '*releases/assets/*)
       id=${2##*/}; name=$(jq -r .name "attached/$id.json"); cat "attached/$name"
@@ -386,7 +394,7 @@ gh() {
       cp "${@: -1}" "attached/$name"; id=$(printf '%s\\n' attached/*.tar.gz attached/*.whl attached/SHA256SUMS | while read -r f; do [[ ! -f "$f" ]] || printf '.\\n'; done | wc -l)
       jq -n --arg name "$name" --argjson id "$id" '{name:$name,id:$id,state:"uploaded"}' > "attached/$id.json"
       printf 'upload %s\\n' "$name" >> writes ;;
-    'api --silent --method PATCH '*) jq '.draft = false' release.json > edited.json; mv edited.json release.json; printf 'publish\\n' >> writes ;;
+    'api --silent --method PATCH repos/starhound/palimpsest-memory/releases/51 '*) jq '.draft = false' release.json > edited.json; mv edited.json release.json; printf 'publish\\n' >> writes ;;
     *) printf 'unexpected gh: %s\\n' "$*" >&2; return 99 ;;
   esac
 }
@@ -495,6 +503,24 @@ docker() {
         result = self.invoke('publish', **{**env, 'PUBLIC_RELEASE_ENV_ID': ''})
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('PUBLIC_RELEASE_ENVIRONMENT_ID', result.stderr)
+
+    def test_new_draft_publishes_when_collection_does_not_show_it_yet(self):
+        (self.root / 'registry-public').touch()
+        (self.root / 'hide-release-list').touch()
+        result = self.invoke('publish', **self.publish_env())
+        self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
+        self.assertEqual(json.loads((self.root / 'release.json').read_text())['draft'], False)
+        self.assertEqual((self.root / 'writes').read_text().splitlines().count('create'), 1)
+        self.assertEqual((self.root / 'draft-reads').read_text().splitlines(),
+                         [f'repos/{REPO}/releases/51'])
+
+    def test_unowned_create_response_is_rejected_before_attaching_assets(self):
+        (self.root / 'registry-public').touch()
+        (self.root / 'wrong-create-response').touch()
+        result = self.invoke('publish', **self.publish_env())
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('created draft identity did not match', result.stderr)
+        self.assertEqual((self.root / 'writes').read_text().splitlines(), ['push', 'create'])
 
     def test_registry_identity_comes_from_archive_bytes_and_anonymous_pull(self):
         (self.root / 'registry-public').touch()

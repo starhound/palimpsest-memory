@@ -304,10 +304,15 @@ See the README at this tag for the source quickstart and backend configuration.
 
 <!-- palimpsest-promotion:$GITHUB_SHA -->
 EOF
-  gh release create "$tag" -R "$repo" --verify-tag --draft --prerelease=false --target "$GITHUB_SHA" \
-    --title "Palimpsest Memory $VERSION" --notes-file "$work/notes.md"
-  release=$(read_release)
-  release_id=$(jq -er '.id' <<< "$release")
+  # The stable tag has already been verified. Bind this draft to the numeric
+  # ID returned by creation rather than relying on the release list to show it.
+  jq -n --arg tag "$tag" --arg sha "$GITHUB_SHA" --arg title "Palimpsest Memory $VERSION" \
+    --rawfile body "$work/notes.md" \
+    '{tag_name:$tag,target_commitish:$sha,name:$title,body:$body,draft:true,prerelease:false}' > "$work/create-release.json"
+  gh api --method POST "$api/releases" --input "$work/create-release.json" > "$work/created-release.json" || fail 'could not create release draft'
+  jq -s '.' "$work/created-release.json" > "$work/created-release-list.json"
+  release=$(verify release "$work/created-release-list.json" "$VERSION" "$GITHUB_SHA") || fail 'created draft identity did not match'
+  release_id=$(jq -er --arg sha "$GITHUB_SHA" 'select(.draft == true and .target_commitish == $sha)|.id' <<< "$release") || fail 'created draft ID or target did not match'
 fi
 if [[ "$(jq -r .draft <<< "$release")" == true ]]; then
   attached=$(read_assets true)
@@ -333,7 +338,9 @@ if [[ "$(jq -r .draft <<< "$release")" == true ]]; then
   verify manifest "$work/effective.json" "$config_digest" "$work/layers" || fail 'registry tag changed during promotion'
   hash=$(sha256sum "$work/effective.json")
   [[ "sha256:${hash%% *}" == "$expected_digest" ]] || fail 'registry tag changed during promotion'
-  current=$(read_release)
+  gh api "$api/releases/$release_id" > "$work/current-release.json" || fail 'could not read back the release draft by ID'
+  jq -s '.' "$work/current-release.json" > "$work/current-release-list.json"
+  current=$(verify release "$work/current-release-list.json" "$VERSION" "$GITHUB_SHA") || fail 'release draft changed during promotion'
   jq -e --argjson id "$release_id" '.id == $id and .draft == true' <<< "$current" >/dev/null || fail 'release draft changed during promotion'
   # Edit the exact verified draft ID; do not use a tag lookup for the write.
   gh api --silent --method PATCH "$api/releases/$release_id" -F draft=false -f make_latest=true
