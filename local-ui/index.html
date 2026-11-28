@@ -1,0 +1,3583 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Learn, use and operate evidence-backed agent memory">
+      
+      
+      
+        <link rel="canonical" href="https://starhound.github.io/palimpsest-memory/local-ui/">
+      
+      
+        <link rel="prev" href="../guides/">
+      
+      
+        <link rel="next" href="../workspace-workflows/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.1">
+    
+    
+      
+        <title>Search in the local UI - Palimpsest Memory</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.484c7ddc.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.ab4e12ef.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/docs.css">
+    
+      <link rel="stylesheet" href="../assets/stylesheets/home.css">
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="teal">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#use-the-workspace-ui" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow md-header--lifted" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="Palimpsest Memory" class="md-header__button md-logo" aria-label="Palimpsest Memory" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Palimpsest Memory
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Search in the local UI
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="teal"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="teal"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/starhound/palimpsest-memory" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    starhound/palimpsest-memory
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+    
+      
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href=".." class="md-tabs__link">
+          
+  
+  
+    
+  
+  Start
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../guides/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Guides
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../engine/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Engine
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../operations/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Operate
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../reference/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../evidence/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Evidence
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ul>
+  </div>
+</nav>
+    
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="Palimpsest Memory" class="md-nav__button md-logo" aria-label="Palimpsest Memory" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    Palimpsest Memory
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/starhound/palimpsest-memory" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    starhound/palimpsest-memory
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href=".." class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Start
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_1" id="__nav_1_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_1_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_1">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Start
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../product-tour/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Product tour
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../getting-started/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Install and first memory
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Guides
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Guides
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guides/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Use Palimpsest
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Search in the local UI
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Search in the local UI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#reading-preferences-and-session-navigation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reading preferences and session navigation
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#explicit-repository-metadata-confirmation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Explicit repository metadata confirmation
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#find-your-way-around" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Find your way around
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#follow-evidence-through-the-workspace" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Follow evidence through the workspace
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#navigation-scope-and-session-state" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Navigation, scope, and session state
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#review-settings-drafts-before-applying" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Review settings drafts before applying
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#read-lifecycle-counts-in-their-proper-scope" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Read lifecycle counts in their proper scope
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#understand-system-checks-and-diagnostic-privacy" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Understand System checks and diagnostic privacy
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#start-on-loopback" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Start on loopback
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#optional-direct-lan-https" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Optional direct LAN HTTPS
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#optional-administration-and-effective-settings" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Optional administration and effective settings
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Optional administration and effective settings">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#git-revision-observations-in-alias-previews" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Git revision observations in alias previews
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#tls-peer-refusal-boundary" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        TLS peer refusal boundary
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#service-operation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Service operation
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#dashboard-sections" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Dashboard sections
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#read-only-project-evidence" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Read-only project evidence
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Read-only project evidence">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#find-task-source-context" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Find task source context
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#preview-an-operator-allowed-repository" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Preview an operator-allowed repository
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#recovering-a-stopped-overview-renderer" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Recovering a stopped overview renderer
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#explicit-metadata-registration-api" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Explicit metadata registration API
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../workspace-workflows/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Workspace workflows
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Capture and review
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sources/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Connected sources and RAG
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../source-connections/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Provider setup
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Connect an agent
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../hermes-credentials/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Hermes credentials
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../brain-map/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory graph preview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../graph-activity/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Graph activity receipts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sessions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sessions and handoffs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../coding/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Code intelligence
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../autonomous-loop/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Autonomous-loop receipts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Engine
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Engine
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../engine/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    How the engine works
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../retrieval/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Retrieval flow
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../lexical-alias-packs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reviewed lexical aliases
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../retrieval-policy-rollback/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Retrieval policy rollback
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../engine-techniques/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Techniques and algorithms
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Operate
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Operate
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Run and maintain
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../global-http-shutdown/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Global HTTP shutdown
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../mcp-http-shutdown/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MCP HTTP shutdown
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../deployment/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Deploy a service
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../degraded-read-only-mode/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Degraded read-only mode
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../read-overload/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Read overload handling
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../security/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Security and privacy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../admin-settings-authorization/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Admin settings authorization
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../recovery/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Backup and recovery
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../snapshot-verification/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Snapshot verification
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ci-runner-scale-zero/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CI runner scale probe
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ci-browser-runtime/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CI browser runtime
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ci-browser-runtime-trust/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Browser artifact trust and keys
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ci-dependency-caches/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CI dependency caches
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../reference/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_5" id="__nav_5_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    HTTP and Python API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/operations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Operation catalog
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_5_4" id="__nav_5_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Optional backends
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_5_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Optional backends
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../backends/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../vector-validation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Vector validation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../backend-projection/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Explicit projection
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../backend-switching/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Switching and parity
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../opensearch-memory-authority/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OpenSearch memory authority
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../vendor-safeguards/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Vendor safeguards
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../mongodb/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MongoDB
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../weaviate/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Weaviate
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../development/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Contributing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Evidence
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Evidence
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../evidence/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Evidence and limits
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../evaluation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Evaluation method
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../feature-acceptance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Feature acceptance
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../handoff-validation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Handoff validation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#reading-preferences-and-session-navigation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reading preferences and session navigation
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#explicit-repository-metadata-confirmation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Explicit repository metadata confirmation
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#find-your-way-around" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Find your way around
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#follow-evidence-through-the-workspace" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Follow evidence through the workspace
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#navigation-scope-and-session-state" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Navigation, scope, and session state
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#review-settings-drafts-before-applying" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Review settings drafts before applying
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#read-lifecycle-counts-in-their-proper-scope" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Read lifecycle counts in their proper scope
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#understand-system-checks-and-diagnostic-privacy" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Understand System checks and diagnostic privacy
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#start-on-loopback" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Start on loopback
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#optional-direct-lan-https" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Optional direct LAN HTTPS
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#optional-administration-and-effective-settings" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Optional administration and effective settings
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Optional administration and effective settings">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#git-revision-observations-in-alias-previews" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Git revision observations in alias previews
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#tls-peer-refusal-boundary" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        TLS peer refusal boundary
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#service-operation" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Service operation
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#dashboard-sections" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Dashboard sections
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#read-only-project-evidence" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Read-only project evidence
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Read-only project evidence">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#find-task-source-context" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Find task source context
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#preview-an-operator-allowed-repository" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Preview an operator-allowed repository
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#recovering-a-stopped-overview-renderer" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Recovering a stopped overview renderer
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#explicit-metadata-registration-api" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Explicit metadata registration API
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="use-the-workspace-ui">Use the workspace UI<a class="headerlink" href="#use-the-workspace-ui" title="Permanent link">&para;</a></h1>
+<p>The standalone viewer is separate from the Hermes WebUI extension. It reads the
+existing engine through authenticated HTTP. Its normal viewer session cannot
+mutate memory; it never opens SQLite directly or starts another engine. Optional
+administration requires a server-reported management capability. Configured SSO
+roles/groups or a separate local admin code can enable it, as described below.
+The responsive workspace includes inventory, search, readable evidence
+inspectors, projects, lifecycle, system information and the default orbitable 3D
+sphere. The Review inbox and Integrations add explicit reviewed writes under the
+separate management session. Provider logos and typography are served locally.
+See <a href="../sources/">connected sources and document RAG</a> for provider authorization,
+selected repository/document indexing, scheduled freshness and memory proposals.</p>
+<p><strong>Path:</strong> start the existing engine → start the viewer → read the private login code → sign in → search → inspect evidence details.</p>
+<p>For engine setup see <a href="../deployment/">Deployment</a>; for understanding an empty result see <a href="../retrieval/#diagnosing-missing-recall">Retrieval</a>.</p>
+<h2 id="reading-preferences-and-session-navigation">Reading preferences and session navigation<a class="headerlink" href="#reading-preferences-and-session-navigation" title="Permanent link">&para;</a></h2>
+<p><strong>Settings → Appearance</strong> offers System, Light and Dark. System follows the
+device preference. The choice belongs to this signed-in browser session and
+resets at sign-out. In the library, Comfortable and Compact density change row
+spacing while retaining statement text size, expanded rows and usable controls.
+The inspector-surface preference offers ambient or opaque reading panels on the
+sphere without changing its point colors, depth, camera or stored connections.</p>
+<p>Pin up to six existing workspace destinations for this browser session. The
+manager opens in the workspace content area while keeping the current view
+mounted underneath; closing returns to that task. Reorder or remove a pin
+without navigating. A pin contains only an allowlisted destination slug, and
+sign-out clears the pin preference. Pins do not store record IDs, search queries
+or statement text.</p>
+<p>Contextual help explains settings conflicts, expired administration and missing
+project aliases in a side panel. Closing restores focus and the current draft.
+The steps can return to the existing task or open a shipped public guide; they
+cannot reload values, apply settings, register a repository or change access.
+A missing topic uses the nearest supported guide and says so.</p>
+<h2 id="explicit-repository-metadata-confirmation">Explicit repository metadata confirmation<a class="headerlink" href="#explicit-repository-metadata-confirmation" title="Permanent link">&para;</a></h2>
+<p>In <strong>Projects</strong>, select an operator-configured alias, enable the separate local
+administrator session in <strong>Settings</strong>, then choose <strong>Preview repository</strong>. For a
+Git-root preview with a HEAD revision, review the alias, server-derived namespace
+and workspace, and exact revision. Select <strong>Confirm metadata-only registration
+for this alias and HEAD</strong>, then <strong>Register repository metadata</strong>. Ordinary local
+login alone cannot register; the existing authenticated, CSRF-protected viewer
+proxy calls <code>code_repository_register</code> and records an auditable receipt.</p>
+<p>The preview and confirmation are HEAD-only point-in-time observations, not a
+binding of dirty source bytes or future filesystem state. A changed HEAD is
+refused: obtain a new preview and explicitly confirm the new revision. Directory
+previews without a Git-root HEAD deliberately have no registration control.
+Success is labeled <strong>Registered metadata only; not indexed.</strong> Source-file reads,
+indexing, content ingestion and memory approval remain separate operations.</p>
+<p>The Projects screen also shows a workspace workflow ledger. It records only
+successful UI responses observed in the current browser session, plus explicit
+failed or unknown outcomes. Each gate remains unknown until its own operation
+returns; inspecting an existing index does not imply registration, and setting
+up provider authorization does not imply indexing. The ledger can span separate
+repository and document sources, so it does not claim that unrelated receipts
+form one provenance chain. It stores opaque IDs, operation names and revision or
+evidence hashes, not task text or source passages. Logout clears the ledger.</p>
+<p>A synchronous pending guard prevents double submission. Closing the dialog does
+not cancel an in-flight write; reopening the same alias/revision in the mounted
+Projects view retains its pending, completed or unknown state. A transport error
+may occur after a commit: the UI reports <strong>outcome unknown</strong> and does not retry.
+Ask an operator to reconcile that request rather than opening a new session to
+repeat it. Attempt tracking is transient component memory, not a durable recovery
+ledger; navigation/reload does not establish whether a prior request committed.
+Admin revocation removes confirmation controls after refusal; logout clears the
+view. Alias-only browser input cannot select filesystem paths or server scope.</p>
+<p>The executable isolated workflow is <code>cd ui &amp;&amp; npm ci --ignore-scripts &amp;&amp; npm run
+build &amp;&amp; PALIMPSEST_TEST_PYTHON=/path/to/python3.14 node test-registration-confirmation.cjs</code>. It starts disposable Store/HTTP/viewer
+instances and Chromium, not production ingestion. Source/browser verification is
+separate from deployed UI availability and representative human task benefit.</p>
+<h2 id="find-your-way-around">Find your way around<a class="headerlink" href="#find-your-way-around" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>Overview</strong> shows the current scoped active inventory, pending candidates and
+  maintenance findings. Its category/provenance summaries have exact-count tables.</li>
+<li><strong>All memories</strong> filters stored records. <strong>Search</strong> returns eligible evidence; inspect a result for its source,
+  provenance and recorded history. Stored membership does not guarantee recall.</li>
+<li><strong>Brain map</strong> opens the orbitable 3D sphere. Memory, repository and document
+  points retain distinct markers; hues and depth help distinguish connections.
+  The 2D overview and query snapshot are separate views. The <strong>BSC lab</strong> uses
+  explicit synthetic operands to explain bit operations; it does not display
+  live memory vectors.</li>
+<li><strong>Integrations</strong> lists provider capabilities and connection requirements.
+  Connect an individually authorized account or an operator-approved profile,
+  select its returned repository/document scope, then index its evidence.
+  Source details show the indexed revision and returned refresh/reuse metrics;
+  missing metrics stay unreported. Indexing does not automatically save memories.</li>
+<li>
+<p><strong>Review inbox</strong> compares a proposed statement with its exact source evidence.
+  For captured conversation candidates it shows the immutable source span beside
+  the proposed statement, source and statement hashes, and captured/current
+  consent when reported. A missing consent value remains unreported; the UI does
+  not infer an affirmative grant. The separate admin session is required to
+  inspect another principal's candidate and make an explicit decision. Saving
+  requires an exact statement hash and backend source/consent revalidation;
+  source-derived memory visibility starts private. A successful decision still
+  needs a separate eligible-recall request before the Recall gate is complete.
+  It also shows authorized unresolved source-support changes and conservative
+  duplicate groups. Support changes are non-actionable hash/revision notices;
+  exact duplicate-group dismissal hides only that reviewed membership and does
+  not change candidate or memory state.</p>
+</li>
+<li>
+<p><strong>Lifecycle</strong> separates historical lifecycle counts from the active inventory
+  and reports maintenance findings. <strong>System</strong> shows the serving version, commit,
+  reported native scoring mode and current capability checks.</p>
+</li>
+<li><strong>Settings</strong> shows effective configuration. Its separate management login is
+  distinct from whether the engine offers editable numeric tuning; unavailable
+  tuning remains disabled after a successful login.</li>
+</ul>
+<p>On narrow screens the bottom navigation opens Workspace, Review and Atlas;
+<strong>More</strong> contains the other sections. The toolbar Account menu and workspace footer provide snapshot refresh and
+sign-out. Tablet layouts use a Sections drawer; Escape closes a drawer or open
+menu and restores its control.</p>
+<h2 id="follow-evidence-through-the-workspace">Follow evidence through the workspace<a class="headerlink" href="#follow-evidence-through-the-workspace" title="Permanent link">&para;</a></h2>
+<p>The Library has removable applied-filter chips and exact lifecycle facets, a
+10/25/50/100-record page-size control, expandable statements, and a read-only
+comparison of two returned records. Comparison displays returned values without
+choosing a winner. A failed collection read retains prior rows as stale and
+disables their actions until a fresh read succeeds; permission refusal withdraws
+protected rows.</p>
+<p>The inspector provides bounded Previous/Next navigation through the current
+returned page or search results. It cancels superseded detail reads, keeps focus
+on the same navigation control, and preserves the calling list's filters and
+page. Local provenance/history filters do not call the engine. Copy actions are
+explicit, safe returned HTTP(S) locators open separately, and timestamps retain
+raw values when their timezone is not reported. Correction diffs retain their
+engine-reported basis and truncation limits.</p>
+<p><strong>Show this record in the sphere</strong> requests that exact memory ID in the completed
+authorized snapshot and uses the existing frame-selection camera action. A
+missing record or failed snapshot produces an explicit unavailable result; it
+never chooses a similar point. <strong>Return to inspected record</strong> restores the
+calling section and re-reads that exact ID.</p>
+<p>Search reports returned results and its limit separately from stored inventory.
+Keyboard movement stays within those returned IDs. Its recent-query picker is
+private browser memory only: choosing a query fills the input without submitting
+it. Clear, sign-out, access denial, and scope replacement remove that history.
+<strong>Filter inventory by this phrase</strong> is a separate explicit action that applies a
+text filter to active inventory; it does not reproduce recall eligibility,
+ranking, or scores. <strong>Browse stored inventory</strong> opens the general active Library.</p>
+<p>Review queues retain individual exact-evidence decisions. Source proposal groups
+use source/document/engine-revision identifiers, and missing bindings remain
+separate rather than being joined by title. Filtering a group shows its selected
+and remaining population. Queue summaries retain reported bounds and unknown
+values. On phones, Queue and Details panes preserve their mounted context;
+source-support notices can inspect the exact reported memory and return to that
+same notice. Indexing and grouping never authorize saving a memory.</p>
+<h2 id="navigation-scope-and-session-state">Navigation, scope, and session state<a class="headerlink" href="#navigation-scope-and-session-state" title="Permanent link">&para;</a></h2>
+<p><strong>Quick find</strong>, <code>Ctrl+K</code> on Windows/Linux, or <code>⌘K</code> on macOS opens the same section
+picker. Type a section name, use the arrow keys and Enter, or click a result.
+Search is the initial result; choosing it focuses the query field. Escape returns
+focus to the opener. The picker contains navigation destinations, not privileged
+commands. The shortcut hint is hidden while another modal owns keyboard input.</p>
+<p>The skip link moves keyboard focus to the main workspace. Explicit section
+changes focus the destination heading once; refresh does not move focus away
+from an input. Browser Back, Forward, and reload restore an allowlisted section
+route such as <code>#/integrations</code>. Routes contain no search text, record IDs, source
+paths, tokens, or provider callback state. Only that section route is retained
+in tab-scoped session storage for an engine SSO return; it never replays a write.</p>
+<p>The scope disclosure includes both namespace and workspace on every viewport.
+<strong>Copy scope</strong> copies only that pair. It is an informational label; changing it
+does not change the serving credential or grant access. The snapshot disclosure
+shows the last successful server timestamp with a date, timezone and relative
+age. When the server omits it, the browser's successful receipt time is labeled
+as such. Pending and failed refreshes retain the previous successful snapshot.</p>
+<h2 id="review-settings-drafts-before-applying">Review settings drafts before applying<a class="headerlink" href="#review-settings-drafts-before-applying" title="Permanent link">&para;</a></h2>
+<p>Settings shows human-readable labels, units, reported bounds, current effective
+values, and process/restart behavior. Operator keys remain available in a detail
+disclosure. A read-only or expired management session cannot edit controls.
+Configured SSO administration links to the existing engine login; local-code
+administration uses the separate code field. A successful engine sign-in alone
+does not imply a management grant. Reloading capability state never repeats a
+settings write.</p>
+<p>Each edited numeric value is checked for its reported type, finiteness, integer
+requirement, and bounds. Inline errors describe the affected field. The review
+summary includes only validated changed values; resetting one draft retains the
+others. <strong>Apply numeric tuning</strong> sends only those changes with the current
+expected version, then reads effective values back. A draft is cleared only when
+that read confirms its submitted value. Failed or uncertain outcomes retain
+unconfirmed drafts and require review before an explicit retry.</p>
+<p>Leaving Settings with unapplied drafts offers Stay, Keep drafts and leave, or
+Discard drafts and leave. Drafts remain in browser memory only. An in-flight
+write must settle before leaving through this guard. Closing/reloading the tab
+uses the browser's unsaved-changes warning; no automatic submission occurs.
+Logout, access denial, and scope replacement clear private session context.</p>
+<h2 id="read-lifecycle-counts-in-their-proper-scope">Read lifecycle counts in their proper scope<a class="headerlink" href="#read-lifecycle-counts-in-their-proper-scope" title="Permanent link">&para;</a></h2>
+<p>Lifecycle displays stable provenance, freshness, conflict, and event categories.
+An explicit zero remains zero. Missing, invalid, or unsupported values stay
+<strong>Not reported</strong>; partial groups explain their coverage without implying a
+storage inconsistency. Historical lifecycle and maintenance aggregates remain
+separate from active-library inventory and from eligible recall.</p>
+<p>The local snapshot label uses the overview's own sample timestamp, with local
+date/time, timezone and a machine-readable time value. Refresh keeps the previous
+successful time beside the counts until a new overview succeeds. A missing or
+invalid server timestamp stays unavailable; the browser does not invent one.</p>
+<p><strong>Active library drill-downs</strong> appears only for a positively reported exact
+active-filter contract with complete count-consistent facets. Choosing a state
+opens its read-only inventory filter and retains the originating facet/count
+separately from current returned page sizes. Results may span multiple pages or
+change after the originating snapshot. Maintenance totals can include historical
+records; their <strong>general active library</strong> links explicitly make no promise to
+filter that historical count. Navigation does not repair, revalidate, forget,
+refresh a record, approve a proposal, or widen scope.</p>
+<h2 id="understand-system-checks-and-diagnostic-privacy">Understand System checks and diagnostic privacy<a class="headerlink" href="#understand-system-checks-and-diagnostic-privacy" title="Permanent link">&para;</a></h2>
+<p>System groups reported capabilities into <strong>Configured</strong>, <strong>Currently active</strong>,
+and <strong>Available to this session</strong>. A configured adapter does not prove a running
+service or an authorized provider account. Missing values remain <strong>Not reported</strong>;
+explicit unknown classifications remain <strong>Unknown</strong>.</p>
+<p>Source-service and provider-account reads are independent. Each has its own last
+successful check time and retry control. A failure retains any prior result as
+stale for transient failures without converting it into a negative capability,
+and the other response remains available. Authorization refusal withdraws prior
+check data and invalidates pending reads; it never keeps privileged account state
+as a stale result. Reads started before a cleared authorization context cannot
+restore their delayed payloads. Retry is explicit. A diagnostic preview is also
+withdrawn on authorization refusal. It becomes available again only after both
+capability checks succeed through explicit fresh reads; a stale preview cannot
+be downloaded during that interval. Transient service failures still retain
+their prior results as stale.
+An explicit capability check returning HTTP 401 clears the diagnostic and its
+download action and returns the viewer to sign-in without automatically retrying
+either capability check.</p>
+<p><strong>Preview diagnostic JSON</strong> freezes the exact reviewed payload before any file is
+created. It lists its fields and shows the JSON that <strong>Confirm diagnostic
+download</strong> will write to a timestamped filename. Cancel creates no download.
+A strict field/value allowlist excludes credentials, provider tokens, account
+identities, source content, filesystem paths, raw errors, and arbitrary nested
+capability data. Null indicates a missing or excluded value. A diagnostic is a
+point-in-time report, not proof of deployment or successful account indexing.</p>
+<p><strong>Help</strong> is reachable in the desktop navigation, mobile More menu, and sign-in
+screen. It explains shortcuts, scope, safe next steps, and the distinct Empty,
+Unavailable, Unknown, and Not reported states, with links to these maintained
+guides.</p>
+<h2 id="start-on-loopback">Start on loopback<a class="headerlink" href="#start-on-loopback" title="Permanent link">&para;</a></h2>
+<p>Install the package, configure the existing backend credential securely in the
+launch environment as <code>PALIMPSEST_TOKEN</code>, then run:</p>
+<div class="highlight"><pre><span></span><code>palimpsest-ui<span class="w"> </span>--backend<span class="w"> </span>http://127.0.0.1:15400<span class="w"> </span>--port<span class="w"> </span><span class="m">17840</span>
+<span class="c1"># Source checkout alternative:</span>
+python<span class="w"> </span>-m<span class="w"> </span>adapters.local_ui<span class="w"> </span>--backend<span class="w"> </span>http://127.0.0.1:15400<span class="w"> </span>--port<span class="w"> </span><span class="m">17840</span>
+</code></pre></div>
+<p>The backend origin must be explicit IPv4 loopback HTTP. Disable public access to
+the backend itself; the viewer is not a general-purpose remote proxy. The viewer
+exposes enumerated inspection, source and review routes with the principal's
+existing namespace/workspace; a browser cannot choose arbitrary backend operations
+or impersonate another principal.</p>
+<p>Open <code>http://127.0.0.1:17840</code>. Obtain a <strong>one-time local UI code</strong>, not the
+provider token, from <code>~/.local/state/palimpsest-ui/login-code</code> on the viewer host.
+The file is private (0600), rotates after a successful login and is removed on
+normal shutdown. Never send the provider token to a browser or paste secrets
+into chat. No third-party scripts, CDN, analytics or external fonts are loaded.</p>
+<p>For another computer, forward the loopback listener through SSH:</p>
+<div class="highlight"><pre><span></span><code>ssh<span class="w"> </span>-N<span class="w"> </span>-L<span class="w"> </span><span class="m">17840</span>:127.0.0.1:17840<span class="w"> </span>memory-host
+</code></pre></div>
+<p>Read the local UI code over a separate SSH session on that host. This requires
+host access; no default password or remotely delivered bootstrap secret exists.
+Sessions expire after one hour and restarting the viewer revokes all sessions.
+Explicit sign-out revokes the current server-side session. The in-memory session
+cap is 16; reaching it clears existing sessions. Ten login attempts per minute
+are permitted globally, so this is a small trusted-host viewer, not a public
+multi-user login service.</p>
+<h2 id="optional-direct-lan-https">Optional direct LAN HTTPS<a class="headerlink" href="#optional-direct-lan-https" title="Permanent link">&para;</a></h2>
+<p>Non-loopback binding is refused without a certificate and key. Bind an explicit
+IPv4 host address, not <code>0.0.0.0</code>. Example (replace documentation address and paths):</p>
+<div class="highlight"><pre><span></span><code>palimpsest-ui<span class="w"> </span>--listen<span class="w"> </span><span class="m">192</span>.0.2.20<span class="w"> </span>--port<span class="w"> </span><span class="m">17840</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--cert<span class="w"> </span>/private/path/viewer-cert.pem<span class="w"> </span>--key<span class="w"> </span>/private/path/viewer-key.pem
+</code></pre></div>
+<p>Use a certificate trusted by your devices and matching the IP address. If using
+a self-signed certificate, verify its SHA-256 fingerprint over a trusted SSH
+channel before trusting it in the browser. TLS sessions use <code>Secure</code>, <code>HttpOnly</code>,
+<code>SameSite=Strict</code> cookies. Plain loopback sessions omit <code>Secure</code> so SSH forwarding
+works without terminating TLS. Keep LAN access restricted by the host firewall;
+no public port forwarding is needed or recommended. The listener accepts the
+exact configured IP/port Host and matching Origin, not arbitrary reverse proxies.</p>
+<p>The server is standard-library Python and makes bounded outbound calls to the
+local provider, without proxy-environment inheritance or redirect following.
+Four concurrent provider calls are permitted; provider failures are explicit
+503 errors, never successful empty searches. Memory text is rendered with
+<code>textContent</code>, not HTML. Results are not truth adjudication or executable advice.
+Private responses are <code>no-store</code>; access logging is disabled to avoid query logs.</p>
+<h2 id="optional-administration-and-effective-settings">Optional administration and effective settings<a class="headerlink" href="#optional-administration-and-effective-settings" title="Permanent link">&para;</a></h2>
+<p>The <strong>Settings</strong> view reads effective engine state: configured provider/backend,
+dimensions, cache counts and supported tuning values. Model identity, endpoints,
+credentials and filesystem paths are hidden. Ordinary authenticated viewers can
+inspect this inventory but cannot apply changes.</p>
+<p>For supported administration, the operator supplies a dedicated admin backend
+credential as <code>PALIMPSEST_UI_ADMIN_TOKEN</code> in the viewer's private launch
+environment, then explicitly enables a separate code file:</p>
+<div class="highlight"><pre><span></span><code>palimpsest-ui<span class="w"> </span>--backend<span class="w"> </span>http://127.0.0.1:15400<span class="w"> </span>--port<span class="w"> </span><span class="m">17840</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--admin-code-file<span class="w"> </span>/absolute/private/viewer-admin-code
+</code></pre></div>
+<p>Keep <code>PALIMPSEST_TOKEN</code> as the ordinary viewer backend credential. Both tokens
+stay on the host. After normal viewer login, unlock administration with the
+separate local admin code. The admin file must be new, private and distinct from
+the normal viewer code. The privileged backend independently enforces admin
+permissions; a browser flag does not grant them.</p>
+<p>Supported updates are the live remote-GPU embedding provider's timeout and
+recovery timeout. Changes use an expected settings version, append an audit event
+and read back effective values; stale versions require a reload. They are
+process-local and restart restores operator configuration. An unavailable
+provider or read-only store cannot accept tuning. Model, endpoint, credentials,
+batch size, backend selection and freshness policy are not editable here.
+Repository directory preview is a separate admin action described under
+<a href="#preview-an-operator-allowed-repository">project evidence</a>; it does not register
+or index a repository. Candidate approval, correction and retention purge are
+not dashboard actions.</p>
+<h3 id="git-revision-observations-in-alias-previews">Git revision observations in alias previews<a class="headerlink" href="#git-revision-observations-in-alias-previews" title="Permanent link">&para;</a></h3>
+<p>For an allowed alias pointing to an exact Git root with a committed HEAD,
+<code>POST /api/project-preview</code> with <code>{"project":"demo"}</code> also returns <code>revision</code>,
+<code>revision_binding: "head-only"</code> and <code>dirty_worktree_bound: false</code>. This is the
+same separately authenticated administrator/CSRF-protected preview used by the
+Projects screen; credentials and server paths remain server-side. The additional
+revision fields are displayed in the confirmation dialog and available in the API response. Plain directories, unborn repositories and nested
+folders retain the existing directory-only response without revision fields.</p>
+<p>Git metadata collection uses a fixed read-only command, isolated Git environment,
+one one-second deadline and a 128-byte output cap; timed-out/oversized children
+are killed and reaped. Existing startup directory-identity checks run before and
+after the observation. These are point-in-time checks, not an atomic filesystem
+snapshot or permission for a later write. HEAD does <strong>not</strong> attest uncommitted
+files, source readability, package origin, installation or runtime behavior.
+Preview does not register, index, ingest or approve anything. A separate explicit
+metadata-registration API and explicit Projects confirmation control are described below.
+Isolated authenticated browser verification is not production deployment.</p>
+<div class="highlight"><pre><span></span><code><span class="nv">PYTHONPATH</span><span class="o">=</span>.<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>unittest<span class="w"> </span>tests.test_local_ui_registration_preview<span class="w"> </span>-v
+</code></pre></div>
+<h2 id="tls-peer-refusal-boundary">TLS peer refusal boundary<a class="headerlink" href="#tls-peer-refusal-boundary" title="Permanent link">&para;</a></h2>
+<p>TLS handshakes run in individual request threads, not in the accept loop. A peer
+that closes before its handshake, sends plaintext to HTTPS, resets the connection
+or exceeds the existing 25-second socket timeout is refused before HTTP handling.
+The request-thread cleanup closes its socket without an application traceback;
+no browser session, login-code rotation or backend dispatch occurs for that peer.
+TLS minimum version, timeout, origin checks, login rate limits and cookie policy
+are unchanged. Unexpected internal handshake errors and errors after the handshake
+still reach the server error handler; this is not blanket traceback suppression.</p>
+<p>This is a narrow source-level lifecycle fix, not connection/thread admission,
+a load/DoS guarantee, production deployment or evidence that all errors are quiet.
+The real-socket regression command is:</p>
+<div class="highlight"><pre><span></span><code><span class="nv">PYTHONPATH</span><span class="o">=</span>.<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>unittest<span class="w"> </span>tests.test_local_ui_tls_refusal<span class="w"> </span>tests.test_local_ui<span class="w"> </span>-v
+</code></pre></div>
+<h2 id="service-operation">Service operation<a class="headerlink" href="#service-operation" title="Permanent link">&para;</a></h2>
+<p>Use a dedicated existing host account, private environment file or secret
+manager and a systemd service executing the pinned checkout/package. The service
+needs its code file directory writable; private certificates and provider
+credentials must remain readable only by its account. Set <code>Restart=on-failure</code>,
+<code>UMask=0077</code>, <code>NoNewPrivileges=yes</code>, and reasonable memory/thread limits. Enabling
+a service is not a successful reboot-persistence test: verify login, positive
+and negative search after installation and check separately after an authorized
+reboot. Do not restart the engine merely to install this viewer.</p>
+<p>No automatic truth correction, conflict resolution, approval, forget, retention
+purge or memory mutation controls are provided. Those require their own explicit
+engine workflows and authorization.</p>
+<div class="pm-next">
+<p><a href="../guides/">← Task guides</a> <a href="../retrieval/">Understand search results →</a> <a href="../security/">Secure the service</a></p>
+</div>
+<h2 id="dashboard-sections">Dashboard sections<a class="headerlink" href="#dashboard-sections" title="Permanent link">&para;</a></h2>
+<p>The React viewer includes these sections:</p>
+<ul>
+<li><strong>Overview:</strong> actual scoped active counts, SVG creation-month and
+  category/provenance distributions, candidate and maintenance totals.
+  Charts count current scoped active survivors, not historical database growth.
+  Each chart has a keyboard-expandable exact-count table alternative.</li>
+<li><strong>All memories:</strong> paginated active scoped inventory, text/category/provenance
+  filters, and a keyboard-accessible record inspector. No search query is needed.</li>
+<li><strong>Search:</strong> context-eligible retrieval, separate from inventory inspection.</li>
+<li><strong>Brain map:</strong> the default progressive 3D inventory atlas with query highlighting,
+  recorded activity, an accessible selector and separate 2D/query evidence views.
+  See the <a href="../brain-map/#entire-collection-3d">atlas workflow and admission limits</a>.</li>
+<li><strong>Projects:</strong> server-configured aliases for bounded indexed counts, graph
+  coverage and hash-checked file citations; task source context and resolved test suggestions, with explicit partial/stale labels.</li>
+<li><strong>Lifecycle:</strong> scoped aggregates including historical records, provenance,
+  freshness labels, conflict state and explicit evidence events.</li>
+<li><strong>System:</strong> SQLite authority, configured retrieval backend, vector availability,
+  version/commit, database identity, count universes and inspection limits.</li>
+</ul>
+<p>The <code>health.active_facts</code> count is database-wide, while the inventory is scoped
+to the server credential. These numbers can legitimately differ. Inventory is
+not a guarantee that every displayed claim is eligible for model context or true.
+Deleted/historical contents, canaries, other scopes, raw sources and credentials
+are not exposed. Aggregates with historical rows are labelled separately.</p>
+<p>Inventory uses a bounded 4 MiB / 10,000-record read, cached for ten seconds and
+then filtered/paginated locally in the authenticated viewer backend. An explicit
+collection refresh bypasses that cache before paging, so a superseded or revoked
+record is not carried into the refreshed map. Exceeding the inventory bound fails
+explicitly; it never presents a truncated list as complete.
+Separate engine reads are sampled, not an atomic cross-operation snapshot.
+Reloading refreshes from the engine; no made-up trend history is displayed.</p>
+<p>Creation months use the actual stored <code>created_at</code> field, normalized to UTC;
+timezone-free dates are treated as UTC. Missing/invalid dates have an explicit
+<code>unknown</code> bucket. Unobserved months are omitted, not interpolated or filled with
+invented zeroes. Category and provenance use <code>category</code> and <code>provenance_status</code>
+from the same complete active inventory snapshot, including unknown labels.
+Each distribution totals that snapshot's active count, not database-wide health
+counts or historical lifecycle counts. These are current survivors grouped by
+their creation date, not past database size, ingestion rate, or proof of truth.
+Charts adapt to mobile, have keyboard-scrollable regions for large distributions,
+and introduce no animation; existing view transitions respect reduced motion.</p>
+<p>The bounded insights handoff bundle is committed in <code>ui/dist/</code>; see
+<code>ui/README.md</code> for isolated build/test commands. Installing it into the packaged
+adapter assets is a separate integration step, not performed by this slice.
+The normal insights session is read-only. Separately configured administration
+can adjust supported process-local tuning; it does not approve memory or index
+repositories.</p>
+<p>Frontend source and reproducible build/test commands are in <code>ui/README.md</code>.
+The production UI serves bundled local assets; building it requires Node, but
+running it does not. Transitions respect <code>prefers-reduced-motion</code>.</p>
+<h2 id="read-only-project-evidence">Read-only project evidence<a class="headerlink" href="#read-only-project-evidence" title="Permanent link">&para;</a></h2>
+<p>First explicitly index a trusted server-accessible repository using the existing
+CLI or authenticated engine operation, in the same namespace/workspace as the
+viewer credential. Indexing is an operator write; this dashboard does not perform it.
+Start the viewer with an explicit allowlist (up to 50 unique aliases):</p>
+<div class="highlight"><pre><span></span><code>palimpsest-ui<span class="w"> </span>--backend<span class="w"> </span>http://127.0.0.1:15400<span class="w"> </span>--port<span class="w"> </span><span class="m">17840</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--repository<span class="w"> </span><span class="nv">app</span><span class="o">=</span>/srv/projects/app<span class="w"> </span>--repository<span class="w"> </span><span class="nv">library</span><span class="o">=</span>/srv/projects/library
+</code></pre></div>
+<p>Sign in from a fresh browser, choose <strong>Projects</strong>, select an alias, then
+<strong>Inspect project</strong>. The fixed proxy calls <code>code_project_overview</code> with at most
+10 sampled files and a 6,000-byte serialized-object budget. The backend still
+requires that this repository was explicitly indexed in the credential scope;
+a configured alias is not authorization. Browsers cannot provide paths, scope,
+operation names, refresh requests, file contents or alternative budgets.</p>
+<p>The view shows indexed revision/current HEAD, file/symbol/module counts,
+languages, resolved/unresolved structural edge counts, and file/line/hash
+citations. Counts describe the index, not present truth or inferred architecture.
+Only sampled citations are hash-checked. Modified or missing sampled files are
+withheld and the view is labeled partial; HEAD equality is not exhaustive
+worktree freshness proof. No implicit refresh, repository registration, source
+execution, project-memory proposal or approval is performed. Use the reviewed
+memory workflow separately; invalidated source links do not automatically erase
+approved memories.</p>
+<p>This is a read-only inspection slice, not a complete project-authoring dashboard:
+arbitrary graph traversal and reviewed-memory controls remain separate acceptance
+work. Explicit repository metadata confirmation is described above. Isolated browser acceptance is not
+installation in the hosted Hermes UI or production activation.</p>
+<h3 id="find-task-source-context">Find task source context<a class="headerlink" href="#find-task-source-context" title="Permanent link">&para;</a></h3>
+<p>In <strong>Projects</strong>, select the configured alias, enter a function name or a bounded
+code task in <strong>Project task</strong>, and choose <strong>Find project context</strong>. The authenticated
+<code>/api/project-context</code> proxy calls the existing <code>code_task_context</code> operation with
+fixed compact detail, at most five results and a 6,000-byte serialized context
+object budget (not a cap on the HTTP envelope). Only the alias and a nonempty task
+of at most 200 characters are accepted; paths, scope, operation and budgets cannot
+be supplied by the browser. Tasks are queries, never executed shell commands.</p>
+<p>The view renders literal source snippets with file/line/revision/SHA-256 citations,
+plus resolved structural test references. Suggested tests have <strong>not</strong> been run.
+Candidate-local freshness is not exhaustive: changed files are withheld without
+refreshing the index, and an unrelated query returns an explicit no-evidence state.
+Authenticated task-context reads do not honor legacy automatic-refresh settings;
+operators must use the separately authorized <code>code_refresh</code> operation. This also
+applies to authenticated HTTP/MCP clients. Legacy unauthenticated in-process callers
+retain their existing opt-in auto-refresh policy. Read requests can still append
+normal audit metadata; this is not a byte-preserving database inspection mode.</p>
+<p>This source slice passed an isolated real-browser/HTTP fixture, not production
+activation or a model task-benefit comparison. Review/approval and arbitrary graph
+navigation remain unimplemented in the dashboard. See <code>ui/README.md</code> for the
+executable fixture and prespecified loopback measurements.</p>
+<h3 id="preview-an-operator-allowed-repository">Preview an operator-allowed repository<a class="headerlink" href="#preview-an-operator-allowed-repository" title="Permanent link">&para;</a></h3>
+<p>An operator may configure an alias with <code>--repository NAME=/absolute/path</code> before
+indexing. In <strong>Settings</strong>, unlock the separately provisioned local admin capability
+(the existing <code>--admin-code-file</code> and server-side <code>PALIMPSEST_UI_ADMIN_TOKEN</code> setup);
+then return to <strong>Projects</strong>, select the alias and choose <strong>Preview allowed repository</strong>.
+An ordinary read-only browser session cannot preview. Never enter the engine token
+in the browser. The fixed <code>POST /api/project-preview</code> accepts only <code>{"project":"NAME"}</code>
+with the existing authenticated cookie, same-origin and <code>X-Palimpsest-UI: 1</code> controls.</p>
+<p>The result shows the alias, point-in-time directory readability, and namespace and
+workspace read from the configured <strong>admin</strong> backend credential's authenticated
+health response. No path or scope can be supplied by the browser. This does not
+prove the viewer read credential has the same scope; operators must deliberately
+align credentials before indexing or inspecting a project. No directory contents,
+source files are read. An available Git-root HEAD is observed with bounded Git
+output and deadline; this is not dirty-worktree freshness. No repository registration, indexing,
+source execution or memory approval takes place; the two <code>*_performed</code> flags report
+this request's behavior, <strong>not</strong> whether a repository was previously registered.</p>
+<p>Every absolute path component is opened through no-follow directory descriptors.
+Device/inode identities must match the viewer's startup observation both before
+and after the bounded backend health call. Symlinks, directory replacements,
+unreadable targets and missing startup identities refuse with a fixed error and
+no path/provider detail. All descriptors close. A target unavailable at startup
+stays unavailable until an explicit operator restart/reconfiguration. This is a
+point-in-time preview, not a lock, exhaustive Git validity check, source-readability guarantee
+or authority for a future write. A later registration operation must independently
+revalidate identity, permissions, scope, CSRF, audit and replay semantics.</p>
+<p>Explicit metadata registration is available through the separate authenticated API
+below and the explicit Projects confirmation control described above. #266 source
+closure remains gated on all applicable exact-head acceptance checks.
+The preview has isolated real HTTP/viewer/Chromium acceptance and a reviewable
+<code>ui/reviews/repository-preview/</code> desktop/mobile fixture; it is not yet a production
+release or human visual approval. Run the focused gate with Python 3.14:</p>
+<div class="highlight"><pre><span></span><code><span class="nv">PYTHONPATH</span><span class="o">=</span>.<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>unittest<span class="w"> </span>tests.test_local_ui_registration_preview<span class="w"> </span>tests.test_local_ui_projects<span class="w"> </span>tests.test_local_ui_context<span class="w"> </span>tests.test_admin_settings<span class="w"> </span>tests.test_admin_settings_adversarial<span class="w"> </span>tests.test_local_ui
+<span class="nb">cd</span><span class="w"> </span>ui<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>npm<span class="w"> </span><span class="nb">test</span>
+</code></pre></div>
+<h3 id="recovering-a-stopped-overview-renderer">Recovering a stopped overview renderer<a class="headerlink" href="#recovering-a-stopped-overview-renderer" title="Permanent link">&para;</a></h3>
+<p>If the frame-budget fallback stops graphics, the complete authorized overview
+remains in the text alternative. <strong>Use graph table</strong> opens and focuses that
+alternative. <strong>Refresh overview</strong> performs a new authenticated read and explicitly
+restarts graphics after successful admission, even when the stored graph is
+unchanged. It clears old query highlighting and recorded search receipts while
+retaining the typed query; a refresh is not a new retrieval event. Unchanged
+background snapshot polls do not silently restart a failed renderer. The existing
+layout/frame deadlines, scope and authentication checks remain in force.</p>
+<p>This behavior is covered through a disposable authenticated Service/HTTP/viewer
+and Chromium, including unchanged graph/geometry, table keyboard access,
+inspection, desktop/mobile and session revocation. The frame-failure input uses
+synthetic animation-frame timestamps, not a production load or latency study.</p>
+<h2 id="explicit-metadata-registration-api">Explicit metadata registration API<a class="headerlink" href="#explicit-metadata-registration-api" title="Permanent link">&para;</a></h2>
+<p>After authenticating both the ordinary viewer session and its separate operator
+admin capability, preview an operator-configured alias and explicitly confirm
+its returned Git HEAD. The endpoint accepts <strong>only</strong> these four fields:</p>
+<div class="highlight"><pre><span></span><code><span class="err">POST /api/project-register</span>
+<span class="err">Content-Type: application/json</span>
+<span class="err">X-Palimpsest-UI: 1</span>
+
+<span class="err">{"project":"demo","expected_revision":"&lt;exact revision from project-preview&gt;","confirmed":true,"request_id":"&lt;new stable 16-128 ASCII alphanumeric-or-hyphen ID&gt;"}</span>
+</code></pre></div>
+<p>Use the authenticated same-origin session cookie; never put the engine bearer
+in browser code. The JSON above illustrates the fields, not literal valid hash
+or request-ID values. An executable isolated real-HTTP example and negative
+controls are in:</p>
+<div class="highlight"><pre><span></span><code><span class="nv">PYTHONPATH</span><span class="o">=</span>.<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>unittest<span class="w"> </span>tests.test_repository_registration_http<span class="w"> </span>tests.test_repository_registration_core<span class="w"> </span>-v
+</code></pre></div>
+<p>The server resolves <code>project</code> against its startup allowlist, rechecks no-follow
+directory identities, and sends the fixed server path to the admin-authenticated
+engine <code>code_repository_register</code> operation. Anonymous, ordinary read-only,
+CSRF-invalid and arbitrary browser paths cannot register. The engine checks
+admin role, server workspace, literal root directory and an isolated bounded
+Git HEAD observation before committing. Git output is capped at 128 bytes with
+a one-second observation deadline; this is not a whole-HTTP latency guarantee.</p>
+<p>The response contains a registration ID, alias, revision, creation time,
+<code>state=registered_not_indexed</code>, <code>revision_binding=head-only</code>,
+<code>dirty_worktree_bound=false</code>, and <code>indexing_performed=false</code>. No repository path
+or source text is returned. Registration creates neither code-index rows nor
+memory facts, and does not refresh, ingest, approve or execute repository code.
+The binding is an actor/scoped historical path-hash and HEAD observation, <strong>not</strong>
+an immutable inode reservation, dirty-content snapshot, source-readability proof
+or future ingestion authority. Directory/HEAD checks are point-in-time, not an
+atomic filesystem lock.</p>
+<p>A required request ID binds the effective payload to server namespace/workspace
+and actor. Identical replay returns the original historical result without
+another audit or Git observation; it does not renew current HEAD authority.
+Changed payload or another actor under the same key conflicts. A different key
+may reconfirm the same metadata row and creates its own confirmation audit.
+Alias collisions with a different path are refused within the same actor/scope.</p>
+<p>The versioned registration tables/checkpoints are created lazily <strong>only inside
+the first successful explicit registration transaction</strong>. Routine Store/Service
+startup does not create them, migrate production data or require their presence
+for other operations. Registration itself refuses partial, unknown or tampered
+registration schema before observation or writes. Checkpoints bind the core
+database identity; registration/checkpoint UPDATE, DELETE and SQLite REPLACE
+are fenced. Metadata, checkpoint creation, original receipt and one success
+audit commit or roll back together, including caller-owned rollback. The
+recovery dependency is the authoritative SQLite database; no new key sidecar is
+introduced. Isolated backup/restore verifies integrity, database identity and
+original receipt replay; this is not authorization to migrate a production DB.</p>
+<p>An uncertain backend outcome is not retried and does not claim no registration
+occurred. A late session/path change can suppress a response after a commit;
+inspect the scoped audit before any deliberate retry. Original confirmed
+request-ID replay is historical readback, not a general automatic-retry policy.</p>
+<p>This slice deliberately exposes Service/HTTP and the viewer proxy, <strong>not</strong> a new
+MCP/Hermes tool or CLI command. Existing MCP discovery is unchanged. The Projects
+confirmation control has isolated authenticated browser coverage; neither that
+coverage nor the API alone certifies deployment. The synthetic
+loopback contract measurements in</p>
+<p>The review panel reads current capture consent separately from the historical source explanation. A consent change does not rewrite that explanation; approval checks the current policy again. Workflow receipts clear on sign-out or authentication refusal, and late responses from an earlier session cannot populate the new session’s ledger.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../guides/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Use Palimpsest">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Use Palimpsest
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../workspace-workflows/" class="md-footer__link md-footer__link--next" aria-label="Next: Workspace workflows">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Workspace workflows
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.tabs", "navigation.tabs.sticky", "navigation.indexes", "navigation.sections", "navigation.tracking", "navigation.top", "navigation.footer", "toc.follow", "content.code.copy", "search.suggest", "search.highlight"], "search": "../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.79ae519e.min.js"></script>
+      
+    
+  </body>
+</html>

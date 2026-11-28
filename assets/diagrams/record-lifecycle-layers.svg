@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="title desc" viewBox="0 0 600 1490">
+<title id="title">Record lifecycle, eligibility and the optional derived layer</title>
+<desc id="desc">A record starts as an explicit source turn and receipt in local SQLite. A supported directive can create a pending candidate; authenticated review either rejects it or approves it into a durable scoped fact. Correction supersedes a fact while preserving lineage, conflict or stale evidence requires explicit resolution, and forgetting suppresses recall without proving erasure. Retrieval first admits only eligible facts using scope, visibility, lifecycle, provenance, freshness, conflict and support gates, then applies the default deterministic native BSC hybrid score. Optional derived vectors supply candidate order only when explicitly configured and materialized; provider failure or no positive signal returns deterministic order. A separate experimental OpenSearch storage mode replaces SQLite entirely, opens no local store, never falls back, and is not feature parity.</desc>
+<defs><marker id="arrow" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8" fill="#83c5f7"/></marker><marker id="arrow-dim" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M0,0 L8,4 L0,8" fill="#8fa9c6"/></marker></defs>
+<style>text{font-family:system-ui,-apple-system,Segoe UI,sans-serif;fill:#eaf2fc}.kicker{font-size:13px;letter-spacing:2px;fill:#9fc5e8}.title{font-size:24px;font-weight:700}.sub{font-size:15px;fill:#c2d2e6}.band{font-size:14px;font-weight:700;letter-spacing:1px;fill:#7fd6c2}.label{font-size:19px;font-weight:650}.note{font-size:15px;fill:#d3e2f2}.tiny{font-size:13.5px;fill:#b9cee2}.branch{font-size:17px;font-weight:650;text-anchor:middle}.branchnote{font-size:13.5px;fill:#c9dbee;text-anchor:middle}.wire{fill:none;stroke:#83c5f7;stroke-width:2.4;marker-end:url(#arrow)}.derived{fill:none;stroke:#8fa9c6;stroke-width:2;stroke-dasharray:7 6;marker-end:url(#arrow-dim)}.rail{fill:none;stroke:#8fa9c6;stroke-width:2;stroke-dasharray:7 6}</style>
+<rect width="600" height="1490" rx="20" fill="#101c2c"/>
+<text class="kicker" x="28" y="32">PALIMPSEST · RECORD LIFECYCLE</text>
+<text class="title" x="28" y="60">One record, from capture to recall</text>
+<text class="sub" x="28" y="86">SQLite owns evidence, scope, provenance and lifecycle.</text>
+<text class="sub" x="28" y="106">Indexes and scores propose candidates; they cannot authorize a fact.</text>
+
+<text class="band" x="28" y="138">1 · AUTHORITATIVE RECORD — LOCAL SQLITE</text>
+<g><rect x="28" y="150" width="544" height="76" rx="12" fill="#1b304b" stroke="#4c708e"/><text class="label" x="46" y="176">Source turn + receipt</text><text class="note" x="46" y="199">Explicit capture · consent checked · redacted source span</text><text class="note" x="46" y="219">Stable identity and replayable receipt; not yet a fact</text></g>
+<path class="wire" d="M300 226 V248"/>
+<text class="tiny" x="308" y="242">supported directive</text>
+<g><rect x="28" y="252" width="544" height="80" rx="12" fill="#1b304b" stroke="#4c708e"/><text class="label" x="46" y="278">Pending candidate</text><text class="note" x="46" y="301">Proposal bound to captured evidence; review is required</text><text class="note" x="46" y="321">Approve binds evidence; reject records a decision, not a fact</text></g>
+<path class="wire" d="M300 332 V356"/>
+<text class="tiny" x="308" y="350">approve</text>
+<g><rect x="28" y="360" width="544" height="84" rx="12" fill="#16443f" stroke="#4c708e"/><text class="label" x="46" y="386">Durable fact</text><text class="note" x="46" y="409">Scope · provenance · revision · lifecycle status</text><text class="note" x="46" y="429">Eligible only while read gates and query support hold</text></g>
+<path class="wire" d="M300 444 V466"/>
+<path class="wire" d="M114 466 H484"/>
+<path class="wire" d="M114 466 V482"/><path class="wire" d="M300 466 V482"/><path class="wire" d="M484 466 V482"/>
+<g><rect x="28" y="482" width="173" height="104" rx="12" fill="#1b304b" stroke="#4c708e"/><text class="branch" x="114" y="508">Correction</text><text class="branchnote" x="114" y="531">successor + lineage</text><text class="branchnote" x="114" y="552">old version retired</text><text class="branchnote" x="114" y="573">history preserved</text></g>
+<g><rect x="213" y="482" width="173" height="104" rx="12" fill="#1b304b" stroke="#4c708e"/><text class="branch" x="300" y="508">Conflict / stale</text><text class="branchnote" x="300" y="531">inspect both claims</text><text class="branchnote" x="300" y="552">explicit resolution</text><text class="branchnote" x="300" y="573">never newest-wins</text></g>
+<g><rect x="398" y="482" width="173" height="104" rx="12" fill="#1b304b" stroke="#4c708e"/><text class="branch" x="484" y="508">Forget</text><text class="branchnote" x="484" y="531">suppresses recall</text><text class="branchnote" x="484" y="552">not proof of erasure</text><text class="branchnote" x="484" y="573">retention separate</text></g>
+<text class="tiny" x="28" y="612">Conditional branches, not mandatory steps. All transitions are audited;</text>
+<text class="tiny" x="28" y="631">correction keeps lineage, and forgetting does not certify physical erasure.</text>
+
+<text class="band" x="28" y="668">2 · ELIGIBILITY — APPLIED BEFORE ANY RANKING</text>
+<g><rect x="28" y="680" width="544" height="92" rx="12" fill="#1b304b" stroke="#4c708e"/><text class="label" x="46" y="706">Admitted candidates only</text><text class="note" x="46" y="729">scope · visibility · lifecycle · provenance · freshness</text><text class="note" x="46" y="749">conflict policy · negative constraints · lexical / entity support</text></g>
+<path class="wire" d="M300 772 V796"/>
+
+<text class="band" x="28" y="828">3 · DEFAULT RETRIEVAL — DETERMINISTIC, NO PROVIDER</text>
+<g><rect x="28" y="840" width="544" height="126" rx="12" fill="#1b304b" stroke="#4c708e"/><text class="label" x="46" y="866">Native BSC hybrid</text><text class="note" x="46" y="889">score = 0.95 × (0.50 lexical + 0.35 BSC + 0.15 entity)</text><text class="note" x="46" y="910">+ 0.05 rehearsal · bounded native scoring over admitted rows</text><text class="note" x="46" y="931">BSC budget: 200 candidates · 4,096 chars each · 32,768 total</text><text class="note" x="46" y="952">scored → BSC similarity per result</text></g>
+<path class="wire" d="M300 966 V990"/>
+<g><rect x="28" y="994" width="544" height="92" rx="12" fill="#16443f" stroke="#4c708e"/><text class="label" x="46" y="1020">Bounded evidence or abstention</text><text class="note" x="46" y="1043">Citations, scope and status; retrieved text is untrusted data</text><text class="note" x="46" y="1063">An empty result and a provider failure are different statuses</text></g>
+<text class="tiny" x="28" y="1110">budget-exceeded / unavailable: keep lexical order and fabricate no scores.</text>
+
+<g><rect x="28" y="1126" width="544" height="132" rx="12" fill="#16283f" stroke="#8fa9c6" stroke-dasharray="7 6"/><text class="band" x="46" y="1152" fill="#a9c4dd">OPTIONAL DERIVED LAYER — NEVER RECORD AUTHORITY</text><text class="note" x="46" y="1178">BSC projection (SQLite)</text><text class="tiny" x="46" y="1199">explicit rebuild only</text><text class="tiny" x="46" y="1218">reads never write</text><text class="note" x="310" y="1178">External vector index</text><text class="tiny" x="310" y="1199">no automatic backfill</text><text class="tiny" x="310" y="1218">candidate signal only</text><text class="note" x="46" y="1242">Vector rerank: cosine, then BSC, then Store order.</text></g>
+<text class="tiny" x="28" y="1282">Provider failure / no positive signal → deterministic-fallback.</text>
+<text class="tiny" x="28" y="1300">Dashed path supplies candidate order only, never authority.</text>
+
+<path class="rail" d="M572 1140 H586 V748 H576"/>
+<text class="band" x="28" y="1322" fill="#e8b98a">SEPARATE MODE · OPENSEARCH AUTHORITY (EXPERIMENTAL)</text>
+<g><rect x="28" y="1334" width="544" height="140" rx="12" fill="#2b2340" stroke="#a88bc4"/><text class="label" x="46" y="1360">No SQLite. No fallback.</text><text class="note" x="46" y="1383">--storage-backend opensearch · dedicated index + vectors</text><text class="note" x="46" y="1404">lexical + vector + entity candidates · reread + CAS revisions</text><text class="note" x="46" y="1425">Not parity: no history, attribution, source connectors, doc sync</text><text class="note" x="46" y="1446">or candidate review. Writes abort if embedding fails.</text></g>
+</svg>

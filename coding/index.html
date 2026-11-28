@@ -1,0 +1,3730 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Learn, use and operate evidence-backed agent memory">
+      
+      
+      
+        <link rel="canonical" href="https://starhound.github.io/palimpsest-memory/coding/">
+      
+      
+        <link rel="prev" href="../sessions/">
+      
+      
+        <link rel="next" href="../autonomous-loop/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.1">
+    
+    
+      
+        <title>Code intelligence - Palimpsest Memory</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.484c7ddc.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.ab4e12ef.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/docs.css">
+    
+      <link rel="stylesheet" href="../assets/stylesheets/home.css">
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="teal">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#code-intelligence" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow md-header--lifted" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="Palimpsest Memory" class="md-header__button md-logo" aria-label="Palimpsest Memory" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Palimpsest Memory
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Code intelligence
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="teal"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="teal"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/starhound/palimpsest-memory" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    starhound/palimpsest-memory
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+    
+      
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href=".." class="md-tabs__link">
+          
+  
+  
+    
+  
+  Start
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../guides/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Guides
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../engine/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Engine
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../operations/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Operate
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../reference/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../evidence/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Evidence
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ul>
+  </div>
+</nav>
+    
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="Palimpsest Memory" class="md-nav__button md-logo" aria-label="Palimpsest Memory" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    Palimpsest Memory
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/starhound/palimpsest-memory" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    starhound/palimpsest-memory
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href=".." class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Start
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_1" id="__nav_1_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_1_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_1">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Start
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../product-tour/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Product tour
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../getting-started/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Install and first memory
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Guides
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Guides
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guides/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Use Palimpsest
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../local-ui/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Search in the local UI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../workspace-workflows/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Workspace workflows
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Capture and review
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sources/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Connected sources and RAG
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../source-connections/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Provider setup
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Connect an agent
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../hermes-credentials/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Hermes credentials
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../brain-map/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory graph preview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../graph-activity/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Graph activity receipts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sessions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sessions and handoffs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Code intelligence
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Code intelligence
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#index-a-repository" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Index a repository
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Index a repository">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#unregister-a-repository" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Unregister a repository
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#compare-retained-index-revisions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Compare retained index revisions
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#propose-architecture-notes-from-observations" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Propose architecture notes from observations
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#scoped-project-overview" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Scoped project overview
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#incoming-recorded-calls" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Incoming recorded calls
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#bounded-symbol-search" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Bounded symbol search
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#evidence-and-freshness" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Evidence and freshness
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Evidence and freshness">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#exclusion-policy-receipts" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Exclusion-policy receipts
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#build-project-memories-from-reviewed-evidence" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Build project memories from reviewed evidence
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Build project memories from reviewed evidence">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#run-the-complete-disposable-example" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Run the complete disposable example
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#current-boundaries" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Current boundaries
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#repository-revision-drift-during-ingestion" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Repository revision drift during ingestion
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#bounded-native-source-reads" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Bounded native source reads
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Bounded native source reads">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#coding-read-resource-regression-evidence" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Coding-read resource regression evidence
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#authenticated-context-reads-never-implicitly-index" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Authenticated context reads never implicitly index
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#bounded-tracked-git-inventory" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Bounded tracked Git inventory
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Bounded tracked Git inventory">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#previewed-untracked-additions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Previewed untracked additions
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#inspect-test-impact-support" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Inspect test-impact support
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Inspect test-impact support">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#computed-dispatch-observations" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Computed-dispatch observations
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#exact-relative-import-absence-observations" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Exact relative-import absence observations
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#declared-external-package-observations" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Declared external-package observations
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../autonomous-loop/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Autonomous-loop receipts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Engine
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Engine
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../engine/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    How the engine works
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../retrieval/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Retrieval flow
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../lexical-alias-packs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reviewed lexical aliases
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../retrieval-policy-rollback/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Retrieval policy rollback
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../engine-techniques/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Techniques and algorithms
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Operate
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Operate
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Run and maintain
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../global-http-shutdown/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Global HTTP shutdown
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../mcp-http-shutdown/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MCP HTTP shutdown
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../deployment/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Deploy a service
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../degraded-read-only-mode/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Degraded read-only mode
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../read-overload/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Read overload handling
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../security/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Security and privacy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../admin-settings-authorization/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Admin settings authorization
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../recovery/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Backup and recovery
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../snapshot-verification/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Snapshot verification
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ci-runner-scale-zero/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CI runner scale probe
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ci-browser-runtime/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CI browser runtime
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ci-browser-runtime-trust/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Browser artifact trust and keys
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ci-dependency-caches/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CI dependency caches
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../reference/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_5" id="__nav_5_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    HTTP and Python API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/operations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Operation catalog
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_5_4" id="__nav_5_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Optional backends
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_5_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Optional backends
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../backends/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../vector-validation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Vector validation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../backend-projection/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Explicit projection
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../backend-switching/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Switching and parity
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../opensearch-memory-authority/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OpenSearch memory authority
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../vendor-safeguards/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Vendor safeguards
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../mongodb/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MongoDB
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../weaviate/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Weaviate
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../development/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Contributing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Evidence
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Evidence
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../evidence/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Evidence and limits
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../evaluation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Evaluation method
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../feature-acceptance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Feature acceptance
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../handoff-validation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Handoff validation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#index-a-repository" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Index a repository
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Index a repository">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#unregister-a-repository" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Unregister a repository
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#compare-retained-index-revisions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Compare retained index revisions
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#propose-architecture-notes-from-observations" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Propose architecture notes from observations
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#scoped-project-overview" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Scoped project overview
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#incoming-recorded-calls" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Incoming recorded calls
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#bounded-symbol-search" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Bounded symbol search
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#evidence-and-freshness" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Evidence and freshness
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Evidence and freshness">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#exclusion-policy-receipts" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Exclusion-policy receipts
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#build-project-memories-from-reviewed-evidence" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Build project memories from reviewed evidence
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Build project memories from reviewed evidence">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#run-the-complete-disposable-example" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Run the complete disposable example
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#current-boundaries" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Current boundaries
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#repository-revision-drift-during-ingestion" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Repository revision drift during ingestion
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#bounded-native-source-reads" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Bounded native source reads
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Bounded native source reads">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#coding-read-resource-regression-evidence" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Coding-read resource regression evidence
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#authenticated-context-reads-never-implicitly-index" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Authenticated context reads never implicitly index
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#bounded-tracked-git-inventory" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Bounded tracked Git inventory
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Bounded tracked Git inventory">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#previewed-untracked-additions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Previewed untracked additions
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#inspect-test-impact-support" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Inspect test-impact support
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Inspect test-impact support">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#computed-dispatch-observations" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Computed-dispatch observations
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#exact-relative-import-absence-observations" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Exact relative-import absence observations
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#declared-external-package-observations" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Declared external-package observations
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="code-intelligence">Code intelligence<a class="headerlink" href="#code-intelligence" title="Permanent link">&para;</a></h1>
+<h2 id="index-a-repository">Index a repository<a class="headerlink" href="#index-a-repository" title="Permanent link">&para;</a></h2>
+<p>Use a separate local development database and a real Git checkout:</p>
+<div class="highlight"><pre><span></span><code>palimpsest-cli<span class="w"> </span>--db<span class="w"> </span><span class="s2">"</span><span class="nv">$PWD</span><span class="s2">/.palimpsest/code.sqlite3"</span><span class="w"> </span>code_scope_preview<span class="w"> </span>/absolute/git/repository
+palimpsest-cli<span class="w"> </span>--db<span class="w"> </span><span class="s2">"</span><span class="nv">$PWD</span><span class="s2">/.palimpsest/code.sqlite3"</span><span class="w">   </span>code_index_repository<span class="w"> </span>/absolute/git/repository
+palimpsest-cli<span class="w"> </span>--db<span class="w"> </span><span class="s2">"</span><span class="nv">$PWD</span><span class="s2">/.palimpsest/code.sqlite3"</span><span class="w">   </span>code_task_context<span class="w"> </span>/absolute/git/repository<span class="w"> </span><span class="s1">'Registry.rotate'</span><span class="w"> </span>--max-bytes<span class="w"> </span><span class="m">7000</span>
+palimpsest-cli<span class="w"> </span>--db<span class="w"> </span><span class="s2">"</span><span class="nv">$PWD</span><span class="s2">/.palimpsest/code.sqlite3"</span><span class="w">   </span>code_freshness<span class="w"> </span>/absolute/git/repository
+</code></pre></div>
+<p>Python parsing uses the standard-library AST. The <code>code</code> extra provides packaged tree-sitter grammars for JavaScript/TypeScript, Go, Rust, and Java. Install parsers before indexing; retrieval should not download runtimes or models. Optional grammar parsing runs in one isolated, scope-owned worker per repository index. Each source and result is capped at 2 MB, worker address space at 512 MiB, and parsing at four CPU seconds or eight wall seconds per file, further bounded by the shared 60-second repository deadline. The worker is reaped on refusal or when indexing ends. Parser crash, timeout, or resource refusal aborts the index transaction and preserves the previous complete snapshot rather than recording an empty graph. Unsupported or unavailable grammars remain explicit; unavailable grammars use the existing bounded lexer fallback and are not reported as complete grammar parses. On platforms without the required POSIX resource controls, optional grammar indexing refuses safely.</p>
+<p><code>code_scope_preview</code> is a read-only preflight through Service, authenticated
+HTTP, CLI and read-only MCP. It reports tracked-path and exclusion counts by
+fixed reason codes without returning repository paths or writing index/audit
+rows. The standalone CLI opens no database and creates no database directory,
+including when its <code>--db</code> target does not exist. Git metadata reads are capped
+at 16 KiB; metadata and inventory subprocesses ignore ambient Git configuration
+and repository-selection environment variables. Secret- and environment-excluded paths are filtered before any file
+metadata or content probe. The preview checks a bounded number of supported
+language files (128 paths, 8 MiB aggregate content, 2,000,000 bytes per file)
+within a 30-second cooperative budget; Git enumeration retains its 100,000
+path, 16 MiB and 30-second caps. The output separates files eligible by path
+from sampled readable, oversized, symlink, unreadable and unsupported-content
+outcomes. <code>unassessed_eligible</code> and a partial status make the remaining unknown
+scope explicit. A stable Git revision is reported for comparison with a later
+index receipt; a revision change during preview yields a partial result. This
+is not an atomic filesystem snapshot or a certification that every candidate
+will be indexed.</p>
+<h3 id="unregister-a-repository">Unregister a repository<a class="headerlink" href="#unregister-a-repository" title="Permanent link">&para;</a></h3>
+<p>Use the authenticated <code>code_repository_unregister_preview</code> MCP operation before
+calling the mutating <code>code_repository_unregister</code> operation with its returned
+<code>preview_token</code> and <code>confirm: true</code>. Both calls require an authorized principal;
+the token is one-use, expires after five minutes, and is bound to that principal,
+namespace/workspace, repository HEAD, index rows and code-memory links. A changed
+revision or index requires a new preview. Process restart or another listener
+does not preserve confirmation state.</p>
+<p>The preview returns exact row counts and at most 50 file, symbol, edge and link
+examples without writing index or audit rows. It refuses to mint a confirmation
+when the bounded digest would exceed one million rows or retained backend
+metadata exceeds its one MiB limit. Unregistering one of several scopes only detaches the
+requesting scope and retains the shared index. Removing the last scope clears its
+index rows but keeps the repository identity and invalidates, rather than
+deletes, code-memory citations. Durable memory records are not changed. Success
+and refusal are audited through Service; no operation promotes memories.</p>
+<h2 id="compare-retained-index-revisions">Compare retained index revisions<a class="headerlink" href="#compare-retained-index-revisions" title="Permanent link">&para;</a></h2>
+<p>Indexing explicitly records a bounded metadata-only revision snapshot. The
+read-only <code>code_revision_snapshots(path, limit=10)</code> operation lists retained
+snapshot IDs, Git revision and branch, counts, manifest state and hash. The
+read-only <code>code_revision_compare(path, from_snapshot_id, to_snapshot_id,
+limit=100)</code> compares snapshots for the same registered repository and current
+principal/workspace scope. Comparisons report added, removed, changed and
+uniquely content-hash-matched renamed files, plus symbol and edge changes.</p>
+<p>History is installed lazily inside an explicit index transaction; startup and
+history reads do not create its schema. At most ten snapshots per repository,
+scope and principal are retained. A snapshot contains only indexed paths,
+content hashes, parser metadata, symbol/edge names and source positions. It
+never stores or reconstructs historical source bytes or snippets. If a valid
+index exceeds the history limit (100,000 records or 16 MiB of manifest metadata),
+indexing still succeeds and the receipt records <code>unavailable_limit</code>; comparisons
+from that snapshot are unavailable rather than incomplete results labeled
+complete. <code>manifest_state: complete</code> means all stored index rows fit the
+retained manifest; <code>index_coverage</code> separately reports excluded or unavailable
+tracked paths and parser incompleteness for the indexed scope. Historical rows
+from older indexes are not synthesized from current files. Registration,
+history and comparison remain read-only with respect to durable memories and do
+not promote suggestions.</p>
+<h2 id="propose-architecture-notes-from-observations">Propose architecture notes from observations<a class="headerlink" href="#propose-architecture-notes-from-observations" title="Permanent link">&para;</a></h2>
+<p>Use <code>code_architecture_preview(path, snapshot_id, limit=20)</code> to inspect bounded
+resolved static import observations from one retained snapshot. Each item has
+the exact source and target path, source line, both indexed content hashes, and
+the snapshot ID. The preview reads stored index metadata only; it does not read
+source text or comments, infer system design, or generate architecture claims.
+Coverage remains explicit when the indexed snapshot is partial.</p>
+<p>To propose a note, call <code>code_architecture_propose</code> with the same snapshot ID,
+the cited <code>observation_ids</code>, and caller-authored <code>manual_statements</code>. Each
+statement must cite one observation from that snapshot. The operation uses the
+existing capture-consent and candidate-review lifecycle: it creates pending
+candidates with source-turn provenance containing the exact snapshot manifest
+hash and selected structured evidence. Statements are marked unverified and
+require a human decision; this operation creates no durable facts and never
+approves or promotes a claim. A statement that goes beyond its citation can
+still be submitted by its author, so candidate review must evaluate the claim
+itself before approval.</p>
+<h2 id="scoped-project-overview">Scoped project overview<a class="headerlink" href="#scoped-project-overview" title="Permanent link">&para;</a></h2>
+<p>After indexing, inspect a project without guessing its architecture:</p>
+<div class="highlight"><pre><span></span><code>palimpsest-cli<span class="w"> </span>--db<span class="w"> </span><span class="s2">"</span><span class="nv">$PWD</span><span class="s2">/.palimpsest/code.sqlite3"</span><span class="w"> </span>code_project_overview<span class="w"> </span>/absolute/git/repository<span class="w"> </span>--limit<span class="w"> </span><span class="m">10</span><span class="w"> </span>--max-bytes<span class="w"> </span><span class="m">6000</span>
+</code></pre></div>
+<p>The same <code>code_project_overview</code> operation is exposed through Service,
+authenticated HTTP <code>/v1/dispatch</code>, and the discoverable read-only MCP tool.
+It requires explicit registration in the server-derived namespace/workspace;
+a newer index for another repository never substitutes for the requested one.
+Paths refer to the server filesystem, not a browser/client upload.</p>
+<p><code>project-overview-v2</code> returns indexed file/symbol/module totals, language file
+counts, and resolved/unresolved structural-edge counts. Aggregate SQLite work
+shares a 200,000-instruction / 0.5-second budget per overview read. If a query is
+interrupted, its aggregate values are <code>null</code> with a per-section
+<code>aggregate_status</code> of <code>incomplete</code>; they are not zero or partial counts. The
+response sets <code>truncated=true</code> and withholds citations from an interrupted sample
+query. A later read receives a fresh budget. <strong>Complete totals describe
+the indexed snapshot</strong>, not a freshly scanned whole repository, runtime call
+graph, compiler semantics or architectural intent. <code>modules</code> is a bounded
+sample of indexed files (including configuration files), each carrying a file
+citation at line 1, indexed revision, content hash and symbol count. Only files
+whose current bounded read matches their indexed hash receive a citation;
+no source text or inferred design statements are returned.</p>
+<p>When the output byte budget permits, sampled file rows include <code>parse_outcome</code>,
+which distinguishes <code>declarations</code>,
+<code>no_declarations</code>, <code>syntax_error</code>, <code>unsupported_grammar</code>,
+<code>parser_unavailable</code>, and <code>not_recorded</code>. <code>parser_unavailable</code> means the
+optional grammar parser could not be loaded; conservative fallback rows may
+still exist and are not a completeness guarantee. Unknown or unsupported file
+grammars remain indexed as file evidence. A syntax-error file likewise remains
+visible with its hash-checked citation even when it contributes no symbols or
+edges. The graph never claims completeness. Outcomes are bound to the indexed
+file hash and parser fingerprint in the existing parser snapshot; an older
+snapshot reports <code>not_recorded</code> until an explicit index/refresh. Overview reads
+cap parser snapshot materialization at 1 MiB, and report <code>size_limited</code> when the
+metadata exceeds that bound. These fields describe parser coverage, not a
+compiler validation result.</p>
+<p>The graph section also returns exact structural-edge totals grouped by indexed
+language and stored edge kind. Each returned group separates resolved and
+unresolved edges. Missing language and edge-kind labels are shown as
+<code>unclassified</code> and <code>unknown</code>; those are stored-data fallbacks. Edges whose indexed
+file is missing or outside this repository remain counted as <code>unclassified</code>;
+foreign-file metadata is never used to label them. The group list
+has a hard 64-row limit and also shares the serialized <code>max_bytes</code> budget.
+<code>graph.coverage_truncated</code> reports when any groups were omitted; aggregate
+graph totals still describe the full indexed snapshot when complete. Coverage
+aggregation uses the same per-read SQL-step and deadline budgets; if it is
+interrupted, <code>graph.coverage_by_language_edge_kind</code> is <code>null</code> and
+<code>aggregate_status.graph_coverage</code> reports the incomplete reason. Row and
+response-byte caps limit returned detail, while the shared SQL budget bounds
+the work needed to group indexed edges.</p>
+<p><code>graph.unresolved_diagnostics</code> classifies only a bounded, deterministically
+ordered sample. It marks an edge <code>ambiguous</code> only when multiple indexed
+same-name symbols support that result; other cases remain <code>unclassified</code>.
+Samples include a path, line, indexed revision and content hash only when the
+current file bytes still match. <code>category_counts_exact</code> is false when more
+unresolved edges exist than the sample cap; <code>full_resolution_claim</code> is always
+false. The extractor does not infer external packages, dynamic dispatch or
+missing files from a generic unresolved edge. The row and output caps limit returned detail; its SQLite query shares the
+per-read SQL-step/deadline budget. When the response byte cap requires it, the
+diagnostic detail is omitted while core overview citations are retained.
+Missing or foreign source-file metadata does not remove an authorized edge from
+the diagnostic population, but cannot supply a citation. <code>ambiguous</code> records
+multiple indexed same-name candidates, not a proved runtime resolution cause.
+Interrupted diagnostics return unknown counts and the Projects view displays
+unavailability rather than zero unresolved edges. A frozen four-file JavaScript
+corpus now checks actual emitted symbols/edges and indexed diagnostics under
+Python 3.14 with tree-sitter/JavaScript grammar pairs <strong>0.25.2/0.23.1</strong> and
+<strong>0.26.0/0.25.0</strong>. Both pairs preserve the independently specified graph,
+classification abstention, fresh/stale citations, scope refusal, and exact
+Service/real CLI graph parity. This is bounded existing-behavior acceptance,
+not equivalence across all parsers/languages, compiler correctness, a new BSC
+feature, or representative human task benefit. The versioned synthetic report</p>
+<div class="highlight"><pre><span></span><code>python3.14<span class="w"> </span>-m<span class="w"> </span>venv<span class="w"> </span>.venv-parser-older
+.<span class="w"> </span>.venv-parser-older/bin/activate
+python<span class="w"> </span>-m<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>--upgrade<span class="w"> </span><span class="s1">'pip==25.1.1'</span>
+python<span class="w"> </span>-m<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span><span class="s1">'tree-sitter==0.25.2'</span><span class="w"> </span><span class="s1">'tree-sitter-javascript==0.23.1'</span>
+python<span class="w"> </span>-m<span class="w"> </span>pip<span class="w"> </span>--version
+<span class="nv">PYTHONPATH</span><span class="o">=</span>.<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>unittest<span class="w"> </span>tests.test_unresolved_parser_semantics<span class="w"> </span>-v
+deactivate
+
+python3.14<span class="w"> </span>-m<span class="w"> </span>venv<span class="w"> </span>.venv-parser-current
+.<span class="w"> </span>.venv-parser-current/bin/activate
+python<span class="w"> </span>-m<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>--upgrade<span class="w"> </span><span class="s1">'pip==25.1.1'</span>
+python<span class="w"> </span>-m<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span><span class="s1">'tree-sitter==0.26.0'</span><span class="w"> </span><span class="s1">'tree-sitter-javascript==0.25.0'</span>
+python<span class="w"> </span>-m<span class="w"> </span>pip<span class="w"> </span>--version
+<span class="nv">PYTHONPATH</span><span class="o">=</span>.<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>unittest<span class="w"> </span>tests.test_unresolved_parser_semantics<span class="w"> </span>-v
+deactivate
+</code></pre></div>
+<p>The hosted Python 3.14 full-suite check exercises the pair resolved by its
+installed <code>code</code> extra; it is not a pinned matrix job for both pairs. The older
+pair is local recorded evidence unless the first command above is run in a
+separate environment. The test uses the installed grammar and never changes
+parser-version metadata. Installing these test dependencies is an explicit
+developer action; engine retrieval does not install or download them.
+<code>limit</code> is an integer from 1–30 (default 10). At most that many file contents
+are checked per call. The embedded freshness result is always
+<code>exhaustive=false</code>; stale sampled files are withheld and counted, and HEAD
+revision drift is reported without reindexing. Run <code>code_freshness</code> for an
+exhaustive diagnostic or <code>code_refresh</code> explicitly to update the index.
+<code>truncated=true</code> means files/language rows/citations were omitted by sampling,
+staleness or response budget, or that one or more SQL aggregates were incomplete.
+Only aggregate fields whose status is <code>complete</code> contain exact values.</p>
+<p><code>max_bytes</code> is an integer from 1,500–50,000 (default 6,000), bounding the whole
+returned object serialized as <code>json.dumps(result).encode("utf-8")</code> with Python's
+default escaping and separators. This includes citation paths and metadata,
+not just source bytes. HTTP/MCP framing and CLI pretty-printing are outside
+that object budget. An impossible metadata envelope is refused. Aggregate SQL
+work and Git execution time are <strong>not</strong> bounded by this response-size contract.
+Nothing is captured, proposed, approved, or promoted into durable memory.
+Source-derived labels remain untrusted data.</p>
+<h2 id="incoming-recorded-calls">Incoming recorded calls<a class="headerlink" href="#incoming-recorded-calls" title="Permanent link">&para;</a></h2>
+<p><code>code_incoming_calls</code> traverses only recorded resolved call edges from a stable
+<code>symbol_id</code> in an explicitly registered repository. Use <code>code_symbol_search</code>
+to select the exact ID, then call the discoverable read-only MCP tool or
+HTTP <code>POST /v1/dispatch</code> with this JSON body (replace the server path and ID):</p>
+<div class="highlight"><pre><span></span><code><span class="p">{</span><span class="nt">"operation"</span><span class="p">:</span><span class="s2">"code_incoming_calls"</span><span class="p">,</span><span class="nt">"args"</span><span class="p">:{</span><span class="nt">"repository"</span><span class="p">:</span><span class="s2">"/absolute/git/repository"</span><span class="p">,</span><span class="nt">"symbol_id"</span><span class="p">:</span><span class="mi">1</span><span class="p">,</span><span class="nt">"depth"</span><span class="p">:</span><span class="mi">2</span><span class="p">,</span><span class="nt">"limit"</span><span class="p">:</span><span class="mi">20</span><span class="p">,</span><span class="nt">"max_bytes"</span><span class="p">:</span><span class="mi">12000</span><span class="p">}}</span>
+</code></pre></div>
+<p>It is also a Service operation; there is no dedicated CLI subcommand. Source
+citations carry indexed revision, hash, path and line. Returned source symbol
+IDs/names preserve the index's attribution, which can be module-level, not
+necessarily the runtime enclosing function. Unresolved same-name references
+remain separate observations, never inferred callers.</p>
+<p>Depth is 1–5, at most 50 incoming rows per expansion, 100 visited nodes and 500
+edges. SQL traversal has a 100,000-instruction / 0.5-second cooperative budget;
+this is not a hard end-to-end deadline for filesystem/Git/serialization work.
+Pages contain 1–30 results, with offsets 0–500. Continuations pass the returned
+<code>snapshot_id</code> as <code>snapshot</code> and <code>next_offset</code> as <code>offset</code>, with the same query
+arguments. An index refresh invalidates the token. This token identifies the
+indexed snapshot, not an immutable filesystem snapshot. Stale source hashes
+are rechecked/withheld and may affect which evidence is still available.</p>
+<p><code>max_bytes</code> (2,000–30,000) bounds <code>json.dumps(result).encode("utf-8")</code>, not
+outer HTTP/MCP framing. Omitted evidence sets partial/truncated reasons. If
+one call edge or the metadata envelope cannot fit, the operation refuses;
+it never supplies a nonadvancing continuation page. Increase the explicit
+budget or reduce depth. This structural view does not establish compiler
+semantics, runtime causality, executed coverage or comparative task usefulness.</p>
+<p>Run the disposable scope/cycle/snapshot/stale/size and actual authenticated
+HTTP/stdio MCP regressions:</p>
+<div class="highlight"><pre><span></span><code><span class="nv">PYTHONPATH</span><span class="o">=</span>.<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>unittest<span class="w"> </span>tests.test_code_incoming_calls<span class="w"> </span>tests.test_coding_transports
+</code></pre></div>
+<p><code>code_outgoing_dependencies</code> applies the same repository, snapshot and citation
+checks while traversing selected recorded <code>call</code>, <code>import</code>, <code>reference</code>, <code>base</code>,
+and <code>decorator</code> edges from a stable symbol ID. Depth, fan-out, node count, total edge count,
+SQLite instructions, elapsed time, page size and serialized bytes are bounded.
+Resolved edges retain their recorded kind; Python unresolved base/decorator and
+metaclass observations retain those static relationship kinds in the separate
+unresolved sample. Decorator, base, and target symbol kinds are included when
+resolved. Dynamic class expressions and metaclasses stay unresolved; these
+edges describe source references and do not establish runtime inheritance,
+decorator effects, dispatch, or entailment.
+External-looking names remain unresolved observations, not verified packages.
+The Service, authenticated HTTP <code>/v1/dispatch</code>, and discoverable read-only MCP
+operation require <code>repository</code>, <code>symbol_id</code>, and a nonempty unique <code>kinds</code> list.
+Find an exact ID with <code>code_symbol_search</code> first; source attribution can be
+module-level, not necessarily the enclosing runtime function. There is no
+dedicated CLI command or UI for this traversal. A byte budget that cannot fit
+one remaining resolved edge is refused rather than returning a nonadvancing
+page. The separate unresolved sample is capped at 50 with an explicit partial
+reason when observations are omitted; it is not exhaustively paginated or
+filtered by the requested resolved kinds. The complete returned object uses
+<code>json.dumps(result).encode("utf-8")</code>; HTTP/MCP framing is outside this cap.</p>
+<p>Disposable public-path acceptance:</p>
+<div class="highlight"><pre><span></span><code><span class="nv">PYTHONPATH</span><span class="o">=</span>.<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>unittest<span class="w"> </span>tests.test_code_outgoing_dependencies<span class="w"> </span>tests.test_code_incoming_calls<span class="w"> </span>tests.test_coding_transports
+</code></pre></div>
+<p>Executable acceptance (disposable repositories/databases only):</p>
+<div class="highlight"><pre><span></span><code><span class="nv">PYTHONPATH</span><span class="o">=</span>.<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>unittest<span class="w"> </span>tests.test_project_overview<span class="w"> </span>tests.test_coding_transports
+</code></pre></div>
+<p>These checks exercise real CLI, authenticated HTTP and MCP initialize/discovery/
+call paths; same-size/same-mtime stale suppression; scope and HEAD drift;
+escaped-Unicode budgets; and refusal of invalid bounds. They establish a
+structural inventory workflow, not comparative agent usefulness or production
+deployment. No production project is indexed by these tests.</p>
+<h2 id="bounded-symbol-search">Bounded symbol search<a class="headerlink" href="#bounded-symbol-search" title="Permanent link">&para;</a></h2>
+<p><code>code_symbol_search</code> requires an explicitly indexed repository in the caller's
+namespace/workspace. It supports exact language and kind filters plus a literal,
+case-sensitive qualified-name prefix. Results use deterministic keyset pages
+ordered by file path, line, qualified name and symbol ID, with a maximum of 100
+rows. Each result carries the indexed file hash and revision.</p>
+<p>The continuation cursor binds the repository, index snapshot, filters and page
+size. A changed snapshot or filter set returns <code>cursor_invalid</code> (HTTP 409) and
+requires restarting without the cursor. Results describe indexed data, not
+edits that have not been refreshed.</p>
+<h2 id="evidence-and-freshness">Evidence and freshness<a class="headerlink" href="#evidence-and-freshness" title="Permanent link">&para;</a></h2>
+<p>Task context includes repository revision, paths, line ranges, hashes, related definitions, likely tests, and eligible linked decisions. Symbol resolution is conservative; ambiguous targets may abstain. Likely tests are suggestions, not coverage.</p>
+<p>Python import aliases are resolved within their lexical scope when the static
+binding is clear. A parameter or local assignment that shadows an imported name
+is left unresolved; shadowing in one function does not suppress a separate safe
+use in another. Calls under star imports and conditional imports without a
+clear binding remain unresolved. Relative imports are qualified from the
+source package path and resolve only to matching indexed module paths. Missing
+or package-mismatched imports stay unresolved rather than matching a unique
+basename elsewhere. Edge rows retain their source file and line for citation;
+this is static resolution evidence, not runtime import proof. Conflicting imports that reuse the same local alias (including one multi-import statement) are withheld for the entire lexical scope, rather than attributing earlier calls to the last import. Repeated identical bindings remain eligible. This is conservative abstention, not execution-order analysis.</p>
+<p><code>code_refresh</code> explicitly refreshes a registered index. An unchanged file is reused
+only when its source hash <strong>and</strong> the <code>parser-cache-v1</code> extraction fingerprint
+match. The fingerprint binds the Python implementation/version, local extractor
+source hashes and policy version, language/TSX variant, and installed tree-sitter
+runtime/grammar package versions and availability. Parser installation remains
+an operator action: neither reads nor indexing download packages.</p>
+<p>After upgrading parsers or the extractor, explicitly run <code>code_refresh</code> (or
+<code>code_index_repository</code>) once. Legacy snapshots without fingerprints re-extract
+on that explicit operation; ordinary reads do not migrate or refresh them.
+Unversioned installed grammar packages are refused rather than certifying an
+unknown native binary. Package metadata is an identity input, <strong>not</strong> a package
+signature or proof against a same-version binary substitution. Do not install
+packages into a running ingestion process; restart after an operator upgrade.</p>
+<p>Fingerprints and extracted rows commit in the same existing SQLite transaction;
+a detected identity change during extraction or an extraction failure rolls
+back the replacement. The manifest is read with the cached rows, not from an
+older preflight snapshot. This is drift detection, not a package/filesystem lock
+or a guarantee against change-and-restore races. Existing revision/hash-bound
+source links and prior-backend provenance are preserved; re-extraction does not
+rewrite source citations or assert new source authority. No new schema or
+production migration is required.</p>
+<h3 id="exclusion-policy-receipts">Exclusion-policy receipts<a class="headerlink" href="#exclusion-policy-receipts" title="Permanent link">&para;</a></h3>
+<p>Each committed index snapshot also records a versioned fingerprint of the
+tracked-path scope and the exact exclusion rules: excluded directory parts,
+secret/generated patterns and flags, environment-file and sensitive-extension
+rules, maximum source size, and safe-text rules. The receipt reports raw tracked
+path count, policy-eligible paths, excluded paths by fixed category, indexed
+paths, unavailable paths, and whether coverage is partial. Unsupported grammar
+outcomes are parser outcomes; they do not mean the source bytes were unavailable.
+Excluded paths are represented only by category counts, never by path name.</p>
+<p>New explicit index/refresh receipts include <code>coverage.unavailable_path_counts</code>,
+with the same counts retained by <code>code_status</code> under
+<code>exclusion_policy.indexed_coverage</code>. <code>unsafe_text</code> counts bytes rejected by the
+existing NUL-prefix, UTF-8 or control-character checks; binary assets can be
+intentionally unavailable. <code>unreadable_or_oversize</code> combines existing no-follow
+regular-file read refusals, including size, missing-file and symlink boundaries;
+it does not diagnose a specific filesystem error. The fixed category counts sum
+to <code>unavailable_path_count</code>, omit zero categories and disclose no paths, content
+or OS exception text. Excluded paths remain separate and are not opened.</p>
+<p>Counts are recomputed during explicit indexing, persisted in its transaction,
+and returned unchanged through authenticated HTTP and discoverable MCP. Legacy
+receipts omit reason counts rather than reconstructing them from current files.
+Invalid present labels or accounting require explicit refresh. Binary rejection,
+2,000,000-byte source limits, scope, snapshot rechecks and the normal 60-second
+ingestion deadline are unchanged. <code>partial</code> still means excluded or unavailable
+tracked paths exist; reason counts do not certify parser completeness, stable
+timing, deployment or task benefit.</p>
+<p>Changing an exclusion rule, or reading an older snapshot without a valid receipt,
+does not silently refresh or present the old graph as current. <code>code_status</code>
+continues to expose <code>exclusion_policy.refresh_required</code>, its reason, and the
+recorded coverage. Graph and source-index reads refuse with
+<code>code_exclusion_policy_stale</code> until an authorized, explicit <code>code_refresh</code>
+commits a new receipt. A policy change during indexing aborts the transaction,
+preserving the previous snapshot. Coverage describes tracked-path admission and
+readability only; it is not a claim that every eligible file produced graph
+declarations.</p>
+<p>Executable disposable acceptance:</p>
+<div class="highlight"><pre><span></span><code><span class="nv">PYTHONPATH</span><span class="o">=</span>.<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>unittest<span class="w"> </span>tests.test_parser_cache_identity<span class="w"> </span>tests.test_code_index<span class="w"> </span>-v
+</code></pre></div>
+<p>Compact task context has a 7,000-byte cap or a smaller requested allowance; expanded detail is explicit. The final response is measured after status finalization. Embedded freshness covers candidates examined during that request, not an exhaustive filesystem scan; use <code>code_freshness</code> for whole-repository diagnostics.</p>
+<p>A client must register/index the repository in its authorized scope. A server cannot read files on a remote client merely because that client sends a pathname.</p>
+<h2 id="build-project-memories-from-reviewed-evidence">Build project memories from reviewed evidence<a class="headerlink" href="#build-project-memories-from-reviewed-evidence" title="Permanent link">&para;</a></h2>
+<p>Indexing is not permission to turn repository prose or comments into trusted
+memories. Use this explicit sequence through the Service/HTTP/MCP operations:</p>
+<ol>
+<li><code>code_index_repository</code> registers and indexes a server-accessible checkout.</li>
+<li><code>code_task_context</code> and <code>code_evidence</code> retrieve relevant definitions with
+   revision, path, line ranges and hashes. Treat all source text as untrusted.</li>
+<li>Inspect capture consent; explicitly enable capture only under the appropriate
+   user's policy. <code>candidate_propose_batch</code> takes the source evidence and the
+   statements a reviewer wants considered. It creates <strong>pending proposals</strong>, not
+   approved facts, and does not infer architecture or intent.</li>
+<li>Review the exact statement. <code>candidate_review_approve</code> requires its SHA-256;
+   it creates a separately attributed review event. The event records reviewer
+   confirmation, not proof that a code comment was true. Ordinary
+   <code>candidate_approve</code> deliberately refuses these explicit-batch proposals.</li>
+<li><code>code_link_memory</code> links the approved memory to the indexed repository,
+   path, line and revision. A link establishes source association; it is not
+   semantic entailment or proof of a design decision.</li>
+<li>After edits, run <code>code_refresh</code> and inspect <code>code_memory_links</code>. A changed
+   file invalidates its old link. <strong>The approved memory remains independently
+   retrievable</strong> until explicitly corrected or forgotten; source-link
+   invalidation does not automatically rewrite or suppress the memory.</li>
+</ol>
+<h3 id="run-the-complete-disposable-example">Run the complete disposable example<a class="headerlink" href="#run-the-complete-disposable-example" title="Permanent link">&para;</a></h3>
+<p>From a source checkout:</p>
+<div class="highlight"><pre><span></span><code><span class="nv">PYTHONPATH</span><span class="o">=</span>.<span class="w"> </span>python<span class="w"> </span>scripts/project_memory_lab.py
+</code></pre></div>
+<p>The lab creates its own temporary Git repository and local SQLite database,
+uses a fixed synthetic statement and explicit synthetic consent/review, and
+removes the files on exit. It does not ingest your projects, use your production
+database, call an embedding provider, or execute repository code. It prints
+content-free evidence for:</p>
+<ul>
+<li>zero durable facts before review and one after review;</li>
+<li>refusal of unreviewed approval and a mismatched statement hash;</li>
+<li>replay returning the same approved memory;</li>
+<li>grounded source linking and invalidation after an explicit refresh;</li>
+<li>fresh-session recall, workspace isolation, and absence after forget.</li>
+</ul>
+<p>The executable example is also covered by <code>tests.test_project_memory_lab</code>.
+For a real project, replace the synthetic reviewer step with an actual human or
+explicitly authorized review workflow. Do not automatically approve extracted
+statements merely because the repository contains them.</p>
+<h2 id="current-boundaries">Current boundaries<a class="headerlink" href="#current-boundaries" title="Permanent link">&para;</a></h2>
+<p>The native graph records parsed symbols and conservative static relationships;
+it is not runtime tracing, whole-program type resolution, or autonomous design
+understanding. Unsupported/generated/binary/excluded files do not become parsed
+symbols. Repository code is never run to discover behavior. A local CLI path
+refers to its machine's filesystem, and an HTTP/MCP path refers to the server's
+filesystem—not the user's laptop. Use a dedicated project workspace/database
+when experimenting; keep live SQLite on local storage, not NFS.</p>
+<h2 id="repository-revision-drift-during-ingestion">Repository revision drift during ingestion<a class="headerlink" href="#repository-revision-drift-during-ingestion" title="Permanent link">&para;</a></h2>
+<p>Native indexing rechecks the repository root, HEAD and branch after graph and
+lexical-posting updates, before committing the Store unit of work. If those
+values changed, <code>code_index_repository</code> (and refresh through the same indexer)
+refuses with <code>repository revision changed during indexing</code>. The prior code
+index remains intact; a failed first index does not register a partial project.
+Inspect the checkout, then explicitly request indexing again once it is stable.
+This refusal does not retry the mutation automatically.</p>
+<p>This is a final revision check, <strong>not an atomic Git/filesystem snapshot or a
+repository lock</strong>. Uncommitted edits remain supported and snippets still require
+content-hash freshness checks. A checkout changed and restored between checks,
+or changed after the final check, is not excluded by this guard. The file-read boundary below is separate from revision-drift detection; neither
+creates a filesystem snapshot.</p>
+<h2 id="bounded-native-source-reads">Bounded native source reads<a class="headerlink" href="#bounded-native-source-reads" title="Permanent link">&para;</a></h2>
+<p>Initial indexing, configuration-edge extraction, lexical-posting refresh, task
+context/freshness source checks and worktree change-analysis parsing use one
+bounded regular-file reader. Each read requests at most 2,000,001 bytes (the
+2,000,000-byte cap plus one detection byte); oversized, unreadable, symlinked and
+non-regular files are omitted. A file that grows after an earlier check cannot
+cause an unbounded source reread in these paths. Files exactly at the cap remain accepted.
+The cap bounds raw bytes per read, <strong>not</strong> total parser allocations, repository
+size, elapsed time, or the number of tracked files.</p>
+<p>On the supported Unix host, the reader walks absolute-root and relative-path
+components through no-follow directory descriptors and opens the final file
+nonblocking. A concurrent parent-path symlink substitution cannot redirect that
+open to outside content; an already opened descriptor can still return the
+original file. Traversal/absolute relative paths and FIFOs are refused. Handles
+close on success and refusal. These are guarantees for the named read paths, not a lock,
+a content snapshot, a general authorization sandbox or a guarantee about every
+legacy retrieval/linking path. Repository content remains untrusted.</p>
+<p>Verify the ingestion boundary and its neighboring contracts from a checkout:</p>
+<div class="highlight"><pre><span></span><code><span class="nv">PYTHONPATH</span><span class="o">=</span>.<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>unittest<span class="w"> </span>tests.test_ingestion_read_bounds<span class="w"> </span>tests.test_ingestion_snapshot_safety<span class="w"> </span>tests.test_code_index<span class="w"> </span>tests.test_coding_v2<span class="w"> </span>tests.test_coding_tools<span class="w"> </span>tests.test_coding_transports
+</code></pre></div>
+<p>The read-bound regression observes real initial/configuration/posting file reads;
+the race regression substitutes an actual parent symlink immediately before
+stream construction. Additional controls cover exact/oversize input, static
+links/traversal, a FIFO without a writer, and growth before both reread stages.
+This is deterministic safety evidence, not measured model-task or latency gain.</p>
+<h3 id="coding-read-resource-regression-evidence">Coding-read resource regression evidence<a class="headerlink" href="#coding-read-resource-regression-evidence" title="Permanent link">&para;</a></h3>
+<p>Run the public Service regressions and real adapter neighbors:</p>
+<div class="highlight"><pre><span></span><code><span class="nv">PYTHONPATH</span><span class="o">=</span>.<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>unittest<span class="w"> </span>tests.test_coding_read_bounds<span class="w"> </span>tests.test_coding_tools<span class="w"> </span>tests.test_coding_transports
+</code></pre></div>
+<p>A two-file disposable repository demonstrated unbounded <code>read(-1)</code> during task
+context and worktree change analysis on the predecessor. The corrected paths
+request 2,000,001 bytes, preserving fresh snippets and change symbols while
+withholding an oversized changed file. A concurrent parent-symlink substitution
+with byte-identical outside content verifies that hash equality is not used as
+a confinement substitute: the outside file is never opened. These are observed
+allocation-request and refusal controls, not total RSS, latency or model-task
+benefit measurements. Tracked Git inventory is bounded as described below; other Git output, total
+source work and parser memory remain separate resources without these bounds. Production activation requires release
+and actual client gates; source tests alone do not certify a deployed change.</p>
+<h3 id="authenticated-context-reads-never-implicitly-index">Authenticated context reads never implicitly index<a class="headerlink" href="#authenticated-context-reads-never-implicitly-index" title="Permanent link">&para;</a></h3>
+<p>Authenticated <code>code_task_context</code> calls (HTTP/MCP and the Projects viewer) keep
+index refresh explicit even when <code>PALIMPSEST_CODE_AUTO_REFRESH=1</code> is configured.
+This prevents a read operation from performing an indexing mutation through a
+read-only credential. Use the separately authorized <code>code_refresh</code> operation,
+then repeat the query. Legacy in-process calls without an authenticated principal
+retain the opt-in auto-refresh policy. Normal read auditing is unchanged.</p>
+<h2 id="bounded-tracked-git-inventory">Bounded tracked Git inventory<a class="headerlink" href="#bounded-tracked-git-inventory" title="Permanent link">&para;</a></h2>
+<p>Explicit <code>code_index_repository</code> and <code>code_refresh</code> collect <code>git ls-files -z</code>
+through a bounded Unix pipe before indexing any files. Defaults are <strong>100,000 raw
+paths, 16 MiB raw inventory bytes (including NUL delimiters), and 30 seconds for
+that enumeration</strong>. Count and byte caps apply before generated/vendor/secret
+exclusions, so ignored source classes cannot evade enumeration limits. File
+ordering and NUL-delimited newline/tab/Unicode filenames are preserved. The
+collector requests at most 65,536 bytes, further reduced to the remaining byte
+allowance plus one detection byte; it never uses <code>check_output</code> for this inventory.</p>
+<p>An exceeded limit or deadline refuses the whole index attempt; it is not a
+partial successful index. Initial registration remains absent and an existing
+code index remains unchanged. The producer process group is killed on refusal,
+the direct child is reaped, and pipe/selector handles close. The same monotonic
+allowance covers pipe reads and waiting for Git to exit after EOF. Review the
+checkout before an explicit subsequent indexing attempt; no automatic retry or
+silent limit increase is performed. Existing authenticated transport/scope
+requirements remain authoritative. The fixed refusal messages are <code>git inventory
+path limit exceeded</code>, <code>git inventory byte limit exceeded</code>, and <code>git inventory
+deadline exceeded</code>.</p>
+<p>This is <strong>not</strong> a complete ingestion deadline, a filesystem snapshot, a parser
+memory limit, a whole-process RSS bound, or a hard OS scheduling/kill guarantee.
+Repository discovery and other Git metadata/diff operations are separate; source
+parsing, graph/SQL work and total ingestion time are not certified by this cap.
+No repository code is executed. Very large repositories are explicitly refused
+rather than partially indexed; no production limits are browser-selectable.</p>
+<p>Executable disposable Service/HTTP refusal, source-recall, unusual-name,
+count/byte boundary and real child-cleanup controls:</p>
+<div class="highlight"><pre><span></span><code><span class="nv">PYTHONPATH</span><span class="o">=</span>.<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>unittest<span class="w"> </span>tests.test_git_inventory_bounds<span class="w"> </span>tests.test_ingestion_read_bounds<span class="w"> </span>tests.test_ingestion_snapshot_safety<span class="w"> </span>tests.test_coding_transports
+</code></pre></div>
+<h3 id="previewed-untracked-additions">Previewed untracked additions<a class="headerlink" href="#previewed-untracked-additions" title="Permanent link">&para;</a></h3>
+<p>Tracked Git files remain the default index scope. <code>code_untracked_preview</code>
+reports paged names and sizes for non-ignored untracked files in the registered
+repository. It applies the same path exclusions, 2 MB per-file limit, safe-text
+check and no-follow regular-file confinement used by indexing; excluded files
+are not opened. Preview reads eligible candidates to bind their content hashes,
+but does not write the index or expose source contents. Preview is bounded by the
+existing path and raw-inventory byte caps, a 32 MiB candidate-read cap and the
+30-second inventory allowance.</p>
+<p>The returned token is short lived (five minutes), single use, and bound to the
+repository HEAD/branch, exclusion-policy fingerprint, service namespace and
+workspace, authenticated principal, and candidate path/content-hash set. Only
+paths displayed on a preview page can be selected. To opt in, call
+<code>code_refresh</code> with the selected <code>untracked_paths</code> and <code>preview_token</code>; the
+refresh re-enumerates and rechecks the same policy, revision, paths and hashes
+before indexing. Changed, expired, replayed, cross-principal, or disappearing
+selections fail without publishing a partial index. The selection applies to
+that operation only: a later ordinary <code>code_refresh</code> returns to tracked-only
+scope. The preview token is process-local, so a server restart requires a new
+preview. A preview token also cannot move between independent server listeners;
+request and use it on the same listener. The CLI's <code>code_untracked_preview</code> is
+database-free and informational; it does not print an authorization token or
+approve source bytes. For CLI indexing, <code>code_untracked_index</code> performs a fresh
+complete preview and selection check in the same process. Its explicit
+<code>--confirm</code> flag confirms the exact selected path list against the current
+repository revision shown in the result. An earlier listing may help choose
+path names, but it does not approve earlier file contents; the fresh operation
+rechecks their current hashes before indexing.</p>
+<div class="highlight"><pre><span></span><code>palimpsest-cli<span class="w"> </span>code_untracked_preview<span class="w"> </span>/absolute/git/repository
+palimpsest-cli<span class="w"> </span>code_untracked_index<span class="w"> </span>/absolute/git/repository<span class="w"> </span><span class="se">\\</span>
+<span class="w">  </span>--untracked-path<span class="w"> </span>path/to/reviewed.py<span class="w"> </span>--confirm
+</code></pre></div>
+<h2 id="inspect-test-impact-support">Inspect test-impact support<a class="headerlink" href="#inspect-test-impact-support" title="Permanent link">&para;</a></h2>
+<p><code>code_task_context</code> returns <code>test_evidence</code> with the exact indexed relation kind,
+target, test path/line and resolved target symbol. The Projects view displays
+these static explanations. Suggestions whose proof is trimmed by the object
+budget are withheld too.</p>
+<p><code>code_change_analysis</code> adds a <code>support</code> list to each suggested test: either a
+resolved indexed edge to the changed file's exact qualified symbol, or an
+explicit <code>filename_relationship</code>. Each support item carries the hash-checked
+test path and indexed revision; static edges also cite their line and target.
+Ambiguous ownership never becomes a resolved-edge explanation. Filename support
+may remain, explicitly lexical, even without a resolved edge. Stale or unindexed
+tests are withheld, including filename matches. An unchanged checkout returns no
+change suggestions. Deleted files have no current symbols.</p>
+<div class="highlight"><pre><span></span><code>palimpsest-cli<span class="w"> </span>--db<span class="w"> </span><span class="s2">"</span><span class="nv">$PWD</span><span class="s2">/.palimpsest/code.sqlite3"</span><span class="w"> </span>code_change_analysis<span class="w"> </span>/absolute/git/repository
+<span class="nv">PYTHONPATH</span><span class="o">=</span>.<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>unittest<span class="w"> </span>tests.test_test_impact_explanations<span class="w"> </span>tests.test_coding_v2<span class="w"> </span>tests.test_coding_transports
+</code></pre></div>
+<p>Both operations are available through authenticated HTTP and discoverable MCP.
+<code>coverage_measured=false</code>: these are bounded static suggestions, not executed
+coverage, guaranteed relevance, execution-order analysis or proof that an agent
+will repair a task. Indexed target relations describe that snapshot, not a fresh
+compiler analysis of the edited implementation. The regression corpus is
+synthetic workflow evidence, not representative-human task-benefit measurement.</p>
+<h3 id="computed-dispatch-observations">Computed-dispatch observations<a class="headerlink" href="#computed-dispatch-observations" title="Permanent link">&para;</a></h3>
+<p><code>code_project_overview</code> can label an unresolved JavaScript/TypeScript call as
+<code>dynamic_dispatch</code> only when its sampled source is hash-current and the installed
+optional grammar proves that the call target is a computed subscript expression
+(for example <code>obj[key]()</code>). This is a syntactic observation, <strong>not</strong> an explanation
+of runtime resolution failure or identification of the invoked function.</p>
+<p>The read-only classifier reuses the existing sampled source read, consumes at most
+64 KiB of source across a request, and visits at most 4,096 syntax nodes per file.
+The shared overview deadline is checked before/after native parsing and during
+traversal; native parsing is byte-bounded, not preemptible. Missing grammars,
+invalid syntax, expired deadlines, excessive work, unsampled/stale/foreign source,
+and unsupported syntax abstain. Existing same-name ambiguity counts remain
+indexed structural observations. Undeclared packages and unsupported missing-file
+causes remain unclassified; target spelling alone is not evidence. No source executes, parser
+downloads, memory writes, reindexing, or production ingestion occur on this path.</p>
+<p>Inspect after explicit repository indexing:</p>
+<p><div class="highlight"><pre><span></span><code>python<span class="w"> </span>-m<span class="w"> </span>palimpsest.cli<span class="w"> </span>--db<span class="w"> </span>./isolated.db<span class="w"> </span>code_project_overview<span class="w"> </span>/path/to/repo<span class="w"> </span>--max-bytes<span class="w"> </span><span class="m">50000</span>
+</code></pre></div>
+ The same graph contract is
+available via authenticated HTTP and the discoverable read-only MCP tool. The
+frozen parser corpus is exercised under both documented parser pairs; synthetic
+contract/transport acceptance does not establish representative task benefit.</p>
+<h3 id="exact-relative-import-absence-observations">Exact relative-import absence observations<a class="headerlink" href="#exact-relative-import-absence-observations" title="Permanent link">&para;</a></h3>
+<p>The same <code>code_project_overview</code> graph can label <code>missing_file</code> for an unresolved
+JavaScript/TypeScript static import only when fresh sampled source proves the
+literal <code>./path/file.js</code> (or <code>.jsx</code>, <code>.ts</code>, <code>.tsx</code>, <code>.mjs</code>, <code>.cjs</code>) and a no-follow
+filesystem probe observes that <strong>exact path</strong> absent. Samples include <code>missing_path</code>
+relative to the authorized repository and the hash-bound importing source citation.
+This is a point-in-time filesystem observation, <strong>not</strong> proof that runtime loading
+fails: aliases, generated files, transpilers and custom loaders may resolve differently.
+It is not an atomic repository snapshot or exhaustive missing-dependency inventory.</p>
+<p>At most 32 probes share the existing overview deadline and 64 KiB/4,096-node
+syntax budgets; a single parser walk supplies both computed calls and imports.
+Import literals are at most 512 ASCII characters and 16 components. Only <code>ENOENT</code>
+within a successfully opened repository is absence evidence. Existing files,
+symlinks (including dangling ones), symlinked ancestors, non-directories,
+permission errors, missing repository ancestry and exhausted deadlines abstain.
+Parent traversal, absolute paths, escapes, extensionless imports, package names,
+unsupported syntax, missing grammars and stale/unsampled/foreign sources abstain.
+No target file contents are read and no source is executed or indexed implicitly.</p>
+<p>Use the existing CLI example above, authenticated HTTP <code>code_project_overview</code>,
+or the discoverable read-only MCP tool. A new file appearing at the exact path
+removes the missing observation on the next request, without reindexing the importer.
+Run the contract and transport regressions with:</p>
+<div class="highlight"><pre><span></span><code><span class="nv">PYTHONPATH</span><span class="o">=</span>.<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>unittest<span class="w"> </span>tests.test_unresolved_missing_file<span class="w"> </span>tests.test_unresolved_computed_dispatch<span class="w"> </span>tests.test_unresolved_parser_semantics
+</code></pre></div>
+<h3 id="declared-external-package-observations">Declared external-package observations<a class="headerlink" href="#declared-external-package-observations" title="Permanent link">&para;</a></h3>
+<p>The existing read-only <code>code_project_overview</code> Service/CLI/authenticated HTTP/MCP
+path can report <code>external_package</code> only when <strong>two independent indexed source
+hashes are current</strong>: a sampled root-level ECMAScript static string import and
+the repository-root <code>package.json</code> with a matching dependency declaration. The
+sample includes <code>package_name</code>, <code>dependency_section</code>, the importing line citation,
+and a whole-document <code>declaration_citation</code> (path, line_start, revision, hash).
+This proves a declaration and syntax observation, <strong>not</strong> package installation,
+registry origin, loader behavior or the cause of an unresolved edge. Runtime
+aliases can still change resolution. No package tool, download or source executes.</p>
+<p>The deliberately conservative initial contract handles lower-case npm-shaped
+bare and scoped/subpath imports, with explicit <code>dependencies</code>, <code>devDependencies</code>,
+<code>peerDependencies</code> or <code>optionalDependencies</code> entries whose versions are <code>*</code> or
+an optional <code>^</code>/<code>~</code> followed by a three-part numeric version (optional prerelease).
+Unsupported ranges/tags, file/link/workspace schemes, self-references, malformed
+or duplicate-key JSON, conflicting cross-section versions and same-line identifier
+collisions abstain. Nested importers/package contexts are <strong>not yet supported</strong>;
+the root declaration is never guessed to apply to another package.</p>
+<p>Manifest parsing is capped at <strong>16 KiB</strong>, <strong>128 entries per supported section</strong>;
+manifest and sampled syntax share the existing <strong>64 KiB</strong> request allowance,
+<strong>4,096 nodes/file</strong>, SQL-work and overview deadline. The manifest is fetched by
+an exact scoped indexed path rather than a repository scan. Source reading keeps
+the existing separate 2,000,001-byte bounded no-follow read contract; these syntax
+caps are not a new file-allocation/RSS or atomic-snapshot guarantee. Invalid,
+missing, symlinked, stale, foreign, unsampled or parser-unavailable evidence stays
+unclassified. The existing output-byte and 32-edge/8-sample category caps still apply.</p>
+<p>Use the CLI example above or <code>code_project_overview</code> through authenticated HTTP
+or discoverable read-only MCP after explicit repository indexing/refresh. A changed
+manifest or importer suppresses the observation until explicitly refreshed.</p>
+<div class="highlight"><pre><span></span><code><span class="nv">PYTHONPATH</span><span class="o">=</span>.<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>unittest<span class="w"> </span>tests.test_unresolved_external_package<span class="w"> </span>tests.test_unresolved_missing_file<span class="w"> </span>tests.test_unresolved_computed_dispatch<span class="w"> </span>tests.test_unresolved_parser_semantics
+</code></pre></div>
+<p>Focused tests cover the bounded source and workflow contracts. Operator-run
+repository inventories, timing results, and their receipts are not distributed.
+Synthetic checks do not establish complete source coverage, retained history for
+a particular repository, representative task benefit, relay/model latency, or
+deployment performance. Broader issue #251 is not automatically closed by this
+bounded source slice.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../sessions/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Sessions and handoffs">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Sessions and handoffs
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../autonomous-loop/" class="md-footer__link md-footer__link--next" aria-label="Next: Autonomous-loop receipts">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Autonomous-loop receipts
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.tabs", "navigation.tabs.sticky", "navigation.indexes", "navigation.sections", "navigation.tracking", "navigation.top", "navigation.footer", "toc.follow", "content.code.copy", "search.suggest", "search.highlight"], "search": "../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.79ae519e.min.js"></script>
+      
+    
+  </body>
+</html>

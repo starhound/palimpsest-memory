@@ -1,0 +1,3180 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Learn, use and operate evidence-backed agent memory">
+      
+      
+      
+        <link rel="canonical" href="https://starhound.github.io/palimpsest-memory/source-connections/">
+      
+      
+        <link rel="prev" href="../sources/">
+      
+      
+        <link rel="next" href="../agents/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.1">
+    
+    
+      
+        <title>Provider setup - Palimpsest Memory</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.484c7ddc.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.ab4e12ef.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/docs.css">
+    
+      <link rel="stylesheet" href="../assets/stylesheets/home.css">
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="teal">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#set-up-and-connect-source-accounts" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow md-header--lifted" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="Palimpsest Memory" class="md-header__button md-logo" aria-label="Palimpsest Memory" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Palimpsest Memory
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Provider setup
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="teal"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="teal"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/starhound/palimpsest-memory" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    starhound/palimpsest-memory
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+    
+      
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href=".." class="md-tabs__link">
+          
+  
+  
+    
+  
+  Start
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../guides/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Guides
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../engine/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Engine
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../operations/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Operate
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../reference/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../evidence/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Evidence
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ul>
+  </div>
+</nav>
+    
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="Palimpsest Memory" class="md-nav__button md-logo" aria-label="Palimpsest Memory" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    Palimpsest Memory
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/starhound/palimpsest-memory" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    starhound/palimpsest-memory
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href=".." class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Start
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_1" id="__nav_1_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_1_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_1">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Start
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../product-tour/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Product tour
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../getting-started/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Install and first memory
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Guides
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Guides
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guides/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Use Palimpsest
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../local-ui/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Search in the local UI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../workspace-workflows/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Workspace workflows
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Capture and review
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sources/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Connected sources and RAG
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Provider setup
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Provider setup
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#open-the-dashboard-and-enable-source-management" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Open the dashboard and enable source management
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#connect-cloud-documents-without-registering-an-app" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Connect cloud documents without registering an app
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#add-local-documents" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Add local documents
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#connect-github" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Connect GitHub
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#connect-gitlab" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Connect GitLab
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#connect-onedrive" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Connect OneDrive
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Connect OneDrive">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#optional-operator-managed-microsoft-client" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Optional operator-managed Microsoft client
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#optional-operator-managed-google-drive-oauth" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Optional operator-managed Google Drive OAuth
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Optional operator-managed Google Drive OAuth">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#create-a-google-web-oauth-client" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Create a Google web OAuth client
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#save-the-client-in-the-dashboard" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Save the client in the dashboard
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#understand-the-connection-states" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Understand the connection states
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#troubleshoot" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Troubleshoot
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Connect an agent
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../hermes-credentials/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Hermes credentials
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../brain-map/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory graph preview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../graph-activity/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Graph activity receipts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sessions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sessions and handoffs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../coding/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Code intelligence
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../autonomous-loop/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Autonomous-loop receipts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Engine
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Engine
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../engine/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    How the engine works
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../retrieval/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Retrieval flow
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../lexical-alias-packs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reviewed lexical aliases
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../retrieval-policy-rollback/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Retrieval policy rollback
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../engine-techniques/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Techniques and algorithms
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Operate
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Operate
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Run and maintain
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../global-http-shutdown/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Global HTTP shutdown
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../mcp-http-shutdown/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MCP HTTP shutdown
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../deployment/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Deploy a service
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../degraded-read-only-mode/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Degraded read-only mode
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../read-overload/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Read overload handling
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../security/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Security and privacy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../admin-settings-authorization/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Admin settings authorization
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../recovery/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Backup and recovery
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../snapshot-verification/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Snapshot verification
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ci-runner-scale-zero/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CI runner scale probe
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ci-browser-runtime/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CI browser runtime
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ci-browser-runtime-trust/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Browser artifact trust and keys
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ci-dependency-caches/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CI dependency caches
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../reference/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_5" id="__nav_5_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    HTTP and Python API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/operations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Operation catalog
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_5_4" id="__nav_5_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Optional backends
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_5_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Optional backends
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../backends/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../vector-validation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Vector validation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../backend-projection/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Explicit projection
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../backend-switching/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Switching and parity
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../opensearch-memory-authority/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OpenSearch memory authority
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../vendor-safeguards/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Vendor safeguards
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../mongodb/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MongoDB
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../weaviate/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Weaviate
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../development/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Contributing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Evidence
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Evidence
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../evidence/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Evidence and limits
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../evaluation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Evaluation method
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../feature-acceptance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Feature acceptance
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../handoff-validation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Handoff validation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#open-the-dashboard-and-enable-source-management" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Open the dashboard and enable source management
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#connect-cloud-documents-without-registering-an-app" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Connect cloud documents without registering an app
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#add-local-documents" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Add local documents
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#connect-github" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Connect GitHub
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#connect-gitlab" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Connect GitLab
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#connect-onedrive" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Connect OneDrive
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Connect OneDrive">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#optional-operator-managed-microsoft-client" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Optional operator-managed Microsoft client
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#optional-operator-managed-google-drive-oauth" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Optional operator-managed Google Drive OAuth
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Optional operator-managed Google Drive OAuth">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#create-a-google-web-oauth-client" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Create a Google web OAuth client
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#save-the-client-in-the-dashboard" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Save the client in the dashboard
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#understand-the-connection-states" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Understand the connection states
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#troubleshoot" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Troubleshoot
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="set-up-and-connect-source-accounts">Set up and connect source accounts<a class="headerlink" href="#set-up-and-connect-source-accounts" title="Permanent link">&para;</a></h1>
+<p>This guide covers the dashboard setup for Google Drive, OneDrive, GitHub, GitLab and local
+files. A connected provider account, an attached source and an indexed revision
+are separate states. Indexing makes cited source evidence available; it does not
+create a memory. Every memory proposal still needs an explicit review.</p>
+<h2 id="open-the-dashboard-and-enable-source-management">Open the dashboard and enable source management<a class="headerlink" href="#open-the-dashboard-and-enable-source-management" title="Permanent link">&para;</a></h2>
+<p>Use the HTTPS dashboard configured by the deployment:</p>
+<div class="highlight"><pre><span></span><code>https://&lt;dashboard-host&gt;
+</code></pre></div>
+<p>Use a hostname with a trusted certificate. Do not bypass a browser certificate
+warning. Google authorization must start from the configured dashboard hostname
+so the browser callback returns to the same dashboard origin.</p>
+<p>Sign in with the existing engine login, including its configured SSO when
+available. Engine login and a provider's Google, Microsoft or GitHub consent are
+separate. SSO does not create a provider account or grant it access to your
+files.</p>
+<p>Source changes require a management session. When SSO admin groups or roles
+are configured, sign in with an allowed SSO administrator account; Integrations
+uses the verified group/role to enable source management. A viewer can select
+<strong>Sign in with SSO to manage sources</strong> directly in Integrations. The management
+lease lasts at most 15 minutes; sign in again to renew it. Provider sign-in
+remains a separate consent step after engine SSO.</p>
+<p>An operator enables this mapping in the private OIDC configuration with explicit
+<code>management_groups</code> and/or <code>management_roles</code> lists, for example:</p>
+<div class="highlight"><pre><span></span><code><span class="p">{</span><span class="nt">"management_groups"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"authentik Admins"</span><span class="p">]}</span>
+</code></pre></div>
+<p>Group and role names match exactly. Existing <code>allowed_subjects</code> restrictions
+still apply. Missing, malformed or nonmatching claims remain read-only; no proxy
+header or browser-supplied role grants management access. Verified userinfo
+membership overrides an older ID-token membership when supplied. Sites without
+SSO mappings can retain the separate management-code form in Integrations.</p>
+<p>A read-only viewer can inspect sources the engine authorizes but cannot connect
+accounts, attach sources or upload files. An access lock is shown separately
+from a missing provider setup. Provider status remains available if an unrelated
+source graph or proposal read fails.</p>
+<h2 id="connect-cloud-documents-without-registering-an-app">Connect cloud documents without registering an app<a class="headerlink" href="#connect-cloud-documents-without-registering-an-app" title="Permanent link">&para;</a></h2>
+<p>The default Google Drive and OneDrive connection uses the official rclone CLI's
+existing OAuth client. People using Palimpsest do not create an OAuth application,
+enter a client ID or provide a client secret for this method. The provider may
+identify the consenting application as rclone; engine SSO and that provider
+consent are still separate.</p>
+<p>The helper must run on the computer with your browser. A CLI running only on a
+remote engine cannot receive a callback to your browser's <code>localhost</code>. For a
+remote dashboard, the pairing flow bridges those two computers:</p>
+<ol>
+<li>Sign in to the dashboard with a source-management session. Choose Google
+   Drive or OneDrive and explicitly start <strong>Connect</strong>.</li>
+<li>On the computer with your browser, have Python and the official rclone
+   executable available. Download the standalone helper from the dashboard and
+   run the displayed command from its download folder. It uses only Python's
+   standard library; the full engine is not needed on that computer. If you
+   already have Palimpsest installed, the equivalent module form is
+   <code>python -m palimpsest.source_connect_cli</code> and the installed command is
+   <code>palimpsest-source-connect</code>.</li>
+<li>Copy the separate one-time pairing code from the dashboard and enter it at
+   the helper's hidden prompt. The default command leaves this code out of
+   shell history. The pairing lasts at most ten minutes and is bound to the
+   dashboard management session that started it.</li>
+<li>rclone opens the provider's sign-in page in your local browser. Sign in and
+   review the displayed read permissions. Google requests <code>drive.readonly</code>;
+   OneDrive requests <code>Files.Read offline_access</code>. No write scope is needed.</li>
+<li>The helper receives the local callback and sends the grant directly to the
+   named HTTPS dashboard. Do not copy provider tokens into chat or a terminal
+   command. The dashboard waits for the verified connected-account result.</li>
+<li>Confirm the provider-reported account identity. If the provider does not
+   return a verified display identity, the dashboard says so instead of
+   inferring one from a folder or repository name. Compare the provider grant
+   with the selected files or folder: selecting a narrower source does not
+   narrow the grant itself. Choose whether the indexed source remains private
+   or is shared with the named workspace, then explicitly choose
+   <strong>Index selected content</strong>. Inspect the indexed revision and citations.
+   Derived memory proposals still require individual review before saving.</li>
+</ol>
+<p>The dashboard must use a trusted HTTPS certificate. Pairing does not grant the
+helper general dashboard access or permission to index content, and signing out
+or losing the initiating management lease prevents its redemption. If a helper
+expires or fails, start a fresh connection attempt; it cannot replay a completed
+grant. Existing accounts and custom provider-client configurations remain usable.</p>
+<p>Availability depends on the CLI provider client. rclone documents retirement of
+its shared Google Drive client during 2026, so that client can be rejected by
+Google; starting a local callback listener alone does not prove consent will
+succeed. Palimpsest must report that failure rather than claim an account is
+connected. See the current <a href="https://rclone.org/drive/#making-your-own-client-id">rclone Drive client guidance</a>
+and <a href="https://rclone.org/remote_setup/">remote authorization documentation</a>.
+Custom clients are an optional operator override, not the default user journey.</p>
+<h2 id="add-local-documents">Add local documents<a class="headerlink" href="#add-local-documents" title="Permanent link">&para;</a></h2>
+<ol>
+<li>Open <strong>Integrations</strong> and choose <strong>Upload documents</strong>.</li>
+<li>Add up to 12 PDF, DOCX, Markdown, text, HTML, CSV or JSON files. Each decoded
+   file may be up to 700,000 bytes. Files stay on the browser device until you
+   submit the queue.</li>
+<li>Give every file a distinct source name and choose the shared access setting.
+   Sources are private to the current engine identity by default. Workspace
+   access applies to each source in the submission and requires a confirmation
+   naming the workspace.</li>
+<li>Select <strong>Review and index selected files</strong>. Each file becomes its own source
+   and can succeed or fail independently; the batch is not atomic. The UI shows
+   a separate outcome for each file. Retry a failed row by itself, and inspect
+   successful rows without resubmitting them. Returned revisions and indexed
+   documents are shown when the engine reports them.</li>
+<li>Open an indexed document to inspect its exact passages and citations. Search
+   source evidence to find a passage, then propose a statement for review.</li>
+</ol>
+<p>A registered source with no indexed document is not ready for source search.
+A successful upload or refresh is still evidence, not an approved memory.</p>
+<p>In source details, <strong>Provider modified</strong> appears only when the provider returned
+a usable timestamp for that document. <strong>Last engine check</strong> is the latest
+reported refresh attempt; <strong>Last successful index commit</strong> is the last
+transaction reported as successful. <strong>Next scheduled check</strong> is shown only for
+a source with a reported schedule. Times are shown in the browser's timezone and
+include the exact returned timestamp; manual or unknown schedules are not
+estimated.</p>
+<p>A partial refresh may not return per-document failure targets or stages. When
+that happens, the available retry is an explicit refresh of the entire source;
+the dashboard does not describe it as a one-file retry or show raw provider
+diagnostics.</p>
+<p>When local document parsing fails before a source refresh can commit, the
+engine may retain a bounded failure receipt with an attempt ID, parsing stage,
+fixed reason code, and a safe item path when available. That attempt does not
+advance the indexed revision or provider cursor; documents from the previous
+successful index remain available. The retry is still a full-source refresh.</p>
+<p>Repository refresh receipts distinguish reused chunks, new chunks, and
+withdrawn documents. For supported Git comparisons, returned paths and rename
+source paths are shown only when the engine produced them; the list is capped
+at 50 and reports its total. A source refresh generation identifies the
+receipt. Other providers may not report changed paths or per-item eligibility
+details.</p>
+<p>Some source connectors report bounded, content-free eligibility details for
+items they omit, such as an oversized file or an unsupported binary. Those rows
+show only the path when it passes the source path policy, a fixed eligibility
+stage, and a known reason code. The refresh receipt also reports when more
+items were skipped than are shown. A successful document or chunk count does
+not include omitted items, and a refresh does not promise that every provider
+item was eligible.</p>
+<h2 id="connect-github">Connect GitHub<a class="headerlink" href="#connect-github" title="Permanent link">&para;</a></h2>
+<ol>
+<li>In <strong>Integrations</strong>, choose <strong>GitHub</strong> and start account authorization.</li>
+<li>Follow the provider link and complete the browser or device authorization.
+   A one-time device code may arrive after authorization begins; wait for the
+   dashboard to display it and use the displayed verification URL.</li>
+<li>Select the authorized account, browse its repositories, choose a repository
+   and branch, and review the provider host, repository identity/link, fork and
+   upstream when reported, default branch, and current selected-branch revision.
+   These facts come from the current opaque selection; they are not inferred
+   from the label. The UI sends opaque selection IDs, not a repository path or
+   branch string as an indexing command.</li>
+<li>Select <strong>Index selected content</strong> to attach the selection and request its
+   first index refresh. Open the source to inspect the returned revision and
+   document citations. If the first refresh fails, use <strong>Refresh</strong> on the
+   attached source instead of submitting attach again.</li>
+</ol>
+<p>If the repository's default branch or the selected branch revision changes
+between review and attach, no source is registered. Browse repositories and
+branches again and explicitly select the current scope. Later Git refreshes
+update changed inputs in that selected scope; they do not promise a whole-corpus
+re-embed.</p>
+<p>The consent screen's permissions describe the GitHub authorization, not the
+narrower operations the indexer performs afterward. The installed <code>gh</code> CLI OAuth
+<code>repo</code> scope can include write access. Review the permission screen before
+approving. A GitHub App configured with repository Contents read access can
+provide narrower access where the operator supports it. See the
+<a href="https://cli.github.com/manual/gh_auth_login">GitHub CLI authorization documentation</a>
+and <a href="https://docs.github.com/en/apps/oauth-apps/building-oauth-apps/differences-between-oauth-apps-and-github-apps">GitHub Apps versus OAuth Apps</a>.</p>
+<h2 id="connect-gitlab">Connect GitLab<a class="headerlink" href="#connect-gitlab" title="Permanent link">&para;</a></h2>
+<p>Choose <strong>GitLab</strong>, review its permission warning, then continue with GitLab.
+The server starts its isolated <code>glab</code> device flow; the dashboard shows the
+verification link and one-time code. Complete consent in GitLab and keep the
+dashboard open while it polls. Then select a project and branch and review the
+indexing scope. You can add or reconnect an account even if one is already
+connected.</p>
+<p>The official CLI requests <code>openid</code>, <code>profile</code>, <code>read_user</code>, <code>write_repository</code>
+and <code>api</code>. These include write capabilities even though this connector uses
+read-only requests. The default device client supports GitLab.com;
+self-managed accounts require an explicitly approved server profile.
+When the current engine returns repository scope metadata, review the verified
+GitLab host, project link, fork/upstream, default branch and selected revision
+before indexing. If the selected project or branch changed since review, browse
+again and choose an explicit replacement.</p>
+<h2 id="connect-onedrive">Connect OneDrive<a class="headerlink" href="#connect-onedrive" title="Permanent link">&para;</a></h2>
+<p>Use the default CLI/browser pairing flow above. After authorization, choose the
+account, browse its folders, and select a file or the current folder for indexing.
+Review the label and private/workspace access scope before <strong>Index selected
+content</strong>. Inspect the revision and citations when indexing completes. If the
+initial refresh fails, refresh the attached source instead of attaching it again.</p>
+<h3 id="optional-operator-managed-microsoft-client">Optional operator-managed Microsoft client<a class="headerlink" href="#optional-operator-managed-microsoft-client" title="Permanent link">&para;</a></h3>
+<p>An operator who already has a Microsoft public-client registration can keep
+using the native device-code flow. The advanced setup accepts that application's
+client ID and tenant; it does not require a secret or dashboard callback URL.
+Enable public-client flows and delegated <code>Files.Read</code> for that application.
+Users then follow the Microsoft verification link, enter the displayed one-time
+code, and return to the dashboard. This override is separate from the default
+rclone method and is not required of each user.</p>
+<h2 id="optional-operator-managed-google-drive-oauth">Optional operator-managed Google Drive OAuth<a class="headerlink" href="#optional-operator-managed-google-drive-oauth" title="Permanent link">&para;</a></h2>
+<p>The default CLI/browser method above does not ask users to register an app. An
+operator who already has a custom Google client can use the following advanced
+override instead. Engine SSO does not provide Google Drive consent.</p>
+<h3 id="create-a-google-web-oauth-client">Create a Google web OAuth client<a class="headerlink" href="#create-a-google-web-oauth-client" title="Permanent link">&para;</a></h3>
+<ol>
+<li>In <a href="https://console.cloud.google.com/">Google Cloud Console</a>, select or
+   create the Google Cloud project that will own this OAuth client.</li>
+<li>Enable the <strong>Google Drive API</strong> for that project.</li>
+<li>Configure the OAuth consent screen in <strong>Google Auth Platform</strong>. Set the
+   audience for the accounts that will use this dashboard and complete the app
+   name and contact fields. If the app is in <strong>Testing</strong>, add each intended
+   Google account under <strong>Test users</strong> before trying to connect it.</li>
+<li>In <strong>Data Access</strong>, declare the read-only Drive permission requested by the
+   connector. The consent screen at sign-in is the authoritative list of
+   permissions the account is being asked to grant. Do not add Drive write
+   permissions for this indexing workflow.</li>
+<li>Create an OAuth client with application type <strong>Web application</strong>. Add this
+   exact authorized redirect URI, including its hostname and path:</li>
+</ol>
+<div class="highlight"><pre><span></span><code>https://&lt;dashboard-host&gt;/auth/source/google/callback
+</code></pre></div>
+<p>Replace <code>&lt;dashboard-host&gt;</code> with the dashboard's public hostname. Keep the
+   path exactly as shown and do not add a trailing slash. Google requires compliant HTTPS redirect URIs for
+   web clients. See Google's <a href="https://developers.google.com/identity/protocols/oauth2/web-server">web server OAuth flow</a>
+   and <a href="https://developers.google.com/identity/protocols/oauth2/policies">redirect URI rules</a>.</p>
+<p>Google classifies <code>https://www.googleapis.com/auth/drive.readonly</code> as a
+restricted scope that can view and download all Drive files. If that is the
+scope shown by this connector's consent screen, understand that the OAuth grant
+is broader than the files you later select in Palimpsest. The app indexes only
+attached selections, but selecting a file in the dashboard does not narrow the
+provider token itself. Google says applications using restricted scopes may
+need OAuth verification, and server-side storage or transmission of restricted
+scope data requires a security assessment. Review the current
+<a href="https://developers.google.com/workspace/drive/api/guides/api-specific-auth">Drive scope guidance</a>
+and <a href="https://developers.google.com/workspace/workspace-api-user-data-developer-policy">Google Workspace user-data policy</a>
+before enabling the app for other users. Do not replace the requested scope
+with <code>drive.file</code> unless the connector explicitly supports that narrower
+per-file access model.</p>
+<h3 id="save-the-client-in-the-dashboard">Save the client in the dashboard<a class="headerlink" href="#save-the-client-in-the-dashboard" title="Permanent link">&para;</a></h3>
+<ol>
+<li>Return to <strong>Integrations → Google Drive → Setup</strong> on the named HTTPS host.
+   If you opened the private-IP fallback, open the named dashboard before
+   starting Google sign-in.</li>
+<li>Enter the web client ID and client secret into the setup form. Confirm that
+   the displayed redirect URI exactly matches the one registered in Google
+   Cloud Console, then save.</li>
+<li>The client secret is sent over HTTPS to the dashboard's private server-side
+   credential vault. It is not stored in browser storage. The form clears it
+   after submission; do not copy it into this document, chat, shell history or
+   a support ticket.</li>
+<li>Select <strong>Connect Google Drive account</strong>, choose <strong>Continue with Google</strong>, and
+   complete sign-in in the Google tab. The dashboard waits for Google's
+   callback; it does not require a device code.</li>
+<li>Choose the connected account, browse folders and files, select the intended
+   file or folder, and review the selected label and access scope. Select
+   <strong>Index selected content</strong> to attach it and request the first index refresh.
+   Inspect the indexed revision and citations before proposing a memory. If that
+   refresh fails, use <strong>Refresh</strong> on the attached source; do not submit attach
+   again.</li>
+</ol>
+<p>While an external OAuth app is in <strong>Testing</strong>, Google refresh tokens for Drive
+scopes expire after seven days. You may need to reconnect during testing. Moving
+the app to <strong>In production</strong> changes that testing-mode limit but may require
+Google verification; it does not make a revoked or otherwise invalid refresh
+token permanent. See Google's current
+<a href="https://developers.google.com/identity/protocols/oauth2#expiration">refresh-token expiration rules</a>.</p>
+<h2 id="understand-the-connection-states">Understand the connection states<a class="headerlink" href="#understand-the-connection-states" title="Permanent link">&para;</a></h2>
+<p>The Integrations view also offers a dismissible first-source checklist. Its
+steps use returned account, source-list, document, and revision-bound citation
+data; incomplete or truncated results remain <strong>Not reported</strong>. The checklist
+can navigate to provider choice, local upload, source selection, document
+inspection, or the review inbox, but it never attaches or indexes content,
+proposes a memory, or approves one automatically.</p>
+<table>
+<thead>
+<tr>
+<th>Dashboard state</th>
+<th>What it means</th>
+<th>Next step</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Setup required / unavailable</td>
+<td>The engine has not reported a usable provider authorization path.</td>
+<td>Follow the provider setup path shown by the dashboard or ask the operator to configure an approved one. Do not assume the engine's SSO configures a provider.</td>
+</tr>
+<tr>
+<td>Authorization pending</td>
+<td>Provider consent has started but the engine has not reported a connected account.</td>
+<td>Complete the provider flow and wait for the dashboard to update.</td>
+</tr>
+<tr>
+<td>Account connected</td>
+<td>The engine has an authorized account; no repository, folder or file is necessarily attached.</td>
+<td>Browse and select a scope, review its label and access, then select <strong>Index selected content</strong>.</td>
+</tr>
+<tr>
+<td>Source attached, no indexed documents</td>
+<td>A source selection exists, but source evidence is not yet available for search.</td>
+<td>Use <strong>Refresh</strong> on that source to retry indexing. Do not submit its attach action again.</td>
+</tr>
+<tr>
+<td>Indexed</td>
+<td>The backend reports indexed documents or a revision.</td>
+<td>Inspect exact citations and search the source.</td>
+</tr>
+<tr>
+<td>Proposal pending review</td>
+<td>Source evidence was proposed as a memory, but it is not yet an approved memory.</td>
+<td>Compare the statement with its cited evidence and explicitly approve or reject it in <strong>Review inbox</strong>.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="troubleshoot">Troubleshoot<a class="headerlink" href="#troubleshoot" title="Permanent link">&para;</a></h2>
+<ul>
+<li><strong>The action is disabled or says setup is required.</strong> Check whether a separate
+  management session is active and whether the backend reports the needed
+  capability. Do not infer capability from a provider logo or account row.</li>
+<li><strong>Google reports <code>redirect_uri_mismatch</code>.</strong> Use the named HTTPS dashboard and
+  copy the exact callback from the setup panel. Use the named HTTPS host and
+  <code>/auth/source/google/callback</code> exactly, without a port or trailing slash.</li>
+<li><strong>Google reports <code>invalid_client</code> or <code>access_denied</code>.</strong> Recheck the client ID
+  and secret, consent-screen audience and test-user list. Save the corrected
+  configuration in the UI; do not send credentials to support.</li>
+<li><strong>A Google test connection stops working after several days.</strong> Testing-mode
+  Drive refresh tokens expire after seven days. Reauthorize, or complete the
+  applicable Google verification and publishing steps for the intended use.</li>
+<li><strong>A provider is connected but search returns no passages.</strong> Confirm that a
+  source was attached and that it has indexed documents. Check the returned
+  revision, refresh result, file permissions and any partial/error status.</li>
+<li><strong>A source result cannot become a memory automatically.</strong> That is expected.
+  Propose an exact cited statement and review it explicitly in the inbox.</li>
+</ul>
+<p>For engine-side provider profile details and connector behavior, see the
+<a href="../sources/">source workflow overview</a> and the <a href="../reference/operations/">operation catalog</a>.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../sources/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Connected sources and RAG">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Connected sources and RAG
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../agents/" class="md-footer__link md-footer__link--next" aria-label="Next: Connect an agent">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Connect an agent
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.tabs", "navigation.tabs.sticky", "navigation.indexes", "navigation.sections", "navigation.tracking", "navigation.top", "navigation.footer", "toc.follow", "content.code.copy", "search.suggest", "search.highlight"], "search": "../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.79ae519e.min.js"></script>
+      
+    
+  </body>
+</html>

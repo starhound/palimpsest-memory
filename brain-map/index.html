@@ -1,0 +1,3783 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Learn, use and operate evidence-backed agent memory">
+      
+      
+      
+        <link rel="canonical" href="https://starhound.github.io/palimpsest-memory/brain-map/">
+      
+      
+        <link rel="prev" href="../hermes-credentials/">
+      
+      
+        <link rel="next" href="../graph-activity/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.1">
+    
+    
+      
+        <title>Memory graph preview - Palimpsest Memory</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.484c7ddc.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.ab4e12ef.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/docs.css">
+    
+      <link rel="stylesheet" href="../assets/stylesheets/home.css">
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="teal">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#memory-atlas-and-query-snapshots" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow md-header--lifted" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="Palimpsest Memory" class="md-header__button md-logo" aria-label="Palimpsest Memory" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Palimpsest Memory
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Memory graph preview
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="teal"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="teal"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/starhound/palimpsest-memory" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    starhound/palimpsest-memory
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+    
+      
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href=".." class="md-tabs__link">
+          
+  
+  
+    
+  
+  Start
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../guides/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Guides
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../engine/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Engine
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../operations/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Operate
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../reference/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../evidence/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Evidence
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ul>
+  </div>
+</nav>
+    
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="Palimpsest Memory" class="md-nav__button md-logo" aria-label="Palimpsest Memory" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    Palimpsest Memory
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/starhound/palimpsest-memory" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    starhound/palimpsest-memory
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href=".." class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Start
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_1" id="__nav_1_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_1_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_1">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Start
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../product-tour/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Product tour
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../getting-started/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Install and first memory
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Guides
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Guides
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guides/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Use Palimpsest
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../local-ui/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Search in the local UI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../workspace-workflows/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Workspace workflows
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Capture and review
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sources/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Connected sources and RAG
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../source-connections/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Provider setup
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Connect an agent
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../hermes-credentials/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Hermes credentials
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory graph preview
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory graph preview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#entire-collection-3d" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Entire collection · 3D
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Entire collection · 3D">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#metadata-lens-and-bounded-sphere-rendering" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Metadata lens and bounded sphere rendering
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#bsc-memory-space" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        BSC memory space
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#compare-share-and-measure-a-view" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Compare, share and measure a view
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#local-sphere-exploration" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Local sphere exploration
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#memory-overview-2d-and-cross-client-sse" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Memory overview (2D) and cross-client SSE
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#query-snapshot-contract" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Query snapshot contract
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#use-an-existing-authenticated-server" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Use an existing authenticated server
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#contract-and-boundaries" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Contract and boundaries
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#verification-and-maturity" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Verification and maturity
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#lifecycle-shapes-and-badges-source-preview" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Lifecycle shapes and badges (source preview)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#viewport-level-of-detail-source-preview" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Viewport level of detail (source preview)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#graphical-failure-recovery-source-preview" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Graphical failure recovery (source preview)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#cooperative-layout-deadline-source-preview" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Cooperative layout deadline (source preview)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#returned-neighborhood-explorer-source-preview" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Returned-neighborhood explorer (source preview)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#explicit-metadata-clusters" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Explicit metadata clusters
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#server-side-bounded-neighborhoods-api-mcp" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Server-side bounded neighborhoods (API / MCP)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#browser-server-neighborhoods-source-preview" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Browser server neighborhoods (source preview)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#visible-frame-health-fallback-source-preview" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Visible-frame health fallback (source preview)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#graph-response-byte-budget-source-preview" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Graph response byte budget (source preview)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#cancelling-obsolete-graph-loads-source-preview" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Cancelling obsolete graph loads (source preview)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#observe-one-search-source-preview" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Observe one search (source preview)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Observe one search (source preview)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#short-recorded-receipt-timeline" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Short recorded receipt timeline
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#viewer-single-sign-on" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Viewer single sign-on
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#acceptance-commands-and-design" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Acceptance commands and design
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Acceptance commands and design">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#exact-comparisons-paths-and-session-views" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Exact comparisons, paths and session views
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../graph-activity/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Graph activity receipts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sessions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sessions and handoffs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../coding/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Code intelligence
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../autonomous-loop/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Autonomous-loop receipts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Engine
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Engine
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../engine/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    How the engine works
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../retrieval/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Retrieval flow
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../lexical-alias-packs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reviewed lexical aliases
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../retrieval-policy-rollback/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Retrieval policy rollback
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../engine-techniques/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Techniques and algorithms
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Operate
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Operate
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Run and maintain
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../global-http-shutdown/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Global HTTP shutdown
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../mcp-http-shutdown/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MCP HTTP shutdown
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../deployment/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Deploy a service
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../degraded-read-only-mode/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Degraded read-only mode
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../read-overload/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Read overload handling
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../security/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Security and privacy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../admin-settings-authorization/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Admin settings authorization
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../recovery/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Backup and recovery
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../snapshot-verification/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Snapshot verification
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ci-runner-scale-zero/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CI runner scale probe
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ci-browser-runtime/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CI browser runtime
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ci-browser-runtime-trust/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Browser artifact trust and keys
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ci-dependency-caches/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CI dependency caches
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../reference/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_5" id="__nav_5_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    HTTP and Python API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/operations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Operation catalog
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_5_4" id="__nav_5_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Optional backends
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_5_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Optional backends
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../backends/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../vector-validation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Vector validation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../backend-projection/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Explicit projection
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../backend-switching/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Switching and parity
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../opensearch-memory-authority/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OpenSearch memory authority
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../vendor-safeguards/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Vendor safeguards
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../mongodb/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MongoDB
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../weaviate/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Weaviate
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../development/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Contributing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Evidence
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Evidence
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../evidence/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Evidence and limits
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../evaluation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Evaluation method
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../feature-acceptance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Feature acceptance
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../handoff-validation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Handoff validation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#entire-collection-3d" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Entire collection · 3D
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Entire collection · 3D">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#metadata-lens-and-bounded-sphere-rendering" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Metadata lens and bounded sphere rendering
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#bsc-memory-space" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        BSC memory space
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#compare-share-and-measure-a-view" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Compare, share and measure a view
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#local-sphere-exploration" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Local sphere exploration
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#memory-overview-2d-and-cross-client-sse" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Memory overview (2D) and cross-client SSE
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#query-snapshot-contract" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Query snapshot contract
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#use-an-existing-authenticated-server" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Use an existing authenticated server
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#contract-and-boundaries" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Contract and boundaries
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#verification-and-maturity" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Verification and maturity
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#lifecycle-shapes-and-badges-source-preview" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Lifecycle shapes and badges (source preview)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#viewport-level-of-detail-source-preview" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Viewport level of detail (source preview)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#graphical-failure-recovery-source-preview" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Graphical failure recovery (source preview)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#cooperative-layout-deadline-source-preview" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Cooperative layout deadline (source preview)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#returned-neighborhood-explorer-source-preview" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Returned-neighborhood explorer (source preview)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#explicit-metadata-clusters" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Explicit metadata clusters
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#server-side-bounded-neighborhoods-api-mcp" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Server-side bounded neighborhoods (API / MCP)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#browser-server-neighborhoods-source-preview" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Browser server neighborhoods (source preview)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#visible-frame-health-fallback-source-preview" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Visible-frame health fallback (source preview)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#graph-response-byte-budget-source-preview" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Graph response byte budget (source preview)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#cancelling-obsolete-graph-loads-source-preview" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Cancelling obsolete graph loads (source preview)
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#observe-one-search-source-preview" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Observe one search (source preview)
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Observe one search (source preview)">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#short-recorded-receipt-timeline" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Short recorded receipt timeline
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#viewer-single-sign-on" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Viewer single sign-on
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#acceptance-commands-and-design" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Acceptance commands and design
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Acceptance commands and design">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#exact-comparisons-paths-and-session-views" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Exact comparisons, paths and session views
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="memory-atlas-and-query-snapshots">Memory atlas and query snapshots<a class="headerlink" href="#memory-atlas-and-query-snapshots" title="Permanent link">&para;</a></h1>
+<h2 id="entire-collection-3d">Entire collection · 3D<a class="headerlink" href="#entire-collection-3d" title="Permanent link">&para;</a></h2>
+<p>The default <strong>Brain map</strong> opens one orbitable canvas of the complete authorized
+active inventory. Drag to orbit, Shift-drag or Pan mode to pan, and scroll or
+use the buttons to zoom. Flat view and the accessible memory selector provide
+other ways to inspect a record. Stored inventory can include unreviewed records;
+inclusion is separate from retrieval eligibility or approval.</p>
+<p>The default <strong>Sphere view</strong> is <strong>BSC memory space</strong>. <strong>Stored connections</strong>
+and <strong>Live activity</strong> are enabled on that same sphere; <strong>Recall results</strong> can
+overlay actual returned ranks without changing the layout. Toggle these layers
+independently without resetting the camera, selection, query results or loaded
+BSC codes. <strong>Live activity</strong> hides or shows current receipt signals without
+closing the live connection. <strong>Live updates</strong> separately controls the subscription
+that refreshes inventory and receives new receipts. Hidden receipts retain their
+original expiry and cannot reappear after it. Layer toggles do not run a search. <strong>Connections</strong> starts at
+<strong>Overview · fewer lines</strong>, drawing a
+representative set of stored links so the full collection stays legible; the
+loaded inventory and stored-link counts remain complete within the stated
+admission limits. <strong>All stored links</strong> selects all eligible stored links for the
+current view, while the viewport renderer still applies its documented per-frame
+draw cap.
+Hovering or selecting a point emphasizes its recorded incident connections.
+Use <strong>Find a point</strong> to match a memory, entity or source by its displayed name
+without running a retrieval query. Pin a selection to enable <strong>Isolate selected neighborhood</strong>. The connection
+panel reports the selected point's recorded neighbor and relation counts and
+lets you follow neighbors; it starts with eight and can expand to at most 64.
+Its initial entity list is ordered by actual stored-link count. Those counts
+describe graph structure only, not entity importance, evidence strength, or
+truth.</p>
+<p>The <strong>Depth slice</strong> control shows the whole sphere, the camera-relative near
+half, or the far half. These slices follow the current camera and do not denote
+semantic or temporal groups. <strong>Frame selection</strong> turns the selected point
+toward the viewer without changing its layout coordinates. Point colors retain the
+stable hue spectrum; recorded category is an option. Shaded markers communicate
+depth, while legacy or unreviewed records remain hollow. In the optional <strong>Stored layout</strong>,
+positions are stable visual placement, not similarity, semantic clusters, confidence,
+or authority. Lines in that view represent stored relationships; its layout infers
+no links.</p>
+<h3 id="metadata-lens-and-bounded-sphere-rendering">Metadata lens and bounded sphere rendering<a class="headerlink" href="#metadata-lens-and-bounded-sphere-rendering" title="Permanent link">&para;</a></h3>
+<p>The metadata lens works on the same default BSC sphere. <strong>Group loaded records
+by</strong> uses only exact fields already carried by the authorized inventory: record
+type, category, provenance, source provider, project (when present), and lifecycle
+or source state. Missing values appear as <strong>Not reported</strong> under their own node
+type; the lens does not derive a project from a label or infer ownership. Counts
+are exact for the currently loaded snapshot, and say so while progressive loading
+is incomplete.</p>
+<p>Each group opens to show up to 12 member records. <strong>Show up to 12 more</strong> increases
+the visible membership in bounded steps to 48 at a time; previous/next member
+pages let you inspect the full counted group. The group filter can emphasize a
+selection or restrict drawn points to it. <strong>Clear lens</strong> restores the full current
+view. Lens actions do not change the camera, selected node, BSC codes, stored,
+recall or live overlay controls, and they make no recall, search or provider call.
+They never move points or draw group centroids: every point retains its actual
+BSC projection or stored position. A filtered sphere may clip overlay paths whose
+endpoints are outside the filtered members; the independent overlay settings and
+underlying results remain available when the lens is cleared.</p>
+<p>The 3D canvas caps each base and display surface at <strong>1,048,576 pixels</strong>. A render
+sample draws at most <strong>1,500 viewport nodes</strong>, scans at most <strong>8,000 candidate
+edges</strong>, and draws at most <strong>4,000 edges</strong> per repaint; selected/hovered points are
+prioritized and <strong>Next bounded render sample</strong> advances the deterministic sample
+without changing point positions. The complete currently authorized inventory
+remains loaded within the separate 10,000-memory / 20,000-node / 60,000-edge
+admission limits, with the accessible record selector. These bounds limit canvas
+and per-frame drawing work, not the browser's total JavaScript heap or synchronous
+preemption. Reduced-motion settings still stop decorative traces and receipt
+animation.</p>
+<h3 id="bsc-memory-space">BSC memory space<a class="headerlink" href="#bsc-memory-space" title="Permanent link">&para;</a></h3>
+<p><strong>BSC memory space</strong> is the default content-derived projection of the current
+authorized sphere. For each inspected record it asks the engine for a code of the
+complete stored text as an 8192-bit Binary Spatter Code using
+<code>bsc-encode-text-v1</code>. It does not train or call a learned semantic model, and
+it does not change the stored record. SQLite remains authoritative; vectors are
+read from a validated existing projection or computed on request. This view
+never persists them. At most 512 records are selected in deterministic opaque-ID
+order for display, in eight-record batches. A record can report <code>source_limit</code>,
+<code>empty</code>, <code>batch_limit</code> or <code>unavailable</code> instead of a code. Text is never silently
+truncated; native limits are 4,096 characters per record and 32,768 per batch.
+Authorized active records excluded from retrieval can remain inspectable, but
+representation availability does not grant retrieval eligibility.</p>
+<p>A deterministic three-axis FastMap projection uses normalized Hamming distances,
+shared centering and one global scale to fit the memory core into the sphere.
+It can distort distance and can move existing points when the loaded corpus
+changes. Identical codes can overlap. Entities, sources and records without
+a displayed code keep organizational positions outside this projected core.
+Violet dashed links are computed comparisons, separate from stored edges and
+mint receipt signals. The view reports exact Hamming
+distances and nearest neighbors among vectors it has loaded. Similarity here is
+a property of this encoding and this bounded set. It is not learned meaning,
+truth, confidence, evidence strength, or a guarantee of useful recall. Exact
+neighbors and scores are measurements, not judgments. Loading this view is
+read-only and does not run retrieval. Enter <strong>Recall query</strong> in the side panel
+and choose <strong>Run recall</strong> to use the normal retrieval path. This explicit query
+displays its actual returned
+ranking and scores. Gold rings identify returned ranks on the sphere; the panel
+shows the returned lexical, BSC, entity, rehearsal and final scores when present,
+with <code>not reported</code> for absent values. Scores are displayed to four decimal
+places. Native scoring status reports unavailable or budget-limited scoring.
+Neither the ranking nor an internal traversal is inferred from the layout.</p>
+<p>The <strong>Recall results</strong> toggle hides or restores ranks and scores without rerunning
+the query. <strong>Stored connections</strong> controls recorded links and illustrative blue
+flow; mint receipt paths remain visible when stored links are hidden. Violet
+comparisons, recorded links, gold ranks and mint receipts can coexist on BSC
+positions. None of these overlays changes the projection or turns a computed
+comparison into a stored relationship. Isolation includes both BSC neighbors
+and recorded neighbors while stored connections are enabled. Editing the recall
+query leaves the last successful result snapshot available under its original
+query label while you edit or retry. <strong>Refresh collection</strong>
+forces a fresh authorized inventory before requesting hash-bound representations.
+Correction, source changes, scope invalidation and sign-out withdraw old codes;
+loading a replacement snapshot cannot reuse a code for a different content hash.</p>
+<h3 id="compare-share-and-measure-a-view">Compare, share and measure a view<a class="headerlink" href="#compare-share-and-measure-a-view" title="Permanent link">&para;</a></h3>
+<p>Pin two exact loaded BSC records to keep their comparison while selecting other
+points. Pins belong to the current authorized snapshot and clear when their
+records disappear or the session ends. The distance distribution compares the
+selected code with other available codes in the bounded display set; five
+explicit Hamming-distance bins and a table report the same retained members.
+Missing codes and the 512-record representation bound remain visible limits.
+The distribution does not describe every memory or infer semantic clusters.</p>
+<p>A filter recipe is a copyable list of supported visual settings. Importing a
+recipe validates it as a whole before changing the view. A separate <strong>Share view</strong>
+preview includes the bounded camera and supported visual filters in a URL
+fragment. Neither format contains memory IDs, statement text, scope, selections
+or metadata-group members. Opening a shared view applies those settings to the
+recipient's own authorized snapshot; it grants no access to the sender's data.
+Previewing or copying does not run retrieval or call a provider.</p>
+<p>Parallel recorded connections can be bundled only when their exact endpoints
+and direction class agree. Reverse, unknown and computed connections remain
+separate. Bundling changes drawing, not stored-edge counts or graph evidence.
+Arrowheads and receipt traces follow the displayed connection geometry.</p>
+<p>The optional local frame diagnostic samples browser animation-frame intervals
+for at most five seconds or 2,000 intervals. Its p50/p95 values and currently drawn
+point/edge counts describe this browser session. They are not engine health,
+backend latency or a cross-device performance comparison. Starting or stopping a
+sample makes no request; leaving the view or signing out cancels it.</p>
+<h3 id="local-sphere-exploration">Local sphere exploration<a class="headerlink" href="#local-sphere-exploration" title="Permanent link">&para;</a></h3>
+<p>The selected-point panel keeps a bounded, in-memory trail of up to 20 point IDs.
+<strong>Previous point</strong> and <strong>Next point</strong> revisit exact selected records while
+preserving the current camera, depth, metadata lens and overlays. The trail is
+cleared with the selection and never stores record text or labels.</p>
+<p>For a selected encoded memory, <strong>Find a memory in this loaded collection</strong> and
+<strong>Compare with selected loaded memory</strong> calculate exact pairwise Hamming distance
+from the codes already admitted to the current view. The selector does not
+request more codes. An unavailable or unrequested code reports its returned
+status when available; stored positions are never used as a substitute. The
+nearest list can show 8, 16 or 32 of the bounded encoded candidates and sort by
+exact similarity or stable label. Both controls preserve the selected pair.</p>
+<p>Selected points identify an exact BSC projection, organizational placement, or
+the engine's enumerated unavailable status. <strong>Filter by recorded relationship</strong>
+uses a union when multiple relationship types are selected and filters both the
+neighbor rows and visible stored edges; eligible graph counts remain unfiltered.
+Neighbor rows retain their original stored endpoints and report outgoing,
+incoming, or direction not reported only for recognized directional relations.
+Two-hop mode is an explicit local enumeration, capped at 100 paths, made only
+from edges in the loaded snapshot. It is not semantic proof or retrieval
+traversal. The four neighbor sorts use local graph data and stable tie-breaks.</p>
+<p>The <strong>Recorded graph structure</strong> census reports isolated points and small
+components only for a complete, non-truncated loaded snapshot; otherwise counts
+are marked unknown and filters are disabled. Its result follows the currently
+shown provenance setting. Disconnected means no visible recorded edge in this
+loaded graph, not that no real-world relationship exists. On narrow screens,
+<strong>Map</strong> and <strong>Details</strong> switch between panes without unloading the graph or
+changing the camera and selection.</p>
+<p><strong>Home</strong>, <strong>Front</strong>, <strong>Side</strong>, and <strong>Top</strong> apply fixed camera orientation tuples.
+The <strong>Active visual filters</strong> summary lists the current lens, depth, isolation,
+relationship, component, and render-sample filters. Removing a chip or choosing
+<strong>Clear visual filters</strong> changes only filtering; it preserves camera, selection,
+sphere view, overlays, and recall snapshots.</p>
+<table>
+<thead>
+<tr>
+<th>Preset</th>
+<th style="text-align: right;">Yaw</th>
+<th style="text-align: right;">Pitch</th>
+<th style="text-align: right;">Zoom</th>
+<th style="text-align: right;">Pan X / Y</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Home</td>
+<td style="text-align: right;">0.3</td>
+<td style="text-align: right;">-0.2</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">0 / 0</td>
+</tr>
+<tr>
+<td>Front</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">0 / 0</td>
+</tr>
+<tr>
+<td>Side</td>
+<td style="text-align: right;">π/2</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">0 / 0</td>
+</tr>
+<tr>
+<td>Top</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">π/2</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">0 / 0</td>
+</tr>
+</tbody>
+</table>
+<p>Highlight a query without losing the surrounding collection: matching evidence
+stays colored and other context turns gray. Bright mint signals show actual
+returned citation receipts on their exact paths, independently of whether
+ordinary provenance links are shown. Depth slices and isolation also constrain
+receipt paths: unrelated or excluded endpoints are not painted back into the view.
+Stored links and provenance records are
+not truth verification.</p>
+<p><strong>Illustrative trace flow</strong> sends short blue trails along a distributed sample of
+visible stored connections. These trails illustrate topology; they are not
+activity or inference. The flow switch controls this separately from actual
+mint receipt highlights. Pause pulses, reduced motion and hidden tabs stop
+movement.</p>
+<p>The inventory loads in internal 100-record batches, admitting 24-record groups
+and yielding between them. The chart can appear progressively with an explicit
+<strong>partial</strong> label; only final count, scope and snapshot checks mark it complete.
+In <strong>Stored layout</strong>, stable ID-derived positions preserve existing
+geometry and the camera when records are added. That spatial arrangement is
+a navigational aid; it does not create clusters or encode similarity. BSC mode
+has its separately labeled, approximate content-derived geometry described above.</p>
+<p><strong>Live recorded activity</strong> uses authenticated whole-collection receipt and
+invalidation frames. Actual returned-citation events can pulse visible links,
+including observed cross-client search evidence. Changes schedule a fresh
+snapshot; an invalidated chart discards old text/identifiers while retaining
+geometry ghosts during reload. Partial drafts cannot serve queries or pulses.
+The chart stays visible during a query. Pause and reduced motion suppress
+animation. An optional 15-second snapshot timer is separate from this live
+channel. Frames do not expose raw memory text/identifiers or internal ranking
+traversal. The best-effort channel makes no complete-history claim; the viewer's short local receipt replay is described below.</p>
+<p>The canvas has hard admission limits: 10,000 records, 20,000 nodes, 60,000 links
+and 100 transport batches, with a 2 MiB decoded-response cap per inventory
+request. Entity-rich collections may hit the node limit sooner. Whole-mode
+receipt admission separately caps 10,000 records, 4 MB of metadata and a 500 ms
+SQLite deadline. These are admission/work bounds, not a hard browser heap/frame
+guarantee or support for arbitrarily large databases. A changed, cancelled or
+oversized load must not claim completeness. Authentik remains the primary SSO
+path where configured. <strong>Memory overview (2D)</strong> and <strong>Query snapshot</strong> retain
+their separate bounded evidence views described below.</p>
+<h2 id="memory-overview-2d-and-cross-client-sse">Memory overview (2D) and cross-client SSE<a class="headerlink" href="#memory-overview-2d-and-cross-client-sse" title="Permanent link">&para;</a></h2>
+<p>Select <strong>Memory overview (2D)</strong> for the earlier paged evidence projection.
+It browses current eligible authorized memories without a query, including
+disconnected records. The limits in this section apply to that 2D view.
+Enter an optional <strong>Highlight a query</strong>: returned evidence stays colored while
+other displayed nodes remain gray and keep their positions. The complete text
+alternative stays available; gray does not mean false or unimportant.</p>
+<p><strong>Live snapshot updates</strong> refreshes the current visible-tab window every five
+seconds. New stored links can appear, but this is <strong>not</strong> a continuous cross-client
+event stream. <strong>Observe one search</strong> overlays actual recorded citation receipts
+without replacing the atlas. Reduced motion disables its one-shot pulses.</p>
+<p><strong>Cross-client live stream</strong> is a separate opt-in authenticated SSE channel, not
+snapshot polling. With server-side <code>PALIMPSEST_ACTIVITY_STREAM=1</code> on HTTP/MCP
+processes sharing the same local database, returned search evidence from another
+Service client can pulse the currently authorized memory-to-citation edge. Newly
+stored or removed links refresh the window. The viewer rechecks authorization,
+source binding, expiry and forgetting before each frame. Private/hidden activity
+is not broadcast across scopes. Query text, actor, content and bearer never enter
+receipts. Reduced motion disables pulses.</p>
+<p>The derived hash-only local journal keeps at most1,024 short-lived receipts;
+leases last60seconds (four per bearer,32 per engine process). Viewer SSE sessions
+rotate after45seconds, close on hiding/navigation/logout, disclose gaps and never
+claim complete history or replay. Failed writes or replays are not new commits.
+This is real cross-process event receipt delivery with bounded journal-tail waits
+and periodic lifecycle reauthorization, not zero-latency kernel push or internal
+neural traversal. Enable the checkbox to select SSE; snapshot polling is then
+suspended. A refused stream clears its graph and requires an explicit retry.</p>
+<p>This is a bounded collection, not a claim of an exhaustive single canvas: the
+viewer reads at most twenty source records plus lookahead and displays at most
+120 nodes / 240 edges / 50,000 serialized bytes per window. Follow
+<code>overview.next_page</code> exactly; <code>overview_page</code> is a scoped source position rather
+than a page number. Complete groups continue when display limits fill. Individually
+oversized groups have a direct authorized inspection action. Concurrent writes
+can shift live windows; this is not stable snapshot pagination. Scope, retention,
+provenance and revision eligibility still apply before graph admission.</p>
+<p>The API/MCP form is <code>brain_map(query="", overview_page=1)</code>. Nonempty queries retain
+the query-bound behavior below. All previous query-specific controls and their
+original keyboard/inspector/failure protections are available under the explicit
+<strong>Query snapshot</strong> view. The remainder of this page documents those accumulated
+query-snapshot milestones; their query-entry instructions are not the default
+atlas entry experience anymore.</p>
+<p>The real disposable browser gate is <code>cd ui &amp;&amp; node test-brain-polish.cjs</code>.
+It covers disconnected overview, gray relevance with unchanged geometry, newly
+stored links and immediate authorized inspection after its authorized graph response invalidates the stale inventory cache,
+actual recorded receipts, forget/revoke, reduced motion and desktop/mobile widths.
+This source change still requires exact-head hosted checks and guarded production
+release acceptance; it does not claim that the new overview is already deployed.</p>
+<h2 id="query-snapshot-contract">Query snapshot contract<a class="headerlink" href="#query-snapshot-contract" title="Permanent link">&para;</a></h2>
+<p><code>brain_map</code> is a read-only, authenticated source-level API preview. It returns only
+current lexical survivors of the authoritative Store's scope, visibility,
+provenance, retention, conflict and freshness rules. It does not inventory every
+memory or include excluded nodes for lifecycle inspection. Counts describe only
+the returned graph, never hidden inventory. <code>exhaustive</code> is always false.</p>
+<h2 id="use-an-existing-authenticated-server">Use an existing authenticated server<a class="headerlink" href="#use-an-existing-authenticated-server" title="Permanent link">&para;</a></h2>
+<p>With the server's supported <code>PALIMPSEST_TOKEN</code> available only in your shell:</p>
+<div class="highlight"><pre><span></span><code>curl<span class="w"> </span>--fail-with-body<span class="w"> </span>http://127.0.0.1:15400/v1/dispatch<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-H<span class="w"> </span><span class="s2">"Authorization: Bearer </span><span class="nv">$PALIMPSEST_TOKEN</span><span class="s2">"</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>-H<span class="w"> </span><span class="s1">'Content-Type: application/json'</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--data<span class="w"> </span><span class="s1">'{"operation":"brain_map","args":{"query":"your reviewed project","limit":10,"max_nodes":100,"max_edges":200,"max_bytes":12000}}'</span>
+</code></pre></div>
+<p>The MCP HTTP tool is <code>memory_brain_map</code> with the same arguments. Authenticate
+through the credential registry; loopback grants no authority. Principal-free
+stdio calls deliberately refuse this operation. It is not yet exposed by a
+standalone CLI command, the cached Hermes provider or an implicit source-ingestion action.</p>
+<h2 id="contract-and-boundaries">Contract and boundaries<a class="headerlink" href="#contract-and-boundaries" title="Permanent link">&para;</a></h2>
+<ul>
+<li>Node types emitted now: <code>memory</code> (authorized ID and 160-character preview),
+  <code>entity</code> (recorded tag, not inferred identity), <code>citation</code> (the recorded
+  provenance content hash, not an independently authenticated source document).</li>
+<li>IDs hash the server namespace, record workspace, node type and recorded
+  identifier. Stable IDs do not authorize access; every query is filtered anew.</li>
+<li>Edges are explicitly <code>basis=recorded</code>: memory-to-tag or memory-to-provenance.
+  No similarity edges, biological-network claims, learned-model claims or live
+  paths are synthesized. BSC means Binary Spatter Codes;
+  Default <code>representations.experimental_bsc=unavailable</code> means no BSC nodes are
+  requested/emitted. Opt in with <code>include_bsc=true</code> to compute an
+  <code>experimental_bsc</code> node from each surviving memory's <strong>complete</strong> content.
+  This uses the existing deterministic <code>holographic.encode_text</code> (8192 bits,
+  <code>encoding=bsc-encode-text-v1</code>), returning fixed-width lowercase <code>vector_hex</code>
+  and the admitted content hash. This is a Binary Spatter Code, not a learned
+  embedding, confidence score, stored vector or proof retrieval used BSC.
+  Its memory edge is <code>relation=experimental_encoding</code>,
+  <code>basis=computed_on_request</code>; <code>retrieval_used=false</code> and <code>live_activity=false</code>.
+  The representation ID binds scope, memory ID, encoding policy and content hash.</li>
+<li>Opt-in source work is capped at 1024 UTF-8 bytes per survivor, at most 20
+  survivors. Longer content remains visible as ordinary admitted memory with
+  <code>bsc_status=source_limit</code>, without encoding a misleading truncated prefix.
+  Returned metadata declares <code>source_max_bytes=1024</code>. Node/edge/byte caps also
+  charge the complete representation; an oversized whole group is omitted.
+  Default queries never invoke the BSC encoder. The bool flag refuses null,
+  integer and string coercions. Vectors remain sensitive derived recall data,
+  not privacy-safe telemetry. There is no persistence, backfill or provider call.</li>
+<li>Hard accepted ranges: <code>limit</code> 1–20, <code>max_nodes</code> 2–200, <code>max_edges</code> 1–400,
+  <code>max_bytes</code> 1800–50000. Booleans/non-integers refuse. Query is nonempty and at
+  most 8192 UTF-8 bytes. Defaults are 10/100/200/12000.</li>
+<li>A whole memory plus its citation/tag associations is omitted when it cannot
+  fit; <code>truncated=true</code> reports such omissions. This is not exhaustive paging.
+  At most <code>limit</code> survivor groups and <code>max_edges+1</code> tag rows per group are read.
+  These are graph-projection bounds, not a new total SQL/recall latency budget.</li>
+<li>The byte cap covers UTF-8 <code>json.dumps(result)</code> with its default ASCII escaping,
+  including graph metadata/counts. It does <strong>not</strong> cover HTTP/MCP envelopes,
+  final model prompts, upstream caller allocation or the cost of Store search.</li>
+<li>No provider calls, backfill, new consent, promotion or production ingestion.
+  Current eligible graph data can still be sensitive: handle the authenticated
+  result like ordinary scoped recall, not public telemetry.</li>
+</ul>
+<h2 id="verification-and-maturity">Verification and maturity<a class="headerlink" href="#verification-and-maturity" title="Permanent link">&para;</a></h2>
+<p>The sphere is an inspection of authorized engine evidence. SQLite stores the
+memory records and provenance. The sphere projects the BSC representation and
+adds recorded links, actual recall ranks, and observed activity as independent
+layers. It does not show the physical database layout or every step of retrieval.
+See <a href="../architecture/">Architecture</a> for the storage and retrieval path.</p>
+<p>The current source includes the metadata lens, bounded renderer, and short viewer
+replay described here. Source acceptance, a green PR, a tagged release, and
+deployment are separate states. Check the running dashboard's version and
+commit against the release notes when comparing it with the design.</p>
+<h2 id="lifecycle-shapes-and-badges-source-preview">Lifecycle shapes and badges (source preview)<a class="headerlink" href="#lifecycle-shapes-and-badges-source-preview" title="Permanent link">&para;</a></h2>
+<p>Lifecycle labels are read after the ordinary eligibility checks. Each memory can
+carry independent status, provenance, freshness and conflict fields. Other node
+types do not inherit those labels. Unknown or missing labels stay explicit.</p>
+<table>
+<thead>
+<tr>
+<th>Mark</th>
+<th>Meaning</th>
+<th>Limit</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>◇ Evidence bound</td>
+<td>Recorded provenance binding</td>
+<td>Does not independently verify truth</td>
+</tr>
+<tr>
+<td>○ Current policy label</td>
+<td>Current stored freshness state</td>
+<td>Does not prove the statement is current</td>
+</tr>
+<tr>
+<td>△ Unverified provenance</td>
+<td>Provenance is unverified</td>
+<td>Does not authorize retrieval</td>
+</tr>
+<tr>
+<td>◷ Freshness unverified</td>
+<td>Freshness is unknown</td>
+<td>Does not imply the source changed</td>
+</tr>
+<tr>
+<td>! Unresolved conflict</td>
+<td>Recorded conflict state</td>
+<td>No automatic winner is selected</td>
+</tr>
+<tr>
+<td>? Unknown</td>
+<td>Unsupported or unavailable label</td>
+<td>Never replaced by a favorable default</td>
+</tr>
+</tbody>
+</table>
+<p>Equivalent text is available in the table and inspector, including forced-color
+and reduced-motion modes. An inventory badge does not grant recall eligibility.
+Authorized active records excluded from recall can be inspected in the inventory;
+foreign private records remain excluded before rendering.</p>
+<h2 id="viewport-level-of-detail-source-preview">Viewport level of detail (source preview)<a class="headerlink" href="#viewport-level-of-detail-source-preview" title="Permanent link">&para;</a></h2>
+<p>The sphere bounds drawing separately from inventory admission. Each render sample
+prioritizes selected and hovered nodes, then chooses a deterministic sample. Use
+<strong>Next bounded render sample</strong> to inspect another sample without moving points.
+The query graph culls labels and edges outside its visible viewport while keeping
+the complete admitted text alternative. Neither view labels a sample exhaustive.</p>
+<table>
+<thead>
+<tr>
+<th>Boundary</th>
+<th>Declared limit</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Sphere inventory</td>
+<td>10,000 memories / 20,000 nodes / 60,000 edges / 100 batches</td>
+</tr>
+<tr>
+<td>Sphere inventory response</td>
+<td>2 MiB decoded bytes per request</td>
+</tr>
+<tr>
+<td>BSC representation display</td>
+<td>512 records, eight per request</td>
+</tr>
+<tr>
+<td>Sphere canvas</td>
+<td>1,048,576 pixels per base/display surface</td>
+</tr>
+<tr>
+<td>Sphere repaint</td>
+<td>1,500 drawn points, 8,000 candidate edges, 4,000 drawn edges</td>
+</tr>
+<tr>
+<td>Query graph input</td>
+<td>200 nodes / 400 edges, subject to server result caps</td>
+</tr>
+<tr>
+<td>Query graph response collector</td>
+<td>256 KiB retained decoded bytes</td>
+</tr>
+<tr>
+<td>Local query neighborhood</td>
+<td>24-node steps, at most 120 nodes / 240 original edges</td>
+</tr>
+<tr>
+<td>Server neighborhood</td>
+<td>60 nodes / 100 edges / 12,000 result bytes</td>
+</tr>
+<tr>
+<td>Query layout</td>
+<td>64 iterations and cooperative 32 ms deadline</td>
+</tr>
+<tr>
+<td>Visible-frame fallback</td>
+<td>Three consecutive intervals strictly over 50 ms</td>
+</tr>
+<tr>
+<td>Viewer receipt replay</td>
+<td>64 events / 32 KiB, original expiry at most ten seconds</td>
+</tr>
+</tbody>
+</table>
+<p>These are admission, retained-buffer, canvas and work budgets. They do not reserve
+or cap the browser's entire heap, interrupt a blocked JavaScript task, or guarantee
+a frame time on all hardware. JSON objects, network chunks, DOM, native drawing
+and garbage collection also consume memory. A failed load does not become a
+complete graph merely because it fits a drawing budget.</p>
+<h2 id="graphical-failure-recovery-source-preview">Graphical failure recovery (source preview)<a class="headerlink" href="#graphical-failure-recovery-source-preview" title="Permanent link">&para;</a></h2>
+<p>A renderer or layout failure removes the graphical child and retains the already
+validated type-filtered table and edge list. Search and keyboard inspection remain
+available. <strong>Use graph table</strong> moves focus to that alternative. Only an explicit
+fresh load resets a failed renderer; it rechecks authorization. An invalid or
+oversized response instead removes both graphics and table because its content
+was never admitted. Revocation removes both views.</p>
+<h2 id="cooperative-layout-deadline-source-preview">Cooperative layout deadline (source preview)<a class="headerlink" href="#cooperative-layout-deadline-source-preview" title="Permanent link">&para;</a></h2>
+<p>The query layout checks a monotonic 32 ms allowance between bounded work units.
+Expiration stops graphical layout and keeps the valid table. This cooperative
+check cannot interrupt a single native call or an already blocked main thread.
+No continuous force simulation or automatic neighborhood fetch runs afterward.</p>
+<h2 id="returned-neighborhood-explorer-source-preview">Returned-neighborhood explorer (source preview)<a class="headerlink" href="#returned-neighborhood-explorer-source-preview" title="Permanent link">&para;</a></h2>
+<p>Choose a current returned node as the anchor. Local expansion reveals already
+loaded connected nodes in 24-node increments, capped at 120 nodes and 240 original
+edges. It counts omitted connected nodes, nodes outside the component and edges
+not drawn. The table retains the full admitted sample. Parallel relationships are
+not merged and no adjacency is fabricated. Local anchors, filters and expansion
+make no additional API request.</p>
+<h2 id="explicit-metadata-clusters">Explicit metadata clusters<a class="headerlink" href="#explicit-metadata-clusters" title="Permanent link">&para;</a></h2>
+<p>The query view can organize current admitted nodes by type or recorded lifecycle
+metadata. Groups have exact counts and explicit member IDs, initially showing 12
+members and expanding to 48. Missing metadata is <strong>Not reported</strong> within its node
+type. These presentation groups neither merge memories nor establish semantic
+equivalence. BSC representation nodes remain a separate type. The default sphere
+provides the richer metadata lens described above while preserving BSC positions.</p>
+<h2 id="server-side-bounded-neighborhoods-api-mcp">Server-side bounded neighborhoods (API / MCP)<a class="headerlink" href="#server-side-bounded-neighborhoods-api-mcp" title="Permanent link">&para;</a></h2>
+<p><code>brain_map</code> and <code>memory_brain_map</code> accept <code>neighborhood_nodes</code> and an optional
+<code>anchor_node</code>. Each call reruns current principal, scope, provenance and freshness
+checks, then returns an explicitly bounded projection of the policy-admitted
+query sample. It is not a server graph traversal over hidden records or exhaustive
+store pagination. The result reports omitted nodes and edges and whether the
+anchor is unavailable. An anchor alone, invalid bounds or neighborhood mode with
+<code>include_activity: true</code> is refused.</p>
+<h2 id="browser-server-neighborhoods-source-preview">Browser server neighborhoods (source preview)<a class="headerlink" href="#browser-server-neighborhoods-source-preview" title="Permanent link">&para;</a></h2>
+<p>The query view's server-neighborhood option requests a fresh authorized response
+for each explicit expansion or anchor change. Its proxy caps results at ten
+memory groups, 60 nodes, 100 edges and 12,000 result bytes. A server call and a
+client-only local expansion are different actions; the UI labels the selected
+mode. Obsolete responses cannot replace a newer query or selected scope.</p>
+<h2 id="visible-frame-health-fallback-source-preview">Visible-frame health fallback (source preview)<a class="headerlink" href="#visible-frame-health-fallback-source-preview" title="Permanent link">&para;</a></h2>
+<p>A visible-tab observer keeps one animation callback and constant-size counters.
+Three consecutive frame intervals over 50 ms latch a graphical failure and stop
+illustrative flow. A healthy interval, nonfinite timestamp or hidden-tab transition
+resets the observation streak. Other tab work and browser scheduling can trigger
+the fallback: it measures observed cadence, not exclusive map execution time.
+No graph history or telemetry is uploaded. Leaving the view cancels observation.</p>
+<h2 id="graph-response-byte-budget-source-preview">Graph response byte budget (source preview)<a class="headerlink" href="#graph-response-byte-budget-source-preview" title="Permanent link">&para;</a></h2>
+<p>The query graph reads into one fixed 256 KiB decoded-byte collector before JSON
+parsing. Oversize refusal clears the response and offers an explicit narrower
+query. The collector does not retain a per-chunk history. The current browser
+network chunk and parsed object allocations are outside that buffer budget.
+Authentication refusal still signs out even if the error body is empty or too
+large. Other API operations keep their own response contracts.</p>
+<h2 id="cancelling-obsolete-graph-loads-source-preview">Cancelling obsolete graph loads (source preview)<a class="headerlink" href="#cancelling-obsolete-graph-loads-source-preview" title="Permanent link">&para;</a></h2>
+<p>Query, mode, collection and navigation changes abort obsolete browser fetches and
+invalidate their result generation. A late response cannot restore old evidence,
+selection or activity. Already admitted server reads may still finish; browser
+cancellation does not claim to undo a server operation. Unknown mutation outcomes
+never authorize an automatic retry.</p>
+<h2 id="observe-one-search-source-preview">Observe one search (source preview)<a class="headerlink" href="#observe-one-search-source-preview" title="Permanent link">&para;</a></h2>
+<p>The query snapshot's <strong>Observe one search</strong> explicitly performs an authenticated
+canonical search and admits a fresh bounded graph. Its short-lived lease is closed
+by exact ID. Only unexpired directed recorded memory-to-returned-citation receipts
+can pulse. Computed BSC comparisons, unrelated queries, selection, mutation events
+and reverse edges do not become recall paths. The event list contains timestamps
+and scoped opaque IDs, not query or memory text. Missing telemetry is explicit;
+no events does not establish that no search occurred.</p>
+<p>The CSRF-protected viewer endpoint is <code>POST /api/brain-observe</code> with only
+<code>{"query":"your reviewed project"}</code> (1–200 characters). Scope and budgets are
+server-owned. Unknown open/close outcomes are not retried. Its actual HTTP search
+may admit other same-credential same-query receipts during the lease window;
+that window does not establish one-call attribution. Reduced motion preserves
+the text alternative and stops movement. Loading an ordinary graph does not
+implicitly run this observation.</p>
+<h3 id="short-recorded-receipt-timeline">Short recorded receipt timeline<a class="headerlink" href="#short-recorded-receipt-timeline" title="Permanent link">&para;</a></h3>
+<p>The default sphere keeps only already received, currently authorized receipts in
+component memory: at most <strong>64 events / 32 KiB</strong>, removed at their original expiry
+(at most ten seconds). Choose a 1, 3, 5 or 10-second window. <strong>Live</strong>, <strong>Paused</strong> and
+<strong>Historical replay</strong> are visibly distinct; replay samples at most 16 valid events
+and reports omissions and delivery gaps. Its scrubber inspects the buffered sample;
+<strong>Play replay</strong> advances at 3× to fit the original receipt lifetime. New arrivals do
+not change an open replay snapshot.</p>
+<p>Out-of-order events are sorted by recorded timestamp. Future, expired, duplicate,
+wrong-scope or no-longer-visible paths are discarded. Collection or scope changes,
+permission revocation, navigation and logout clear the buffer. Replay makes no
+query, retrieval or provider call. There is no durable or server-side history API,
+global history claim, inferred internal traversal, or fabricated earlier activity.
+LOD and metadata filters may withhold a path without inventing a replacement.</p>
+<h2 id="viewer-single-sign-on">Viewer single sign-on<a class="headerlink" href="#viewer-single-sign-on" title="Permanent link">&para;</a></h2>
+<p>Where configured, the viewer offers Authentik OIDC code+PKCE login and keeps local
+recovery login in a disclosure. Sessions use opaque HttpOnly cookies and a fixed
+lifetime of at most eight hours. Administration requires separate elevation.
+Sign-out is local rather than global IdP logout; disabling an IdP user does not
+revoke an existing local session before expiry. See the repository guide
+<code>docs/viewer-authentik.md</code> for setup. Engine login and third-party source
+connection authorization are separate.</p>
+<h2 id="acceptance-commands-and-design">Acceptance commands and design<a class="headerlink" href="#acceptance-commands-and-design" title="Permanent link">&para;</a></h2>
+<p>After building the UI in a disposable development environment:</p>
+<div class="highlight"><pre><span></span><code>npm<span class="w"> </span>--prefix<span class="w"> </span>ui<span class="w"> </span>run<span class="w"> </span>build
+<span class="o">(</span><span class="nb">cd</span><span class="w"> </span>ui<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>node<span class="w"> </span>--test<span class="w"> </span>test-atlas-metadata-lens.mjs<span class="w"> </span>test-atlas-render-budget.mjs<span class="w"> </span>test-whole-atlas-replay.mjs<span class="w"> </span>test-brain-clusters.mjs<span class="o">)</span>
+<span class="o">(</span><span class="nb">cd</span><span class="w"> </span>ui<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>node<span class="w"> </span>test-atlas-metadata-lens.cjs<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>node<span class="w"> </span>test-atlas-receipt-replay.cjs<span class="o">)</span>
+<span class="o">(</span><span class="nb">cd</span><span class="w"> </span>ui<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>node<span class="w"> </span>test-brain-observed-search.cjs<span class="w"> </span><span class="o">&amp;&amp;</span><span class="w"> </span>node<span class="w"> </span>test-lifecycle-browser.cjs<span class="o">)</span>
+</code></pre></div>
+<p>The metadata/replay browser tests use a real disposable authenticated engine and
+HTTP viewer. Dense 1,600-memory responses are explicit synthetic render stress
+fixtures, not evidence of production recall quality. They cover privacy exclusion,
+exact group membership, mobile/reduced motion, preserved BSC/overlay controls,
+no extra retrieval calls, revocation and navigation cleanup. Render timing is
+observational; it does not establish human task benefit or universal frame limits.</p>
+<p>The reference design uses synthetic geometry and counts, not live engine data.
+Reference screenshots require human visual approval before they become locked
+pixel baselines; passing tests alone do not grant that approval.</p>
+<h3 id="exact-comparisons-paths-and-session-views">Exact comparisons, paths and session views<a class="headerlink" href="#exact-comparisons-paths-and-session-views" title="Permanent link">&para;</a></h3>
+<p>For a selected BSC pair, the comparison panel pages through the exact differing
+bit positions already loaded for that pair. Positions are zero-based and
+MSB-first within each byte. They describe this encoding and carry no natural
+language meaning. Missing codes remain unavailable; identical codes have no
+differing positions. The projection disclosure reports its current bounded
+membership: adding a vector can move normalized positions without changing the
+existing vectors themselves.</p>
+<p>Choose exact start and end points to search direct or two-hop <strong>recorded</strong> paths
+within the returned graph and current relationship filter. A no-path outcome is
+limited to that loaded graph and search bound. Static arrowheads show recognized
+recorded directions from source to target, with an accessible text alternative.
+Computed BSC comparisons and live recall traces keep their separate meanings.</p>
+<p>Session view bookmarks retain up to eight named camera/filter configurations in
+browser memory. They do not contain record IDs, labels, text or vectors and do
+not trigger engine requests. Restoring a bookmark preserves the current data and
+selection. A workspace change or session end clears them. Source controls and
+inspectors separately disclose whether their returned source layer was complete,
+truncated, unavailable or unreported; visible point counts cannot establish an
+omitted source total.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../hermes-credentials/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Hermes credentials">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Hermes credentials
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../graph-activity/" class="md-footer__link md-footer__link--next" aria-label="Next: Graph activity receipts">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Graph activity receipts
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.tabs", "navigation.tabs.sticky", "navigation.indexes", "navigation.sections", "navigation.tracking", "navigation.top", "navigation.footer", "toc.follow", "content.code.copy", "search.suggest", "search.highlight"], "search": "../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.79ae519e.min.js"></script>
+      
+    
+  </body>
+</html>

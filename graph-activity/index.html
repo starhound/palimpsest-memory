@@ -1,0 +1,3111 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Learn, use and operate evidence-backed agent memory">
+      
+      
+      
+        <link rel="canonical" href="https://starhound.github.io/palimpsest-memory/graph-activity/">
+      
+      
+        <link rel="prev" href="../brain-map/">
+      
+      
+        <link rel="next" href="../sessions/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/images/favicon.png">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.1">
+    
+    
+      
+        <title>Graph activity receipts - Palimpsest Memory</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.484c7ddc.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.ab4e12ef.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+        
+        
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css?family=Roboto:300,300i,400,400i,700,700i%7CRoboto+Mono:400,400i,700,700i&display=fallback">
+        <style>:root{--md-text-font:"Roboto";--md-code-font:"Roboto Mono"}</style>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/docs.css">
+    
+      <link rel="stylesheet" href="../assets/stylesheets/home.css">
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="teal">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#graph-activity-receipts-and-http-pull-subscriptions" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow md-header--lifted" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="Palimpsest Memory" class="md-header__button md-logo" aria-label="Palimpsest Memory" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Palimpsest Memory
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Graph activity receipts
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="default" data-md-color-primary="indigo" data-md-color-accent="teal"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="slate" data-md-color-primary="indigo" data-md-color-accent="teal"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/starhound/palimpsest-memory" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    starhound/palimpsest-memory
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+    
+      
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href=".." class="md-tabs__link">
+          
+  
+  
+    
+  
+  Start
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../guides/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Guides
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../engine/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Engine
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../operations/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Operate
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../reference/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../evidence/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Evidence
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ul>
+  </div>
+</nav>
+    
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="Palimpsest Memory" class="md-nav__button md-logo" aria-label="Palimpsest Memory" data-md-component="logo">
+      
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a3 3 0 0 0 3-3 3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3m0 3.54C9.64 9.35 6.5 8 3 8v11c3.5 0 6.64 1.35 9 3.54 2.36-2.19 5.5-3.54 9-3.54V8c-3.5 0-6.64 1.35-9 3.54"/></svg>
+
+    </a>
+    Palimpsest Memory
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/starhound/palimpsest-memory" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    starhound/palimpsest-memory
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href=".." class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Start
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_1" id="__nav_1_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_1_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_1">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Start
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../product-tour/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Product tour
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../getting-started/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Install and first memory
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Guides
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Guides
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guides/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Use Palimpsest
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../local-ui/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Search in the local UI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../workspace-workflows/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Workspace workflows
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Capture and review
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sources/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Connected sources and RAG
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../source-connections/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Provider setup
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Connect an agent
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../hermes-credentials/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Hermes credentials
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../brain-map/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory graph preview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Graph activity receipts
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Graph activity receipts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#request-and-meaning" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Request and meaning
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#privacy-bounds-and-failure-behavior" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Privacy, bounds and failure behavior
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#reproduce-contract-acceptance" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reproduce contract acceptance
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#source-only-http-pull-subscriptions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Source-only HTTP pull subscriptions
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Source-only HTTP pull subscriptions">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#executable-acceptance" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Executable acceptance
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#response-local-lifecycle-receipts" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Response-local lifecycle receipts
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#opt-in-committed-correction-node-receipts" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Opt-in committed correction node receipts
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#actual-search-returned-citation-paths-opt-in-source-preview" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Actual search → returned citation paths (opt-in source preview)
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sessions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sessions and handoffs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../coding/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Code intelligence
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../autonomous-loop/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Autonomous-loop receipts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Engine
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Engine
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../engine/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    How the engine works
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../retrieval/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Retrieval flow
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../lexical-alias-packs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reviewed lexical aliases
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../retrieval-policy-rollback/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Retrieval policy rollback
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../engine-techniques/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Techniques and algorithms
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Operate
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Operate
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Run and maintain
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../global-http-shutdown/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Global HTTP shutdown
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../mcp-http-shutdown/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MCP HTTP shutdown
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../deployment/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Deploy a service
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../degraded-read-only-mode/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Degraded read-only mode
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../read-overload/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Read overload handling
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../security/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Security and privacy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../admin-settings-authorization/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Admin settings authorization
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../recovery/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Backup and recovery
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../snapshot-verification/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Snapshot verification
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ci-runner-scale-zero/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CI runner scale probe
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ci-browser-runtime/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CI browser runtime
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ci-browser-runtime-trust/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Browser artifact trust and keys
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ci-dependency-caches/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CI dependency caches
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../reference/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_5" id="__nav_5_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    HTTP and Python API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/operations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Operation catalog
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_5_4" id="__nav_5_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Optional backends
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_5_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Optional backends
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../backends/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../vector-validation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Vector validation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../backend-projection/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Explicit projection
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../backend-switching/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Switching and parity
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../opensearch-memory-authority/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OpenSearch memory authority
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../vendor-safeguards/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Vendor safeguards
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../mongodb/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MongoDB
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../weaviate/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Weaviate
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../development/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Contributing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_6" id="__nav_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Evidence
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Evidence
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../evidence/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Evidence and limits
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../evaluation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Evaluation method
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../feature-acceptance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Feature acceptance
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../handoff-validation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Handoff validation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#request-and-meaning" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Request and meaning
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#privacy-bounds-and-failure-behavior" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Privacy, bounds and failure behavior
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#reproduce-contract-acceptance" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reproduce contract acceptance
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#source-only-http-pull-subscriptions" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Source-only HTTP pull subscriptions
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Source-only HTTP pull subscriptions">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#executable-acceptance" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Executable acceptance
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#response-local-lifecycle-receipts" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Response-local lifecycle receipts
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#opt-in-committed-correction-node-receipts" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Opt-in committed correction node receipts
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#actual-search-returned-citation-paths-opt-in-source-preview" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Actual search → returned citation paths (opt-in source preview)
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="graph-activity-receipts-and-http-pull-subscriptions">Graph activity receipts and HTTP pull subscriptions<a class="headerlink" href="#graph-activity-receipts-and-http-pull-subscriptions" title="Permanent link">&para;</a></h1>
+<p>This source preview adds <strong>opt-in response-only selection receipts</strong> to the
+existing authenticated HTTP <code>brain_map</code> and MCP <code>memory_brain_map</code> operations.
+The source also includes the accepted bounded HTTP pull contract below. The viewer now has a separately explicit <a href="../brain-map/#observe-one-search-source-preview">Observe one search</a> workflow for one-shot returned-citation pulses. This is not continuous monitoring or production activation.</p>
+<h2 id="request-and-meaning">Request and meaning<a class="headerlink" href="#request-and-meaning" title="Permanent link">&para;</a></h2>
+<p>Use the existing authenticated server and credential transport described in the
+<a href="../brain-map/">graph contract</a>, with this JSON dispatch body:</p>
+<div class="highlight"><pre><span></span><code><span class="p">{</span><span class="nt">"operation"</span><span class="p">:</span><span class="s2">"brain_map"</span><span class="p">,</span><span class="nt">"args"</span><span class="p">:{</span><span class="nt">"query"</span><span class="p">:</span><span class="s2">"your reviewed project"</span><span class="p">,</span><span class="nt">"include_activity"</span><span class="p">:</span><span class="kc">true</span><span class="p">,</span><span class="nt">"max_bytes"</span><span class="p">:</span><span class="mi">12000</span><span class="p">}}</span>
+</code></pre></div>
+<p>For MCP call <code>memory_brain_map</code> with the same arguments. <code>include_activity</code> is a
+strict boolean, defaults to false, and refuses null, numbers and strings. The
+default graph response is unchanged. No standalone CLI, viewer-proxy flag or
+cached Hermes-provider exposure is added by this slice.</p>
+<p>The additional <code>activity</code> envelope has version <code>graph-activity-v1</code>,
+<code>retention=response_only</code>, <code>stream=false</code> and at most one event. The event has:</p>
+<ul>
+<li>A new random hexadecimal <code>id</code> per call (not a durable replay/idempotency key).</li>
+<li>Fixed <code>operation_class=graph_read</code> and <code>phase=selected_for_response</code> labels.</li>
+<li><code>node_ids</code> exactly matching the already authorized, returned projection.</li>
+<li>Unix-second <code>occurred_at</code> and <code>expires_at=occurred_at+10</code> timestamps.</li>
+<li>Explicit <code>mutation_committed=false</code> and <code>retrieval_path=false</code>.</li>
+</ul>
+<p>This observes selection for a graph response. It is <strong>not</strong> proof the network
+response reached a client, an accepted/committed write, a BSC retrieval traversal,
+an evidence propagation path, learned neural activity, or a streaming event.
+Opt-in computed BSC nodes are representation data, not proof BSC ranked recall.
+The original graph <code>live_activity=false</code> remains unchanged. No event is emitted
+for an empty authorized graph, including after forget or unrelated queries.</p>
+<h2 id="privacy-bounds-and-failure-behavior">Privacy, bounds and failure behavior<a class="headerlink" href="#privacy-bounds-and-failure-behavior" title="Permanent link">&para;</a></h2>
+<p>Receipts contain no query/memory text, raw memory IDs, entity names, provenance
+URLs, credentials or principal labels. Scoped hashed node IDs still reveal
+correlation within an authorized graph: <strong>do not publish them as public metrics</strong>.
+All usual principal/scope/visibility/provenance/lifecycle filtering happens first.
+Receipt ID lists and metadata count toward the graph's complete serialized
+<code>json.dumps(result)</code> UTF-8 byte limit, alongside nodes, edges and counters. Whole
+groups are omitted to fit, with no dangling event IDs. HTTP/MCP/model envelopes
+remain outside that existing cap. Existing 20-survivor/200-node ceilings apply.
+An observation failure produces an empty event list rather than failing or
+retrying the successful graph read. Receipts introduce no durable persistence or background task; the optional HTTP
+subscription sink below retains bounded process-local copies only. No audit rows
+are repurposed as visual paths.</p>
+<p>Ten seconds is a <strong>consumer display-expiry instruction</strong>, not secure remote
+revocation or physical erasure of delivered data. Consumers must ignore expired
+receipts and clear their own display on logout/refusal. Every new request uses
+the existing authentication boundary; revoked credentials are refused, but
+already-delivered text cannot be recalled. MCP retains this response-only behavior. HTTP pull leases add server-held buffers
+as described below, including separately opted-in correction commits. There is
+no durable reconnect/replay or retrieval traversal. The original #289 source criteria are accepted; broader browser #258 behavior is separate. Do not attach a fake stream or imply continuous activation.</p>
+<h2 id="reproduce-contract-acceptance">Reproduce contract acceptance<a class="headerlink" href="#reproduce-contract-acceptance" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code><span class="nv">PYTHONPATH</span><span class="o">=</span>.<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>unittest<span class="w"> </span>tests.test_brain_activity<span class="w"> </span>tests.test_brain_map<span class="w"> </span>-v
+</code></pre></div>
+<p>This uses disposable local SQLite, real loopback authenticated HTTP, and MCP
+ASGI <code>initialize → tools/list → tools/call</code>. It checks explicit opt-in, exact
+visible-node binding, complete-result budgets, observation failure isolation,
+private/forgotten/unrelated exclusion, type/scope refusals and credential
+revocation. It does not certify production deployment, retained-stream semantics,
+actual browser display, comparative agent usefulness or Cloud Hermes latency.</p>
+<h2 id="source-only-http-pull-subscriptions">Source-only HTTP pull subscriptions<a class="headerlink" href="#source-only-http-pull-subscriptions" title="Permanent link">&para;</a></h2>
+<p>This <strong>HTTP transport session API</strong> is deliberately not a canonical memory
+operation or discoverable MCP tool. The explicit one-search viewer workflow uses it transiently; it is not a continuous browser subscription, SSE/WebSocket transport or cached Hermes provider tool. It requires the same registry
+bearer as <code>/v1/dispatch</code> and the same server-derived namespace/workspace.
+No production activation or user visual acceptance is implied.</p>
+<p>Send the following bodies to <code>POST /v1/graph-activity</code> using the existing
+authenticated HTTP client (never put a bearer in a URL or browser storage):</p>
+<ol>
+<li>Open: <code>{"action":"open","graph_args":{"query":"your reviewed project"}}</code>.
+   Read <code>result.subscription_id</code>; the lease lasts at most 60 monotonic seconds.
+   Opening performs an authorized graph read but does <strong>not</strong> enqueue an event.</li>
+<li>Produce: use ordinary <code>/v1/dispatch</code> with
+   <code>{"operation":"brain_map","args":{"query":"your reviewed project","include_activity":true}}</code>.
+   Only this listener's successful opt-in graph reads feed its subscriptions.</li>
+<li>Poll: <code>{"action":"poll","subscription_id":"&lt;returned ID&gt;","graph_args":{"query":"your reviewed project"}}</code>.
+   Supply exactly the same argument values as open, omitting <code>include_activity</code>.
+   Graph options (including <code>include_bsc</code>) must match producer and subscriber;
+   omitted versus explicit defaults are conservatively different bindings.</li>
+<li>Close one lease: <code>{"action":"close","subscription_id":"&lt;returned ID&gt;","graph_args":{"query":"your reviewed project"}}</code>. This reauthenticates and requires the exact owning principal/credential and query fingerprint, then closes only that lease. Unknown/foreign IDs refuse; other leases stay intact.</li>
+<li>Logout: <code>{"action":"logout"}</code>. This discards <strong>all leases for that exact
+   credential</strong>, including pending opens. It does not revoke the credential;
+   a separately authenticated client may deliberately open a new lease.</li>
+</ol>
+<p>The server retains only a graph-argument SHA-256 fingerprint, token fingerprint,
+principal binding, times and content-free receipt copies, never the bearer or
+query/memory text. Fingerprints remain correlation metadata, not anonymization.
+Subscriptions bind the exact principal <strong>and credential</strong>; another credential for
+the same account cannot consume a lease. There is no cross-principal fan-out.
+Each poll authenticates before and after a fresh <code>brain_map</code> read and drops whole
+queued receipts unless every referenced node is still in that authorized graph.
+Forgetting, changed evidence or changed result selection therefore suppress old
+IDs conservatively; no hidden-neighbor reads are used. This is request-snapshot
+admission, not distributed locking against changes after the final check.</p>
+<p>Limits are fixed server-side: 64 leases/listener, 4/credential (pending opens count),
+16 receipts and 32768 serialized <code>json.dumps(event)</code> UTF-8 bytes/lease. Requests
+are limited to 16384 bytes. Existing graph query/work limits still apply. The
+oldest receipts are dropped first under backpressure. A receipt is withheld after
+its original wall-clock display expiry or 10 monotonic seconds in the queue,
+whichever comes first. Logical expiry is checked on access; idle buffers are
+reclaimed on the next listener activity, not by a background erasure task.
+Revoked access clears that credential's buffers at its next authenticated access;
+a revocation racing a poll is rechecked before the batch is returned. This is not
+an immediate push notification to idle clients or recall of delivered data.</p>
+<p>Poll returns <code>version=graph-subscription-v1</code>, <code>events</code>, <code>gap</code>, <code>dropped_events</code>
+and fixed <code>gap_reasons</code> (<code>buffer_overflow</code>, <code>expired</code>, <code>visibility_changed</code>).
+Counters reset after each poll. <code>history_complete=false</code>, <code>replay_supported=false</code>
+and <code>delivery_semantics=consume_before_send</code> are always explicit: disconnect after
+consumption can lose a batch. Restart or lease expiry returns 404; open a fresh
+lease and reload the current graph rather than pretending a replay is complete.
+Default leases have no mutation events (<code>mutation_events=false</code>). The optional
+correction-only mode below reports its operation allowlist. Accepted-request node observations require the separate opt-in below; no
+retrieval traversal (<code>retrieval_paths=false</code>) is supplied. Graph reads still report
+<code>live_activity=false</code>. This slice does <strong>not</strong> unblock #258/#263 by itself.</p>
+<p>Missing/wrong/revoked bearer: 401; spoofed identity headers: 403; unknown/expired/
+foreign subscription: 404; invalid body/options/query binding or capacity: 400.
+Subscription validation/internal errors use a fixed content-free diagnostic;
+other operations retain their existing error classification. Optional publishing
+failure cannot fail or retry a successful graph read. Delivery remains incomplete,
+not a promise that every observation reached the queue or client.</p>
+<h3 id="executable-acceptance">Executable acceptance<a class="headerlink" href="#executable-acceptance" title="Permanent link">&para;</a></h3>
+<div class="highlight"><pre><span></span><code><span class="nv">PYTHONPATH</span><span class="o">=</span>.<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>unittest<span class="w"> </span>tests.test_graph_subscriptions<span class="w"> </span>-v
+</code></pre></div>
+<p>The disposable authenticated loopback HTTP tests execute open → opt-in graph read
+→ poll → logout, late revocation, in-flight-open cancellation, forgotten-node
+suppression, query/credential/namespace fences, independent listeners, queue-byte/
+count/lease ceilings, explicit reconnect gaps and failure isolation. These are
+source contract tests, not browser rendering, production deployment, a relay
+latency guarantee or comparative agent/task gain. Measurements and locality are</p>
+<h2 id="response-local-lifecycle-receipts">Response-local lifecycle receipts<a class="headerlink" href="#response-local-lifecycle-receipts" title="Permanent link">&para;</a></h2>
+<p>The source HTTP <code>/v1/dispatch</code> adapter accepts the exact optional header
+<code>X-Palimpsest-Activity: lifecycle-v1</code>. Ordinary requests remain unchanged. On
+<code>remember</code>, <code>correct</code>, <code>forget</code> and <code>retention_execute</code>, the <strong>HTTP response
+wrapper</strong> (not the stored operation result) can include <code>activity</code>:</p>
+<div class="highlight"><pre><span></span><code><span class="p">{</span><span class="nt">"version"</span><span class="p">:</span><span class="s2">"lifecycle-activity-v1"</span><span class="p">,</span><span class="nt">"operation"</span><span class="p">:</span><span class="s2">"remember"</span><span class="p">,</span><span class="nt">"request_accepted"</span><span class="p">:</span><span class="kc">true</span><span class="p">,</span><span class="nt">"outcome"</span><span class="p">:</span><span class="s2">"returned"</span><span class="p">,</span><span class="nt">"commit_status"</span><span class="p">:</span><span class="s2">"committed_new"</span><span class="p">,</span><span class="nt">"mutation_committed"</span><span class="p">:</span><span class="kc">true</span><span class="p">,</span><span class="nt">"node_events"</span><span class="p">:</span><span class="kc">false</span><span class="p">,</span><span class="nt">"retrieval_path"</span><span class="p">:</span><span class="kc">false</span><span class="p">,</span><span class="nt">"stream"</span><span class="p">:</span><span class="kc">false</span><span class="p">}</span>
+</code></pre></div>
+<p><code>request_accepted</code> means canonical argument validation and Service-level role
+admission succeeded. It does <strong>not</strong> certify later ownership, consent, evidence,
+policy checks or successful execution. Authentication, role and contract refusals
+before that boundary have no receipt. Unsupported operations have no lifecycle
+receipt; an unsupported header mode is refused before dispatch with fixed
+<code>invalid_activity_mode</code>, without echoing its value.</p>
+<p>Commit labels use the existing Service transaction/replay observation, not a
+successful HTTP status or counter difference:</p>
+<table>
+<thead>
+<tr>
+<th><code>commit_status</code></th>
+<th>Meaning for this call</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>committed_new</code></td>
+<td>The observed local authoritative transaction returned from commit; not a per-record count or external-backend erasure proof</td>
+</tr>
+<tr>
+<td><code>replayed</code></td>
+<td>An existing idempotent result was returned; no new mutation certified</td>
+</tr>
+<tr>
+<td><code>pending_outer_transaction</code></td>
+<td>An internal caller still owns the transaction; neither outer commit nor rollback is certified</td>
+</tr>
+<tr>
+<td><code>not_observed</code></td>
+<td>No successful commit boundary was observed; <strong>not</strong> proof of rollback or permission to retry</td>
+</tr>
+</tbody>
+</table>
+<p><code>mutation_committed=true</code> only denotes a newly observed commit. It is false for
+replay even though the historical call committed. <code>outcome=returned</code> means the
+operation returned; <code>outcome=failed</code> preserves the original HTTP error/status.
+A failure <strong>after</strong> the commit boundary can truthfully have <code>outcome=failed</code> and
+<code>mutation_committed=true</code>. Audit/replay-ledger rollback must not be labeled a
+commit. Failed receipt collection/formatting is omitted and must not turn a
+committed write into a retryable failure or replace an original refusal.</p>
+<p>The receipt contains fixed allowlisted labels only: no node IDs, memory text,
+query, source, request ID, identity, credentials, timestamps or exception text.
+It is bounded response metadata, process/context-local with no persisted event
+ledger, fan-out or reconnect history. Receipt absence is unknown evidence, not
+proof that a mutation failed. <strong>Do not retry an uncertain write</strong>: use existing
+identity-bound readback/reconciliation. Idempotency remains the operation's
+existing contract, not a new guarantee supplied by telemetry.</p>
+<p>Example using the existing server-side HTTP credential setup (authorization
+must be supplied through your protected client configuration, never in a URL):</p>
+<div class="highlight"><pre><span></span><code><span class="err">POST /v1/dispatch</span>
+<span class="err">Content-Type: application/json</span>
+<span class="err">X-Palimpsest-Activity: lifecycle-v1</span>
+
+<span class="err">{"operation":"remember","args":{"content":"Reviewed synthetic demonstration","source":"explicit-user","request_id":"demo-lifecycle-v1"}}</span>
+</code></pre></div>
+<p>This is a deliberately <strong>HTTP-only transport opt-in</strong>. The canonical registry,
+CLI, MCP tool schemas, Hermes provider and viewer are unchanged. Response-local
+labels do not themselves feed subscriptions; the separately opted-in correction
+mode below uses the authoritative commit observation. No retrieval traversal is
+supplied, and #258/#263 remain gated.
+The internal Python capture helper exists for adapter testing, not as a second
+mutation implementation. No production ingestion or automatic promotion occurs.
+The original provenance/consent/retention rules remain authoritative.</p>
+<div class="highlight"><pre><span></span><code><span class="nv">PYTHONPATH</span><span class="o">=</span>.<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>unittest<span class="w"> </span>tests.test_lifecycle_activity<span class="w"> </span>tests.test_service_observability<span class="w"> </span>tests.test_graph_subscriptions<span class="w"> </span>-v
+</code></pre></div>
+<p>These tests exercise actual authenticated disposable loopback HTTP, readback,
+new/replayed/corrected/forgotten/empty-retention outcomes, strict-audit rollback,
+known-commit late failure, pending caller rollback, disabled metrics, isolated
+concurrent retries, privacy/refusals and formatter failure. They do not certify
+production deployment, browser rendering, reliable latency tails or agent benefit.</p>
+<h2 id="opt-in-committed-correction-node-receipts">Opt-in committed correction node receipts<a class="headerlink" href="#opt-in-committed-correction-node-receipts" title="Permanent link">&para;</a></h2>
+<p>Open a lease with a strict boolean <code>include_mutations=true</code>:</p>
+<div class="highlight"><pre><span></span><code><span class="p">{</span><span class="nt">"action"</span><span class="p">:</span><span class="s2">"open"</span><span class="p">,</span><span class="nt">"graph_args"</span><span class="p">:{</span><span class="nt">"query"</span><span class="p">:</span><span class="s2">"your reviewed project"</span><span class="p">},</span><span class="nt">"include_mutations"</span><span class="p">:</span><span class="kc">true</span><span class="p">}</span>
+</code></pre></div>
+<p>Use the returned ID with the <strong>ordinary poll body above</strong>; the mutation mode is
+fixed for the lease and cannot be changed by polling. Default/false leases keep
+their graph-only contract. Null, numbers and strings are refused before a lease
+is reserved. The returned poll adds <code>mutation_events=true</code> and the explicit
+<code>mutation_operations=["correct"]</code> allowlist. This does not enable other writes.</p>
+<p>An ordinary authenticated <code>/v1/dispatch</code> <strong>correct</strong> request made by the exact
+same principal/credential on this listener can enqueue one content-free event:
+<code>operation_class=correct</code>, <code>phase=committed_new</code>, <code>mutation_committed=true</code>,
+<code>retrieval_path=false</code>, one scope-hashed successor memory-node ID, random event ID
+and ten-second display expiry. No header is required on the correction producer;
+the subscription is the explicit opt-in. Ordinary correction responses stay
+unchanged; the existing lifecycle header still independently requests its receipt.
+There is no raw memory ID, content, query, source, actor, bearer or request ID in
+the event. Do not publish correlation-bearing node IDs as public metrics.</p>
+<p>Only a <strong>new authoritative local commit</strong> qualifies, not accepted admission,
+idempotent replay, rolled-back audit or pending caller-owned transaction. A
+successor must be eligible through the unassisted correction workflow; telemetry
+does not repair provenance or change consent/retention admission. Delivery is
+conservative: the queue initially holds a provisional scope-hashed successor ID,
+then every poll recomputes the exact same-query authorized graph and rechecks the
+credential. Only currently returned IDs survive. Unrelated queries, changed
+selection, deletion, supersession, expiry and revoked access suppress old IDs.
+No query is retained or re-run on the mutation producer. This can conservatively
+queue then drop an owned successor that is not in that query; it does not broadcast
+between credentials or reveal a foreign principal's writes.</p>
+<p>Correction events share the same 16-event/32768-byte bounded queue, ten-second
+expiry, logout/revocation cleanup and explicit loss/reconnect gaps as graph-read
+receipts. A chain of corrections may leave only the current successor visible;
+superseded predecessors are dropped with <code>visibility_changed</code>, never drawn as a
+retrieval path. Queue/publisher failure cannot fail or retry a committed write or
+replace an original refusal. Missing observations and post-commit failures without
+a returned successor are <strong>unknown/incomplete</strong>, not proof that nothing happened.
+There is no replay history or exactly-once delivery guarantee.</p>
+<p>This is source-only HTTP pull support for <strong>correction successors</strong>, not generic
+mutation-node telemetry, remember/approval/forget/retention visualization, accepted
+request events by itself, internal retrieval traversal, MCP/SSE/WebSocket, browser
+activation or production release. A node receipt is not a directed path; it does
+not satisfy #258 pulses or #263 replay. Binary Spatter Codes remain deterministic
+representations, not a trained neural network.</p>
+<div class="highlight"><pre><span></span><code><span class="nv">PYTHONPATH</span><span class="o">=</span>.<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>unittest<span class="w"> </span>tests.test_graph_mutations<span class="w"> </span>tests.test_graph_subscriptions<span class="w"> </span>tests.test_lifecycle_activity<span class="w"> </span>-v
+</code></pre></div>
+<p>The new authenticated loopback tests compare receipt IDs with an actual current
+graph, verify persisted correction state and append-then-failed success-audit
+rollback, one-commit concurrent retries, replay/conflict, default/credential/query
+isolation, pending outer rollback, deletion/revocation, exact queue loss and sink
+failure. Existing correction error auditing is separate from the rolled-back
+success audit; no exactly-one-total-audit claim is made. Synthetic timings and</p>
+<h2 id="actual-search-returned-citation-paths-opt-in-source-preview">Actual search → returned citation paths (opt-in source preview)<a class="headerlink" href="#actual-search-returned-citation-paths-opt-in-source-preview" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code><span class="p">{</span><span class="nt">"action"</span><span class="p">:</span><span class="s2">"open"</span><span class="p">,</span><span class="nt">"graph_args"</span><span class="p">:{</span><span class="nt">"query"</span><span class="p">:</span><span class="s2">"your reviewed project"</span><span class="p">},</span><span class="nt">"include_evidence"</span><span class="p">:</span><span class="kc">true</span><span class="p">}</span>
+</code></pre></div>
+<p>Then make an <strong>ordinary authenticated</strong> <code>/v1/dispatch</code> request:</p>
+<div class="highlight"><pre><span></span><code><span class="p">{</span><span class="nt">"operation"</span><span class="p">:</span><span class="s2">"search"</span><span class="p">,</span><span class="nt">"args"</span><span class="p">:{</span><span class="nt">"query"</span><span class="p">:</span><span class="s2">"your reviewed project"</span><span class="p">}}</span>
+</code></pre></div>
+<p>Poll using the original <code>graph_args</code> and returned subscription ID, then logout as
+above. This mode accepts <strong>query-only</strong> graph arguments and observes <strong>query-only
+<code>search</code></strong> calls on the exact same HTTP listener/principal/credential. Explicit
+limits, prefetch, temporal and optional-policy arguments do not participate in
+this v1 path contract (their ordinary search behavior is unchanged); other
+queries and transports do not produce this receipt. Null/string/numeric mode
+values are refused before reserving a lease. Default/false leases stay unchanged.
+Opening/polling a lease does not itself record an observed search event.</p>
+<p>Each actual returned <code>citation-v1</code> fact/revision yields one bounded edge receipt:
+<code>operation_class=search</code>, <code>phase=returned_evidence</code>,
+<code>path_kind=returned_citation_not_traversal</code>, two scoped hashed memory/citation
+node IDs, a recorded <code>provenance</code> edge, random event ID and ten-second expiry.
+<code>evidence_binding</code> hashes the exact selected revision/content/provenance/citation;
+it is a <strong>change detector</strong>, not origin authentication, source truth or entailment.
+No content, query, raw ID, source label, bearer or actor is retained in the queue.
+Hashes and node IDs are still correlatable scoped identifiers, not public metrics.
+This bounded v1 view admits at most twenty selected rows per search, subject to the
+shared sixteen-event/32768-byte queue; every dropped receipt contributes to gaps.</p>
+<p>Before delivery, polling reauthenticates, rebuilds the same-query authorized graph
+and reruns the same default search, compares the binding, requires both node IDs
+and the exact recorded edge still be present, then rechecks credentials. A changed
+selection/content/provenance, forgotten/superseded/ineligible memory or missing
+graph group drops the whole receipt with <code>visibility_changed</code>. This is a fresh
+readback, <strong>not</strong> a distributed lock, promise of future visibility or erasure of
+already-delivered data. Revalidation errors refuse polling without certifying a
+path. Logout/revocation, lease expiry, loss and consume-before-send semantics are
+shared with the existing subscription contract; there is no durable replay.</p>
+<p>Polls in this mode add <code>evidence_paths=true</code>, <code>evidence_operations=["search"]</code>,
+<code>evidence_semantics=returned_citation_not_traversal</code>. <code>retrieval_paths</code> remains
+<strong>false</strong>: a returned memory→citation association is not an instrumented internal
+ranking traversal, query→neuron path, entity hop, trained neural activity or BSC
+invocation. Existing correction and graph-selection receipts remain distinct.
+There is no SSE/MCP/WebSocket/CLI/Hermes/viewer activation. #289 remains partial;</p>
+<h1 id="258-browser-pulses-and-263-retained-history-replay-are-not-completed-here">258 browser pulses and #263 retained-history replay are not completed here.<a class="headerlink" href="#258-browser-pulses-and-263-retained-history-replay-are-not-completed-here" title="Permanent link">&para;</a></h1>
+<p>No interested lease means no result formatting/hashing. Optional publisher
+failure preserves the original successful search and refusal; it cannot retry
+business operations. The focused authenticated HTTP regression command is:</p>
+<div class="highlight"><pre><span></span><code><span class="nv">PYTHONPATH</span><span class="o">=</span>.<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>unittest<span class="w"> </span>tests.test_search_evidence_activity<span class="w"> </span>tests.test_graph_subscriptions<span class="w"> </span>tests.test_graph_mutations<span class="w"> </span>-v
+</code></pre></div>
+<p>Versioned synthetic observations and explicit limits:</p>
+<h2 id="accepted-request-node-observations-source-only-http-opt-in">Accepted request-node observations (source-only HTTP opt-in)<a class="headerlink" href="#accepted-request-node-observations-source-only-http-opt-in" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code><span class="p">{</span><span class="nt">"action"</span><span class="p">:</span><span class="s2">"open"</span><span class="p">,</span><span class="nt">"graph_args"</span><span class="p">:{</span><span class="nt">"query"</span><span class="p">:</span><span class="s2">"your reviewed project"</span><span class="p">},</span><span class="nt">"include_requests"</span><span class="p">:</span><span class="kc">true</span><span class="p">,</span><span class="nt">"include_mutations"</span><span class="p">:</span><span class="kc">true</span><span class="p">}</span>
+</code></pre></div>
+<p>Use the ordinary <code>correct</code> or <code>forget</code> HTTP dispatch, then the same-query poll and
+logout bodies above. <code>include_requests</code> is a strict boolean fixed at open;
+false/omitted preserves the existing contract. Poll adds <code>request_events=true</code>
+and <code>request_operations=["correct","forget"]</code> only to an opted-in lease.
+No new canonical, MCP, CLI, Hermes or viewer operation is advertised.</p>
+<p>An admitted request can yield a scope-hashed <strong>target</strong> node observation with
+<code>phase=request_accepted</code>, fixed operation/outcome/commit-observation labels,
+<code>observed_after_dispatch=true</code>, random ID and ten-second expiry. <code>occurred_at</code>
+is the <strong>observation after dispatch</strong>, not a fabricated admission or commit time.
+Admission means canonical argument validation and Service role checks passed,
+not later ownership, consent, provenance, execution or success. Contract/role/auth
+refusals before admission produce no event. Queue publication is attempted once
+per HTTP dispatch; response-formatting/network failure does not retry the sink.
+No query, content, raw memory/request ID, source, actor, credential or exception
+text is retained. Node fingerprints remain scoped correlation data, not public
+metrics. There is no history or delivery guarantee.</p>
+<p><strong>Request attempts are not committed mutations.</strong> Request events always have
+<code>mutation_committed=false</code> and <code>retrieval_path=false</code>. <code>commit_observation</code> uses
+the response-local allowlist above: it reports what the observer learned about
+that dispatch, not a second commit. Idempotent replay is another request attempt,
+never another <code>committed_new</code> mutation event. <code>not_observed</code> is unknown commit
+evidence, not proof of rollback or permission to retry an uncertain write.</p>
+<p>Target IDs are provisional until fresh same-query graph admission and credential
+rechecks on poll. An audit-rolled-back correction can leave its original eligible
+target visible: the request observation says failed/not_observed, not committed.
+A successful correction suppresses the superseded target with a visibility gap;
+only its independently opted-in current successor commit can remain. Successful
+forget and forget replay do <strong>not</strong> resurrect deleted nodes to animate deletion.
+Foreign, private, unverified, stale, forgotten, changed-selection or other-query
+targets are withheld by the same graph admission. There is no privileged neighbor
+read or provenance repair to make a pulse visible. This is request-snapshot
+readback, not locking against later changes. Original graph admission stays the
+authority; absence of a pulse cannot certify absence of a mutation.</p>
+<p>The shared 16-event/32768-byte queue, original display expiry/monotonic ceiling,
+lease capacity, exact loss counters, logout/revocation cleanup and incomplete
+consume-before-send reconnect contract all apply. Optional observation failure
+preserves the original committed response or refusal; no business call is retried.
+No interested lease skips node hashing/ID allocation. Broader #289 remains partial:
+generic mutation expansion, browser #258 activation and durable #263 replay are
+not delivered here. BSC is Binary Spatter Codes, not trained neural activity.</p>
+<div class="highlight"><pre><span></span><code><span class="nv">PYTHONPATH</span><span class="o">=</span>.<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>unittest<span class="w"> </span>tests.test_graph_request_activity<span class="w"> </span>tests.test_graph_mutations<span class="w"> </span>tests.test_graph_subscriptions<span class="w"> </span>tests.test_lifecycle_activity<span class="w"> </span>tests.test_search_evidence_activity<span class="w"> </span>-v
+</code></pre></div>
+<p>These actual authenticated disposable HTTP tests cover failed-audit rollback,
+response failure/no duplicated attempt, replay/deleted-target suppression,
+role/contract/scope/ownership/query/credential isolation, all concurrent futures,
+exact overflow/expiry, pending outer rollback, revocation and sink isolation.</p>
+<h2 id="current-viewer-use-and-source-boundaries">Current viewer use and source boundaries<a class="headerlink" href="#current-viewer-use-and-source-boundaries" title="Permanent link">&para;</a></h2>
+<p>The explicit <a href="../brain-map/#observe-one-search-source-preview">one-search observation</a>
+opens <code>include_evidence=true</code>, runs actual query-only <code>search</code>, reads a bounded
+graph, polls once, then uses exact-ID <strong>close</strong> even on read failure. It never
+uses credential-wide logout for this cleanup. Unknown mutation outcomes are not
+retried; an uncertain open remains bounded by its original 60-second lease.
+Earlier section-specific statements that a particular backend slice did not wire
+the viewer describe those slices, not a promise of continuous browser support.
+Only returned-citation search edges animate here; graph-selection, request and
+mutation nodes do not become inferred paths. #263 durable replay and full #258
+continuous activity remain unimplemented. No production configuration is changed.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../brain-map/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Memory graph preview">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Memory graph preview
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../sessions/" class="md-footer__link md-footer__link--next" aria-label="Next: Sessions and handoffs">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Sessions and handoffs
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.tabs", "navigation.tabs.sticky", "navigation.indexes", "navigation.sections", "navigation.tracking", "navigation.top", "navigation.footer", "toc.follow", "content.code.copy", "search.suggest", "search.highlight"], "search": "../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.79ae519e.min.js"></script>
+      
+    
+  </body>
+</html>
