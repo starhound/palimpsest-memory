@@ -10,8 +10,8 @@ Choose one route. A new local engine, an agent attached to an existing service, 
 
 ## Choose SQLite or OpenSearch authority
 
-The MCP HTTP server has two storage modes. Pick one before you create anything;
-they are not interchangeable at runtime.
+Use one authoritative backend per deployment. The MCP HTTP server can use
+either of the following modes; they are not interchangeable at runtime.
 
 | Dimension | SQLite mode (default) | OpenSearch authority mode |
 | --- | --- | --- |
@@ -48,12 +48,14 @@ python3 -m venv .venv
 python -m pip install '.[mcp,code,audit]'
 ```
 
-This walkthrough installs current source. For a frozen source install, check
-out your chosen release tag before installing and use its matching feature
-documentation. The planned GitHub Releases downloads are a wheel, a source
-distribution, and a compressed Linux amd64 Docker image archive, with
-`SHA256SUMS`. They are not PyPI or container-registry packages. This route
-does not need those downloads or the separate [CI browser runtime](ci-browser-runtime.md).
+This walkthrough installs current source. For a pinned source install, check
+out a published release tag before installing and use its matching
+documentation. If the version you want is published, the [release install
+guide](https://github.com/starhound/palimpsest-memory/blob/main/RELEASE.md#release-assets)
+covers the checksummed wheel, source distribution and offline Linux `amd64`
+Docker archive, plus the matching GHCR image. Palimpsest itself is not
+published to PyPI for this release. This route does not need those downloads
+or the separate [CI browser runtime](ci-browser-runtime.md).
 
 | Extra | Purpose |
 | --- | --- |

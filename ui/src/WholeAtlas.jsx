@@ -37,7 +37,7 @@ export default function WholeAtlas({api,inspect,authError,onHeadingChange,select
  const [viewBookmarks,setViewBookmarks]=useState([]),[viewBookmarkScope,setViewBookmarkScope]=useState(null),[viewBookmarkName,setViewBookmarkName]=useState(''),[viewBookmarkEdit,setViewBookmarkEdit]=useState(null),[viewBookmarkEditName,setViewBookmarkEditName]=useState(''),[viewBookmarkStatus,setViewBookmarkStatus]=useState('');
  const [filterRecipeText,setFilterRecipeText]=useState(''),[filterRecipeStatus,setFilterRecipeStatus]=useState('');
  const [exportPreview,setExportPreview]=useState(null),[exportStatus,setExportStatus]=useState(''),[exportBusy,setExportBusy]=useState(false);
- const initialViewLink=useRef(null);if(!initialViewLink.current)initialViewLink.current=parseAtlasViewLocation(globalThis.location?.href||'https://invalid.local/');
+ const initialViewLink=useRef(null);if(!initialViewLink.current)initialViewLink.current=parseAtlasViewLocation(globalThis.location?.href||'https://atlas.invalid/');
  const [viewLinkPreview,setViewLinkPreview]=useState(()=>initialViewLink.current.status!=='absent'),[viewLinkStatus,setViewLinkStatus]=useState('');
  const viewLinkApplied=useRef(false);
  const recallRequest=useRef(null),recallSerial=useRef(0),recallSnapshotSerial=useRef(0),receiptTimelineRef=useRef(receiptTimeline),timelinePlayheadRef=useRef(timelinePlayhead),timelinePlayingRef=useRef(timelinePlaying),timelineOwner=useRef(null),selectionIntentHandled=useRef(null),lastRefreshKey=useRef(refreshKey),accessibleNodeIds=useRef(''),exportableRenderNodes=useRef([]),overlapList=useRef(null),overlapPanel=useRef(null);
@@ -91,7 +91,7 @@ export default function WholeAtlas({api,inspect,authError,onHeadingChange,select
  const visualFilters=activeVisualFilters({lensGroup,lensFilterOnly,depthSlice,isolate,componentFilter,renderSample,selectedRelations});
  const filterRecipe=useMemo(()=>serializeAtlasFilterRecipe({depthSlice,componentFilter,selectedRelations,renderSample,isolate,lensFilterOnly}),[depthSlice,componentFilter,selectedRelations,renderSample,isolate,lensFilterOnly]);
  const shareViewState=useMemo(()=>({camera:{yaw:camera.yaw,pitch:camera.pitch,zoom:camera.zoom,panX:camera.panX,panY:camera.panY},filters:{sphereView,colorMode,atlasPalette,connectionMode,depthSlice,flat,showCitations,depthFade,auras,showStoredConnections,showRecallResults,showLiveActivity}}),[camera,sphereView,colorMode,atlasPalette,connectionMode,depthSlice,flat,showCitations,depthFade,auras,showStoredConnections,showRecallResults,showLiveActivity]);
- const shareViewLink=useMemo(()=>{try{return {ok:true,href:createAtlasViewLink(globalThis.location?.href||'https://invalid.local/#/atlas',shareViewState),error:null}}catch(error){return {ok:false,href:'',error:error.message}}},[shareViewState]);
+ const shareViewLink=useMemo(()=>{try{return {ok:true,href:createAtlasViewLink(globalThis.location?.href||'https://atlas.invalid/#/atlas',shareViewState),error:null}}catch(error){return {ok:false,href:'',error:error.message}}},[shareViewState]);
  useEffect(()=>setFilterRecipeText(filterRecipe.text),[filterRecipe.text]);
  const placement=placementForNode(data?.nodes.find(item=>item.id===selected),representation,representation.statusByMemoryId);
  const unavailableRows=useMemo(()=>unavailableRepresentationRows(data?.nodes.filter(item=>item.type==='memory')||[],representation.statusByMemoryId),[data,representation.statusByMemoryId]);

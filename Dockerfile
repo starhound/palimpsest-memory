@@ -30,6 +30,7 @@ ARG PALIMPSEST_SCHEMA_FINGERPRINT="unknown"
 ARG PALIMPSEST_SURFACE_FINGERPRINT="unknown"
 LABEL org.opencontainers.image.revision=$PALIMPSEST_SOURCE_COMMIT \
       org.opencontainers.image.version=$PALIMPSEST_PACKAGE_VERSION \
+      org.opencontainers.image.source="https://github.com/starhound/palimpsest-memory" \
       io.palimpsest.store-schema=$PALIMPSEST_SCHEMA_FINGERPRINT \
       io.palimpsest.surface=$PALIMPSEST_SURFACE_FINGERPRINT
 RUN if [ -n "$PALIMPSEST_EXTRAS" ]; then pip install --no-cache-dir ".[${PALIMPSEST_EXTRAS}]"; else pip install --no-cache-dir --no-deps .; fi

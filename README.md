@@ -50,11 +50,15 @@ cause stale snippets to be withheld until an explicit refresh.
 ## Quickstart
 
 This walkthrough uses **local SQLite**. It requires Git and **Python 3.10+**
-with `venv`, and installs the
-current source checkout. For a frozen source install, check out the release
-tag before installing and use its matching documentation. The [release asset
-plan](RELEASE.md#release-assets) describes the planned downloads; the commands
-below do not require published assets.
+with `venv`, and installs the current source checkout. For a pinned source
+install, check out a published release tag before installing and use its
+matching documentation.
+
+If the version you want has been published, see [release assets and install
+commands](RELEASE.md#release-assets) for the Python wheel, source distribution,
+and Linux `amd64` Docker image (GHCR or offline archive). Palimpsest itself is
+not published to PyPI for this release. The source commands below do not
+require a release or registry image.
 
 ```bash
 git clone https://github.com/starhound/palimpsest-memory.git
@@ -228,7 +232,7 @@ restart-scoped rules that govern every projection change. The
 The brain map is an orbitable 3D atlas of authorized active inventory. It is a
 view: returned-evidence receipts describe recorded selection and citation
 events, not a neural network or an internal ranking traversal. Code on
-`master`, a published package and an activated deployment can differ. These
+`main`, a published package and an active deployment can differ. These
 docs describe source behavior; check the exact installed version before relying
 on a feature, and use the [acceptance matrix](docs/site/feature-acceptance.md)
 and [evaluation evidence](docs/site/evidence.md) to distinguish implementation,

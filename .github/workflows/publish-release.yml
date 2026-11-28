@@ -1,0 +1,75 @@
+name: Promote a verified release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Stable version without v (e.g. 0.14.8)'
+        required: true
+        type: string
+      release_run_id:
+        description: 'Successful Tagged release gates run ID for this exact main commit'
+        required: true
+        type: string
+      browser_run_id:
+        description: 'Successful Local UI checks dispatch run ID for this exact main commit'
+        required: true
+        type: string
+      publish:
+        description: 'Publish (requires a public repository and public-release environment approval)'
+        default: false
+        type: boolean
+
+permissions: {}
+
+concurrency:
+  group: palimpsest-release-promotion
+  cancel-in-progress: false
+
+env:
+  RELEASE_RUN_ID: ${{ inputs.release_run_id }}
+  BROWSER_RUN_ID: ${{ inputs.browser_run_id }}
+  VERSION: ${{ inputs.version }}
+  PUBLISH_REQUESTED: ${{ inputs.publish }}
+
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    permissions:
+      actions: read
+      contents: read
+    outputs:
+      bundle: ${{ steps.verify.outputs.bundle }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Verify the candidate and staged downloads
+        id: verify
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: bash scripts/promote_release.sh verify
+
+  publish:
+    if: inputs.publish && github.ref == 'refs/heads/main' && !github.event.repository.private && github.repository == 'starhound/palimpsest-memory'
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: public-release
+    permissions:
+      actions: read
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Publish verified image and release downloads
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APPROVED_BUNDLE: ${{ needs.verify.outputs.bundle }}
+        shell: bash
+        run: bash scripts/promote_release.sh publish
