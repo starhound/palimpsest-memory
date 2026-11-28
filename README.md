@@ -5,10 +5,11 @@
 **Persistent, scoped memory and grounded code context for AI agents — with evidence you can inspect.**
 
 Palimpsest is a memory engine for agents that work across conversations and
-clients. It retains what was recorded, where it came from, who may use it, and
-how it changed; nothing becomes durable context merely because it was said. It
-also indexes authorized Git repositories so an agent can request current code
-evidence with file, line, revision and hash citations.
+clients. In the default SQLite mode it tracks source evidence, review, scope,
+and revision history. That mode also indexes authorized Git repositories so
+agents can request code evidence with file, line, revision, and hash citations.
+Experimental OpenSearch authority stores scoped current records and embeddings;
+its source labels are not review evidence, and it does not keep prior content.
 
 Use it from Python, a local CLI, authenticated HTTP or MCP, with supported
 installers for Claude Code, Codex, OpenCode and Hermes. The deterministic core
@@ -174,10 +175,10 @@ scores.
 4. Consumers receive cited evidence or an explicit insufficient-evidence result.
 
 Plain `search` (including CLI `search`) and `search_page` stay lexical. Explicit
-policy paths follow their declared contracts. BSC work-budget or scoring
-failures retain lexical order and report their status. Optional embedding
-reranking is a separate server configuration; it does not replace evidence
-admission. BSC represents deterministic token patterns and explicit structure —
+policy paths follow their declared contracts. On the native-only route, BSC
+budget or scoring failures retain lexical order and report their status. A
+separately configured embedding route can still rank admitted results by a
+positive cosine score without BSC. BSC represents deterministic token patterns and explicit structure —
 it is not a trained semantic model or a guarantee of paraphrase understanding.
 See [routing, bounds and a runnable verification](docs/site/retrieval.md#verify-default-native-bsc-scoring),
 [diagnosing missing recall](docs/site/retrieval.md#diagnosing-missing-recall) and

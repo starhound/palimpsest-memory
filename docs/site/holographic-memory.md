@@ -117,10 +117,11 @@ the text representation in inspection responses. The `health` description is
 configuration/policy metadata, not a receipt for a particular query.
 
 The native scorer budgets **200 candidates, 4,096 characters for each query or
-candidate, and 32,768 characters total including the query**. SQLite ranking
-keeps lexical order when that batch is `budget-exceeded` or `unavailable`; it
-does not invent a score, truncate source text, or score just the convenient
-rows. An empty eligible set is different: the canonical SQLite Service reports
+candidate, and 32,768 characters total including the query**. Native-only
+SQLite ranking keeps lexical order if that batch is `budget-exceeded` or
+`unavailable`; it does not invent a score, truncate source text, or score just
+some rows. Configured embedding reranking can still use a valid positive cosine
+signal for admitted rows. An empty eligible set is different: the canonical SQLite Service reports
 `retrieval_status=insufficient_evidence` and
 `abstention_reason=no_eligible_evidence`. No match is not proof of absence.
 

@@ -4,7 +4,7 @@
 
 # Memory that keeps its evidence
 
-<p class="pm-hero__lead">Palimpsest gives agents durable, scoped knowledge across conversations—and keeps the source, revision history and review state beside every claim. Remembering a sentence does not by itself make it trustworthy context.</p>
+<p class="pm-hero__lead">Palimpsest gives agents scoped memory across conversations. The default SQLite engine tracks review, evidence and revisions; experimental OpenSearch authority serves scoped current records and embeddings. Remembering a sentence does not by itself make it trustworthy context.</p>
 
 <div class="pm-hero__actions" markdown>
 
@@ -74,9 +74,10 @@ later-session recall, code investigation, outcome feedback and handoff.
 
 ## Four kinds of memory, four different rules
 
-The distinction that matters most: **a candidate, a source passage and a
-working note are not durable knowledge**. Only reviewed facts enter ordinary
-recall by default; everything else must be asked for explicitly.
+These distinctions apply to the full **SQLite** engine: a candidate, a source
+passage, and a working note are not durable knowledge. OpenSearch authority
+admits explicit writes directly; it does not have the SQLite candidate-review
+workflow, evidence receipts, or retained prior content.
 
 | Record | What it holds, and the rule that governs it |
 | --- | --- |

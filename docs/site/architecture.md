@@ -52,7 +52,7 @@ The [retrieval flow](retrieval.md) shows the shared native BSC baseline used by 
 
 [Open diagram at full size](assets/diagrams/record-lifecycle-layers.svg) · Solid boxes are authoritative; the dashed derived layer and the separate storage mode are not substitutes for it.
 
-The lifecycle in the diagram has the same shape in either storage mode, though the OpenSearch authority serves a narrower subset without pending candidates, review or history. Read it from top to bottom: SQLite records capture and review, retrieval reads only admitted facts, and the derived layer supplies candidate order rather than permission.
+This diagram describes SQLite: the authority records capture and review, and a derived index affects candidate order rather than permission. OpenSearch authority has its own current-record lifecycle, without pending candidates, review or retained history.
 
 | Layer | Holds | Default? | If it fails or is absent |
 | --- | --- | --- | --- |
@@ -64,7 +64,7 @@ The lifecycle in the diagram has the same shape in either storage mode, though t
 
 Ordinary public `search_hybrid` through `Service` and trusted-local `Store.search_hybrid()` share the native hybrid baseline: admitted lexical candidates, native BSC scoring, then fusion (`0.95 × (0.50 lexical + 0.35 BSC + 0.15 entity) + 0.05 rehearsal`). The scorer accepts at most 200 candidates, 4,096 characters per query/document and 32,768 characters total.
 
-Per-result `native_hms_status` reports what happened. `scored` adds `bsc_similarity`; `budget-exceeded` or `unavailable` preserves the authoritative lexical order without inventing a neutral similarity. Native BSC is deterministic binary-spatter-code similarity, not learned semantic understanding.
+Per-result `native_hms_status` reports what happened. `scored` adds `bsc_similarity`; on the native-only route, `budget-exceeded` or `unavailable` preserves lexical order without inventing a neutral similarity. A configured embedding route can still rerank admitted rows by a valid positive cosine signal. Native BSC is deterministic binary-spatter-code similarity, not learned semantic understanding.
 
 Plain `search`, CLI `search` and `search_page` are lexical/support routes and do not invoke this scoring. Explicit policy, interval, association and sequence routes keep their own contracts.
 

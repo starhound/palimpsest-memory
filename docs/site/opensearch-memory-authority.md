@@ -81,8 +81,11 @@ not contact OpenSearch.
 ## Prerequisites
 
 - OpenSearch reachable from the MCP server host, with the k-NN plugin enabled.
-  The adapter targets the OpenSearch 2.x REST dialect; the mapping requires a
-  `knn_vector` field and cosine similarity.
+  The deployed version must support the adapter's REST contract: `knn_vector`
+  with cosine similarity and the setting `index.knn.derived_source.enabled`,
+  which the adapter requires to be explicitly disabled for full vector readback.
+  Validate initialization, mapping verification, and a read/write smoke test
+  against the actual version before using an index for durable records.
 - A **new, concrete, dedicated index** for exactly one namespace/workspace
   pair. Do not reuse an alias, a wildcard, the old vector projection, or an
   index shared with another application.
@@ -315,9 +318,12 @@ primary term and stored source. If the client sees a timeout or an unconfirmed
 outcome, do not blindly retry with a new `request_id`. Call `memory_inspect`
 with the original ID, or replay the same `request_id`, before deciding.
 
-Restart the process and repeat `memory_health` plus the positive/negative
-search. That checks process startup against the pinned index; it does not prove
-cluster reboot survival, snapshot restorability or embedding availability.
+For a restart check, create a separate synthetic record with a distinct source
+and query term, and leave that record active until the check finishes. Restart
+the process, run `memory_health`, and verify recall of the surviving fixture
+and suppression of the forgotten fixture. Then forget the surviving fixture
+using its inspected revision. That checks process startup against the pinned
+index; it does not prove cluster reboot survival or snapshot restorability.
 
 ## Tool and lifecycle reference
 
@@ -355,6 +361,10 @@ Lifecycle in this mode is deliberately small:
 4. `memory_browse` and search filter to `state: active` and the current model,
    reread current documents with realtime `_mget`, and reject stale versions.
 
+When browsing, follow `next_offset` until it is `null`; a page can be empty
+after stale hits are dropped and still have a next offset. Offsets are not a
+stable snapshot and cannot guarantee complete enumeration across writes.
+
 Writes require all configured shard copies to be active. A yellow index (for
 example, a single-node cluster configured with replicas) therefore refuses
 writes. Search refuses timed-out or failed-shard results, and search and browse both
@@ -377,8 +387,9 @@ Recall is not a single vector lookup. For a query, the server:
 3. rereads every candidate by ID with realtime `_mget`, discards documents whose
    sequence number or primary term changed, and revalidates shape, scope,
    vector and revision;
-4. applies admission: a candidate needs a lexical hit, an entity match, or a
-   cosine score of at least `0.70`;
+4. applies admission: a current lexical hit or actual entity overlap can
+   qualify a candidate. Otherwise it needs both a k-NN hit current at
+   readback and a recomputed cosine score of at least `0.70`;
 5. fuses the surviving rows with BSC and scores them as 30% lexical rank, 40%
    embedding cosine, 20% BSC similarity and 10% entity overlap.
 

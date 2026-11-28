@@ -115,15 +115,18 @@ Set `EXPECTED_DATABASE_ID` from independently trusted inventory, not a guessed i
 
 ## Before an upgrade
 
-1. Pin the exact target; preserve the currently working image and configuration.
-2. Back up and restore-test the database and required key sidecars.
-3. Verify target schema admission on the restore, not on the only production copy.
-4. Cut over with clear writer ownership, then verify HTTP, MCP and the real client separately.
-5. Keep protected rollback evidence and account for writes accepted after cutover.
+Pin the exact target and preserve the working image and configuration. Rehearse
+against an isolated restore, establish writer ownership before cutover, and
+reconcile any writes accepted since the backup before rollback.
+
+| Mode | Restore test | Post-cutover check |
+| --- | --- | --- |
+| SQLite authority | Restore the database, required key sidecars, and identity-bound evidence; verify schema admission and scope. | Verify the configured JSON HTTP or MCP transport and the real client separately. |
+| OpenSearch authority | Restore the authoritative index via operator-managed snapshots; verify identity, mapping, scope, model and vector dimension. The index is the system of record, not a projection. | Test the loopback MCP service with the intended read/write roles; verify positive recall, abstention, and revision-guarded writes on disposable data. |
 
 See the [complete upgrade procedure](deployment.md#upgrade-procedure). An active or enabled service is **not** a successful reboot test. An unknown mutation outcome is **not** permission to replay it blindly.
 
-!!! warning "Indexes are derived"
+!!! warning "A projection is not an authority"
     Do not switch backends, backfill production vectors, purge retention data or certify deletion merely because a health/readiness probe passed. [Backend reference](backends.md) documents those separate gates.
 
 ## Bounded JSON HTTP admission
