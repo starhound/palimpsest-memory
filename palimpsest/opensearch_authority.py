@@ -25,7 +25,30 @@ PREFIX = 'PALIMPSEST_OPENSEARCH_AUTHORITY_'
 _CATEGORIES = frozenset({'general', 'user_pref', 'fact', 'procedure', 'preference'})
 _ID = re.compile(r'[a-f0-9]{32,64}\Z')
 _MAX_TEXT = 4096
+_QUERY_CHUNK_SIZE = 1024
+_MAX_QUERY_SIZE = 4096  # At most five chunks, each non-final cut consuming at least 819 characters.
 _MIN_COSINE = 0.70
+
+
+def _query_chunks(query):
+    if len(query) <= _QUERY_CHUNK_SIZE:
+        return [query]
+    chunks = []
+    remaining = query.strip()
+    while len(remaining) > _QUERY_CHUNK_SIZE:
+        window = remaining[:_QUERY_CHUNK_SIZE]
+        lower = _QUERY_CHUNK_SIZE * 4 // 5
+        tail = window[lower:]
+        # Prefer paragraph/line breaks, then sentences, then word boundaries.
+        cuts = (tail.rfind('\n\n'), tail.rfind('\n'),
+                max((match.end() for match in re.finditer(r'[.!?](?=\s)', tail)), default=-1),
+                max((match.start() for match in re.finditer(r'\s', tail)), default=-1))
+        cut = next((lower + pos for pos in cuts if pos >= 0), _QUERY_CHUNK_SIZE)
+        chunks.append(remaining[:cut].rstrip())
+        remaining = remaining[cut:].lstrip()
+    if remaining:
+        chunks.append(remaining)
+    return chunks
 
 
 def _string(value, name, limit):
@@ -320,9 +343,43 @@ class OpenSearchAuthority:
         return ranks
 
     def search(self, query, limit=5):
-        _string(query, 'query', 1024)
+        _string(query, 'query', _MAX_QUERY_SIZE)
         if type(limit) is not int or not 1 <= limit <= 20:
             raise ValueError('limit must be 1 through 20')
+        chunks = _query_chunks(query)
+        if len(chunks) == 1:
+            return [row for row, _ in self._search_chunk(chunks[0], limit)[:limit]]
+
+        # Combine the strongest evidence per revision, without rewarding repeat
+        # mentions. Re-read after the fan-out so an early hit cannot resurrect a
+        # revision corrected or forgotten while a later chunk was searched.
+        best = {}
+        for chunk in chunks:
+            for row, version in self._search_chunk(chunk, limit):
+                key = (row['id'], version)
+                if key not in best or row['score'] > best[key]['score']:
+                    best[key] = row
+        ids = list(dict.fromkeys(ident for ident, _ in best))
+        rows = []
+        for ident, doc in zip(ids, self._recall_docs(ids), strict=True):
+            if self._current(doc, ident):
+                row = best.get((ident, (doc['_seq_no'], doc['_primary_term'])))
+                if row is not None:
+                    rows.append(row)
+        self.verify()
+        return sorted(rows, key=lambda row: (-row['score'], row['id']))[:limit]
+
+    def _recall_docs(self, ids):
+        if not ids:
+            return []
+        response = self.backend._request('POST', '/_mget?realtime=true', {'ids': ids})
+        docs = response.get('docs') if isinstance(response, dict) else None
+        if (not isinstance(docs, list) or any(not isinstance(d, dict) or 'error' in d for d in docs)
+                or [d.get('_id') for d in docs] != ids):
+            raise RuntimeError('OpenSearch recall readback was incomplete')
+        return docs
+
+    def _search_chunk(self, query, limit):
         self.verify()
         vector = self._vector(query)
         entities = {e.casefold() for e in extract_entities(query)}
@@ -336,12 +393,9 @@ class OpenSearchAuthority:
         if not ids:
             self.verify()
             return []
-        response = self.backend._request('POST', '/_mget?realtime=true', {'ids': ids})
-        docs = response.get('docs') if isinstance(response, dict) else None
-        if not isinstance(docs, list) or [d.get('_id') for d in docs] != ids or any('error' in d for d in docs):
-            raise RuntimeError('OpenSearch recall readback was incomplete')
         rows = []
-        for ident, doc in zip(ids, docs, strict=True):
+        versions = {}
+        for ident, doc in zip(ids, self._recall_docs(ids), strict=True):
             if not self._current(doc, ident):
                 continue
             version = (doc['_seq_no'], doc['_primary_term'])
@@ -355,6 +409,7 @@ class OpenSearchAuthority:
             matches = len(entities.intersection(row['entity_keys']))
             if ranks[0] is None and not matches and (ranks[1] is None or cosine < _MIN_COSINE):
                 continue
+            versions[ident] = version
             rows.append(dict(self._public(ident, row), embedding_score=round(cosine, 8),
                              entity_score=matches / max(1, len(entities)), lexical_rank=ranks[0], semantic_rank=ranks[1]))
         fused = score_candidates(query, rows)
@@ -369,4 +424,4 @@ class OpenSearchAuthority:
                                  + .20 * max(0., row['bsc_similarity']) + .10 * row['entity_score'], 8)
             row['retrieval_method'] = 'opensearch-lexical+vector+bsc+entity-v1'
         self.verify()
-        return sorted(fused, key=lambda row: (-row['score'], row['id']))[:limit]
+        return [(row, versions[row['id']]) for row in sorted(fused, key=lambda row: (-row['score'], row['id']))]

@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import json
 import re
+import tarfile
 from pathlib import Path
 
 REQUIRED_STEPS = {
@@ -72,10 +73,11 @@ def verify_environment(environment, branches):
     reviewer_rules = [rule for rule in environment.get('protection_rules', [])
                       if rule.get('type') == 'required_reviewers']
     if (environment.get('name') != 'public-release' or type(env_id) is not int or env_id < 1
+            or environment.get('can_admins_bypass') is not False
             or len(reviewer_rules) != 1 or not reviewer_rules[0].get('reviewers')
             or policy.get('protected_branches') is not False or policy.get('custom_branch_policies') is not True
             or len(branches) != 1 or branches[0].get('type') != 'branch' or branches[0].get('name') != 'main'):
-        raise ValueError('public-release must require reviewers and allow only the main branch (no tags)')
+        raise ValueError('public-release must require reviewers, disable admin bypass, and allow only the main branch (no tags)')
     return env_id
 
 
@@ -90,6 +92,83 @@ def verify_approval(reviews, env_id):
 def payload_names(version):
     prefix = f'palimpsest_memory-{version}'
     return {f'{prefix}-py3-none-any.whl', f'{prefix}.tar.gz', 'palimpsest-memory-linux-amd64.tar.gz'}
+
+
+def verify_archive(archive, version, sha, source, config_out):
+    """Pin the promotion identity to the staged archive's content-addressed bytes.
+
+    Docker daemon image IDs vary with the runner's storage backend and once
+    falsely rejected a correctly pushed image; the archive's own blobs are the
+    stable identity the registry must reproduce."""
+    if not re.fullmatch(r'[a-f0-9]{40}', sha):
+        raise ValueError('invalid candidate SHA for the staged image')
+    blob = re.compile(r'blobs/sha256/([a-f0-9]{64})')
+    with tarfile.open(archive, 'r:gz') as tar:
+        manifest_stream = tar.extractfile('manifest.json')
+        if manifest_stream is None:
+            raise ValueError('the image archive has no manifest.json entry')
+        entries = json.load(manifest_stream)
+        if not isinstance(entries, list) or len(entries) != 1:
+            raise ValueError('the image archive must hold exactly one image entry')
+        entry = entries[0]
+        layers = entry.get('Layers')
+        if (not isinstance(entry.get('Config'), str) or not isinstance(layers, list) or not layers
+                or entry.get('RepoTags') != [f'palimpsest-memory:{version}']):
+            raise ValueError('the image archive does not hold the single expected release image')
+        digests = []
+        config_bytes = None
+        for name in [entry['Config'], *layers]:
+            match = blob.fullmatch(name)
+            if not match:
+                raise ValueError('archive blobs must be content-addressed under blobs/sha256/')
+            stream = tar.extractfile(name)
+            if stream is None:
+                raise ValueError(f'archive blob {name} is missing')
+            data = stream.read()
+            if hashlib.sha256(data).hexdigest() != match[1]:
+                raise ValueError(f'archive blob {name} does not match its own digest')
+            if config_bytes is None:
+                config_bytes = data
+            digests.append(match[1])
+        if config_bytes is None:
+            raise ValueError('the image archive has no config blob')
+    config = json.loads(config_bytes)
+    labels = (config.get('config') or {}).get('Labels') or {}
+    diff_ids = (config.get('rootfs') or {}).get('diff_ids')
+    if (config.get('os') != 'linux' or config.get('architecture') != 'amd64'
+            or labels.get('org.opencontainers.image.revision') != sha
+            or labels.get('org.opencontainers.image.version') != version
+            or labels.get('org.opencontainers.image.source') != source
+            or not isinstance(diff_ids, list) or len(diff_ids) != len(layers)
+            or not all(isinstance(digest, str) and re.fullmatch(r'sha256:[a-f0-9]{64}', digest)
+                       for digest in diff_ids)):
+        raise ValueError('archive image config does not match the verified release metadata')
+    config_out.write_bytes(config_bytes)
+    return {'config': digests[0], 'layers': digests[1:], 'diff_ids': diff_ids}
+
+
+def verify_manifest(manifest, config_digest, layer_digests):
+    """The registry tag must carry exactly the staged archive's content digests."""
+    if not re.fullmatch(r'[a-f0-9]{64}', config_digest):
+        raise ValueError('invalid archive config digest')
+    if (not layer_digests
+            or not all(isinstance(digest, str) and re.fullmatch(r'[a-f0-9]{64}', digest)
+                       for digest in layer_digests)):
+        raise ValueError('invalid archive layer digests')
+    if not isinstance(manifest, dict) or manifest.get('schemaVersion') != 2:
+        raise ValueError('registry tag is not a schemaVersion 2 manifest')
+    if isinstance(manifest.get('manifests'), list):
+        raise ValueError('registry tag is a multi-manifest index; refusing to overwrite it')
+    config = manifest.get('config')
+    layers = manifest.get('layers')
+    if (not isinstance(config, dict) or not isinstance(config.get('digest'), str)
+            or not isinstance(layers, list) or not layers
+            or not all(isinstance(item, dict) and isinstance(item.get('digest'), str) for item in layers)):
+        raise ValueError('registry tag is not a complete single-platform image manifest')
+    if config['digest'] != f'sha256:{config_digest}':
+        raise ValueError('registry version points to a different image; will not overwrite it')
+    if [item['digest'] for item in layers] != [f'sha256:{digest}' for digest in layer_digests]:
+        raise ValueError('registry version layers differ from the verified archive image; will not overwrite it')
 
 
 def select_release(releases, tag, sha):
@@ -175,8 +254,21 @@ def main():
     files = sub.add_parser('files')
     files.add_argument('directory', type=Path)
     files.add_argument('version', type=stable_version)
+    archive = sub.add_parser('archive')
+    archive.add_argument('tar', type=Path)
+    archive.add_argument('version', type=stable_version)
+    archive.add_argument('sha')
+    archive.add_argument('source')
+    archive.add_argument('config_out', type=Path)
+    manifest = sub.add_parser('manifest')
+    manifest.add_argument('json', type=Path)
+    manifest.add_argument('config')
+    manifest.add_argument('layers', type=Path)
     args = parser.parse_args()
     try:
+        if args.command == 'archive':
+            print(json.dumps(verify_archive(args.tar, args.version, args.sha, args.source, args.config_out)))
+            return
         if args.command == 'files':
             verify_files(args.directory, args.version)
             print('Release bundle checksums verified')
@@ -192,12 +284,15 @@ def main():
             print(verify_environment(data, json.loads(args.branches.read_text())['branch_policies']))
         elif args.command == 'approval':
             verify_approval(data, args.id)
+        elif args.command == 'manifest':
+            verify_manifest(data, args.config,
+                            [line.strip() for line in args.layers.read_text().splitlines() if line.strip()])
         elif args.command == 'release':
             selected = select_release(data, f'v{args.version}', args.sha)
             print(json.dumps(selected))
         elif args.command == 'assets':
             print(json.dumps(release_assets(data, payload_names(args.version) | {'SHA256SUMS'}, args.draft == 'true')))
-    except (ValueError, OSError, KeyError, AttributeError, TypeError) as exc:
+    except (ValueError, OSError, KeyError, AttributeError, TypeError, tarfile.TarError) as exc:
         parser.error(str(exc))
 
 

@@ -28,7 +28,7 @@ class OpenSearchFixture:
         self.index_uuid = 'index-a'
         self.documents = {}
         self.next_sequence = 0
-        self.stale = None
+        self.stale: list[dict] | None = None
 
     def _request(self, method, path, body=None, **kwargs):
         route, _, query = path.partition('?')
@@ -94,6 +94,82 @@ class AuthorityTests(unittest.TestCase):
             self.assertIn('bsc_similarity', rows[0])
             self.assertIn('embedding_score', rows[0])
             self.assertIn('entity_score', rows[0])
+
+    def test_query_at_chunk_budget_uses_single_direct_search(self):
+        record = self.remember()
+        query = 'Copper Orchid is a test project.' + ' pad' * 248
+        self.assertEqual(len(query), 1024)
+        with patch.object(self.provider, 'embed', wraps=self.provider.embed) as embed:
+            rows = self.store.search(query, 3)
+        self.assertEqual([call.args[0][0] for call in embed.call_args_list], [query])
+        self.assertEqual([row['id'] for row in rows], [record['id']])
+        self.assertEqual(rows[0]['retrieval_method'], 'opensearch-lexical+vector+bsc+entity-v1')
+
+    def test_long_query_searches_middle_and_deduplicates_fused_results(self):
+        record = self.remember()
+        query = ('context ' * 150 + '\nMiddle clue: Copper Orchid.\n' + 'background ' * 150).strip()
+        with patch.object(self.provider, 'embed', wraps=self.provider.embed) as embed:
+            rows = self.store.search(query, 3)
+        chunks = [call.args[0][0] for call in embed.call_args_list]
+        self.assertGreater(len(chunks), 1)
+        self.assertLessEqual(len(chunks), 5)
+        self.assertTrue(all(len(chunk) <= 1024 for chunk in chunks))
+        self.assertEqual(' '.join(' '.join(chunks).split()), ' '.join(query.split()))
+        self.assertTrue(any('Middle clue: Copper Orchid.' in chunk for chunk in chunks))
+        self.assertEqual([row['id'] for row in rows], [record['id']])
+        self.assertEqual(rows[0]['retrieval_method'], 'opensearch-lexical+vector+bsc+entity-v1')
+
+    def test_chunk_merge_revalidates_memory_forgotten_after_early_chunk(self):
+        ident = self.remember()['id']
+        handle = self.backend._request
+        searches = 0
+
+        def request(method, path, body=None, **kwargs):
+            nonlocal searches
+            if path.startswith('/_search'):
+                searches += 1
+                if searches == 4:
+                    self.backend.stale = [copy.deepcopy(self.backend.documents[ident])]
+                    self.store.forget(ident, 1)
+            return handle(method, path, body, **kwargs)
+
+        with patch.object(self.backend, '_request', side_effect=request):
+            self.assertEqual(self.store.search('Copper Orchid ' + 'context ' * 160, 3), [])
+        self.assertGreaterEqual(searches, 4)
+
+    def test_chunked_search_fails_closed_without_keyword_fallback(self):
+        self.remember()
+        self.provider.failed = True
+        with self.assertRaises(RuntimeError):
+            self.store.search('Copper Orchid ' + 'context ' * 160, 3)
+
+    def test_chunked_search_readback_error_fails_closed(self):
+        self.remember()
+        handle = self.backend._request
+
+        def request(method, path, body=None, **kwargs):
+            if path.startswith('/_mget'):
+                return {'docs': [{'_id': next(iter(self.backend.documents)), 'error': {'type': 'stub'}}]}
+            return handle(method, path, body, **kwargs)
+
+        with patch.object(self.backend, '_request', side_effect=request):
+            with self.assertRaisesRegex(RuntimeError, 'recall readback'):
+                self.store.search('Copper Orchid ' + 'context ' * 160, 3)
+
+    def test_oversized_total_query_is_rejected_without_backend_work(self):
+        with patch.object(self.provider, 'embed', wraps=self.provider.embed) as embed:
+            with self.assertRaises(ValueError):
+                self.store.search('x' * 4097)
+        embed.assert_not_called()
+
+    def test_full_query_budget_stays_within_five_embeds(self):
+        query = ('x' * 819 + '\n') * 4 + 'y' * 816
+        self.assertEqual(len(query), 4096)
+        with patch.object(self.provider, 'embed', wraps=self.provider.embed) as embed:
+            self.assertEqual(self.store.search(query), [])
+        chunks = [call.args[0][0] for call in embed.call_args_list]
+        self.assertEqual(len(chunks), 5)
+        self.assertEqual(''.join(chunks), query.replace('\n', ''))
 
     def test_failed_embedding_does_not_commit(self):
         self.provider.failed = True

@@ -505,8 +505,12 @@ embedding model, dimension and an authority mapping tied to the namespace and
 workspace. It does not query SQLite, include a same-namespace global workspace
 automatically, or use SQLite's provenance, lexical clause and policy machinery.
 
-1. The authority validates the query (up to 1,024 characters) and limit
-   (1–20, default 5), verifies the scoped index, and embeds the query. Its MCP
+1. The authority validates the query (up to 4,096 characters) and limit
+   (1–20, default 5), verifies the scoped index, and embeds the query. A
+   query longer than 1,024 characters is split at paragraph, line, sentence
+   and word boundaries into at most five bounded chunks of at most 1,024
+   characters each; every chunk is embedded and searched, then evidence is
+   merged by strongest score per document revision. Its MCP
    `prefetch=true` caps the limit at eight, **not** the SQLite category filter.
 2. For `size=min(24, 3 × limit)` per branch, issue OpenSearch `match` on
    `content` (`minimum_should_match: 2<65%`), filtered vector k-NN, and, only
@@ -518,7 +522,10 @@ automatically, or use SQLite's provenance, lexical clause and policy machinery.
    `_primary_term`; discard individual lane ranks for mismatched versions.
    A valid lexical rank or actual entity match can admit a row; otherwise it
    needs a still-current semantic hit and cosine at least `0.70`. A stale
-   search hit cannot by itself resurrect a replaced or forgotten document.
+   search hit cannot by itself resurrect a replaced or forgotten document;
+   for a chunked query, the merged per-chunk survivors are re-read once more
+   after the fan-out, so an early chunk hit cannot resurrect a revision
+   corrected or forgotten while a later chunk was searched.
 4. Recompute cosine and entity coverage on the current document and compute
    BSC in-process, not in OpenSearch. Batch BSC can retry per row; if still
    unscorable, fail the request. With `L=1/lexical_rank` (zero if absent),
@@ -548,9 +555,9 @@ incomplete readback or lost authority identity fail rather than silently
 falling back to SQLite or empty success.
 
 Source: [MCP HTTP mode selection](https://github.com/starhound/palimpsest-memory/blob/1466823/adapters/palimpsest_mcp_http.py#L315-L398),
-[scope and mapping](https://github.com/starhound/palimpsest-memory/blob/1466823/palimpsest/opensearch_authority.py#L46-L143),
-[current document checks](https://github.com/starhound/palimpsest-memory/blob/1466823/palimpsest/opensearch_authority.py#L152-L203),
-[candidate union and fusion](https://github.com/starhound/palimpsest-memory/blob/1466823/palimpsest/opensearch_authority.py#L302-L372)
+[scope and mapping](https://github.com/starhound/palimpsest-memory/blob/main/palimpsest/opensearch_authority.py#L69-L166),
+[current document checks](https://github.com/starhound/palimpsest-memory/blob/main/palimpsest/opensearch_authority.py#L175-L226),
+[candidate union and fusion](https://github.com/starhound/palimpsest-memory/blob/main/palimpsest/opensearch_authority.py#L325-L427)
 and [MCP envelope](https://github.com/starhound/palimpsest-memory/blob/1466823/adapters/opensearch_authority_mcp.py#L149-L159).
 [Authority tests](https://github.com/starhound/palimpsest-memory/blob/1466823/tests/test_opensearch_authority.py)
 use fixture OpenSearch and embeddings to exercise write-time vectors, scope,

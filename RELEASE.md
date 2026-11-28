@@ -28,18 +28,18 @@ config/image validation, whitespace checks, and static release-contract checks.
 
 ## Release assets
 
-If `v0.14.8` is published, look for these four files in
+If `v0.14.9` is published, look for these four files in
 [GitHub Releases](https://github.com/starhound/palimpsest-memory/releases):
 
 | File | Purpose |
 | --- | --- |
-| `palimpsest_memory-0.14.8-py3-none-any.whl` | Python wheel |
-| `palimpsest_memory-0.14.8.tar.gz` | Python source distribution |
+| `palimpsest_memory-0.14.9-py3-none-any.whl` | Python wheel |
+| `palimpsest_memory-0.14.9.tar.gz` | Python source distribution |
 | `palimpsest-memory-linux-amd64.tar.gz` | Offline Docker image for Linux `amd64` |
 | `SHA256SUMS` | SHA-256 checksums for the other three files |
 
 GHCR is intended to serve the same staged Linux `amd64` image as
-`ghcr.io/starhound/palimpsest-memory:0.14.8`, without a rebuild. This release
+`ghcr.io/starhound/palimpsest-memory:0.14.9`, without a rebuild. This release
 does not publish Palimpsest to PyPI. A tag, a draft release, or a private
 Actions artifact is not a public release. If the assets are not available,
 use the [source quickstart](README.md#quickstart) from an accessible checkout.
@@ -57,12 +57,12 @@ sha256sum --check --strict SHA256SUMS
 ```sh
 python3 -m venv .venv
 . .venv/bin/activate
-python -m pip install ./palimpsest_memory-0.14.8-py3-none-any.whl
+python -m pip install ./palimpsest_memory-0.14.9-py3-none-any.whl
 DEMO_DIR="$(mktemp -d "${TMPDIR:-/tmp}/palimpsest-demo.XXXXXX")"
 palimpsest-cli --db "$DEMO_DIR/memory.sqlite3" health
 ```
 
-To install the sdist instead, use `python -m pip install ./palimpsest_memory-0.14.8.tar.gz`
+To install the sdist instead, use `python -m pip install ./palimpsest_memory-0.14.9.tar.gz`
 in a fresh virtual environment after checking the same manifest. Pip may
 fetch Python dependencies or build tools; this is not a PyPI install of
 Palimpsest itself. With either package installed, skip the source install in
@@ -75,8 +75,8 @@ additional code grammars, or audit signing.
 After the image is public, use the versioned registry tag:
 
 ```sh
-docker pull --platform linux/amd64 ghcr.io/starhound/palimpsest-memory:0.14.8 &&
-  IMAGE=ghcr.io/starhound/palimpsest-memory:0.14.8
+docker pull --platform linux/amd64 ghcr.io/starhound/palimpsest-memory:0.14.9 &&
+  IMAGE=ghcr.io/starhound/palimpsest-memory:0.14.9
 ```
 
 For an offline machine, download and verify the four files as above before
@@ -86,7 +86,7 @@ Do not proceed to the smoke test if the pull or load failed.
 ```sh
 sha256sum --check --strict SHA256SUMS &&
   docker image load --input ./palimpsest-memory-linux-amd64.tar.gz &&
-  IMAGE=palimpsest-memory:0.14.8
+  IMAGE=palimpsest-memory:0.14.9
 ```
 
 With either image, run a disposable SQLite health check without opening a port
@@ -108,33 +108,55 @@ vector projections are not additional authorities.
 ## Promote a verified release
 
 1. While the target repository is private, tag the exact `main` candidate
-   with an unused `v0.14.8-rc.N` tag (replace `N` with a positive integer).
+   with an unused `v0.14.9-rc.N` tag (replace `N` with a positive integer).
    Dispatch `local-ui.yml` on `main` and verify it and `Tagged release gates`
    passed for that same commit. Record both run IDs and confirm the tagged
    run's staged artifact exists and has not expired. The upload is retained
    for 14 days.
 2. Dispatch `publish-release.yml` (shown as **Promote a verified release**) on
-   `main` with `version=0.14.8` (no `v`), `release_run_id` set to that successful
+   `main` with `version=0.14.9` (no `v`), `release_run_id` set to that successful
    tagged run ID, `browser_run_id` set to the successful Local UI dispatch run
    ID, and `publish=false`. The rehearsal checks both runs' identities
    and all staged files without pushing an image or creating a release. If the
    candidate changes, repeat both gates and the rehearsal on the new revision.
-3. After explicit publication approval and a [disclosure review](docs/public-release-checklist.md)
+3. Once — and again whenever the approval environment changes — a repository
+   administrator configures and pins the approval environment from a trusted
+   checkout:
+
+   ```sh
+   gh auth login
+   bash scripts/promote_release.sh preflight [additional-reviewer ...]
+   ```
+
+   The preflight uses the CLI's own login; no long-lived token is stored in
+   the repository. It configures `public-release` with required reviewers (the
+   running account plus any named co-reviewers), restricts deployments to a
+   single `main` **Branch** rule with no tag rules, verifies the resulting
+   configuration, and pins the environment's exact numeric id in the
+   `PUBLIC_RELEASE_ENVIRONMENT_ID` repository variable. The hosted jobs bind
+   the human approval to the dispatched run and that pinned environment
+   through the authenticated Actions approvals API; they no longer read the
+   anonymous environment settings endpoints, which are IP-quota-limited and
+   fail with HTTP 403 on shared runners.
+4. After explicit publication approval and a [disclosure review](docs/public-release-checklist.md)
    of the repository and its Actions history, make the same clean repository
-   public. In **Settings → Environments**, configure `public-release` with
-   required reviewers and disallow administrator bypass. Under **Selected
-   branches and tags**, add only a **Branch** rule for `main`, with no tag
-   rules. Check that protection is active before dispatching publication.
-   Create `v0.14.8` at the already-verified `main` commit and verify the tag
-   resolves to that exact SHA. Never move a stable tag.
-4. Dispatch the same workflow on `main` using the same version and both run
+   public, and create `v0.14.9` at the already-verified `main` commit. Verify
+   the tag resolves to that exact SHA. Never move a stable tag.
+5. Dispatch the same workflow on `main` using the same version and both run
    IDs, explicitly setting `publish=true`, then have a required reviewer approve
    the job. It loads the staged image and pushes it to GHCR without rebuilding.
-   If the first push leaves the package private, a package administrator must
-   set it to **Public** in Package settings and rerun promotion. The workflow
-   refuses to publish the GitHub Release until the matching image is readable
-   anonymously. The OCI source label links the image to this repository.
-5. From a clean machine without GitHub or registry credentials, confirm that
+   The image identity is verified from the staged archive's own
+   content-addressed bytes — the config blob, every layer blob, and the image
+   manifest the archive carries — never from a Docker daemon image ID, which
+   depends on the runner's storage backend. A GHCR tag that resolves to an OCI
+   index or a Docker manifest list is resolved to its single `linux/amd64`
+   child; anything ambiguous or mismatched fails closed and is never
+   overwritten. If the first push leaves the package private, a package
+   administrator must set it to **Public** in Package settings and rerun
+   promotion: the workflow refuses to publish the GitHub Release until the
+   matching image is readable anonymously, its config bytes match the archive,
+   and a real credential-free `docker pull` of the pinned digest succeeds.
+6. From a clean machine without GitHub or registry credentials, confirm that
    all four release files download, check `SHA256SUMS`, and pull the versioned
    GHCR image. Check the image platform, revision and version, then run the
    smoke above. A green rehearsal does not verify these public surfaces.
