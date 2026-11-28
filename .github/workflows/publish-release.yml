@@ -34,7 +34,7 @@ env:
 
 jobs:
   verify:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/release/ghcr-v0.14.8' && github.repository_id == '1475698456' && github.repository == 'starhound/palimpsest-memory'
     runs-on: ubuntu-latest
     timeout-minutes: 12
     permissions:
@@ -54,11 +54,11 @@ jobs:
         run: bash scripts/promote_release.sh verify
 
   publish:
-    if: inputs.publish && github.ref == 'refs/heads/main' && !github.event.repository.private && github.repository == 'starhound/palimpsest-memory'
+    if: inputs.publish && github.ref == 'refs/heads/release/ghcr-v0.14.8' && github.repository_id == '1475698456' && !github.event.repository.private && github.repository == 'starhound/palimpsest-memory'
     needs: verify
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    environment: public-release
+    environment: release-v0-14-8
     permissions:
       actions: read
       contents: write

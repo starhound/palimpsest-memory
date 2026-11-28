@@ -237,6 +237,15 @@ docker() {
         return subprocess.run(['bash', 'scripts/promote_release.sh', mode], cwd=self.root,
                               env={**self.env, **env}, capture_output=True, text=True, check=False)
 
+    def test_recovery_verifies_artifacts_from_pinned_release_not_workflow_commit(self):
+        reviewed = '14668237d17816b075e2706474c03493dffbe968'
+        for filename in ('run12.json', 'run13.json', 'jobs12.json', 'jobs13.json'):
+            path = self.root / filename
+            path.write_text(path.read_text().replace(self.sha, reviewed))
+        result = self.invoke(GITHUB_REF='refs/heads/release/ghcr-v0.14.8')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertTrue((self.root / 'downloaded').exists())
+
     def publish_env(self):
         verified = self.invoke()
         self.assertEqual(verified.returncode, 0, verified.stderr)

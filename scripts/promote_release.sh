@@ -8,11 +8,22 @@ mode=${1:-}
 : "${GH_TOKEN:?}" "${RELEASE_RUN_ID:?}" "${BROWSER_RUN_ID:?}" "${VERSION:?}" \
   "${GITHUB_SHA:?}" "${GITHUB_REPOSITORY:?}" "${GITHUB_REPOSITORY_ID:?}" "${RUNNER_TEMP:?}"
 [[ "$mode" == verify || "$mode" == publish ]] || fail 'expected verify or publish'
-[[ "${GITHUB_EVENT_NAME:-}" == workflow_dispatch && "${GITHUB_REF:-}" == refs/heads/main ]] || fail 'dispatch from main'
+[[ "${GITHUB_EVENT_NAME:-}" == workflow_dispatch ]] || fail 'expected manual dispatch'
+recovery=false
+case "${GITHUB_REF:-}" in
+  refs/heads/main) ;;
+  refs/heads/release/ghcr-v0.14.8) recovery=true ;;
+  *) fail 'dispatch from an authorized release ref' ;;
+esac
 [[ "$VERSION" =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]] || fail 'expected a stable version'
 [[ "$GITHUB_SHA" =~ ^[a-f0-9]{40}$ && "$RELEASE_RUN_ID" =~ ^[1-9][0-9]*$ && "$BROWSER_RUN_ID" =~ ^[1-9][0-9]*$ ]] || fail 'invalid SHA or run ID'
 [[ "$VERSION" == "$(python3 -c 'import pathlib,tomllib; print(tomllib.loads(pathlib.Path("pyproject.toml").read_text())["project"]["version"])')" ]] || fail 'version differs from pyproject.toml'
 [[ "$(git rev-parse HEAD)" == "$GITHUB_SHA" ]] || fail 'checkout is not the dispatched commit'
+if [[ "$recovery" == true ]]; then
+  [[ "$VERSION" == 0.14.8 ]] || fail 'recovery is restricted to v0.14.8'
+  # The release tag does not move when the orchestration is repaired.
+  GITHUB_SHA=14668237d17816b075e2706474c03493dffbe968
+fi
 
 repo=$GITHUB_REPOSITORY
 api="repos/$repo"
@@ -37,6 +48,24 @@ check_public_target() {
 
 check_environment() {
   local env_id url
+  if [[ "$recovery" == true ]]; then
+    # The maintainer verifies the branch-only recovery environment and its
+    # required reviewer via authenticated API before dispatch. The runner's
+    # anonymous settings GET is unreliable; validate the actual approval instead.
+    if [[ "$mode" == publish ]]; then
+      gh api "$api/actions/runs/${GITHUB_RUN_ID:?}/approvals" > "$work/approvals.json"
+      python3 - "$work/approvals.json" <<'PY'
+import json, sys
+with open(sys.argv[1]) as stream:
+    reviews = json.load(stream)
+if not any(review.get('state') == 'approved' and review.get('user', {}).get('id') == 14285597
+           and any(env.get('id') == 28871073525 and env.get('name') == 'release-v0-14-8'
+                   for env in review.get('environments', ())) for review in reviews):
+    raise SystemExit('Missing explicit maintainer approval for the recovery environment')
+PY
+    fi
+    return
+  fi
   # These public read endpoints do not need a settings/admin token. Check before
   # the protected job references the environment (which GitHub can auto-create).
   url="https://api.github.com/$api/environments/public-release"
@@ -222,7 +251,11 @@ if [[ "$(jq -r .draft <<< "$release")" == true ]]; then
   # Edit the exact verified draft ID; do not use a tag lookup for the write.
   gh api --silent --method PATCH "$api/releases/$release_id" -F draft=false -f make_latest=true
 fi
-curl -fsS "https://api.github.com/$api/releases/tags/$tag" > "$work/public.json"
+if [[ "$recovery" == true ]]; then
+  gh api "$api/releases/tags/$tag" > "$work/public.json"
+else
+  curl -fsS "https://api.github.com/$api/releases/tags/$tag" > "$work/public.json"
+fi
 jq -e --argjson id "$release_id" --arg tag "$tag" \
   '.id == $id and .tag_name == $tag and .draft == false and .prerelease == false' "$work/public.json" >/dev/null
 jq '.assets' "$work/public.json" > "$work/public-assets.json"
