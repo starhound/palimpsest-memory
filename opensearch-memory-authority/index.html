@@ -2910,7 +2910,7 @@ record's text, metadata, entity keys and embedding together. Clients speak
 Streamable HTTP MCP at <code>/mcp</code>; the server speaks OpenSearch REST directly, not
 a generic vector gateway. See the pinned <a href="https://github.com/starhound/palimpsest-memory/blob/14668237d17816b075e2706474c03493dffbe968/adapters/palimpsest_mcp_http.py#L313-L403">CLI branch</a>,
 <a href="https://github.com/starhound/palimpsest-memory/blob/14668237d17816b075e2706474c03493dffbe968/adapters/opensearch_authority_mcp.py#L134-L191">MCP tool registry</a>
-and <a href="https://github.com/starhound/palimpsest-memory/blob/14668237d17816b075e2706474c03493dffbe968/palimpsest/opensearch_authority.py#L165-L372">storage implementation</a>.</p>
+and <a href="https://github.com/starhound/palimpsest-memory/blob/main/palimpsest/opensearch_authority.py#L188-L427">storage implementation</a>.</p>
 <p>This is not the same feature as pointing SQLite at a derived OpenSearch vector
 projection. In SQLite mode, <code>PALIMPSEST_NATIVE_VECTOR_BACKEND=opensearch</code> selects
 only a derived index; SQLite remains authoritative. In authority mode
@@ -3430,7 +3430,7 @@ not an OpenSearch <code>DELETE</code>.</p>
 <tr>
 <td><code>memory_search_hybrid</code></td>
 <td>read</td>
-<td><code>limit</code> 1–20; <code>prefetch</code> caps at 8; query ≤ 1024 characters; abstains when nothing is eligible</td>
+<td><code>limit</code> 1–20; <code>prefetch</code> caps at 8; query ≤ 4096 characters; queries over 1024 characters are searched in up to five bounded chunks, then ranked by the strongest current revision match; abstains when nothing is eligible</td>
 </tr>
 <tr>
 <td><code>memory_usage</code></td>
@@ -3494,9 +3494,12 @@ original revision-1 record. Reusing it with different content, or after the
 record has moved past revision 1, refuses. Use a new request ID only for a new
 intended creation.</p>
 <h2 id="retrieval-behavior">Retrieval behavior<a class="headerlink" href="#retrieval-behavior" title="Permanent link">&para;</a></h2>
-<p>Recall is not a single vector lookup. For a query, the server:</p>
+<p>Recall is not a single vector lookup. A query longer than 1,024 characters
+(up to the 4,096-character ceiling) is first split at paragraph, line,
+sentence and word boundaries into at most five bounded chunks of at most
+1,024 characters each. For the query, or each chunk, the server:</p>
 <ol>
-<li>embeds the query with the pinned model;</li>
+<li>embeds the text with the pinned model;</li>
 <li>runs a lexical <code>match</code> on <code>content</code>, a k-NN search on <code>vector</code>, and, when
    entities are present, an entity-key filter — all restricted to the current
    namespace, workspace, active state and model;</li>
@@ -3509,8 +3512,12 @@ intended creation.</p>
 <li>fuses the surviving rows with BSC and scores them as 30% lexical rank, 40%
    embedding cosine, 20% BSC similarity and 10% entity overlap.</li>
 </ol>
-<p>Each retrieval leg asks for at most <code>min(24, limit * 3)</code> candidates. The weights,
-semantic floor and window are provisional. An empty eligible set yields
+<p>Each retrieval leg asks for at most <code>min(24, limit * 3)</code> candidates. For a
+chunked query, per-chunk survivors are merged by strongest score per document
+revision and re-read once more after the fan-out, so an early chunk cannot
+resurrect a revision corrected or forgotten while a later chunk was searched;
+repeat mentions do not add score. The weights, semantic floor and window are
+provisional. An empty eligible set yields
 <code>insufficient_evidence</code>; an unavailable embedding service, incomplete search or
 failed BSC scoring yields an error, not the same empty result. Health, browse,
 inspect and forget do not compute embeddings. There is no threshold setting,
