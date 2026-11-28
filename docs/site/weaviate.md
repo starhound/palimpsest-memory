@@ -4,7 +4,9 @@
 REST `/v1/objects` and `/v1/graphql` protocols directly, without a gateway or
 additional Python dependencies. This is a candidate-only derived index. SQLite
 remains authoritative for facts, scope, provenance, revisions and tombstones.
-A vector match must never itself authorize a fact or bypass Store validation.
+This is not an MCP HTTP `--storage-backend` choice. A vector match cannot
+authorize a fact or bypass Store validation. See the pinned
+[native source](https://github.com/starhound/palimpsest-memory/blob/14668237d17816b075e2706474c03493dffbe968/palimpsest/weaviate_vector_backend.py).
 
 ## Explicit lifecycle
 
@@ -82,12 +84,15 @@ native request shapes, create/update/get/delete, bearer attachment, schema
 inspection/creation, validation, score conversion and failure sanitization.
 A bounded-read probe also checks read size and response closure.
 
-These are protocol fixture tests, not a claim of a verified live Weaviate
-installation, production enablement or cross-version certification. This slice
-does not implement SDK support, distributed transactions,
+These are protocol fixture tests for code present in this tree, not a claim of a
+verified live Weaviate installation, enablement or cross-version certification.
+The adapter does not implement SDK support, distributed transactions,
 retention identity, physical erasure or deletion certificates. A successful
 class-bound delete is not proof that historical destinations, backups or other
 derived copies were erased. Factory selection is tested through ResearchLayer; live deployment and migration require their own gates.
+
+See [vendor safeguards](vendor-safeguards.md#weaviate) for response verification
+and why a replacement is not compare-and-swap.
 
 Protocol references:
 
@@ -99,3 +104,8 @@ Protocol references:
 ## Engine configuration
 
 Set `PALIMPSEST_NATIVE_VECTOR_BACKEND=weaviate`, URL, DIMENSION and INDEX (the INDEX names the class, e.g. `PalimpsestVector`) with the shared native prefix. Bearer API key, timeout and explicit remote opt-in are supported. Only unnamed `vector` fields and bearer/none authentication are supported; conflicting auth refuses. The engine selector pins dimensions without network I/O. Index schema is still initialized only by an explicit operator call; selection never starts a service or backfills data.
+
+The embedding provider is configured separately. SQLite hybrid reranking looks
+up vectors for already eligible SQLite records rather than trusting standalone
+`nearVector` results. See [retrieval boundaries](backends.md#retrieval-is-not-interchangeable)
+and [backend switching](backend-switching.md).

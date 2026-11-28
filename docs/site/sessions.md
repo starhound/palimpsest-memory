@@ -4,6 +4,12 @@ Use working sessions for the state of an investigation: what has been tried,
 what remains unresolved, and which context must survive a handoff. Keep durable
 project knowledge in reviewed facts and commitments in prospective tasks.
 
+These are full SQLite Service operations, not native OpenSearch authority
+tools. An agent's client session, the browser login session and an engine
+working session are different things. Export and import move selected engine
+working context; they do not reload a client, sync its transcript, or prove
+that a model received the imported notes.
+
 ## Choose the right record
 
 | Need | Use | Why |
@@ -62,7 +68,8 @@ with tempfile.TemporaryDirectory(prefix="palimpsest-session-demo-") as directory
     call("session_close", session_id="backup-investigation")
 ```
 
-The envelope carries format/version, source scope, session state, ordered items,
+Inspect the imported target and its pins before using it. The envelope carries
+format/version, source scope, session state, ordered items,
 pin flags and a SHA-256 digest. Inspect `truncated` and `available_item_count`:
 a bounded export may contain only part of a session. The maximum document is
 262,144 bytes, with at most 1,000 items and 32,768 bytes per item; request limits

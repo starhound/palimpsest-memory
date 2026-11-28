@@ -1,6 +1,17 @@
 # Offline snapshot verification and comparison
 
-Snapshots contain reviewed synthetic fixtures only. Hashes establish internal integrity, **not authenticated origin**. A caller can mint a consistent report; neither verification nor comparison promotes its data to memory or executes conversations.
+These are offline **corpus** snapshots for reviewed synthetic fixtures, not SQLite backup evidence, OpenSearch index snapshots, release attestations or record retention receipts. Hashes establish internal integrity, **not authenticated origin**. A caller can mint a consistent report; neither verification nor comparison promotes its data to memory or executes conversations. For durable data, use [backup and recovery](recovery.md).
+
+## Create a synthetic fixture artifact
+
+```bash
+PYTHONPATH=. python scripts/snapshot_corpus.py --corpus /local/fixtures/reviewed.json --output /local/artifacts/snapshot.json
+```
+
+Review the source file for synthetic-only content first. The creation script takes
+an explicit input, writes to a new path (or stdout if `--output` is omitted), and
+does not run an evaluation. A passing verify result does not establish who
+reviewed the fixture or certify semantic retrieval, release or runtime behavior.
 
 ## Verify
 
@@ -25,3 +36,5 @@ Both snapshots must first verify. The report separates corpus drift from commit/
 Exit status is `0` for a valid verify or identical snapshots, `1` for valid comparison with drift, and `2` for invalid/unavailable input. Errors use a fixed JSON reason without paths, rejected fields or corpus text. Commands never modify input files. Equivalent corpus hashes do not imply equivalent runner code; a differing runner hash is explicitly reported.
 
 The regression suite uses synthetic fixtures and disposable local files. It does not establish semantic retrieval benefit or validate real-conversation datasets. No production database or service configuration is changed.
+
+Source: `scripts/snapshot_corpus.py`, `palimpsest/corpus_snapshot.py`, `tests/test_corpus_snapshot.py`.

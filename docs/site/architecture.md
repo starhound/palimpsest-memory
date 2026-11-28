@@ -6,6 +6,22 @@
 in one OpenSearch document, without opening a SQLite database or falling back to
 it. The diagram and numbered sections below describe the default SQLite path.
 
+## Compare the two record paths
+
+![Side-by-side authority modes: SQLite owns local records; OpenSearch owns records and embeddings in a separate MCP deployment. Each has its own retrieval path, and there is no SQLite fallback from OpenSearch.](assets/diagrams/authority-modes.svg)
+
+| Boundary | SQLite authority | OpenSearch authority |
+| --- | --- | --- |
+| Authoritative state | Local database: facts, review/evidence, scope and lifecycle | Dedicated OpenSearch index: records, scope, revisions and their dense embeddings |
+| Capture and mutation | Trusted local or authorized adapter calls; full source and review workflows | Narrow MCP tool surface; current records are written with their vectors, and correction/forgetting require the expected revision |
+| Hybrid candidate admission | Bounded deterministic candidates; the built-in BSC scorer ranks within that set by default | Scoped lexical and dense-vector candidate queries; re-read current documents before combining eligible signals |
+| Optional vectors and graphs | Derived candidate lookups, auxiliary BSC materialization, graph views and scoring are separate from record ownership | Dense embedder is required; BSC is a ranking signal, not a separate store |
+| If the authority is unavailable | Do not substitute a projection for the database | Does not open or fall back to SQLite |
+
+Compare the exact entry points and supported operations in [Backends](backends.md)
+and [Retrieval flow](retrieval.md), and see [Holographic memory and BSC](holographic-memory.md)
+for representations and their limits.
+
 ## 1. Identify the boundary
 
 ![SQLite-mode architecture: clients enter Service; SQLite owns evidence; retrieval applies eligibility before returning bounded context; optional indexes supply candidates.](assets/diagrams/system.svg)
@@ -36,7 +52,7 @@ The [retrieval flow](retrieval.md) shows the shared native BSC baseline used by 
 
 [Open diagram at full size](assets/diagrams/record-lifecycle-layers.svg) · Solid boxes are authoritative; the dashed derived layer and the separate storage mode are not substitutes for it.
 
-The lifecycle in the diagram has the same shape in either storage mode, though the OpenSearch authority serves a narrower subset without pending candidates, review or history. Read it from top to bottom: SQLite records capture and review, retrieval reads only admitted facts, and the derived layer supplies candidate order rather than permission.
+This diagram describes SQLite: the authority records capture and review, and a derived index affects candidate order rather than permission. OpenSearch authority has its own current-record lifecycle, without pending candidates, review or retained history.
 
 | Layer | Holds | Default? | If it fails or is absent |
 | --- | --- | --- | --- |
@@ -48,7 +64,7 @@ The lifecycle in the diagram has the same shape in either storage mode, though t
 
 Ordinary public `search_hybrid` through `Service` and trusted-local `Store.search_hybrid()` share the native hybrid baseline: admitted lexical candidates, native BSC scoring, then fusion (`0.95 × (0.50 lexical + 0.35 BSC + 0.15 entity) + 0.05 rehearsal`). The scorer accepts at most 200 candidates, 4,096 characters per query/document and 32,768 characters total.
 
-Per-result `native_hms_status` reports what happened. `scored` adds `bsc_similarity`; `budget-exceeded` or `unavailable` preserves the authoritative lexical order without inventing a neutral similarity. Native BSC is deterministic binary-spatter-code similarity, not learned semantic understanding.
+Per-result `native_hms_status` reports what happened. `scored` adds `bsc_similarity`; on the native-only route, `budget-exceeded` or `unavailable` preserves lexical order without inventing a neutral similarity. A configured embedding route can still rerank admitted rows by a valid positive cosine signal. Native BSC is deterministic binary-spatter-code similarity, not learned semantic understanding.
 
 Plain `search`, CLI `search` and `search_page` are lexical/support routes and do not invoke this scoring. Explicit policy, interval, association and sequence routes keep their own contracts.
 

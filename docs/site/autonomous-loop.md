@@ -5,6 +5,11 @@ verified checkpoints, and progress/delivery receipts. Nothing starts this flow
 automatically: it has no scheduler, watcher, daemon, network listener, or
 notification sender. Every command requires an explicit task-local `--state-dir`.
 
+Use it only when a human or an external coordinator already runs and verifies
+the work. It is not a memory capture mode, a Hermes plugin, or an SQLite or
+OpenSearch requirement. A safe first check is `palimpsest-loop --help`; from
+source, use `python -m palimpsest.autonomous_loop --help`.
+
 All participants for a repository must use the same canonical state directory
 to share the ownership fence. Separate state directories are independent; this
 is not a distributed GitHub issue lock. GitHub assignee reconciliation is a
@@ -22,7 +27,8 @@ owner token private; it authorizes checkpoint updates for that issue.
 
 ## Claim and checkpoint
 
-Run from a trusted worktree with `gh` already authenticated. Claiming performs a
+Run from a trusted worktree with `gh` already authenticated and a deliberate
+task-local state directory. Claiming performs a
 read-only `gh issue view` request. A closed issue or an issue assigned to someone
 else is refused. The owner PID must be live on this Linux host; provide the PID
 of the long-running task owner, not the short-lived CLI process.

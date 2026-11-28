@@ -1,6 +1,6 @@
 # Run and maintain
 
-This is the operator path. Keep SQLite on local storage, credentials outside source control, and service installation separate from proof of recovery.
+Start by identifying the authority: the full SQLite engine or the narrower OpenSearch memory authority. Keep SQLite on local storage, credentials outside source control, and service installation separate from proof of recovery.
 
 ## Install → secure → verify → recover
 
@@ -14,9 +14,9 @@ This is the operator path. Keep SQLite on local storage, credentials outside sou
 
 ## Set up the right process
 
-For a new disposable installation use [Route A](getting-started.md#route-a-new-local-engine); for an existing service, attach the client rather than initializing another database. Record the pinned code revision, absolute database path, local filesystem owner, credential-bound namespace/workspace, listener and transport. JSON HTTP, MCP HTTP and the viewer are separate processes with different endpoints. The viewer takes a JSON HTTP backend, not an MCP URL.
+For a new disposable installation use [Route A](getting-started.md#route-a-new-local-engine); for an existing service, attach the client rather than initializing another database. Record the pinned code revision, database path or concrete authority index, process owner, configured namespace/workspace, credential role, listener and transport. JSON HTTP, MCP HTTP and the browser are separate endpoints. The SQLite workspace viewer takes a JSON HTTP backend; the separate OpenSearch authority bridge calls its fixed loopback MCP endpoint. Use the [transport support map](api.md#transport-and-support-map) before pointing a client at either.
 
-Bind to loopback by default and use the deployment's approved authenticated relay/TLS boundary. Keep credentials in the supported secret environment, never `--token` arguments or checked-in configuration. Changing a bootstrap token does not rotate credentials already stored in an existing registry. Provision and revoke through the documented credential operations with operator authorization. The read-only dashboard supplies no backend or embedding administration panel.
+Bind to loopback by default and use the deployment's approved authenticated relay/TLS boundary. Keep credentials in supported secret inputs, not process arguments or checked-in configuration. Changing a bootstrap token does not rotate credentials already stored in an existing registry. Provision and revoke through the documented credential operations with operator authorization. Optional SQLite browser elevation can tune two live timeouts; neither viewer can switch authority or administer an OpenSearch index.
 
 ## Check health and actual recall
 
@@ -47,6 +47,8 @@ PY
 
 The probe keeps credentials out of process arguments and checks unauthenticated refusal with 401. The positive query requires a reviewed fixture in that credential's scope; the standalone lab's database is not automatically the service's database. Also query an unrelated synthetic phrase and check that it returns no results. Compare version/commit (when stamped), database identity and integrity with independently recorded expectations. Health is not proof of useful recall, remote index readiness, reboot persistence or recoverability. Check MCP initialization and the actual Hermes session separately via [Route B](getting-started.md#route-b-attach-hermes-to-an-existing-service).
 
+For OpenSearch authority, use the [authenticated MCP probe](opensearch-memory-authority.md#verify-handshake-health-crud-and-readback), not the JSON example. `memory_health` checks mapping and configured scope, not embedding availability, application release identity, recovery or client prompt delivery. Verify read access and write refusal with the read bearer. Test vector-on-write and readback only in a disposable authorized index.
+
 ## Diagnose before changing state
 
 | Observation | Safe next check | Do not |
@@ -68,6 +70,19 @@ palimpsest-cli --db "$DEMO_DB" retrieval-diagnostics --query Quillbark --trusted
 ```
 
 These are local filesystem-authority commands, not a remote authorization boundary. The explicit `--trusted-local-diagnostics` flag grants local diagnostic authority; without it the diagnostic call refuses. Use it only on a database you are authorized to inspect. Use the [missing-recall checklist](retrieval.md#diagnosing-missing-recall) and [credential guide](hermes-credentials.md) to separate evidence exclusion from transport failure. Diagnostics are bounded; absence from a sample is not proof of absence from storage.
+
+## Diagnostics and telemetry
+
+| Signal | What it counts or verifies | Where it exists and what it cannot tell you |
+| --- | --- | --- |
+| SQLite `health` and viewer inventory | `health` includes database-wide active facts, episodes, entities, low-trust rows, planted canaries and cross-workspace canary retrieval log matches; audit and pending prospective-work counts are workspace-scoped. `list_facts`/viewer inventory are a different population: authorized active records, not eligible recall. | `palimpsest/store.py`, `palimpsest/service.py`, `adapters/local_ui_inventory.py`. Neither the legacy backup metadata counters nor a viewer cache prove restore readiness or live traffic. |
+| SQLite lifecycle / completeness | `lifecycle_summary` and `maintenance_report` count rows and lifecycle categories in the configured namespace/workspace, not first-class authorization-filtered recall. `lifecycle_integrity` reports local, principal-visible memory-anchored findings and cleanup backlog; it does not query remote vector stores. | `palimpsest/store.py`; inspect the scope and coverage before exporting. A bounded `opensearch-drift-audit` samples SQLite-backed OpenSearch materialization evidence, not the separate authority index or a deletion certificate (`palimpsest/opensearch_drift.py`, `palimpsest/cli.py`). |
+| SQLite retrieval diagnostics / research health | Diagnostics explain bounded eligibility/exclusions for a query (remote diagnostic permission, or explicit trusted-local access); `research_health` is a bounded core read probe plus last observed optional-component state (`unknown`, `disabled`, `available`, `unavailable`). | `palimpsest/filter_diagnostics.py`, `palimpsest/service.py`, `palimpsest/research.py`. Neither is an external probe of every configured destination. |
+| SQLite native trace | Selected operation, local elapsed time, outcome, result/evidence count when present, sanitized error type and limited argument shape (such as query length). | `palimpsest/tracing.py`: bounded in-process samples; optional JSONL via `PALIMPSEST_TRACE_PATH`, disabled by `PALIMPSEST_TRACE_ENABLED=0`. `trace_status` reports sink, operations and dropped writes, not the full snapshot. No external exporter; protect and rotate any local trace file. |
+| SQLite scope aggregate metrics | Outermost observed retrieval outcomes; stale suppressions deduplicated per row/reason within a retrieval; new commits versus failed attempts for `remember`, `correct`, `forget`, `retention_execute` (replays are not new successes). Internal lifecycle counters distinguish attempts/replays from known Service-owned commits. | `palimpsest/observability.py`, `palimpsest/research.py`, `palimpsest/service.py`: in memory per collector. `ResearchLayer.observability_snapshot` requires authenticated scope-admin composition or explicit trusted-local access; not a registry operation, MCP export or `/metrics` endpoint. No durable totals, blanket coverage of direct Store writes, or record census. |
+| SQLite activity | Response-local lifecycle observations (opt-in header) and bounded collection/graph subscription observations. These distinguish observed responses, mutation signals and gaps, not all requests or all durable commits. | `palimpsest/lifecycle_activity.py`, `palimpsest/graph_activity.py`, `palimpsest/collection_stream.py`, `adapters/global_http.py`. See [graph activity](graph-activity.md) for flags and coverage; early admissions/refusals and other processes are not a complete event stream. |
+| OpenSearch `memory_usage` | Calls, ok/empty/errors and rounded mean ms for `prefetch`, `search`, `browse`, `inspect`, `remember`, `correct`, `forget`. `empty` is search/prefetch only. Counts start after role checks; excludes health, usage itself, rejected arguments/auth/admission before execution. | `palimpsest/authority_usage.py`, `adapters/opensearch_authority_mcp.py`: per app/process, reset on restart. Five-minute buckets approximate last hour/24 hours; `since_start` is a process total. No per-user totals, percentiles, persistent exporter or proof of unique writes; a successful creation replay can count as a call. |
+| OpenSearch write audit | `started`, `confirmed` (with record ID/revision), `not_confirmed` log events for authorized write attempts entering execution. | `adapters/opensearch_authority_mcp.py` logger `palimpsest.authority.audit`; label identifies configured credential, not a person. No SQLite audit chain, lifecycle aggregates, native SQLite trace or receipt-based retention in this mode. The [authority viewer](api.md#transport-and-support-map) does not expose `memory_usage` as a dashboard counter. |
 
 ## Export a content-free local incident bundle
 
@@ -100,18 +115,36 @@ Set `EXPECTED_DATABASE_ID` from independently trusted inventory, not a guessed i
 
 ## Before an upgrade
 
-1. Pin the exact target; preserve the currently working image and configuration.
-2. Back up and restore-test the database and required key sidecars.
-3. Verify target schema admission on the restore, not on the only production copy.
-4. Cut over with clear writer ownership, then verify HTTP, MCP and the real client separately.
-5. Keep protected rollback evidence and account for writes accepted after cutover.
+Pin the exact target and preserve the working image and configuration. Rehearse
+against an isolated restore, establish writer ownership before cutover, and
+reconcile any writes accepted since the backup before rollback.
+
+| Mode | Restore test | Post-cutover check |
+| --- | --- | --- |
+| SQLite authority | Restore the database, required key sidecars, and identity-bound evidence; verify schema admission and scope. | Verify the configured JSON HTTP or MCP transport and the real client separately. |
+| OpenSearch authority | Restore the authoritative index via operator-managed snapshots; verify identity, mapping, scope, model and vector dimension. The index is the system of record, not a projection. | Test the loopback MCP service with the intended read/write roles; verify positive recall, abstention, and revision-guarded writes on disposable data. |
 
 See the [complete upgrade procedure](deployment.md#upgrade-procedure). An active or enabled service is **not** a successful reboot test. An unknown mutation outcome is **not** permission to replay it blindly.
 
-!!! warning "Indexes are derived"
+!!! warning "A projection is not an authority"
     Do not switch backends, backfill production vectors, purge retention data or certify deletion merely because a health/readiness probe passed. [Backend reference](backends.md) documents those separate gates.
 
 ## Bounded JSON HTTP admission
+
+Use this comparison when sizing a single listener. Worker limits are not a
+database workload budget or reserved capacity for a tenant.
+
+| Boundary | SQLite JSON HTTP | SQLite MCP HTTP | OpenSearch authority MCP |
+| --- | --- | --- | --- |
+| Shared admission | `--max-workers` (32 handlers) | `--max-requests` (32 ASGI requests) | Same MCP request cap, plus loopback check |
+| Canonical dispatch | `--max-read-workers` / `--max-write-workers` (16/4, no wait) | Shared 32 synchronous workers, read/write 16/4, opt-in waiters | Separate AnyIO limiter keyed to `--max-requests`; no SQLite lane/queue contract |
+| Encoded POST body | `--max-body-bytes` (1 MiB), fixed-length framing; stricter route caps | `--max-body-bytes` (1 MiB), cumulative ASGI chunks | Same MCP byte policy |
+| Body-read allowance | `--body-timeout` (10 s) | `--body-timeout` (10 s) | Same MCP allowance |
+| CLI shutdown | [Signal drain on by default](global-http-shutdown.md) | [Opt-in supervised drain](mcp-http-shutdown.md) | No supervised drain |
+
+Source: `adapters/global_http.py`, `adapters/http_admission.py`,
+`adapters/palimpsest_mcp_http.py`, `adapters/mcp_http_admission.py`,
+`adapters/mcp_execution.py`, `adapters/opensearch_authority_mcp.py`.
 
 The `adapters.global_http` listener admits at most **32 simultaneous handler slots**
 by default. Operators can set `--max-workers 1` through `--max-workers 256`, or pass
@@ -196,7 +229,9 @@ or automatically resubmitting an overloaded write.
 These are **dispatch concurrency limits, not dedicated thread pools or reserved
 handler capacity**: the shared handler ceiling can still refuse either class;
 authentication, body parsing, subscription endpoints, telemetry and response writes
-remain outside the per-lane dispatch bound. Dispatch slots release before response
+remain outside the per-lane dispatch bound. The dedicated source OAuth secret routes
+use the write lane after their own admin/body checks (`adapters/source_auth_transport.py`).
+Dispatch slots release before response
 serialization, while the shared handler slot lasts until connection handling ends.
 These lanes do not add an admitted-operation deadline or a hard aggregate process
 RSS ceiling. The listener's handler, dispatch, body and queue bounds compose at
@@ -228,6 +263,8 @@ Valid declared lengths above the configured ceiling receive a fixed HTTP 413
 `body_too_large` / `request body exceeds limit`, before reading the body. Both
 subscription routes retain their stricter 16,384-byte ceiling, or the configured
 ceiling if lower; their oversize status is now 413, not the prior generic 400.
+Source OAuth secret routes have their own initial 16,384-byte length check,
+then use the common bounded reader (which still enforces a lower configured limit).
 These framing refusals close the connection, expose no request/identity content,
 make no Service call, and do not retry. Wrong credentials still receive 401 before
 body inspection when handler capacity is available. Valid JSON at the exact
@@ -302,12 +339,13 @@ scope headers 403. Authentication, per-dispatch live revocation, roles and
 server-derived scope remain unchanged. No principal, queue contents, request text
 or mutation counters are exposed by overload responses.
 
-The CLI configures Uvicorn with `limit_concurrency=max_requests+1` and caps the
-listener's owned HTTP protocol connections at that same value. One extra
-connection accounts for Uvicorn's inclusive per-request concurrency check; the
-app gate still admits exactly `max_requests` requests. When that boundary is
-full, Uvicorn may send its fixed 503 to the last accepted peer and the protocol
-closes further sockets before HTTP parsing. With defaults, one MCP HTTP process
+The CLI configures Uvicorn with `limit_concurrency=max_requests+2` and caps the
+listener's owned HTTP protocol connections at `max_requests+1`. One extra
+connection above the app request limit is allowed at the protocol layer;
+Uvicorn's counter has another slot because it also observes the ASGI task.
+The app gate still admits at most `max_requests` requests. Excess sockets may
+close before HTTP parsing; a server-level 503 need not have the app JSON body.
+With defaults, one SQLite MCP HTTP process
 admits at most 32 requests, owns at most 33 HTTP connections, accumulates at most
 32 MiB in encoded POST body buffers across those slots, and runs at most 32
 canonical synchronous tool workers total (shared cap, with 16 reads and 4 writes
@@ -329,6 +367,12 @@ process RSS or response-size ceiling. Kernel listen backlog/proxy buffers,
 rejected-response writes and blocked event-loop work remain outside these
 application counters. Multiple embedded server instances have separate limits
 whose ceilings add. Slow admitted requests/streams can occupy all slots.
+
+Source: `adapters/palimpsest_mcp_http.py`, `adapters/mcp_http_admission.py` and
+`adapters/http_admission.py`. OpenSearch authority uses the same HTTP request/body
+controls after its loopback guard, but `adapters/opensearch_authority_mcp.py` uses
+its own AnyIO limiter sized by `max_requests`, not SQLite's canonical worker
+lanes, queues or supervised drain.
 
 A **completely received** overload response means this attempt did not enter the
 inner application. Read callers may explicitly try later, but the server does
@@ -422,6 +466,20 @@ server process environment, not tool arguments; no live restart is implied here.
 A full write lane does not consume read-lane capacity
 and vice versa, but the shared HTTP/request boundary and SQLite still apply.
 These worker ceilings are separate from HTTP `--max-requests`.
+
+Optional FIFO waiters are independent of worker slots and disabled by default:
+
+| Server environment (prefix `PALIMPSEST_MCP_EXECUTION_`) | Default | Accepted range |
+| --- | --- | --- |
+| `READ_QUEUE`, `WRITE_QUEUE` | `0` | `0`–`256` pending waiters per lane |
+| `READ_QUEUE_TIMEOUT_MS`, `WRITE_QUEUE_TIMEOUT_MS` | `1000` | `1`–`30000` ms per wait |
+
+These use the same strict ASCII decimal format. A waiting call holds no worker
+slot but can occupy an HTTP request slot. A full queue, elapsed wait or terminal
+fence can refuse before invocation; the wait deadline is not a worker execution
+deadline. Queues do not add cross-lane fairness or retry policy. See
+`adapters/mcp_execution.py` and `adapters/palimpsest_mcp.py`.
+
 Canonical read saturation returns the fixed MCP tool error `read not admitted;
 caller may retry; no tool invocation` before invoking the function. This advises
 that a later read request is safe; the server does not retry automatically.
@@ -465,6 +523,8 @@ draining is covered separately by the MCP shutdown lifecycle. Startup quota
 configuration does not add automatic retries. Nondefault authenticated
 MCP read/write saturation, opposite-lane progress, replay, row counts, 401/403 and
 recovery are exercised in isolated subprocesses; see
+`tests/test_mcp_read_queue.py`, `tests/test_mcp_write_queue.py` and
+`tests/test_mcp_queue_drain.py` for queue behavior.
 
 ## Total authenticated MCP body-read deadline
 
@@ -507,7 +567,8 @@ These controls do not establish a hard process RSS or response-size ceiling.
 
 Disposable authenticated ASGI and actual CLI/socket tests cover default/invalid
 configuration, trickle and idle refusal, zero-dispatch/zero-row timeout, initialize
-→ list → write/replay, auth/scope-first rejection and slot recovery. Versioned
+→ list → write/replay, auth/scope-first rejection and slot recovery. See
+`tests/test_mcp_http_admission.py` and `tests/test_http_body_deadline.py`.
 
 ## Complete PR test discovery
 

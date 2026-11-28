@@ -1,9 +1,40 @@
-# Native search/vector adapters
+# Storage authority and vector backends
 
-In SQLite storage mode these adapters are derived projections; their scores
-cannot authorize a memory, repair provenance, or override scope and lifecycle
-checks. The separate [OpenSearch memory authority](opensearch-memory-authority.md)
-mode uses a dedicated index and no SQLite store.
+Choose **one authoritative store per deployment**. The authority is where a
+record is committed, corrected, forgotten and recovered. A vector projection
+accelerates or reranks retrieval; it does not own the record, authorize recall,
+or repair provenance. In particular, **OpenSearch has two different roles**
+with different configuration and index schemas.
+
+| Choice | Role in this source tree | Evidence and limits |
+| --- | --- | --- |
+| SQLite (`--storage-backend sqlite`, default for MCP HTTP) | Local transactional record authority; owns facts, evidence, review, revisions and lifecycle | Default engine path and [SQLite recovery tooling](recovery.md); use a local filesystem, not a shared network mount |
+| OpenSearch (`--storage-backend opensearch`, MCP HTTP only) | Experimental record authority; text and embedding commit together in one scoped document | [Native CRUD and hybrid recall](opensearch-memory-authority.md); reduced tool surface, no SQLite fallback, index snapshots are operator-managed |
+| Default local SQLite vector store or explicit `sqlite3` selector | Optional derived enrichment, not the authoritative SQLite database | Local storage and validation tests; the explicit wrapper does not supply the default store's retention identity |
+| Native `opensearch` vector selector | Derived OpenSearch REST adapter | Fixture-tested protocol and a narrowly scoped, identity-checked active-index cleanup path; never snapshot erasure proof |
+| Native `elasticsearch` vector selector | Derived Elasticsearch REST adapter | Fixture-tested protocol; no record-authority mode or certified destination cleanup |
+| Native `mongodb` or `weaviate` vector selector | [MongoDB](mongodb.md) driver or [Weaviate](weaviate.md) REST/GraphQL projection | Implemented in this tree; driver fakes or HTTP fixtures, not live-vendor validation or record authority |
+
+Only `palimpsest-mcp-http` offers this storage selector. In its SQLite branch
+`--db` supplies the local database path; the local data CLI (`python -m
+palimpsest.cli`), Python Store, JSON HTTP service and MCP stdio also use the
+SQLite engine. The OpenSearch branch rejects an explicit `--db` and a separate
+vector selector. There is no built-in dual-write or automatic switch between
+authorities. See the [MCP HTTP CLI and startup branch at this revision](https://github.com/starhound/palimpsest-memory/blob/14668237d17816b075e2706474c03493dffbe968/adapters/palimpsest_mcp_http.py#L313-L403).
+
+### Retrieval is not interchangeable
+
+SQLite plain `search` and `search_page` are lexical. Its default `search_hybrid`
+uses eligible SQLite candidates and adds deterministic BSC and entity signals.
+Optional embedding reranking looks up vectors by those eligible record IDs;
+it does not send a corpus-wide vendor k-NN query as a substitute for SQLite
+admission. If enrichment cannot be used, the SQLite hybrid path retains
+deterministic retrieval. OpenSearch authority instead queries its own lexical,
+k-NN and entity channels, rereads current documents and adds BSC to the fused
+ranking. An embedding outage fails that hybrid search; it does not fall back
+to lexical-only results or SQLite. Shared signal names do not establish equal
+ranking, filtering, provenance, pagination or client compatibility. See
+[retrieval](retrieval.md) and the [SQLite research routing and vector checks](https://github.com/starhound/palimpsest-memory/blob/14668237d17816b075e2706474c03493dffbe968/palimpsest/research.py#L531-L656).
 
 ## Elasticsearch and OpenSearch
 
@@ -27,25 +58,42 @@ Use `opensearch` for the OpenSearch dialect. Configuration pins vector dimension
 
 `PALIMPSEST_NATIVE_VECTOR_BACKEND` is the engine's explicit opt-in selector. `palimpsest.native_search_backends.native_vector_backend_from_environment` builds the backend from:
 
-- `PALIMPSEST_NATIVE_VECTOR_BACKEND`: `elasticsearch`, `opensearch`, `mongodb`, or `weaviate`
+- `PALIMPSEST_NATIVE_VECTOR_BACKEND`: `sqlite3`, `elasticsearch`, `opensearch`, `mongodb`, or `weaviate`
 - `PALIMPSEST_NATIVE_VECTOR_URL`: endpoint, loopback-only unless `PALIMPSEST_NATIVE_VECTOR_ALLOW_REMOTE` is explicitly `1`/`true`/`yes`
 - `PALIMPSEST_NATIVE_VECTOR_INDEX`: index name
 - `PALIMPSEST_NATIVE_VECTOR_DIMENSION`: pinned vector dimension
-- `PALIMPSEST_NATIVE_VECTOR_API_KEY`: optional bearer key
+- `PALIMPSEST_NATIVE_VECTOR_API_KEY`: key for bearer or API-key auth where supported
 - `PALIMPSEST_NATIVE_VECTOR_TIMEOUT`: optional per-request timeout
 - `PALIMPSEST_NATIVE_VECTOR_FIELD`: optional document vector field
 
-An absent selector returns `None` and changes nothing. Incomplete or invalid explicit configuration raises `ValueError` (variable names only, never values) instead of being silently ignored, and the research layer rejects the same bad configuration during engine construction. Selection performs no request and never creates an index; `initialize()` stays an explicit operator call.
+Use `PATH` and `DIMENSION` only (besides `BACKEND`) for explicit `sqlite3`.
+MongoDB also needs `DATABASE` and `COLLECTION`; Weaviate uses `INDEX` for its
+class name. See the [selector implementation](https://github.com/starhound/palimpsest-memory/blob/14668237d17816b075e2706474c03493dffbe968/palimpsest/native_search_backends.py#L563-L693).
 
-When the remote-GPU embedding provider is configured (`REMOTE_GPU_EMBEDDING_URL`), the selected backend becomes the derived enrichment vector store; the SQLite store stays the memory authority, and provider failure still falls back to deterministic retrieval. Forget cleanup treats the remote destination identity as unknown, so deletion acknowledgement remains non-authoritative.
+An absent selector leaves the default unchanged: when embedding enrichment is
+enabled and configured, the local derived store uses `PALIMPSEST_VECTOR_DB`
+or `<memory database>.vectors.sqlite3`. `REMOTE_GPU_EMBEDDING_URL` configures an
+embedding service; `PALIMPSEST_EMBEDDING_ENABLED=0` disables this SQLite
+enrichment path. Invalid explicit selector configuration refuses at construction,
+even if enrichment is disabled. Selection performs no network request, creates
+no native index, and does not copy vectors. Provision the destination explicitly.
 
 Document CRUD uses the vendor REST paths, not a private gateway. Search returns cosine-scale scores from the supported cosine mappings. `get()` returns `(vector, metadata)` to match the local vector-store interface. Reads revalidate shape and dimension. Versioned metadata validates model, hash, scope, and generation identity through the shared vector policy.
 
 ## Verification and integration boundary
 
-Loopback fixture protocol tests cover the implementation, environment selection and its failure boundaries, and existing gateway compatibility. **No real Elasticsearch/OpenSearch deployment has yet been verified.** The native factory is explicitly callable by applications, and explicit `PALIMPSEST_NATIVE_VECTOR_*` environment selection is wired into research-layer construction, where invalid configuration is rejected. Generic gateway configuration remains separate. Index refresh/visibility follows backend behavior; document-write acknowledgement is not immediate search visibility.
+Native clients speak vendor protocols. The generic HTTP gateway clients in
+`palimpsest.vector_adapters` implement a different contract and are not returned
+by the native factory. Ordinary vector-write acknowledgement is not necessarily
+immediate search visibility. Neither adapter availability nor fixture coverage
+certifies a live cluster, driver authentication, migration, or retrieval quality.
 
-The [MongoDB native adapter](mongodb.md) supports explicit engine selection with an optional official driver. The [Weaviate native adapter](weaviate.md) supports class-bound REST objects, cosine nearVector queries and explicit engine selection. Remote deletion acknowledgement is not authoritative retention proof, and no remote destination identity certification is provided. Production data/configuration is unchanged. This module is not a replacement authoritative NoSQL database.
+Only the exact default `SQLiteVectorStore` and the exact native OpenSearch
+adapter participate in the SQLite Store's [tracked cleanup protocol](https://github.com/starhound/palimpsest-memory/blob/14668237d17816b075e2706474c03493dffbe968/palimpsest/vector_lifecycle.py#L1-L12).
+For OpenSearch that means a verified concrete destination, tracked write
+generation, shard acknowledgement and absence readback. Changed or unknown
+destinations and uncertain writes keep obligations pending. This never proves
+absence from snapshots, backups or historical destinations.
 
 ## Read-only readiness inspection
 
@@ -53,27 +101,33 @@ Call `backend.inspect()` before a planned backend change. It reports `ready`, a 
 
 ## Release scope
 
-Version 0.8.0 introduced native Elasticsearch/OpenSearch protocol clients, explicit engine selection, bounded response reads and read-only readiness inspection. It does not enable a remote backend by default or certify live vendor-service behavior. Safe data migration/switching and native MongoDB/Weaviate support remain outside this delivered slice.
-
-Native authentication may also be selected with `PALIMPSEST_NATIVE_VECTOR_AUTH_MODE`, `_USERNAME` and `_PASSWORD` (the full common prefix applies). Keep secret values in the service secret manager, never URLs or repository files. Unknown backend selectors produce fixed errors without echoing the value. Remote opt-in accepts explicit boolean spellings only; typos refuse.
+This page describes the pinned public source, not an assertion that a package,
+image or running service includes or enables these paths. Verify the installed
+artifact and its CLI. The native vector adapters, finite projection tool and
+experimental MCP authority are implemented here. Automatic cross-authority
+migration, full OpenSearch feature parity and additional record authorities
+are not provided.
 
 ## Result integrity and bounds
 
 Native reads and document acknowledgements bind the requested document ID and configured index. Search validates returned vector identity, refuses cross-index hits, timeouts and failed-shard partial results, and never treats them as complete success. OpenSearch readiness also requires enabled kNN settings. Outgoing serialized JSON is capped at 8 MiB before transmission; incoming reads have a separate 8 MiB allocation cap plus one detection byte. The outgoing cap does not promise streaming serialization.
 
-## Version 0.9.0 candidate
+## Projection operations { #version-090-candidate }
 
-The 0.9.0 candidate adds optional official-driver MongoDB and native Weaviate protocols with explicit engine selection, restart-scoped SQLite switch-back, bounded identity-parity reports, native ApiKey/Basic authentication, stricter result binding/partial-search refusal and shared readiness diagnostics. All vendor execution described here is fixture verification only; live services, distributed migration and production remote-backend activation remain unverified. No implicit copy or backfill occurs when switching.
+See [backend switching](backend-switching.md) for read-only checks and the
+[explicit projection tool](backend-projection.md) for a finite known-key copy.
+Neither command transfers record authority.
 
 ### Reviewed workflow-label expansion
 
-Explicit `expansion_policy={"version":"query-expansion-v2","aliases":["workflow-next-action"]}` selects `next action` / `next_action` equivalence only with ticket context. `git-working-tree-v1` similarly enables lowercase `worktree` / `working tree` with `git` context, excluding quoted/path targets, case-sensitive identifiers, and negated queries. All packs are fixed in a reviewable registry and remain opt-in; see [reviewed lexical alias packs](lexical-alias-packs.md). Exact eligible evidence is preferred, and default matching remains unchanged. This is not arbitrary identifier splitting or semantic search. The frozen artifact study scored baseline memory 3/4 versus ordinary tools and a good summary 4/4; a separate targeted policy-enabled follow-up passed the failed case without changing its original score.
+[Reviewed lexical alias packs](lexical-alias-packs.md) are SQLite retrieval
+policies, not vector-adapter settings or OpenSearch authority features.
 
 ### Native protocol regression isolation
 
 Native backend protocol tests use per-test loopback nodes and drain admitted
 request handlers during cleanup. A client timeout does not cancel a write already
-admitted by a backend; these tests never retry an uncertain mutation. The
+admitted by a backend; diagnose an uncertain mutation before taking further action.
 
 ### Administrator TLS certificate inspection
 

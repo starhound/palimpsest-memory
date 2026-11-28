@@ -5,6 +5,10 @@ files. A connected provider account, an attached source and an indexed revision
 are separate states. Indexing makes cited source evidence available; it does not
 create a memory. Every memory proposal still needs an explicit review.
 
+This is a full-workspace workflow, not a feature of the standalone read-only
+OpenSearch authority viewer. Start with an existing engine login; no dashboard
+sign-in by itself grants consent at any source provider.
+
 ## Open the dashboard and enable source management
 
 Use the HTTPS dashboard configured by the deployment:
@@ -105,14 +109,16 @@ Custom clients are an optional operator override, not the default user journey.
 
 1. Open **Integrations** and choose **Upload documents**.
 2. Add up to 12 PDF, DOCX, Markdown, text, HTML, CSV or JSON files. Each decoded
-   file may be up to 700,000 bytes. Files stay on the browser device until you
-   submit the queue.
+   file may be up to 700,000 bytes. Choosing a file only stages it in the
+   browser; requesting extraction preview sends its bytes to the engine.
 3. Give every file a distinct source name and choose the shared access setting.
    Sources are private to the current engine identity by default. Workspace
    access applies to each source in the submission and requires a confirmation
    naming the workspace.
-4. Select **Review and index selected files**. Each file becomes its own source
-   and can succeed or fail independently; the batch is not atomic. The UI shows
+4. Use **Preview extraction** and inspect the extracted text for each file.
+   Select **Index previewed files** once the intended previews are ready. If
+   sharing with the workspace, confirm that scope. Each file becomes its own
+   source and can succeed or fail independently; the batch is not atomic. The UI shows
    a separate outcome for each file. Retry a failed row by itself, and inspect
    successful rows without resubmitting them. Returned revisions and indexed
    documents are shown when the engine reports them.

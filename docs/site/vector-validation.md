@@ -1,6 +1,10 @@
 # Shared vector validation
 
-Derived indexes are not memory authority. Rejection must leave deterministic memory retrieval available.
+Numeric validity, vector compatibility and record authority are different
+checks. A valid vector is never proof that its source is current or authorized.
+In SQLite mode, enrichment failure leaves deterministic hybrid retrieval
+available; in [OpenSearch authority mode](opensearch-memory-authority.md#retrieval-behavior)
+an invalid required embedding fails the write or hybrid query instead.
 
 ## Admitted inputs
 
@@ -10,6 +14,13 @@ Derived indexes are not memory authority. Rejection must leave deterministic mem
 - Claimed versioned metadata requires a string `source_revision` of at most 4,096 characters. Empty revisions remain supported for legacy source rows; no revision is fabricated.
 - Compatibility requires the complete expected model, dimension, normalization, content hash, namespace, workspace, source revision and generation policy, not an arbitrary matching subset.
 
+The component and batch rules are shared, but the record formats are not.
+Derived adapters validate the versioned identity envelope against the source
+when checking compatibility. OpenSearch authority pins model and dimension in
+its dedicated mapping (dimension 1–4096), validates active records at readback,
+and checks sequence number and primary term before admitting search hits.
+It does not store the derived adapter's identity envelope.
+
 ## SQLite behavior
 
 `get()` refuses malformed or nonunit versioned stored vectors without rewriting them; `search()` skips corrupt rows rather than normalizing corrupt versioned data into apparent validity. Search limits reject booleans, nonintegers and values above 1,000 before scanning. Nonpositive integer limits return no results. Keys must be nonempty strings of at most 512 characters without control characters; SQLite encoding also refuses non-UTF8 strings.
@@ -18,4 +29,9 @@ Legacy unversioned records remain unversioned. Passing low-level storage validat
 
 ## Verification and limits
 
-The next-25 core regressions use disposable local databases and synthetic providers. Safeguards do not establish improved semantic task performance, live vendor acceptance, remote retention completion or reliable client tail latency. No production backfill or schema conversion is performed by these changes.
+See the pinned [validation helpers](https://github.com/starhound/palimpsest-memory/blob/14668237d17816b075e2706474c03493dffbe968/palimpsest/vector_identity.py)
+and [compatibility regressions](https://github.com/starhound/palimpsest-memory/blob/14668237d17816b075e2706474c03493dffbe968/tests/test_vector_compatibility_contract.py).
+Disposable databases, synthetic providers and vendor fixtures test these
+boundaries, not semantic usefulness, live vendor acceptance, remote retention
+completion or client tail latency. For moving a bounded set of compatible
+vectors, see [explicit projection](backend-projection.md).

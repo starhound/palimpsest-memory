@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 780 410" role="img" aria-labelledby="title desc">
+  <title id="title">One authority per Palimpsest deployment</title>
+  <desc id="desc">Two separate paths. SQLite owns records, review and lifecycle in the default full engine; BSC, lexical scoring, entities and optional dense vectors help order eligible results. The experimental OpenSearch MCP authority owns records and embeddings in one index, finds candidates with lexical and vector queries, and reranks with lexical, vector, BSC and entity signals. The OpenSearch path does not fall back to SQLite.</desc>
+  <defs>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse"><path d="M32 0H0V32" fill="none" stroke="#1e293b" stroke-width="0.6"/></pattern>
+  </defs>
+  <rect width="780" height="410" rx="18" fill="#020617"/>
+  <rect width="780" height="410" rx="18" fill="url(#grid)"/>
+  <g font-family="system-ui, sans-serif" font-weight="600">
+    <text x="32" y="39" fill="#f8fafc" font-size="22">Choose one record authority</text>
+    <text x="32" y="62" fill="#94a3b8" font-size="13">Storage owns state. Retrieval orders candidates. Neither replaces the other.</text>
+    <rect x="32" y="86" width="346" height="285" rx="12" fill="#0b1120" stroke="#a78bfa" stroke-width="1.5"/>
+    <rect x="402" y="86" width="346" height="285" rx="12" fill="#0b1120" stroke="#22d3ee" stroke-width="1.5"/>
+    <text x="53" y="117" fill="#c4b5fd" font-size="17">SQLite authority</text>
+    <text x="423" y="117" fill="#67e8f9" font-size="17">OpenSearch authority</text>
+    <text x="53" y="139" fill="#94a3b8" font-size="12">Default · full local engine</text>
+    <text x="423" y="139" fill="#94a3b8" font-size="12">Experimental · dedicated MCP mode</text>
+    <g font-size="14" fill="#e2e8f0">
+      <rect x="53" y="156" width="304" height="48" rx="7" fill="#1e1b4b"/>
+      <text x="69" y="177">Local database</text><text x="69" y="194" font-size="11" fill="#cbd5e1">Facts, evidence, revisions and lifecycle</text>
+      <rect x="423" y="156" width="304" height="48" rx="7" fill="#083344"/>
+      <text x="439" y="177">Dedicated index</text><text x="439" y="194" font-size="11" fill="#cbd5e1">Record + dense embedding in one document</text>
+      <path d="M205 204v17m-5-5 5 5 5-5m365-12v17m-5-5 5 5 5-5" fill="none" stroke="#94a3b8" stroke-width="1.5"/>
+      <rect x="53" y="222" width="304" height="48" rx="7" fill="#064e3b"/>
+      <text x="69" y="243">Bounded candidate selection</text><text x="69" y="260" font-size="11" fill="#d1fae5">Deterministic support and eligibility</text>
+      <rect x="423" y="222" width="304" height="48" rx="7" fill="#064e3b"/>
+      <text x="439" y="243">Scoped lexical and vector queries</text><text x="439" y="260" font-size="11" fill="#d1fae5">Re-read candidates and verify revisions</text>
+      <path d="M205 270v17m-5-5 5 5 5-5m365-12v17m-5-5 5 5 5-5" fill="none" stroke="#94a3b8" stroke-width="1.5"/>
+      <rect x="53" y="288" width="304" height="55" rx="7" fill="#162336"/>
+      <text x="69" y="309">Built-in hybrid ranking</text><text x="69" y="326" font-size="11" fill="#cbd5e1">Lexical + BSC + entities; optional dense route</text>
+      <rect x="423" y="288" width="304" height="55" rx="7" fill="#162336"/>
+      <text x="439" y="309">Fused hybrid ranking</text><text x="439" y="326" font-size="11" fill="#cbd5e1">Lexical + dense vector + BSC + entities</text>
+    </g>
+    <text x="390" y="395" text-anchor="middle" fill="#fda4af" font-size="13">No fallback between authorities · Derived indexes do not own memory</text>
+  </g>
+</svg>

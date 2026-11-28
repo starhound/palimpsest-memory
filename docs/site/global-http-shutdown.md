@@ -1,6 +1,7 @@
 # Global HTTP signal shutdown
 
-The `adapters.global_http` CLI handles SIGINT and SIGTERM with a bounded
+The SQLite JSON HTTP entry point (`palimpsest-global`, `adapters/global_http.py`)
+handles SIGINT and SIGTERM with a bounded
 request drain. The default `--shutdown-timeout` is **5 seconds** and accepts a
 finite value from **0 through 300 seconds**. Invalid values are refused before
 the database directory is created. Embedding callers of `serve()` retain
@@ -29,8 +30,17 @@ lose the acknowledgement and the outcome is unknown. Reconcile by reading the
 authoritative store or using the operation's idempotency contract. A missing
 response, timeout or reset never authorizes a blind retry.
 
+At cutover, stop routing new traffic, signal the owned process, and check its
+exit and logs for unfinished handlers before transferring writer ownership. A
+load-balancer timeout is not evidence of drain success. Verify the next
+listener's authenticated health and independent scoped readback. This policy
+does not fence separate MCP, stdio, maintenance CLI or external writers; see
+[deployment](deployment.md#upgrade-procedure) and [MCP shutdown](mcp-http-shutdown.md).
+
 The disposable subprocess tests cover an admitted slow read that completes
 within the drain, refusal of post-signal requests, a committed write whose
 response is lost after the configured timeout, and invalid startup timeout
 configuration. They do not establish a hard process-exit deadline or cancel an
 in-flight synchronous operation.
+
+Source: `adapters/global_http.py`, `adapters/http_admission.py`, `palimpsest/source_refresh.py`, `tests/test_global_http_shutdown.py`.

@@ -1,6 +1,9 @@
 # Capture, review and lifecycle
 
-This is the write/review companion to [retrieval](retrieval.md). Start with the states, then use the concrete workflow below.
+Use this chapter for the SQLite-backed review and lifecycle workflow. In native
+OpenSearch authority mode, use direct `memory_remember`, revision-checked
+`memory_correct` and `memory_forget` instead. That mode has no candidate inbox,
+historical recall or retention-preview tool. See [Agent clients](agents.md#local-versus-remote).
 
 In the dashboard, Lifecycle totals can include historical records while the
 library total describes the current active inventory. Their sampling information
@@ -98,33 +101,25 @@ request IDs replay the original result; changed payloads conflict. Consent
 revocation still refuses approval. The command does not bypass the separate
 `candidate_review_approve` evidence fence for batch/manual proposals.
 
-Later, in a fresh process using the same explicit database and local scope:
+Later, in a fresh process using the same database and scope, search for the
+reviewed statement and run a no-match control. `search-hybrid` is the native
+hybrid read; it is not the same command as `search-page` (lexical pagination):
 
 ```bash
-python -m palimpsest.cli --db "$DEMO_DB" bsc-sequence-recall Cedar
-python -m palimpsest.cli --db "$DEMO_DB" bsc-sequence-recall Unknown
+python -m palimpsest.cli --db "$DEMO_DB" search-hybrid 'Cedar Verify backup'
+python -m palimpsest.cli --db "$DEMO_DB" search-hybrid 'xylophonic-neutrino-absent'
 ```
 
-The first returns the reviewed position/value and original source citation; the
-second abstains. Before approval, both return no eligible steps. These literal
-steps are bounded and never certify an entire episode as complete. Forgetting the
-returned memory ID suppresses later recall; retained source/audit evidence is not
-physically erased by forgetting.
-
-Run the entire **synthetic fixture-only** capture/review/resume artifact preflight
-with `PYTHONPATH=. python scripts/benchmark_reviewed_cli.py`. It creates only a
-new temporary database, independently checks the two fixture statements before
-fixture approval, starts fresh CLI processes, writes/reads task JSON, verifies
-citations and forget suppression, and compares a capable literal-file tool and a
-lossless summary. All three arms can tie; this is not an actual model-session
-study, semantic gain, relay timing or demonstrated superiority over good tools.
+The first should recall the approved statement; the second should have no
+eligible results. Before approval, the candidate is absent from ordinary recall.
+Literal sequence recall is a separate [feature demonstration](agents.md#native-hermes-explicit-episode-recall).
 
 ## Manual local example
 
 ```bash
 palimpsest-cli --db /absolute/local/demo.sqlite3 inspect FACT_ID
 palimpsest-cli --db /absolute/local/demo.sqlite3 provenance-inspect FACT_ID
-palimpsest-cli --db /absolute/local/demo.sqlite3 provenance-repair FACT_ID   --user-confirmed --request-id confirmation-1
+palimpsest-cli --db /absolute/local/demo.sqlite3 correction_history FACT_ID
 ```
 
 `inspect`, `provenance-inspect` and `correction_history` are existing-database
@@ -137,16 +132,11 @@ it. Use the separate authorized setup/recovery path rather than relaxing
 schema admission. Local scope flags remain filesystem authority, not shared-user
 authentication.
 
-```bash
-palimpsest-cli --db /absolute/local/demo.sqlite3 correction_history FACT_ID
-PYTHONPATH=. python -m unittest tests.test_cli_review_read_only -v
-```
-
 These read-only commands do not append durable access-audit rows; use the
 authenticated service when service-side access auditing is required. Mutation
 commands, including `correct`, `forget` and explicit provenance repair, retain
 their existing write and audit paths. Correction history still withholds field
-diffs for forgotten/excluded evidence. The versioned synthetic
+diffs for forgotten/excluded evidence.
 
 Replace `FACT_ID` with an actual returned identifier. Explicit confirmation is a consequential operator action, not a generic workaround for excluded content. Secret, deleted, do-not-remember, injection-like, and other permanently ineligible categories cannot be repaired into context.
 
@@ -166,11 +156,33 @@ partial commits and no target search or guessing. Retrying the same request ID
 returns the same batch result; a changed payload conflicts. This operation does
 not add a correction to capture automatically or promote the source candidate.
 
-Conflicts preserve alternatives. Inspect the claims and resolve with explicit authority or confirmation; do not choose the newest timestamp by default. Historical/as-of and overlap filters are operation-specific.
+Conflicts preserve alternatives. Inspect the claims and resolve with explicit authority or confirmation; do not choose the newest timestamp by default.
+
+### Follow changes over time
+
+- If the fact changed, use `correct` with the predecessor's exact ID and a
+  source for the replacement. Inspect `correction_history` to compare the
+  authorized before/after events and any available `field_diff`.
+- If the evidence changed or is no longer usable, do not invent a replacement.
+  A refresh can withdraw a supporting passage; `stale_revalidate` checks stored
+  evidence identity. A stale or withdrawn claim can stop appearing without
+  becoming a correction or being erased. Projection invalidation (such as
+  `bsc_invalidate_projection`) affects a derived representation, not the fact.
+- To ask what was valid at a specific time, use SQLite `search` with
+  `--as-of '2026-01-15T00:00:00Z'` after the query. For a window use both
+  `--overlap-start` and `--overlap-end` instead, on `search`. Historical queries
+  still enforce eligibility; a prior timestamp does not restore forgotten,
+  private, or retention-expired evidence. See [Retrieval](retrieval.md).
 
 ## Retention
 
-Forgetting suppresses ordinary recall. It is not a promise to erase immutable source evidence, audit records, backups, or already-delivered text. Retention execution is preview/hash/confirmation gated; inspect receipts and cleanup obligations before reporting completion. Unknown vector destinations must remain unresolved rather than certified deleted.
+Use `palimpsest-cli --db /absolute/local/demo.sqlite3 forget FACT_ID` only after
+inspection, with the same local scope flags used to capture the record. Verify
+that scoped recall no longer returns it. Forgetting is not a promise to erase
+immutable source evidence, audit records, backups, or already-delivered text.
+If erasure is needed, follow the [retention and deletion workflow](recovery.md#deletion-limits):
+preview separately, confirm the exact review and inspect cleanup obligations
+before reporting completion. Unknown vector destinations remain unresolved.
 
 ## Feedback
 

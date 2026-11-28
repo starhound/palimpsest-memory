@@ -5,6 +5,12 @@ into one application. These are related states with separate permissions and
 operations. An account can be connected before any content is selected, and an
 indexed document can be searched before anyone saves a memory from it.
 
+These steps apply to the full SQLite-backed workspace with the corresponding
+capabilities. In the [OpenSearch authority viewer](local-ui.md), use Library,
+Search and record inspection for current memory; do not expect the Review
+inbox, source mutations, historical aggregates or full Atlas data to work just
+because the shell renders a destination.
+
 ## Choose the right view
 
 | View | What it describes | What it does not establish |
@@ -53,6 +59,10 @@ not SQLite row locations or literal physical memory addresses. Read the
 reported placement method and missing-code status before interpreting distance.
 Exact pair or nearest-neighbor comparisons use the available engine codes;
 visual proximity alone does not establish a stored relationship.
+
+Open **Memory space** on desktop or **Atlas** on mobile. If a representation
+or overlay is unavailable, keep inspecting the cited record rather than drawing
+conclusions from a missing point or edge.
 
 Stored connections and live recall activity can overlay this same sphere.
 Stored edges describe returned relationships; moving signals describe observed

@@ -2,8 +2,10 @@
 
 `palimpsest.mongo_vector_backend.MongoVectorStore` provides native PyMongo
 Collection CRUD and bounded Atlas `$vectorSearch` queries. SQLite remains the
-memory authority; this is a derived index, not an authoritative NoSQL store.
-The explicit native factory and `PALIMPSEST_NATIVE_VECTOR_BACKEND=mongodb` select this backend in the engine.
+memory authority: it owns recovery, evidence, revisions and forget decisions.
+MongoDB is a selectable **projection**, not an MCP HTTP `--storage-backend`
+choice. The [native adapter is implemented in this source tree](https://github.com/starhound/palimpsest-memory/blob/14668237d17816b075e2706474c03493dffbe968/palimpsest/mongo_vector_backend.py);
+record authority and live-service certification are not part of that support.
 
 ## Explicit configuration
 
@@ -65,16 +67,17 @@ is not upgraded. Expected current content/scope/model identity and tombstones
 must still be checked against SQLite by the engine; this adapter cannot infer
 current authoritative content from a hash alone.
 
-`search(vector, limit=10)` runs native `$vectorSearch` as the first pipeline
+The adapter's `search(vector, limit=10)` runs native `$vectorSearch` as the first pipeline
 stage, with at most 1000 results, at most 10000 candidates, a server-side limit,
 and bounded cursor consumption. Nonpositive integer limits return no results.
 Atlas normalized cosine scores are mapped from [0, 1] to shared cosine [-1, 1];
 invalid scores, duplicate IDs, malformed identities and oversized result counts
 are rejected. This is approximate candidate retrieval, not an authorization
 filter. The returned metadata and records require authoritative admission.
-PyMongo decodes BSON batches: this module does not impose a separate byte cap
-on a single server document. `close()` closes only a client owned by the URI
-route, never an injected Collection's client.
+PyMongo decodes BSON batches before the adapter can apply its
+[record-size safeguard](vendor-safeguards.md#mongodb); the check is not a
+pre-allocation limit on BSON decoding. `close()` closes only a client owned by
+the URI route, never an injected Collection's client.
 
 ## Verification and boundaries
 
@@ -92,3 +95,8 @@ replicas, or historical destinations. No migration or deletion proof is issued.
 ## Engine selection and network policy
 
 Set the common native selector URL, index, dimension and timeout plus `PALIMPSEST_NATIVE_VECTOR_DATABASE` and `PALIMPSEST_NATIVE_VECTOR_COLLECTION`. The URL is a private MongoDB connection URI, not an HTTP endpoint. Keep credentials in the server secret manager; generic REST bearer/basic variables refuse for this backend. Set `PALIMPSEST_NATIVE_VECTOR_ALLOW_REMOTE=true` explicitly for non-loopback seeds or SRV URIs. Default loopback mode uses `directConnection=True` to prevent replica discovery from widening network access; remote opt-in permits normal driver topology discovery. The constructor validates seed hosts and ports without DNS or network I/O. Enrichment attachment still requires the configured embedding provider; deterministic SQLite retrieval remains available without enrichment.
+
+Set `PALIMPSEST_NATIVE_VECTOR_BACKEND=mongodb` to opt in. SQLite hybrid
+reranking uses eligible record IDs; the adapter's standalone ANN query is not an
+alternative authorization path. See [storage and retrieval roles](backends.md#retrieval-is-not-interchangeable)
+and [restart-scoped switching](backend-switching.md).
