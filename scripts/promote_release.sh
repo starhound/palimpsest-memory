@@ -143,7 +143,7 @@ registry_token() {
 get_manifest() {
   curl -sS --output "$work/manifest.json" --write-out '%{http_code}' \
     -H "Authorization: Bearer $1" \
-    -H 'Accept: application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json' \
+    -H 'Accept: application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json, application/vnd.oci.image.index.v1+json, application/vnd.docker.distribution.manifest.list.v2+json' \
     "https://ghcr.io/v2/$repo/manifests/$VERSION"
 }
 manifest_digest() {

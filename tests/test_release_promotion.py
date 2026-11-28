@@ -191,17 +191,26 @@ curl() {
   case "$*" in
     *environments/public-release/deployment-branch-policies*) printf '%s\\n' '{"total_count":1,"branch_policies":[{"name":"main","type":"branch"}]}' ;;
     *environments/public-release) printf '%s\\n' '{"id":7,"name":"public-release","protection_rules":[{"type":"required_reviewers","reviewers":[{"type":"User","reviewer":{"id":10}}]}],"deployment_branch_policy":{"protected_branches":false,"custom_branch_policies":true}}' ;;
-    *pull,push*ghcr.io/token) printf '%s\\n' '{"token":"authenticated"}' ;;
-    *ghcr.io/token) [[ -f registry-public ]] || return 22; printf '%s\\n' '{"token":"anonymous"}' ;;
+    *pull,push*ghcr.io/token) printf '%s\\n' 'authenticated' > active-scope; printf '%s\\n' '{"token":"authenticated"}' ;;
+    *ghcr.io/token) [[ -f registry-public ]] || return 22; printf '%s\\n' 'anonymous' > active-scope; printf '%s\\n' '{"token":"anonymous"}' ;;
     *ghcr.io/v2/*/manifests/*)
+      [[ "$*" == *application/vnd.oci.image.index.v1+json* && "$*" == *application/vnd.docker.distribution.manifest.list.v2+json* ]] || {
+        printf '%s\\n' 'manifest query could miss an existing multi-platform tag' >&2; return 99;
+      }
+      local body_path="$3" header_ok=false expected="Authorization: Bearer $(<active-scope)"
+      while (($# > 1)); do
+        if [[ "$1" == -H && "$2" == "$expected" ]]; then header_ok=true; break; fi
+        shift
+      done
+      [[ "$header_ok" == true ]] || { printf '%s\\n' 'manifest request did not use the issued scope token' >&2; return 99; }
       if [[ -f registry-denied ]]; then
-        printf '%s\\n' '{"errors":[{"code":"DENIED"}]}' > "$3"; printf 403
+        printf '%s\\n' '{"errors":[{"code":"DENIED"}]}' > "$body_path"; printf 403
       elif [[ -f registry-exists ]]; then
         digest=$FIXTURE_IMAGE; [[ ! -f other-image ]] || digest="sha256:$(printf '%064d' 1)"
-        jq -n --arg digest "$digest" '{schemaVersion:2,config:{digest:$digest},layers:[]}' > "$3"
+        jq -n --arg digest "$digest" '{schemaVersion:2,config:{digest:$digest},layers:[]}' > "$body_path"
         printf 200
       else
-        printf '%s\\n' '{"errors":[{"code":"NAME_UNKNOWN"}]}' > "$3"
+        printf '%s\\n' '{"errors":[{"code":"NAME_UNKNOWN"}]}' > "$body_path"
         printf 404
       fi ;;
     *releases/tags/*) jq --slurpfile assets <(for f in attached/*.json; do cat "$f"; done) '.assets = $assets' release.json ;;
