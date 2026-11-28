@@ -1010,6 +1010,8 @@
       
         
       
+        
+      
     
     
     
@@ -1126,6 +1128,34 @@
     
   
     Retrieval flow
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../holographic-memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Holographic memory and Binary Spatter Codes
   
 
     
@@ -1858,10 +1888,60 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#transport-and-support-map" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Transport and support map
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#authenticated-http" class="md-nav__link">
     <span class="md-ellipsis">
       
         Authenticated HTTP
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Authenticated HTTP">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#http-route-map" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        HTTP route map
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#mcp-discovery-and-opensearch-authority" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        MCP discovery and OpenSearch authority
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#administrative-settings" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Administrative settings
       
     </span>
   </a>
@@ -1978,7 +2058,7 @@
   <span class="md-ellipsis">
     
   
-    Optional backends
+    Authority and projections
   
 
     
@@ -1994,7 +2074,7 @@
             <span class="md-nav__icon md-icon"></span>
             
   
-    Optional backends
+    Authority and projections
   
 
           </label>
@@ -2475,10 +2555,60 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#transport-and-support-map" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Transport and support map
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#authenticated-http" class="md-nav__link">
     <span class="md-ellipsis">
       
         Authenticated HTTP
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Authenticated HTTP">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#http-route-map" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        HTTP route map
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#mcp-discovery-and-opensearch-authority" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        MCP discovery and OpenSearch authority
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#administrative-settings" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Administrative settings
       
     </span>
   </a>
@@ -2528,8 +2658,55 @@
 
 
 <h1 id="api-and-contracts">API and contracts<a class="headerlink" href="#api-and-contracts" title="Permanent link">&para;</a></h1>
+<h2 id="transport-and-support-map">Transport and support map<a class="headerlink" href="#transport-and-support-map" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Surface</th>
+<th>Authority / entry point</th>
+<th>Read and write support</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>CLI and Python</td>
+<td>SQLite; <code>palimpsest-cli</code>, <code>palimpsest.store.Store</code>, <code>palimpsest.service.Service</code></td>
+<td>CLI has its own command subset (<code>--help</code>); Service registry and local Python methods are separate contracts. Trusted filesystem, not remote IAM.</td>
+</tr>
+<tr>
+<td>JSON HTTP</td>
+<td>SQLite; <code>palimpsest-global</code>, <code>adapters/global_http.py</code></td>
+<td>Canonical dispatch with registry permissions, plus dedicated routes below. No OpenSearch authority mode.</td>
+</tr>
+<tr>
+<td>MCP stdio</td>
+<td>SQLite; <code>palimpsest-mcp</code>, <code>adapters/palimpsest_mcp.py</code></td>
+<td>Registered tools, mostly <code>memory_*</code>, under local filesystem authority; engine settings tools are not a stdio admin path.</td>
+</tr>
+<tr>
+<td>MCP Streamable HTTP</td>
+<td>SQLite; <code>palimpsest-mcp-http --storage-backend sqlite</code>, <code>adapters/palimpsest_mcp_http.py</code></td>
+<td>Registered tools over <code>/mcp</code>, not the entire registry; bearer on each request, live registry authorization on each underlying dispatch.</td>
+</tr>
+<tr>
+<td>MCP Streamable HTTP, authority mode</td>
+<td>OpenSearch; <code>palimpsest-mcp-http --storage-backend opensearch</code>, <code>adapters/opensearch_authority_mcp.py</code></td>
+<td>Loopback-only <code>/mcp</code>; fixed scope; separate read and write bearers; exact tool list below.</td>
+</tr>
+<tr>
+<td>Agent/provider</td>
+<td>Supported MCP clients or the Hermes adapter in <code>adapters/hermes.py</code></td>
+<td>Installer manages local stdio configuration. The shipped Hermes adapter has guarded default endpoint/profile bindings and a separate opt-in read-only evaluation path, not an arbitrary endpoint selector. Its schemas do not establish that all advertised tools exist on the backend.</td>
+</tr>
+<tr>
+<td>Browser</td>
+<td><code>adapters/local_ui.py</code> → SQLite JSON HTTP; <code>adapters/authority_viewer.py</code> → OpenSearch MCP</td>
+<td>Workspace UI can expose scoped search, inventory, inspection and explicitly enabled management; authority bridge offers bounded read-only inventory, search and detail. Browser routes are not general-purpose dispatch endpoints.</td>
+</tr>
+</tbody>
+</table>
 <h2 id="authenticated-http">Authenticated HTTP<a class="headerlink" href="#authenticated-http" title="Permanent link">&para;</a></h2>
-<p>The server exposes <code>GET /v1/health</code> and <code>POST /v1/dispatch</code>. HTTP dispatch returns a <code>result</code> object on success and a structured <code>error</code> on refusal. Scope and identity are derived from credentials; never send <code>namespace</code>, <code>workspace</code>, or <code>principal</code> as a way to select another tenant.</p>
+<p>The SQLite JSON HTTP listener serves authenticated <code>GET /v1/health</code> (a direct JSON object) and <code>POST /v1/dispatch</code> (a <code>result</code> member on success, an <code>error</code> object on refusal). A <code>result</code> can be a list, object or other operation-specific value. Scope combines the configured Store with the authenticated principal; never send <code>namespace</code>, <code>workspace</code>, or <code>principal</code> to select another tenant. See <a href="../security/#namespace-workspace-and-visibility">security</a> for allowed read coverage and visibility.</p>
 <div class="highlight"><pre><span></span><code><span class="p">{</span>
 <span class="w">  </span><span class="nt">"operation"</span><span class="p">:</span><span class="w"> </span><span class="s2">"search"</span><span class="p">,</span>
 <span class="w">  </span><span class="nt">"args"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"query"</span><span class="p">:</span><span class="w"> </span><span class="s2">"integration tests"</span><span class="p">,</span><span class="w"> </span><span class="nt">"limit"</span><span class="p">:</span><span class="w"> </span><span class="mi">5</span><span class="p">}</span>
@@ -2539,6 +2716,66 @@
 curl<span class="w"> </span>--fail<span class="w"> </span>--silent<span class="w"> </span>--show-error<span class="w">   </span>-H<span class="w"> </span><span class="s2">"Authorization: Bearer </span><span class="nv">$PALIMPSEST_TOKEN</span><span class="s2">"</span><span class="w">   </span>-H<span class="w"> </span><span class="s1">'Content-Type: application/json'</span><span class="w">   </span>--data<span class="w"> </span><span class="s1">'{"operation":"search","args":{"query":"integration tests","limit":5}}'</span><span class="w">   </span>http://127.0.0.1:15400/v1/dispatch
 </code></pre></div>
 <p>Avoid verbose HTTP logging and shell tracing around credentials. For shared process hosts, prefer a client library or protected header file over secrets exposed in command arguments.</p>
+<h3 id="http-route-map">HTTP route map<a class="headerlink" href="#http-route-map" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Route</th>
+<th>Purpose and limits</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>GET /v1/health</code></td>
+<td>Authenticated Store/Service health; not a readiness guarantee for optional providers.</td>
+</tr>
+<tr>
+<td><code>POST /v1/dispatch</code></td>
+<td>Canonical operations, permissions and replay rules in the <a href="../reference/operations/">catalog</a>. Supports opt-in <code>X-Palimpsest-Response-Metadata: effective-search-scope-v1</code> for <code>search_hybrid</code>, and <code>X-Palimpsest-Activity: lifecycle-v1</code> for bounded response observations. These headers do not grant scope.</td>
+</tr>
+<tr>
+<td><code>POST /v1/graph-activity</code>, <code>POST /v1/collection-activity</code></td>
+<td>Scoped, bounded subscriptions; <a href="../graph-activity/">graph activity</a> defines receipts, gaps and observation limits. Not a general event log. Unavailable when writes are fenced.</td>
+</tr>
+<tr>
+<td><code>POST /v1/source-oauth-configure</code>, <code>POST /v1/source-authorization-complete</code>, <code>POST /v1/source-oauth-callback</code></td>
+<td>Dedicated authenticated admin-only secret intake; use documented <a href="../source-connections/">source connection flows</a>, not generic dispatch or MCP for OAuth secret material.</td>
+</tr>
+</tbody>
+</table>
+<p>See <code>adapters/global_http.py</code>, <code>adapters/source_auth_transport.py</code>, <code>palimpsest/graph_activity.py</code>, and <code>palimpsest/collection_stream.py</code> for routing and body/identity checks. <a href="../operations/">Operations</a> documents admission and unknown outcomes.</p>
+<h2 id="mcp-discovery-and-opensearch-authority">MCP discovery and OpenSearch authority<a class="headerlink" href="#mcp-discovery-and-opensearch-authority" title="Permanent link">&para;</a></h2>
+<p>Use <code>initialize → tools/list → tools/call</code> on the intended transport. MCP protocol errors, tool errors (<code>isError</code>) and HTTP admission/authentication failures are different envelopes. Tool annotations are hints, not grants. Deployed discovery and the server's live guards take precedence over a static schema or client method name. For SQLite, <code>adapters/palimpsest_mcp.py</code> and <code>adapters/mcp_generated.py</code> define the registered tools and their Service calls, including compound tools; <code>contracts/operations.py</code> defines canonical operations and aliases.</p>
+<table>
+<thead>
+<tr>
+<th>OpenSearch authority tools</th>
+<th>Contract</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>memory_health</code>, <code>memory_usage</code></td>
+<td>Verify the configured mapping/scope; read process-local usage windows. Neither is a data export or a backup.</td>
+</tr>
+<tr>
+<td><code>memory_search_hybrid</code>, <code>memory_browse</code>, <code>memory_inspect</code></td>
+<td>Read current scoped records. Search <code>limit</code> is 1–20; prefetch caps it at eight. Browse uses bounded offsets, not a stable cursor; inspect returns the current revision of an active record.</td>
+</tr>
+<tr>
+<td><code>memory_remember</code></td>
+<td>Write bearer only. Commits content with a vector, optionally using <code>request_id</code> for matching initial creation. Do not assume a creation replay works after the record changes.</td>
+</tr>
+<tr>
+<td><code>memory_correct</code>, <code>memory_forget</code></td>
+<td>Write bearer only. Require <code>id</code> and <code>expected_revision</code>; correct also requires replacement content and source. Conflicts or missing responses require inspection/reconciliation, not an automatic retry.</td>
+</tr>
+</tbody>
+</table>
+<p>This list is complete for the authority adapter at this revision. It has no SQLite document/session/task, candidate approval, source-connection, BSC maintenance, scoped ACL, registry admin, retention or audit-chain operations. The BSC/entity <em>ranking signals</em> are not the SQLite BSC projection and recall APIs. See <a href="../opensearch-memory-authority/#tool-and-lifecycle-reference">authority lifecycle and limits</a>, <code>adapters/opensearch_authority_mcp.py</code>, and <code>palimpsest/opensearch_authority.py</code>.</p>
+<h2 id="administrative-settings">Administrative settings<a class="headerlink" href="#administrative-settings" title="Permanent link">&para;</a></h2>
+<p>The <a href="../admin-settings-authorization/">generated authorization inventory</a> is the exact writable-key list. In SQLite JSON HTTP, call <code>engine_settings_read</code>, then submit <code>engine_settings_update</code> with the returned <code>expected_version</code> and a nonempty <code>changes</code> object. SQLite MCP HTTP exposes <code>memory_engine_settings_read</code> and <code>memory_engine_settings_update</code> with the same authorization and CAS rules. A stale JSON HTTP version returns 409; MCP reports a tool refusal. Re-read the same listener's state before proposing a new change. Versions and live overrides are process-local; separate listeners can differ and restart restores operator configuration. The audit records change evidence, not persisted settings. OpenSearch authority and its viewer do not support these settings; stdio has no shortcut around principal checks.</p>
+<p>The SQLite viewer's <code>/api/settings</code> and <code>/api/settings-update</code> require a browser session; updates additionally require separately provisioned and elevated management. Neither route edits environment, backend, model, endpoint or credentials. Source: <code>palimpsest/admin_settings.py</code>, <code>adapters/palimpsest_mcp.py</code>, <code>adapters/palimpsest_mcp_http.py</code>, <code>adapters/local_ui.py</code>.</p>
 <h2 id="python">Python<a class="headerlink" href="#python" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">palimpsest.store</span><span class="w"> </span><span class="kn">import</span> <span class="n">Store</span>
 <span class="kn">from</span><span class="w"> </span><span class="nn">palimpsest.service</span><span class="w"> </span><span class="kn">import</span> <span class="n">Service</span>
@@ -2547,10 +2784,11 @@ curl<span class="w"> </span>--fail<span class="w"> </span>--silent<span class="w
 <span class="n">service</span> <span class="o">=</span> <span class="n">Service</span><span class="p">(</span><span class="n">store</span><span class="p">)</span>
 <span class="nb">print</span><span class="p">(</span><span class="n">service</span><span class="o">.</span><span class="n">dispatch</span><span class="p">(</span><span class="s1">'health'</span><span class="p">,</span> <span class="p">{}))</span>
 </code></pre></div>
-<p>This trusted-local example does not authenticate a remote principal. Remote adapters must authenticate and pass server-derived identity rather than trusting fields in a request.</p>
+<p>This trusted-local example does not authenticate a remote principal. Remote adapters must authenticate and pass server-derived identity rather than trusting fields in a request. <code>palimpsest.client</code> provides <code>LocalClient</code> and the filesystem-backed <code>OfflineClient</code>, plus <code>RemoteClient</code> for SQLite JSON HTTP (not MCP). <code>RemoteClient</code> sends matching identity assertions and exposes a subset of dispatch; its <a href="../read-overload/">typed read-overload signal</a> covers only specific methods.</p>
 <h2 id="discover-before-calling">Discover before calling<a class="headerlink" href="#discover-before-calling" title="Permanent link">&para;</a></h2>
 <p><a href="../reference/operations/">Operation reference</a> lists the current Service registry's required and optional arguments, permissions, and replay support. It is generated from <code>contracts.operations.REGISTRY</code>; transport-specific wrappers may expose a subset or use prefixed tool names. Use MCP <code>initialize → tools/list → tools/call</code> to discover the actual deployed tool schema. Unknown arguments are errors, not hints.</p>
 <p>Typical refusal classes include invalid arguments, authentication/authorization refusal, request-ID conflict, schema incompatibility, and work-budget exhaustion. Do not retry a mutation blindly after an unknown transport outcome.</p>
+<p>Use the <a href="../reference/">reference index</a> to find capability families and maintainer-only entry points; the registry is not a list of all module CLIs, browser routes, local tools or OpenSearch operations.</p>
 
 
 

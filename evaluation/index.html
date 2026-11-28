@@ -1010,6 +1010,8 @@
       
         
       
+        
+      
     
     
     
@@ -1126,6 +1128,34 @@
     
   
     Retrieval flow
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../holographic-memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Holographic memory and Binary Spatter Codes
   
 
     
@@ -1890,7 +1920,7 @@
   <span class="md-ellipsis">
     
   
-    Optional backends
+    Authority and projections
   
 
     
@@ -1906,7 +1936,7 @@
             <span class="md-nav__icon md-icon"></span>
             
   
-    Optional backends
+    Authority and projections
   
 
           </label>
@@ -2349,6 +2379,45 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="What a test result means">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#what-the-synthetic-fixtures-measure" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What the synthetic fixtures measure
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#observed-on-the-public-base" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Observed on the public base
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#keep-retrieval-lanes-separate" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Keep retrieval lanes separate
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -2480,6 +2549,45 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="What a test result means">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#what-the-synthetic-fixtures-measure" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        What the synthetic fixtures measure
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#observed-on-the-public-base" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Observed on the public base
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#keep-retrieval-lanes-separate" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Keep retrieval lanes separate
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -2526,20 +2634,95 @@
 
 <h1 id="evaluation-and-performance">Evaluation and performance<a class="headerlink" href="#evaluation-and-performance" title="Permanent link">&para;</a></h1>
 <h2 id="what-a-test-result-means">What a test result means<a class="headerlink" href="#what-a-test-result-means" title="Permanent link">&para;</a></h2>
-<p>Contract tests establish specific behaviors such as scope enforcement,
-provenance, lifecycle, transport parity, and recovery refusal. They do not by
-themselves establish broad semantic understanding or better agent task
-completion. Check the exact source revision and its complete test result before
-making a release claim.</p>
-<p>Run deterministic contract checks with synthetic fixtures and disposable
-stores:</p>
-<div class="highlight"><pre><span></span><code>python<span class="w"> </span>-m<span class="w"> </span>unittest<span class="w"> </span>discover<span class="w"> </span>-s<span class="w"> </span>tests<span class="w"> </span>-p<span class="w"> </span><span class="s1">'test_*.py'</span><span class="w"> </span>-q
-python<span class="w"> </span>scripts/evaluate.py
+<p>Pick the input, comparison and observable result before running a study. The same engine can pass a provenance test, tie a retrieval baseline and still have unknown user benefit. Use the <a href="../evidence/#acceptance-levels">acceptance boundaries</a> when reporting results.</p>
+<p>Run from the repository root in an isolated shell with disposable stores and no live provider or backend configuration. Use the <a href="../development/#contributing">test dependencies</a> for the MCP citation fixture. These commands use checked-in fixtures, not a live model.</p>
+<div class="highlight"><pre><span></span><code>git<span class="w"> </span>status<span class="w"> </span>--short
+git<span class="w"> </span>rev-parse<span class="w"> </span>HEAD
+<span class="nb">unset</span><span class="w"> </span>REMOTE_GPU_EMBEDDING_URL<span class="w"> </span>PALIMPSEST_EMBEDDING_ENABLED<span class="w"> </span>PALIMPSEST_NATIVE_VECTOR_BACKEND
+<span class="nv">PYTHONPATH</span><span class="o">=</span>.<span class="w"> </span>python<span class="w"> </span>scripts/evaluate.py
+<span class="nv">PYTHONPATH</span><span class="o">=</span>.<span class="w"> </span>python<span class="w"> </span>scripts/benchmark_bsc_ablation.py
+<span class="nv">PYTHONPATH</span><span class="o">=</span>.<span class="w"> </span>python<span class="w"> </span>scripts/evaluate_usefulness.py
+<span class="nv">PYTHONPATH</span><span class="o">=</span>.<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>evaluation.matched_vector
+<span class="nv">PYTHONPATH</span><span class="o">=</span>.<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>evaluation.matched_vector<span class="w"> </span>--provider-mode<span class="w"> </span>outage
+<span class="nv">PYTHONPATH</span><span class="o">=</span>.<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>evaluation.code_rename_citation_accuracy
 </code></pre></div>
-<p>Report unavailable prerequisites, skipped tests, and warnings. Do not treat a
-focused pass as a full-suite result. Keep test inputs synthetic; do not use
-personal histories, live memories, production databases, or private provider
-state for evaluation.</p>
+<p>Inspect each JSON report, not just its exit code. In particular <code>scripts/evaluate.py</code> and <code>scripts/evaluate_usefulness.py</code> print <code>passed</code> without converting it to a failure exit code. Neither <code>--commit</code> nor a reported HEAD proves a clean checkout. Run <a href="../development/#full-suite-preflight">preflight and discovery</a> separately for suite-level evidence.</p>
+<h3 id="what-the-synthetic-fixtures-measure">What the synthetic fixtures measure<a class="headerlink" href="#what-the-synthetic-fixtures-measure" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Fixture and evidence path</th>
+<th>Baseline and observable result</th>
+<th>What it does not measure</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>evaluation/manifest.json</code>, v1.1.0; <code>palimpsest/evaluation.py</code></td>
+<td>Eight contract checks, including literal recall, correction interval boundaries, scope/privacy and abstention. Synthetic seed provenance is explicitly admitted; the correction must bind its own provenance. The item called <code>code_evidence_grounding</code> is a field-name check only; use the code-rename fixture for actual citation assertions.</td>
+<td>Comparative retrieval, repository grounding quality, model or human outcomes.</td>
+</tr>
+<tr>
+<td><code>evaluation/corpora/bsc_ablation_v1.json</code>; <code>evaluation/bsc_ablation.py</code></td>
+<td>Seven authored records, eight queries (two negatives); both arms use the same admitted candidate pool and lexical/entity/rehearsal weights. The control zeros only the BSC contribution; the other arm exercises native BSC. Compare rank, irrelevant returns, safety controls and candidate mismatches.</td>
+<td>A keyword-only versus semantic-vector study, a production toggle, broad semantics, transport/tail latency or task gain.</td>
+</tr>
+<tr>
+<td><code>evaluation/conversational_corpus.json</code>; <code>palimpsest/usefulness_evaluation.py</code></td>
+<td>Deterministic extractive comparison with and without memory: eight cases, sixteen rows, with separate relevance/correctness proxies and explicit feedback status.</td>
+<td>A live Hermes conversation, an LLM grading run, human feedback or time saved. An <code>unknown</code> feedback metric is not 0% usefulness.</td>
+</tr>
+<tr>
+<td><code>evaluation/matched_vector_v1.json</code>; <code>evaluation/matched_vector.py</code></td>
+<td>Six matched queries compare deterministic ordering against numeric vector reranking of the same candidates. The outage command deliberately fails the fixture provider and checks fallback.</td>
+<td>Semantic embedding uplift, provider reliability or the performance of corpus-wide vector candidate discovery.</td>
+</tr>
+<tr>
+<td><code>evaluation/fixtures/code_rename_citation_history_v1.json</code>; <code>evaluation/code_rename_citation_accuracy.py</code></td>
+<td>Three synthetic Git revisions exercise CLI, loopback HTTP and MCP with the installed <code>mcp</code> extra. Check path, span, symbol, content hash and revision against the fixture; check stale responses separately.</td>
+<td>Real-world repository citation accuracy, factual correctness of answers or coding task gain.</td>
+</tr>
+</tbody>
+</table>
+<h3 id="observed-on-the-public-base">Observed on the public base<a class="headerlink" href="#observed-on-the-public-base" title="Permanent link">&para;</a></h3>
+<p>Local runs from clean public base <code>14668237d17816b075e2706474c03493dffbe968</code> on Python 3.14.4. Each command exited 0. Inspect the named report fields when reproducing:</p>
+<table>
+<thead>
+<tr>
+<th>Output</th>
+<th>Observed result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Deterministic evaluation (<code>checks</code>, <code>failures</code>)</td>
+<td>8/8 checks reported passing, including the field-name-only check.</td>
+</tr>
+<tr>
+<td>BSC ablation (<code>cases</code>, <code>candidate_mismatches</code>, <code>negative_returned</code>, <code>safety_violations</code>)</td>
+<td>One query improved in reciprocal rank (0.5 → 1.0); seven tied. No candidate mismatches, negative-query returns or fixture safety violations. The report sets both <code>semantic_gain_measured</code> and <code>model_usefulness_measured</code> to <code>false</code>.</td>
+</tr>
+<tr>
+<td>Extractive comparison (<code>metrics</code>, <code>metric_separation</code>)</td>
+<td>Both arms had relevance proxy 3/8 and correctness proxy 2/8; both abstained in all eight cases and consumed no context. Explicit user usefulness was <code>unknown</code>; no improvement was observed on these proxies.</td>
+</tr>
+<tr>
+<td>Matched vectors (<code>provider_failures</code>, <code>no_signal</code>)</td>
+<td>Numeric arm: 0/6 provider failures and 1/6 no-positive-signal cases. Outage control: 6/6 provider failures and no measured no-signal rate. Semantic uplift and user usefulness were both <code>null</code>.</td>
+</tr>
+<tr>
+<td>Code rename citations (<code>summary</code>)</td>
+<td>9/9 fresh citations matched the expected fixture evidence and 6/6 stale responses withheld evidence. The report makes no factual correctness claim.</td>
+</tr>
+</tbody>
+</table>
+<p>The runners report fixture SHA-256 identifiers and the BSC runner also reports source fingerprints and dirty status. Use those fields to compare reruns, not to infer hosted, deployed or user-facing results. No live-model, installed-provider or human study was run for this receipt.</p>
+<h3 id="keep-retrieval-lanes-separate">Keep retrieval lanes separate<a class="headerlink" href="#keep-retrieval-lanes-separate" title="Permanent link">&para;</a></h3>
+<ul>
+<li>Use explicit lexical retrieval as a literal baseline, not as a description of hybrid. For a reranking comparison hold admission, candidates, output budget and query information fixed; candidate discovery is a separate experiment. SQLite's default hybrid scores admitted lexical/conditional-entity candidates using native BSC, BM25 and entity signals with bounded rehearsal. Its optional dense path reranks those candidates. Experimental OpenSearch authority discovers lexical, k-NN and conditional entity candidates and fuses lexical, cosine, BSC and entity evidence; do not transfer a SQLite result to it. Run dense comparisons only with a declared provider/model, dimensions, corpus and configuration; report degraded or missing lanes instead of folding them into a successful dense run.</li>
+<li>Keep authored vector fixtures (<code>evaluation/matched_vector_v1.json</code>) separate from provider-driven protocols and from a deployed embedding benchmark. A ranking pass on synthetic vectors does not establish paraphrase quality, multilingual transfer or live provider behavior.</li>
+<li>Reviewed literal role and episode recall are explicit read paths with scoped source citations, not generalized prose extraction or a completeness guarantee. Experimental <code>bsc_query_association</code> and <code>bsc_query_sequence</code> are separate projection reads, not substitutes for reviewed recall or a default retrieval lane. Persistent projections and native handoff freshness checks require their own opt-in configuration and evidence. See <a href="../engine-techniques/">techniques</a> and <a href="../agents/">native client boundaries</a>.</li>
+</ul>
 <h2 id="measure-performance">Measure performance<a class="headerlink" href="#measure-performance" title="Permanent link">&para;</a></h2>
 <p>Separate local Store/Service execution, embedding time, transport, credential
 resolution, provider initialization, and complete client recall. Use fixed
@@ -2548,16 +2731,9 @@ Report the sample count, cold/warm policy, percentile method, errors, and failed
 runs. Compare timings only when benchmark provenance and semantic outcomes are
 compatible. Record the source revision, runtime, configuration, and fixture
 identity with each local result.</p>
-<p>A local synthetic result describes that run and environment; it does not
-establish behavior on other hardware or in a deployed service. Performance
-targets are not guarantees.</p>
+<p>A local synthetic result describes that run and environment; it does not establish behavior on other hardware or in a deployed service. The BSC ablation runs baseline first and records one direct-Store timing per arm/query, not a latency distribution or speedup. For reusable timing evidence, balance arm order and report startup, fallback, refusals, throughput and sample counts separately. Performance targets are not guarantees.</p>
 <h2 id="measure-usefulness">Measure usefulness<a class="headerlink" href="#measure-usefulness" title="Permanent link">&para;</a></h2>
-<p>Use paired memory/no-memory tasks with the same model, tools, context budget,
-and acceptance criteria. Check whether cited evidence reaches the model request,
-not just whether an API returned rows. Separate infrastructure failures from
-wrong answers. Measure unsupported claims, stale/conflict handling, privacy,
-task success, context cost, and latency. Human effort must be measured directly;
-automated proxies do not establish time saved.</p>
+<p>Use paired memory/no-memory tasks with the same model revision, tools, context budget, acceptance criteria and search access. Fix the task corpus before the run, vary arm order, and grade the resulting artifacts independently where possible. Check whether admitted citations reach the model request, not just whether an API returned rows; grade citation support separately from task completion. Keep retrieval judgments, task grades and explicit user feedback in separate denominators. Separate infrastructure failures from wrong answers. Include unsupported claims, stale/conflict handling, privacy, task success, context cost, and latency. Measure human effort directly; automated proxies do not establish time saved.</p>
 <p>Synthetic task results are bounded observations, not proof of population-wide
 benefit. Broader claims require consented and redacted tasks, independent
 review, and separately verified deployment evidence. See <a href="../evidence/">evidence and

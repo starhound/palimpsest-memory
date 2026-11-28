@@ -1010,6 +1010,8 @@
       
         
       
+        
+      
     
     
     
@@ -1126,6 +1128,34 @@
     
   
     Retrieval flow
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../holographic-memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Holographic memory and Binary Spatter Codes
   
 
     
@@ -1900,7 +1930,7 @@
   <span class="md-ellipsis">
     
   
-    Optional backends
+    Authority and projections
   
 
     
@@ -1916,7 +1946,7 @@
             <span class="md-nav__icon md-icon"></span>
             
   
-    Optional backends
+    Authority and projections
   
 
           </label>
@@ -2600,8 +2630,10 @@
 The vector databases below are separate, derived enrichment indexes. Selecting
 a different index is not a migration, backfill, data copy, or deletion of the
 previous index.</p>
-<p>See <a href="../opensearch-memory-authority/">OpenSearch memory authority</a> for the
-separate experimental MCP HTTP mode that does not use SQLite.</p>
+<p>This guide changes <code>PALIMPSEST_NATIVE_VECTOR_BACKEND</code>, not
+<code>palimpsest-mcp-http --storage-backend</code>. See <a href="../opensearch-memory-authority/#limitations-and-migration">OpenSearch memory authority</a>
+if you need to change where records are committed and recovered; there is no
+automatic migration between authorities.</p>
 <h2 id="explicit-local-sqlite">Explicit local SQLite<a class="headerlink" href="#explicit-local-sqlite" title="Permanent link">&para;</a></h2>
 <p>Set these variables before constructing a new ResearchLayer (normally restart
 the process):</p>
@@ -2639,9 +2671,10 @@ Closing the selected backend closes its writer. The caller owns backend lifetime
    Existing SQLite records can be read back; nothing copied them from B.</li>
 </ol>
 <p>Do not assign a new backend on a running ResearchLayer as a switching mechanism.
-This slice supplies no copy command, idempotent migration promise, or implicit
-backfill/index initialization/delete. Model, dimension, content, scope, and revision
-must still match the current caller expectations for enrichment use.</p>
+Switching never invokes the separate <a href="../backend-projection/">known-key projection command</a>,
+initializes the target, deletes the old index, or fills a missing corpus.
+Model, dimension, content, scope and revision must match current authoritative
+expectations before a vector can enrich retrieval.</p>
 <h2 id="read-only-compatibility-report">Read-only compatibility report<a class="headerlink" href="#read-only-compatibility-report" title="Permanent link">&para;</a></h2>
 <p>The Python API is parity_report(source, destination, candidates) in
 palimpsest.backend_lifecycle. candidates must be a list or tuple of at most 1000
@@ -2657,8 +2690,9 @@ not ready. Missing, mismatching, unavailable, and ambiguous results are separate
 aggregate counts. Store readiness checks must also pass. A report contains only
 counts, readiness booleans, and fixed reasons: no keys, endpoints, metadata,
 credentials, or provider exception strings. It performs no writes to either store.
-It checks identity compatibility, not numeric equality of embeddings or exhaustive
-index coverage. There is no cross-store snapshot; quiesce writers for stable results.</p>
+It checks compatible identities and component agreement within tolerance, not
+exhaustive coverage, identical rankings, or application admission. There is no
+cross-store snapshot; quiesce writers for stable results.</p>
 <p>Run inspection using the current explicit native selector:</p>
 <div class="highlight"><pre><span></span><code>python -m palimpsest.backend_lifecycle
 </code></pre></div>
@@ -2674,12 +2708,14 @@ otherwise 1. Missing/malformed configuration is reported without its values.
 The CLI does not initialize stores. Readiness is NOT migrated data, evidence of
 successful live authentication, exhaustive parity, or deletion proof.</p>
 <h2 id="cleanup-limits">Cleanup limits<a class="headerlink" href="#cleanup-limits" title="Permanent link">&para;</a></h2>
-<p>Remote destination cleanup remains unknown without existing research-layer
-proof mechanisms. This slice does not change those mechanisms or weaken their
-conservative checks. The explicit SQLite wrapper also does not impersonate the
-exact SQLiteVectorStore type used for retention proof: its cleanup remains
-unknown under those checks. Keep required cleanup obligations and previous
-backend storage; switching or a successful report cannot discharge them.</p>
+<p>Keep cleanup obligations and custody of prior destinations. The SQLite Store
+recognizes only the exact default <code>SQLiteVectorStore</code> and the exact native
+OpenSearch adapter for tracked cleanup. For OpenSearch, concrete destination
+identity, tracked generation and deletion readback must all agree. A changed
+target or uncertain earlier write stays pending. The explicit <code>sqlite3</code> wrapper,
+Elasticsearch, MongoDB and Weaviate do not qualify for that proof. Switching or
+a successful parity report cannot discharge obligations or certify erasure
+from another destination, replica or backup.</p>
 <p>Tests use disposable SQLite databases and loopback vendor protocol fixtures or
 fakes only. They establish no live driver authentication or production readiness.</p>
 <h2 id="readback-and-readiness-guarantees">Readback and readiness guarantees<a class="headerlink" href="#readback-and-readiness-guarantees" title="Permanent link">&para;</a></h2>
@@ -2689,6 +2725,8 @@ fakes only. They establish no live driver authentication or production readiness
 <p>Candidate keys containing control characters or invalid UTF-8 surrogates, source revisions longer than 4,096 characters and dimensions above 65,536 are refused before any backend inspection. This does not widen the caller-known finite manifest into an exhaustive inventory.</p>
 <p>Use <code>parity_report(..., timeout=seconds)</code> or the inspection CLI's <code>--timeout SECONDS</code> with a candidate file to set a cooperative total deadline from greater than zero through 300 seconds. It is checked between inspections and record reads; remaining records count as unavailable and <code>deadline_exceeded</code> prevents a ready result. It cannot interrupt a synchronous driver call already in progress; configure the backend's own timeout too. The default preserves existing behavior without a total deadline.</p>
 <p>CLI resource-close failures produce a fixed <code>cleanup_failed</code> JSON report and nonzero exit, and remaining stores are still closed. Vendor exceptions, endpoint strings and credentials are not emitted in that report.</p>
+<p>Source: <a href="https://github.com/starhound/palimpsest-memory/blob/14668237d17816b075e2706474c03493dffbe968/palimpsest/backend_lifecycle.py">explicit SQLite wrapper and parity CLI</a>
+and <a href="https://github.com/starhound/palimpsest-memory/blob/14668237d17816b075e2706474c03493dffbe968/palimpsest/vector_lifecycle.py#L38-L69">tracked cleanup capability selection</a>.</p>
 
 
 

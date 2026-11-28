@@ -1010,6 +1010,8 @@
       
         
       
+        
+      
     
     
     
@@ -1126,6 +1128,34 @@
     
   
     Retrieval flow
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../holographic-memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Holographic memory and Binary Spatter Codes
   
 
     
@@ -1890,7 +1920,7 @@
   <span class="md-ellipsis">
     
   
-    Optional backends
+    Authority and projections
   
 
     
@@ -1906,7 +1936,7 @@
             <span class="md-nav__icon md-icon"></span>
             
   
-    Optional backends
+    Authority and projections
   
 
           </label>
@@ -2332,6 +2362,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Preserve useful distinctions">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#citations-and-receipts" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Citations and receipts
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -2502,6 +2549,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Preserve useful distinctions">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#citations-and-receipts" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Citations and receipts
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -2547,34 +2611,31 @@
 
 
 <h1 id="evidence-and-limits">Evidence and limits<a class="headerlink" href="#evidence-and-limits" title="Permanent link">&para;</a></h1>
-<p>Start here when evaluating a claim about correctness, reliability, or
-usefulness. A passing algebra test, a returned memory, and a completed agent
-task are different observations.</p>
+<p>Start here to check what a claim is based on. The <a href="../development/#engine-facet-inventory">engine inventory</a> maps implementations to evidence and gaps; <a href="../evaluation/">evaluation</a> gives the commands and comparisons. A passing algebra test, a returned memory, and a completed agent task are different observations.</p>
 <h2 id="acceptance-levels">Acceptance levels<a class="headerlink" href="#acceptance-levels" title="Permanent link">&para;</a></h2>
 <ol>
 <li><strong>Unit or algebra:</strong> one operation behaves as asserted.</li>
 <li><strong>Contract or integration:</strong> a defined path respects scope, lifecycle, and
    transport contracts.</li>
-<li><strong>Full suite:</strong> the complete suite ran on an identified revision; skips and
-   warnings remain visible.</li>
-<li><strong>Deployment:</strong> the installed process returns the intended identity,
-   authorization, and recall behavior.</li>
-<li><strong>Task outcome:</strong> agents create independently checked artifacts under frozen
-   conditions.</li>
+<li><strong>Suite or CI run:</strong> the selected tests ran on an identified revision; record what was collected, skipped, failed or not run.</li>
+<li><strong>Deployment:</strong> the actual installed process passes identity, authorization and behavior readback in the intended environment.</li>
+<li><strong>Task outcome:</strong> independently graded artifacts demonstrate what agents did under frozen conditions, against a stated baseline.</li>
 </ol>
-<p>A lower level does not establish a higher one. Fixture results do not prove
-live vendor, cold-server, boot, deletion, or deployment behavior. Check the
-exact source revision and the current CI run before making release claims.</p>
+<p>These are different evidence scopes, not interchangeable badges. A disposable recovery pass is not physical erasure or live-vendor compatibility. Hosted CI, deployment and task benefit each need their own evidence. Check the exact source revision and the relevant job or artifact before making release claims.</p>
 <h2 id="preserve-useful-distinctions">Preserve useful distinctions<a class="headerlink" href="#preserve-useful-distinctions" title="Permanent link">&para;</a></h2>
-<p>Every count belongs to a revision, fixture, and scope. Keep failed trials,
-interrupted runs, skips, and resource warnings visible. A repaired follow-up
-does not replace its failed baseline. Historical operator-run reports and
-deployment measurements are not distributed with this public release.</p>
+<p>Use <strong>observed</strong> for a real run with recorded inputs, <strong>source-backed</strong> for code or workflow inspection without a matching run, <strong>historical</strong> for observations tied to an older revision, and <strong>not measured</strong> for missing outcomes. Keep failed trials, interruptions, skips and resource warnings visible. A repaired follow-up does not replace its failed baseline. The <a href="../feature-acceptance/">historical acceptance summary</a> is not a current release receipt. Private operator-run evidence and deployment measurements are not distributed here.</p>
 <p>An explicit capture that preserves literal punctuation still creates only a
 pending candidate. Separate review is required before that evidence is eligible
 for recall. Contract tests cover the bounded capture, review, citation, and
 forget paths; they do not establish user benefit, semantic quality, or
 deployment performance.</p>
+<h3 id="citations-and-receipts">Citations and receipts<a class="headerlink" href="#citations-and-receipts" title="Permanent link">&para;</a></h3>
+<ul>
+<li>A retrieval citation points to source evidence. Check scope, source identity, content hash or repository revision, the cited span, and whether the source still supports the claim. A returned citation is not proof that the final prompt contained it, that the model used it, or that the answer was correct.</li>
+<li>An operation receipt describes that operation's outcome. A pending capture is not approval, a retention preview is not deletion, and a completed logical forget is not physical erasure. Use the corresponding authorized readback and record exclusions, deferred work or failures rather than assuming completion.</li>
+<li>A test or build receipt links the exact source/tree and dirty status to the command, runtime, fixture version/digest, output, exit status, skips and warnings. For hosted CI include the public run/job and attempt; for release artifacts also check digest and provenance. A digest identifies bytes; it does not authenticate the producer by itself.</li>
+</ul>
+<p>Publish only synthetic or consented, redacted evidence. Keep credentials, private refs, raw memory, internal logs, runner identities and infrastructure out of public receipts. When no shareable result exists, mark the claim unverified rather than inventing a receipt.</p>
 <h2 id="reproduce-contract-checks">Reproduce contract checks<a class="headerlink" href="#reproduce-contract-checks" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code><span class="nv">PYTHONPATH</span><span class="o">=</span>.<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>unittest<span class="w"> </span>tests.test_bsc_literal_capture<span class="w"> </span>-v
 <span class="nv">PYTHONPATH</span><span class="o">=</span>.<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>unittest<span class="w"> </span>tests.test_discovery_runner<span class="w"> </span>-v

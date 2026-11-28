@@ -1206,6 +1206,8 @@
       
         
       
+        
+      
     
     
     
@@ -1322,6 +1324,34 @@
     
   
     Retrieval flow
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../holographic-memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Holographic memory and Binary Spatter Codes
   
 
     
@@ -2086,7 +2116,7 @@
   <span class="md-ellipsis">
     
   
-    Optional backends
+    Authority and projections
   
 
     
@@ -2102,7 +2132,7 @@
             <span class="md-nav__icon md-icon"></span>
             
   
-    Optional backends
+    Authority and projections
   
 
           </label>
@@ -2751,6 +2781,9 @@
 files. A connected provider account, an attached source and an indexed revision
 are separate states. Indexing makes cited source evidence available; it does not
 create a memory. Every memory proposal still needs an explicit review.</p>
+<p>This is a full-workspace workflow, not a feature of the standalone read-only
+OpenSearch authority viewer. Start with an existing engine login; no dashboard
+sign-in by itself grants consent at any source provider.</p>
 <h2 id="open-the-dashboard-and-enable-source-management">Open the dashboard and enable source management<a class="headerlink" href="#open-the-dashboard-and-enable-source-management" title="Permanent link">&para;</a></h2>
 <p>Use the HTTPS dashboard configured by the deployment:</p>
 <div class="highlight"><pre><span></span><code>https://&lt;dashboard-host&gt;
@@ -2835,14 +2868,16 @@ Custom clients are an optional operator override, not the default user journey.<
 <ol>
 <li>Open <strong>Integrations</strong> and choose <strong>Upload documents</strong>.</li>
 <li>Add up to 12 PDF, DOCX, Markdown, text, HTML, CSV or JSON files. Each decoded
-   file may be up to 700,000 bytes. Files stay on the browser device until you
-   submit the queue.</li>
+   file may be up to 700,000 bytes. Choosing a file only stages it in the
+   browser; requesting extraction preview sends its bytes to the engine.</li>
 <li>Give every file a distinct source name and choose the shared access setting.
    Sources are private to the current engine identity by default. Workspace
    access applies to each source in the submission and requires a confirmation
    naming the workspace.</li>
-<li>Select <strong>Review and index selected files</strong>. Each file becomes its own source
-   and can succeed or fail independently; the batch is not atomic. The UI shows
+<li>Use <strong>Preview extraction</strong> and inspect the extracted text for each file.
+   Select <strong>Index previewed files</strong> once the intended previews are ready. If
+   sharing with the workspace, confirm that scope. Each file becomes its own
+   source and can succeed or fail independently; the batch is not atomic. The UI shows
    a separate outcome for each file. Retry a failed row by itself, and inspect
    successful rows without resubmitting them. Returned revisions and indexed
    documents are shown when the engine reports them.</li>

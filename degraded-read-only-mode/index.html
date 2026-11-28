@@ -1010,6 +1010,8 @@
       
         
       
+        
+      
     
     
     
@@ -1126,6 +1128,34 @@
     
   
     Retrieval flow
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../holographic-memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Holographic memory and Binary Spatter Codes
   
 
     
@@ -1511,6 +1541,17 @@
     <span class="md-ellipsis">
       
         Read and write behavior
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#verify-the-fence-before-relying-on-it" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Verify the fence before relying on it
       
     </span>
   </a>
@@ -1964,7 +2005,7 @@
   <span class="md-ellipsis">
     
   
-    Optional backends
+    Authority and projections
   
 
     
@@ -1980,7 +2021,7 @@
             <span class="md-nav__icon md-icon"></span>
             
   
-    Optional backends
+    Authority and projections
   
 
           </label>
@@ -2482,6 +2523,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#verify-the-fence-before-relying-on-it" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Verify the fence before relying on it
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -2503,7 +2555,7 @@
 
 
 <h1 id="degraded-authoritative-store-read-only-mode">Degraded authoritative-store read-only mode<a class="headerlink" href="#degraded-authoritative-store-read-only-mode" title="Permanent link">&para;</a></h1>
-<p>The service can start in an operator-selected degraded read-only mode when the authoritative SQLite store must remain untouched. Mode configuration is a separate private sidecar next to the database; it is never stored in or migrated into the authoritative database.</p>
+<p>This is an incident control for the SQLite authority, not a transport credential role or an OpenSearch authority setting. It fences cooperating Store/Service processes using the same sidecar and lock; it does not stop arbitrary external SQL writers or other stores. Mode configuration is a separate private sidecar next to the database; it is never stored in or migrated into the authoritative database.</p>
 <h2 id="select-and-inspect-the-mode">Select and inspect the mode<a class="headerlink" href="#select-and-inspect-the-mode" title="Permanent link">&para;</a></h2>
 <p>The normal service mode is the default when no sidecar exists. The default configuration path is <code>&lt;database&gt;.service-mode.json</code>; <code>PALIMPSEST_SERVICE_MODE_FILE</code> selects a different private sidecar path before startup. An administrator can set the desired mode with the local CLI:</p>
 <div class="highlight"><pre><span></span><code>python<span class="w"> </span>-m<span class="w"> </span>palimpsest.cli<span class="w"> </span>--db<span class="w"> </span>/path/to/memory.sqlite3<span class="w"> </span>--workspace<span class="w"> </span>production<span class="w"> </span><span class="se">\</span>
@@ -2511,7 +2563,7 @@
 <span class="w">  </span>--reason<span class="w"> </span><span class="s2">"authoritative store incident 123"</span><span class="w"> </span><span class="se">\</span>
 <span class="w">  </span>--expected-revision<span class="w"> </span><span class="m">0</span>
 </code></pre></div>
-<p>Set <code>PALIMPSEST_TOKEN</code> in the CLI environment or pass <code>--token</code> to the subcommand. The sidecar directory must exist, belong to the service account, and not be group or world writable; the sidecar and lock are owner-only. Mode updates require a live registry credential with the admin role in the database workspace, a bounded reason, and the current sidecar revision. The private sidecar records the schema version, desired mode, reason, timestamp, actor identity, and a bounded history of changes. Updates use a lock, compare-and-swap revision, private file permissions, and atomic replacement. A caller-provided role or scope field does not grant access.</p>
+<p>Supply <code>PALIMPSEST_TOKEN</code> through the CLI's secret environment; prefer that over the supported <code>--token</code> option, which exposes the token in process arguments. Match the database and <code>--namespace</code>/<code>--workspace</code> to the service. The sidecar directory must exist, belong to the service account, and not be group or world writable; the sidecar and lock are owner-only. Mode updates require a live registry credential with the admin role in the database workspace, a bounded reason, and the current sidecar revision (zero only for an unconfigured sidecar). The private sidecar records the schema version, desired mode, reason, timestamp, actor identity, and a bounded history of changes. Updates use a lock, compare-and-swap revision, private file permissions, and atomic replacement. A caller-provided role or scope field does not grant access.</p>
 <p>The response reports both <code>effective_mode</code> and <code>desired_mode</code>, plus <code>restart_required</code> and <code>new_writes_refused</code>. Setting <code>degraded_read_only</code> immediately fences new dispatches and direct Store writes in already-running processes. Each Store write holds a shared sidecar lock through commit; a mode change waits for admitted Store transactions to finish before it atomically changes the desired mode. Thus writes admitted before the transition may commit, and the administrator call does not return until they finish. No rollback or cancellation of an admitted transaction is claimed. New writes after the change are refused across processes. Restart to apply the mode to SQLite itself; degraded startup uses <code>Store(read_only=True, initialize=False)</code>, so missing databases are refused and no core or extension schema creation, migration, credential bootstrap, audit write, or derived-state write occurs.</p>
 <p>Changing from degraded mode back to <code>normal</code> does not enable writes in processes that were opened with a physically read-only SQLite connection. Restart those processes before resuming writes. A running process that started in normal mode reports <code>effective_mode: normal</code> while the desired degraded mode is active, but <code>new_writes_refused: true</code> until restart.</p>
 <p><code>service-mode-read</code> returns the full configuration, including its recorded reason and actor. The command authenticates its token against the existing credential registry and requires an admin credential. Authenticated health responses expose only the effective and desired modes, whether a restart is required, and whether writes are enabled.</p>
@@ -2526,6 +2578,13 @@ stopping and restarting the managed processes; it is not an atomic mode change.<
 <p>Schema admission and credential authentication remain required. Reads run against the admitted SQLite snapshot. Every mutating operation is refused by the Service boundary after contract/authentication/scope checks but before operation handlers, provider work, cleanup, or audit attempts. The refusal uses code <code>degraded_read_only</code> and HTTP status 503 (MCP reports an explicit tool error); the handler and provider work are never entered. These refused requests do not append Store audits or activity-stream records because the authoritative Store is read-only. The durable operator sidecar records mode changes and reasons, not request-level denials. The canary tripwire fails closed if it would need a write to report a suspicious result.</p>
 <p>The operator sidecar is the sole configuration exception: authenticated administrators may set the <em>desired</em> mode while Store writes are fenced. This writes only the sidecar. A normal-mode process applies the write fence immediately; a physically read-only process needs restart to resume writes after normal mode is selected. No production activation is implied by this feature.</p>
 <p>An ingestion transaction’s existing monotonic deadline also bounds waiting for the operator sidecar writer fence. Deadline expiry refuses admission before opening its SQLite transaction; the mode transition still waits for writes already admitted.</p>
+<h2 id="verify-the-fence-before-relying-on-it">Verify the fence before relying on it<a class="headerlink" href="#verify-the-fence-before-relying-on-it" title="Permanent link">&para;</a></h2>
+<ol>
+<li>Read <code>service-mode-read</code> locally before and after the CAS. Verify the expected revision and <code>new_writes_refused</code>, then check authenticated health on each managed listener. After restart verify <code>effective_mode: degraded_read_only</code>; a desired-mode flag is not evidence that SQLite was reopened read-only.</li>
+<li>Check a known eligible read and private/foreign negative controls. <code>search_page</code> and <code>retrieval_diagnostics</code> are explicitly fenced because of ancillary writes; activity subscriptions and source secret intake are unavailable. An admission <code>overloaded</code> response is not the <code>degraded_read_only</code> refusal. Use a disposable target to test a rejected mutation; do not send a destructive probe to the authority in an incident.</li>
+<li>For recovery, set desired mode to <code>normal</code> with the current revision, then restart physically read-only processes and verify the intended authority and credential scopes before admitting writes. Remember that processes still running with a normal Store can resume writes when the desired fence is lifted; coordinate writer ownership before changing it.</li>
+</ol>
+<p>Source: <code>palimpsest/cli.py</code>, <code>palimpsest/operator_mode.py</code>, <code>palimpsest/service.py</code>, <code>palimpsest/store.py</code>, <code>adapters/global_http.py</code>, <code>adapters/source_auth_transport.py</code>, <code>adapters/palimpsest_mcp_http.py</code>, <code>tests/test_degraded_service_mode.py</code>.</p>
 
 
 

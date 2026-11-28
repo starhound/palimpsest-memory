@@ -1010,6 +1010,8 @@
       
         
       
+        
+      
     
     
     
@@ -1126,6 +1128,34 @@
     
   
     Retrieval flow
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../holographic-memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Holographic memory and Binary Spatter Codes
   
 
     
@@ -1697,6 +1727,24 @@
         
       
       
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CI dependency caches
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
       <a href="./" class="md-nav__link md-nav__link--active">
         
   
@@ -1713,6 +1761,36 @@
   
 
       </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#verify-and-report" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Verify and report
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
+</nav>
       
     </li>
   
@@ -1905,7 +1983,7 @@
   <span class="md-ellipsis">
     
   
-    Optional backends
+    Authority and projections
   
 
     
@@ -1921,7 +1999,7 @@
             <span class="md-nav__icon md-icon"></span>
             
   
-    Optional backends
+    Authority and projections
   
 
           </label>
@@ -2395,6 +2473,25 @@
     
   
   
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#verify-and-report" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Verify and report
+      
+    </span>
+  </a>
+  
+</li>
+      
+    </ul>
+  
 </nav>
                   </div>
                 </div>
@@ -2414,17 +2511,14 @@
 
 
 <h1 id="ci-dependency-caches">CI dependency caches<a class="headerlink" href="#ci-dependency-caches" title="Permanent link">&para;</a></h1>
-<p>The full Python test lanes install a version-pinned, SHA-256-hashed lock tied to
-the project and CI requirement manifests. The UI lane uses the existing npm
-lock. Cache keys include the platform, runtime version, and lock digest, with
-no fallback keys. A failed cached install retries with a clean cache, and the
-small dependency-light smoke checks remain separate.</p>
-<p>Actions summaries record cache status and install duration so cold and warm
-runs can be compared on the CI runners.</p>
-<p>The lint job installs only the exact pins in <code>requirements-lint.txt</code>, selected
-with their existing hashes from the same reviewed lock. It uses a separate
-lock-bound lint cache and does not install the engine or optional transports.
-The full test jobs keep their complete locked dependencies and checks.</p>
+<p>The cache is a download optimization, not a trust source. <code>scripts/install_ci_dependencies.py</code> checks <code>requirements-ci.lock</code> against its inputs, installs with <code>--require-hashes</code> and retries once with <code>--no-cache-dir</code> if the locked install fails. The subsequent project build uses the checkout, <code>--no-deps --no-build-isolation --no-index</code>, and the locked build backend. Run the installer in an isolated environment; point any cache option only at a job-owned disposable directory because the retry can remove it.</p>
+<p>The PR core and engine-smoke workflows declare distinct Python 3.14, lock-digest cache keys with no restore prefixes. Do not assume a separate platform component in those declared keys or a restore step in every job. The standalone lint workflow selects review-pinned linter entries and hashes from the same lock and does not install the engine. Its script receives a cache-status label; the workflow does not declare a separate cache restore. Dependency-light installation checks are separate from the full dependency set.</p>
+<p>The public Local UI job runs <code>npm ci --ignore-scripts</code> directly against <code>ui/package-lock.json</code>. <code>scripts/install_ci_npm.sh</code> has a tested job-local clean-cache retry, but that job does not invoke the helper or restore a dedicated npm cache. Do not report that helper's timing as observed UI workflow performance.</p>
+<h2 id="verify-and-report">Verify and report<a class="headerlink" href="#verify-and-report" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code>python<span class="w"> </span>scripts/check_ci_dependency_lock.py
+<span class="nv">PYTHONPATH</span><span class="o">=</span>.<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>unittest<span class="w"> </span>tests.test_ci_dependency_lock<span class="w"> </span>tests.test_ci_npm_cache<span class="w"> </span>-v
+</code></pre></div>
+<p>The Python installer logs <code>dependency_install_seconds</code>, <code>cache</code> and <code>path</code>, and writes an Actions summary when available. <code>cache=hit</code> identifies the reported restore state, not proof that every package came from cache. Compare repeated runs of the same job with matching revisions, runner platform, Python/Node versions and lock digests. Separate verified restores, misses, retry paths and failures. No cold/warm improvement is asserted here.</p>
 
 
 

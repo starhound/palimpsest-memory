@@ -1010,6 +1010,8 @@
       
         
       
+        
+      
     
     
     
@@ -1126,6 +1128,34 @@
     
   
     Retrieval flow
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../holographic-memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Holographic memory and Binary Spatter Codes
   
 
     
@@ -1741,6 +1771,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#current-reuse-gap" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Current reuse gap
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -1964,7 +2005,7 @@
   <span class="md-ellipsis">
     
   
-    Optional backends
+    Authority and projections
   
 
     
@@ -1980,7 +2021,7 @@
             <span class="md-nav__icon md-icon"></span>
             
   
-    Optional backends
+    Authority and projections
   
 
           </label>
@@ -2482,6 +2523,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#current-reuse-gap" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Current reuse gap
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -2503,30 +2555,12 @@
 
 
 <h1 id="browser-artifact-trust-and-key-operations">Browser artifact trust and key operations<a class="headerlink" href="#browser-artifact-trust-and-key-operations" title="Permanent link">&para;</a></h1>
-<p>The Local UI workflow downloads the latest successful browser-runtime artifact
-from <code>main</code>. It installs that artifact only after producer identity,
-cryptographic trust, archive contents, and this job's runtime inputs all match.
-Otherwise it prepares the same runtime from signed Ubuntu apt packages and
-extracts them into runner temporary storage. GitHub describes its provenance
-route in <a href="https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations">artifact attestations</a>.</p>
+<p>The consumer looks up the most recent successful <code>main</code> producer run and tries to reuse its browser archive. Reuse requires validated run metadata, cryptographic provenance, compatible inputs and safe extraction. Without a verified artifact it prepares a rootless runtime from signed Ubuntu APT metadata instead. GitHub documents the native route in <a href="https://docs.github.com/en/actions/how-tos/secure-your-work/use-artifact-attestations/use-artifact-attestations">artifact attestations</a>.</p>
 <h2 id="public-and-private-runs">Public and private runs<a class="headerlink" href="#public-and-private-runs" title="Permanent link">&para;</a></h2>
-<p>The tracked trust mode is <code>native</code>. The public <code>main</code> producer builds, attests,
-and uploads the bundle. In private staging it builds the bundle without
-publishing an unattested artifact; consumers use signed Ubuntu packages.
-The verifier still supports operator-signed bundles for deployments that provide
-their own producer and trusted public key. This repository does not provision
-or use a signing secret.</p>
+<p>The tracked trust mode is <code>native</code>. The producer workflow is restricted to <code>main</code>; the attest/upload steps additionally require a public repository and native mode. A private build does not publish an unattested substitute. Operator-key mode is an alternate verifier protocol for a separately configured producer and trusted public keys, not a signing key provisioned by this repository.</p>
 <h2 id="what-the-consumer-verifies">What the consumer verifies<a class="headerlink" href="#what-the-consumer-verifies" title="Permanent link">&para;</a></h2>
-<p>Before archive parsing, the consumer validates successful workflow-run
-metadata. The run must be from this repository, the browser-runtime workflow,
-<code>main</code>, and a supported <code>push</code> or <code>workflow_dispatch</code> event; its run ID,
-attempt, source commit, and event must match the signed record. In operator-key
-mode it then verifies the canonical Ed25519-signed envelope against the pinned
-public key and rejects revoked key IDs. The signature binds the archive and
-manifest SHA-256 digests, source commit, workflow, run identity, event, and
-runtime-input fingerprint.</p>
-<p>After signature verification, the consumer checks the compressed archive
-hash, manifest hash, producer commit, compatibility data, and file inventory.
+<p>Before archive parsing, the consumer validates successful run metadata for the same repository, browser-runtime workflow, <code>main</code>, and a supported <code>push</code> or <code>workflow_dispatch</code> event. In native mode, <code>gh attestation verify</code> binds the archive to the repository, signer workflow, <code>refs/heads/main</code> and the producer's source commit. In operator-key mode, the verifier binds the run ID/attempt, source commit and event to a canonical Ed25519-signed envelope; it also checks the archive and manifest digests, input fingerprint and key revocation. Do not conflate the two verification paths.</p>
+<p>Archive verification checks the manifest, producer commit, compatibility data and file inventory; native attestation binds the archive bytes, while the operator envelope supplies explicit archive and manifest digests.
 Compatibility covers the package list, runtime preparation script, artifact
 builder/verifier, producer workflow, Playwright lock, and trust configuration,
 along with Ubuntu Noble, architecture, and Playwright version. The bounded
@@ -2538,9 +2572,9 @@ and writes only under runner temporary storage.
 Archive members cannot descend through symlink entries. Link chains are resolved
 against the archive inventory with explicit bounds and must remain inside the
 library tree; validation does not follow targets on the host filesystem.</p>
-<p>To claim artifact reuse, verify a public producer and a consumer that reports
-<code>source=verified-artifact</code> and passes the browser/font check. A green private
-staging check demonstrates the signed-package fallback, not artifact reuse.</p>
+<p>Do not retry an installation failure by manually extracting the archive. A failure to establish trust reaches signed APT fallback; if installation of an already selected artifact fails, the consumer step fails. Keep the verification and extraction checks intact when investigating either path.</p>
+<h2 id="current-reuse-gap">Current reuse gap<a class="headerlink" href="#current-reuse-gap" title="Permanent link">&para;</a></h2>
+<p>At public base <code>1466823</code>, <code>.github/workflows/browser-runtime.yml</code> packs, attests and uploads <code>browser-runtime.tar</code>; <code>scripts/use-browser-runtime-artifact.sh</code> looks for <code>browser-runtime.tar.gz</code> after download. The packer writes gzip regardless of suffix; the differing filenames are still a source-level mismatch. The produced file under that name cannot satisfy the consumer's file check, so do not claim native reuse from this pairing. The <a href="../ci-browser-runtime/#reproduce-and-interpret-the-checks">runtime checks</a> describe the receipt needed after a matching producer/consumer pair is available. Local verifier tests and a green fallback run are not that receipt.</p>
 
 
 

@@ -1012,6 +1012,8 @@
       
         
       
+        
+      
     
     
     
@@ -1233,6 +1235,34 @@
     
   
     Retrieval flow
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../holographic-memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Holographic memory and Binary Spatter Codes
   
 
     
@@ -1997,7 +2027,7 @@
   <span class="md-ellipsis">
     
   
-    Optional backends
+    Authority and projections
   
 
     
@@ -2013,7 +2043,7 @@
             <span class="md-nav__icon md-icon"></span>
             
   
-    Optional backends
+    Authority and projections
   
 
           </label>
@@ -2574,7 +2604,7 @@
 <ul>
 <li>
 <p><strong>1 · Architecture</strong></p>
-<p>Where clients enter, who owns facts, and why external indexes cannot become authorities.</p>
+<p>Where clients enter, why exactly one store owns records, and how SQLite authority differs from OpenSearch authority and from an optional projection.</p>
 <p><a href="../architecture/">Follow the system →</a></p>
 </li>
 <li>
@@ -2585,60 +2615,50 @@
 <li>
 <p><strong>3 · Techniques</strong></p>
 <p>BSC/HDC algebra, lexical support, entity evidence, optional embeddings and actual dispatch paths.</p>
-<p><a href="../engine-techniques/">Inspect the mechanisms →</a></p>
+<p><a href="../engine-techniques/">Inspect the mechanisms →</a> · <a href="../holographic-memory/">Understand holographic memory and BSC →</a></p>
 </li>
 </ul>
 </div>
 <h2 id="what-stores-evidence-and-what-only-helps-find-it">What stores evidence, and what only helps find it?<a class="headerlink" href="#what-stores-evidence-and-what-only-helps-find-it" title="Permanent link">&para;</a></h2>
-<p><img alt="Backend model: SQLite owns evidence and lifecycle; optional indexes return candidates, embedding providers produce vectors, and native OpenSearch has a guarded derived lifecycle." src="../assets/diagrams/backend-model.svg" /></p>
-<p><a href="../assets/diagrams/backend-model.svg">Open backend model at full size</a>. This static diagram needs no script renderer; the same boundaries are described below.</p>
 <table>
 <thead>
 <tr>
 <th>Component</th>
 <th>Responsibility</th>
-<th>Operational consequence</th>
 </tr>
 </thead>
 <tbody>
 <tr>
-<td>SQLite evidence store</td>
-<td>Authoritative facts, source/review lineage, scope and lifecycle state</td>
-<td>Keep on local storage; back up identity and required key sidecars, not just vectors</td>
+<td>SQLite authority (default)</td>
+<td>Owns local facts, review and source evidence, revisions, scope, and lifecycle. The full local workflow uses this mode.</td>
 </tr>
 <tr>
-<td>Native retrieval</td>
-<td>Default hybrid lexical/BSC/entity scoring; separate plain lexical and explicit-policy routes</td>
-<td>Works without an embedding API; inspect per-result native scoring status</td>
+<td>OpenSearch authority (experimental)</td>
+<td>Owns records, scope, and revision state in a dedicated index, with each record's embedding in the same document. This MCP mode never opens SQLite or falls back to it. It is not full feature parity.</td>
 </tr>
 <tr>
-<td>Optional vector/index backend</td>
-<td>Derived candidate lookup/projection</td>
-<td>Availability or similarity does not authorize recall; SQLite eligibility still applies</td>
+<td>Embedding provider</td>
+<td>Converts input into a dense vector for a configured model. It does not own facts or decide access.</td>
 </tr>
 <tr>
-<td>Optional embedding provider</td>
-<td>Converts content/query into vectors</td>
-<td>Separate from index storage; provider/model/dimension changes need compatibility and validation checks</td>
+<td>Optional projection</td>
+<td>Stores derived vectors or other candidate data. It can be rebuilt and cannot make an ineligible record eligible.</td>
 </tr>
 <tr>
-<td>Native OpenSearch lifecycle</td>
-<td>Optional tracked materialization and cleanup with destination identity and exact readback</td>
-<td>Requires explicit operator setup; selection does not backfill data</td>
+<td>Binary Spatter Code (BSC)</td>
+<td>Deterministic binary representation computed by the built-in holographic memory machinery. Its similarity is neither a learned semantic score nor proof a claim is true.</td>
 </tr>
 </tbody>
 </table>
-<p>An embedding provider is not the evidence database, and a vector server is not the model producing its vectors. A configured backend name does not prove a remote service was called. Optional backend adapters and explicit projection tooling have their own <a href="../backends/">validation and lifecycle gates</a>; do not infer production readiness from adapter presence. The native OpenSearch lifecycle is implemented; shared authoritative storage and activation in a particular deployment are separate claims.</p>
+<p>Start with <a href="../architecture/">Architecture</a> for the two data paths, or <a href="../backends/">Backends</a> to choose a mode. An OpenSearch <strong>projection</strong> is an optional index serving a SQLite-authoritative deployment. <a href="../opensearch-memory-authority/">OpenSearch <strong>authority</strong></a> is a different deployment mode, not that projection with a different name.</p>
 <h2 id="follow-one-claim-through-the-engine">Follow one claim through the engine<a class="headerlink" href="#follow-one-claim-through-the-engine" title="Permanent link">&para;</a></h2>
 <ol>
-<li>Capture creates source evidence and, for supported paths, a pending candidate.</li>
-<li>Review binds an exact claim to evidence or explicit confirmation; it is not automatic truth adjudication.</li>
-<li>Retrieval chooses candidates, then enforces scope, provenance and lifecycle eligibility before bounded context delivery.</li>
-<li>Correction supersedes a claim while retaining lineage; conflicts and stale evidence need their own decisions.</li>
-<li>A <a href="../retrieval/#compare-impact-and-review-a-process-local-change">freshness impact preview</a> compares a proposed age policy without changing facts; explicit reviewed activation is local to one process.</li>
-<li>Forgetting suppresses recall. Retention and external cleanup have separate preview/confirmation/receipt obligations.</li>
+<li><strong>Write or review it.</strong> The SQLite workflow can admit an explicit fact or promote a candidate through review. OpenSearch authority commits a memory and its embedding together, with revision checks on correction and forgetting.</li>
+<li><strong>Find candidates.</strong> A SQLite hybrid call starts from a bounded deterministic candidate set. An OpenSearch hybrid call draws from scoped lexical and vector queries. Plain search and special policy routes can select differently; hybrid does not mean every signal runs on every request.</li>
+<li><strong>Rank candidates that qualify.</strong> SQLite's built-in BSC and entity scores contribute to its default hybrid ranking; learned embeddings are optional there. OpenSearch authority combines lexical rank, dense similarity, BSC, and entity match after checking candidate revisions.</li>
+<li><strong>Return bounded evidence or abstain.</strong> Scope, current revision, and route-specific evidence checks can rule out candidates. An empty result is not permission to invent an answer or search a different authority.</li>
 </ol>
-<p>Run the <a href="../guides/#disposable-capture-to-retention-lab">disposable lifecycle lab</a> to observe these transitions. The <a href="../memory/">existing lifecycle diagram</a> and <a href="../retrieval/">retrieval routing diagram</a> remain the detailed flows.</p>
+<p>For a local exercise, start with <a href="../memory/">Capture and review</a>. For route selection and score meanings, see <a href="../retrieval/">Retrieval flow</a>.</p>
 <h2 id="compare-selection-before-changing-defaults">Compare selection before changing defaults<a class="headerlink" href="#compare-selection-before-changing-defaults" title="Permanent link">&para;</a></h2>
 <p>An administrator can <a href="../retrieval/#compare-presentation-policies-on-a-shared-query-window">compare lexical/diversity presentation policies</a>
 on a single authorized query window. The report gives IDs, rank changes and

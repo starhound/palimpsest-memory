@@ -1010,6 +1010,8 @@
       
         
       
+        
+      
     
     
     
@@ -1126,6 +1128,34 @@
     
   
     Retrieval flow
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../holographic-memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Holographic memory and Binary Spatter Codes
   
 
     
@@ -1636,6 +1666,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#create-a-synthetic-fixture-artifact" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Create a synthetic fixture artifact
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#verify" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1964,7 +2005,7 @@
   <span class="md-ellipsis">
     
   
-    Optional backends
+    Authority and projections
   
 
     
@@ -1980,7 +2021,7 @@
             <span class="md-nav__icon md-icon"></span>
             
   
-    Optional backends
+    Authority and projections
   
 
           </label>
@@ -2461,6 +2502,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#create-a-synthetic-fixture-artifact" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Create a synthetic fixture artifact
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#verify" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2503,7 +2555,14 @@
 
 
 <h1 id="offline-snapshot-verification-and-comparison">Offline snapshot verification and comparison<a class="headerlink" href="#offline-snapshot-verification-and-comparison" title="Permanent link">&para;</a></h1>
-<p>Snapshots contain reviewed synthetic fixtures only. Hashes establish internal integrity, <strong>not authenticated origin</strong>. A caller can mint a consistent report; neither verification nor comparison promotes its data to memory or executes conversations.</p>
+<p>These are offline <strong>corpus</strong> snapshots for reviewed synthetic fixtures, not SQLite backup evidence, OpenSearch index snapshots, release attestations or record retention receipts. Hashes establish internal integrity, <strong>not authenticated origin</strong>. A caller can mint a consistent report; neither verification nor comparison promotes its data to memory or executes conversations. For durable data, use <a href="../recovery/">backup and recovery</a>.</p>
+<h2 id="create-a-synthetic-fixture-artifact">Create a synthetic fixture artifact<a class="headerlink" href="#create-a-synthetic-fixture-artifact" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code><span class="nv">PYTHONPATH</span><span class="o">=</span>.<span class="w"> </span>python<span class="w"> </span>scripts/snapshot_corpus.py<span class="w"> </span>--corpus<span class="w"> </span>/local/fixtures/reviewed.json<span class="w"> </span>--output<span class="w"> </span>/local/artifacts/snapshot.json
+</code></pre></div>
+<p>Review the source file for synthetic-only content first. The creation script takes
+an explicit input, writes to a new path (or stdout if <code>--output</code> is omitted), and
+does not run an evaluation. A passing verify result does not establish who
+reviewed the fixture or certify semantic retrieval, release or runtime behavior.</p>
 <h2 id="verify">Verify<a class="headerlink" href="#verify" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code>python<span class="w"> </span>-m<span class="w"> </span>palimpsest.corpus_snapshot<span class="w"> </span>verify<span class="w"> </span>/local/artifacts/snapshot.json
 </code></pre></div>
@@ -2516,6 +2575,7 @@
 <p>Both snapshots must first verify. The report separates corpus drift from commit/dirty-tree/runner/detector provenance changes and policy/model/corpus version changes. It reports counts of added, removed and changed effective records, with at most the requested number of record IDs in total (1–1,000). Text and paths are never included. Exclusion reason changes are separate from effective record changes: changing excluded-only policy can alter corpus identity without altering included data.</p>
 <p>Exit status is <code>0</code> for a valid verify or identical snapshots, <code>1</code> for valid comparison with drift, and <code>2</code> for invalid/unavailable input. Errors use a fixed JSON reason without paths, rejected fields or corpus text. Commands never modify input files. Equivalent corpus hashes do not imply equivalent runner code; a differing runner hash is explicitly reported.</p>
 <p>The regression suite uses synthetic fixtures and disposable local files. It does not establish semantic retrieval benefit or validate real-conversation datasets. No production database or service configuration is changed.</p>
+<p>Source: <code>scripts/snapshot_corpus.py</code>, <code>palimpsest/corpus_snapshot.py</code>, <code>tests/test_corpus_snapshot.py</code>.</p>
 
 
 

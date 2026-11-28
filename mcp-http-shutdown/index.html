@@ -1010,6 +1010,8 @@
       
         
       
+        
+      
     
     
     
@@ -1126,6 +1128,34 @@
     
   
     Retrieval flow
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../holographic-memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Holographic memory and Binary Spatter Codes
   
 
     
@@ -1905,7 +1935,7 @@
   <span class="md-ellipsis">
     
   
-    Optional backends
+    Authority and projections
   
 
     
@@ -1921,7 +1951,7 @@
             <span class="md-nav__icon md-icon"></span>
             
   
-    Optional backends
+    Authority and projections
   
 
           </label>
@@ -2414,7 +2444,10 @@
 
 
 <h1 id="mcp-http-signal-shutdown">MCP HTTP signal shutdown<a class="headerlink" href="#mcp-http-signal-shutdown" title="Permanent link">&para;</a></h1>
-<p>The MCP HTTP CLI has an opt-in signal shutdown path. Start it with
+<p>The SQLite MCP HTTP CLI (<code>palimpsest-mcp-http --storage-backend sqlite</code>) has an
+opt-in signal shutdown path. OpenSearch authority refuses supervised drain
+options; stdio and embedded apps do not inherit the CLI process supervisor.
+Start the SQLite listener with
 <code>--drain-on-exit</code>; <code>--drain-timeout-ms</code> accepts an integer from <strong>0 through
 30,000 ms</strong> and defaults to <strong>1,000 ms</strong>. Without the opt-in, the CLI keeps the
 direct Uvicorn launcher and its existing admission and lifespan behavior.</p>
@@ -2465,6 +2498,13 @@ unknown outcome; the supervisor never retries it. These checks do not claim
 that a killed operation was rolled back. The supervisor never sweeps unrelated
 or detached process IDs; any separately owned worker must enforce its own
 parent-death and deadline cleanup.</p>
+<p>For a controlled cutover, stop new client traffic, signal the supervised parent
+once, and verify exit, remaining-work warnings and authoritative mutation
+readback before switching writers. Set the outer process manager's grace above
+the intended supervisor budget, or it can truncate the process lifecycle.
+<a href="../operations/#bounded-mcp-embedding-host-drain">Operations</a> covers the
+separate terminal fence for application embedders.</p>
+<p>Source: <code>adapters/palimpsest_mcp_http.py</code>, <code>adapters/palimpsest_mcp.py</code>, <code>adapters/mcp_http_admission.py</code>, <code>adapters/mcp_execution.py</code>, <code>tests/test_mcp_http_supervisor.py</code>, <code>tests/test_mcp_queue_drain.py</code>.</p>
 
 
 

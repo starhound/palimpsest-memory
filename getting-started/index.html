@@ -1156,6 +1156,8 @@
       
         
       
+        
+      
     
     
     
@@ -1272,6 +1274,34 @@
     
   
     Retrieval flow
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../holographic-memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Holographic memory and Binary Spatter Codes
   
 
     
@@ -2036,7 +2066,7 @@
   <span class="md-ellipsis">
     
   
-    Optional backends
+    Authority and projections
   
 
     
@@ -2052,7 +2082,7 @@
             <span class="md-nav__icon md-icon"></span>
             
   
-    Optional backends
+    Authority and projections
   
 
           </label>
@@ -2675,6 +2705,12 @@
 </tbody>
 </table>
 <h2 id="choose-sqlite-or-opensearch-authority">Choose SQLite or OpenSearch authority<a class="headerlink" href="#choose-sqlite-or-opensearch-authority" title="Permanent link">&para;</a></h2>
+<p>Choose based on which system must own records, not just where you want to run
+vector search. If you want local records with an external candidate index,
+keep SQLite authority and configure an explicitly supported <a href="../backend-projection/">projection</a>.
+If you want OpenSearch to own records, use its dedicated authority mode.
+See <a href="../engine/">how the engine works</a> for where BSC, dense embeddings, and
+the authority boundary meet.</p>
 <p>Use one authoritative backend per deployment. The MCP HTTP server can use
 either of the following modes; they are not interchangeable at runtime.</p>
 <table>

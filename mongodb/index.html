@@ -1010,6 +1010,8 @@
       
         
       
+        
+      
     
     
     
@@ -1126,6 +1128,34 @@
     
   
     Retrieval flow
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../holographic-memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Holographic memory and Binary Spatter Codes
   
 
     
@@ -1900,7 +1930,7 @@
   <span class="md-ellipsis">
     
   
-    Optional backends
+    Authority and projections
   
 
     
@@ -1916,7 +1946,7 @@
             <span class="md-nav__icon md-icon"></span>
             
   
-    Optional backends
+    Authority and projections
   
 
           </label>
@@ -2576,8 +2606,10 @@
 <h1 id="mongodb-derived-vector-backend">MongoDB derived vector backend<a class="headerlink" href="#mongodb-derived-vector-backend" title="Permanent link">&para;</a></h1>
 <p><code>palimpsest.mongo_vector_backend.MongoVectorStore</code> provides native PyMongo
 Collection CRUD and bounded Atlas <code>$vectorSearch</code> queries. SQLite remains the
-memory authority; this is a derived index, not an authoritative NoSQL store.
-The explicit native factory and <code>PALIMPSEST_NATIVE_VECTOR_BACKEND=mongodb</code> select this backend in the engine.</p>
+memory authority: it owns recovery, evidence, revisions and forget decisions.
+MongoDB is a selectable <strong>projection</strong>, not an MCP HTTP <code>--storage-backend</code>
+choice. The <a href="https://github.com/starhound/palimpsest-memory/blob/14668237d17816b075e2706474c03493dffbe968/palimpsest/mongo_vector_backend.py">native adapter is implemented in this source tree</a>;
+record authority and live-service certification are not part of that support.</p>
 <h2 id="explicit-configuration">Explicit configuration<a class="headerlink" href="#explicit-configuration" title="Permanent link">&para;</a></h2>
 <p>Install the optional official driver with <code>pip install ".[mongodb]"</code> from a checkout for the URI route.</p>
 <div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">palimpsest.mongo_vector_backend</span><span class="w"> </span><span class="kn">import</span> <span class="n">MongoVectorStore</span>
@@ -2625,16 +2657,17 @@ non-unit versioned records rather than silently repairing them. Legacy metadata
 is not upgraded. Expected current content/scope/model identity and tombstones
 must still be checked against SQLite by the engine; this adapter cannot infer
 current authoritative content from a hash alone.</p>
-<p><code>search(vector, limit=10)</code> runs native <code>$vectorSearch</code> as the first pipeline
+<p>The adapter's <code>search(vector, limit=10)</code> runs native <code>$vectorSearch</code> as the first pipeline
 stage, with at most 1000 results, at most 10000 candidates, a server-side limit,
 and bounded cursor consumption. Nonpositive integer limits return no results.
 Atlas normalized cosine scores are mapped from [0, 1] to shared cosine [-1, 1];
 invalid scores, duplicate IDs, malformed identities and oversized result counts
 are rejected. This is approximate candidate retrieval, not an authorization
 filter. The returned metadata and records require authoritative admission.
-PyMongo decodes BSON batches: this module does not impose a separate byte cap
-on a single server document. <code>close()</code> closes only a client owned by the URI
-route, never an injected Collection's client.</p>
+PyMongo decodes BSON batches before the adapter can apply its
+<a href="../vendor-safeguards/#mongodb">record-size safeguard</a>; the check is not a
+pre-allocation limit on BSON decoding. <code>close()</code> closes only a client owned by
+the URI route, never an injected Collection's client.</p>
 <h2 id="verification-and-boundaries">Verification and boundaries<a class="headerlink" href="#verification-and-boundaries" title="Permanent link">&para;</a></h2>
 <p>Offline contract tests use a faithful session-free Collection fake covering
 CRUD replacement/readback, pipeline shape and score conversion, shared identity
@@ -2648,6 +2681,10 @@ A delete acknowledgement is not a deletion certificate for backups, exports,
 replicas, or historical destinations. No migration or deletion proof is issued.</p>
 <h2 id="engine-selection-and-network-policy">Engine selection and network policy<a class="headerlink" href="#engine-selection-and-network-policy" title="Permanent link">&para;</a></h2>
 <p>Set the common native selector URL, index, dimension and timeout plus <code>PALIMPSEST_NATIVE_VECTOR_DATABASE</code> and <code>PALIMPSEST_NATIVE_VECTOR_COLLECTION</code>. The URL is a private MongoDB connection URI, not an HTTP endpoint. Keep credentials in the server secret manager; generic REST bearer/basic variables refuse for this backend. Set <code>PALIMPSEST_NATIVE_VECTOR_ALLOW_REMOTE=true</code> explicitly for non-loopback seeds or SRV URIs. Default loopback mode uses <code>directConnection=True</code> to prevent replica discovery from widening network access; remote opt-in permits normal driver topology discovery. The constructor validates seed hosts and ports without DNS or network I/O. Enrichment attachment still requires the configured embedding provider; deterministic SQLite retrieval remains available without enrichment.</p>
+<p>Set <code>PALIMPSEST_NATIVE_VECTOR_BACKEND=mongodb</code> to opt in. SQLite hybrid
+reranking uses eligible record IDs; the adapter's standalone ANN query is not an
+alternative authorization path. See <a href="../backends/#retrieval-is-not-interchangeable">storage and retrieval roles</a>
+and <a href="../backend-switching/">restart-scoped switching</a>.</p>
 
 
 

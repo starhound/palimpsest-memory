@@ -1010,6 +1010,8 @@
       
         
       
+        
+      
     
     
     
@@ -1126,6 +1128,34 @@
     
   
     Retrieval flow
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../holographic-memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Holographic memory and Binary Spatter Codes
   
 
     
@@ -1900,7 +1930,7 @@
   <span class="md-ellipsis">
     
   
-    Optional backends
+    Authority and projections
   
 
     
@@ -1916,7 +1946,7 @@
             <span class="md-nav__icon md-icon"></span>
             
   
-    Optional backends
+    Authority and projections
   
 
           </label>
@@ -2530,7 +2560,11 @@
 
 
 <h1 id="shared-vector-validation">Shared vector validation<a class="headerlink" href="#shared-vector-validation" title="Permanent link">&para;</a></h1>
-<p>Derived indexes are not memory authority. Rejection must leave deterministic memory retrieval available.</p>
+<p>Numeric validity, vector compatibility and record authority are different
+checks. A valid vector is never proof that its source is current or authorized.
+In SQLite mode, enrichment failure leaves deterministic hybrid retrieval
+available; in <a href="../opensearch-memory-authority/#retrieval-behavior">OpenSearch authority mode</a>
+an invalid required embedding fails the write or hybrid query instead.</p>
 <h2 id="admitted-inputs">Admitted inputs<a class="headerlink" href="#admitted-inputs" title="Permanent link">&para;</a></h2>
 <ul>
 <li>Components must be Python integers or floats, not booleans, numeric strings, bytes or mappings. Inputs must be finite with a nonzero finite norm.</li>
@@ -2539,11 +2573,22 @@
 <li>Claimed versioned metadata requires a string <code>source_revision</code> of at most 4,096 characters. Empty revisions remain supported for legacy source rows; no revision is fabricated.</li>
 <li>Compatibility requires the complete expected model, dimension, normalization, content hash, namespace, workspace, source revision and generation policy, not an arbitrary matching subset.</li>
 </ul>
+<p>The component and batch rules are shared, but the record formats are not.
+Derived adapters validate the versioned identity envelope against the source
+when checking compatibility. OpenSearch authority pins model and dimension in
+its dedicated mapping (dimension 1–4096), validates active records at readback,
+and checks sequence number and primary term before admitting search hits.
+It does not store the derived adapter's identity envelope.</p>
 <h2 id="sqlite-behavior">SQLite behavior<a class="headerlink" href="#sqlite-behavior" title="Permanent link">&para;</a></h2>
 <p><code>get()</code> refuses malformed or nonunit versioned stored vectors without rewriting them; <code>search()</code> skips corrupt rows rather than normalizing corrupt versioned data into apparent validity. Search limits reject booleans, nonintegers and values above 1,000 before scanning. Nonpositive integer limits return no results. Keys must be nonempty strings of at most 512 characters without control characters; SQLite encoding also refuses non-UTF8 strings.</p>
 <p>Legacy unversioned records remain unversioned. Passing low-level storage validation does not make a legacy record eligible for current-memory retrieval. Migration-stage verification retains its fixed outward verification error on corrupt stage records.</p>
 <h2 id="verification-and-limits">Verification and limits<a class="headerlink" href="#verification-and-limits" title="Permanent link">&para;</a></h2>
-<p>The next-25 core regressions use disposable local databases and synthetic providers. Safeguards do not establish improved semantic task performance, live vendor acceptance, remote retention completion or reliable client tail latency. No production backfill or schema conversion is performed by these changes.</p>
+<p>See the pinned <a href="https://github.com/starhound/palimpsest-memory/blob/14668237d17816b075e2706474c03493dffbe968/palimpsest/vector_identity.py">validation helpers</a>
+and <a href="https://github.com/starhound/palimpsest-memory/blob/14668237d17816b075e2706474c03493dffbe968/tests/test_vector_compatibility_contract.py">compatibility regressions</a>.
+Disposable databases, synthetic providers and vendor fixtures test these
+boundaries, not semantic usefulness, live vendor acceptance, remote retention
+completion or client tail latency. For moving a bounded set of compatible
+vectors, see <a href="../backend-projection/">explicit projection</a>.</p>
 
 
 

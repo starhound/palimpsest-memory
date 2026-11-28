@@ -942,6 +942,28 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#read-the-layers-separately" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Read the layers separately
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#response-only-graph-selection" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Response-only graph selection
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#request-and-meaning" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1156,6 +1178,8 @@
       
         
       
+        
+      
     
     
     
@@ -1272,6 +1296,34 @@
     
   
     Retrieval flow
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../holographic-memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Holographic memory and Binary Spatter Codes
   
 
     
@@ -2036,7 +2088,7 @@
   <span class="md-ellipsis">
     
   
-    Optional backends
+    Authority and projections
   
 
     
@@ -2052,7 +2104,7 @@
             <span class="md-nav__icon md-icon"></span>
             
   
-    Optional backends
+    Authority and projections
   
 
           </label>
@@ -2533,6 +2585,28 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#read-the-layers-separately" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Read the layers separately
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#response-only-graph-selection" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Response-only graph selection
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#request-and-meaning" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2647,6 +2721,46 @@
 
 
 <h1 id="graph-activity-receipts-and-http-pull-subscriptions">Graph activity receipts and HTTP pull subscriptions<a class="headerlink" href="#graph-activity-receipts-and-http-pull-subscriptions" title="Permanent link">&para;</a></h1>
+<h2 id="read-the-layers-separately">Read the layers separately<a class="headerlink" href="#read-the-layers-separately" title="Permanent link">&para;</a></h2>
+<p>The <a href="../brain-map/">memory atlas</a> overlays several kinds of data on the same
+canvas. Do not read the animation as a replay of an agent's thoughts, model
+state, or the engine's internal ranking traversal.</p>
+<table>
+<thead>
+<tr>
+<th>What you see</th>
+<th>What produced it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Sphere positions and violet dashed comparisons</td>
+<td>A bounded <a href="../holographic-memory/">Binary Spatter Code</a> display projection and exact code comparisons within the loaded set. No recall, relationship write, or observed event.</td>
+</tr>
+<tr>
+<td>Stored links and blue illustrative flow</td>
+<td>Recorded graph relationships and optional decorative motion. Neither a return receipt nor validation of a claim.</td>
+</tr>
+<tr>
+<td>Gold recall ranks</td>
+<td>An explicit hybrid request's returned order over eligible evidence, not an order inferred from sphere geometry.</td>
+</tr>
+<tr>
+<td>Mint returned-citation signals</td>
+<td>Short-lived receipts for observed returned memory-to-citation relationships when those endpoints still pass admission. Not a trace of which ranker ran or how it reached a result.</td>
+</tr>
+<tr>
+<td>Graph selection, accepted request, or commit receipts</td>
+<td>Distinct observations of the named API boundary. A selection or request attempt is not a committed mutation; even a commit receipt does not prove network delivery.</td>
+</tr>
+</tbody>
+</table>
+<p>The local viewer's <a href="../brain-map/#short-recorded-receipt-timeline">live collection stream and short replay</a>
+are separate from the response-only and HTTP pull contracts below. The viewer
+replays only a bounded buffer of received, unexpired receipts; it does not rerun
+retrieval or expose durable history. A missing pulse can mean no compatible
+receipt was emitted, delivery was lost, or the path is no longer visible.</p>
+<h2 id="response-only-graph-selection">Response-only graph selection<a class="headerlink" href="#response-only-graph-selection" title="Permanent link">&para;</a></h2>
 <p>This source preview adds <strong>opt-in response-only selection receipts</strong> to the
 existing authenticated HTTP <code>brain_map</code> and MCP <code>memory_brain_map</code> operations.
 The source also includes the accepted bounded HTTP pull contract below. The viewer now has a separately explicit <a href="../brain-map/#observe-one-search-source-preview">Observe one search</a> workflow for one-shot returned-citation pulses. This is not continuous monitoring or production activation.</p>
@@ -3003,9 +3117,11 @@ uses credential-wide logout for this cleanup. Unknown mutation outcomes are not
 retried; an uncertain open remains bounded by its original 60-second lease.
 Earlier section-specific statements that a particular backend slice did not wire
 the viewer describe those slices, not a promise of continuous browser support.
-Only returned-citation search edges animate here; graph-selection, request and
-mutation nodes do not become inferred paths. #263 durable replay and full #258
-continuous activity remain unimplemented. No production configuration is changed.</p>
+Only returned-citation search edges animate in this one-shot workflow;
+graph-selection, request and mutation nodes do not become inferred paths. The
+separate <a href="../brain-map/#memory-overview-2d-and-cross-client-sse">collection stream</a>
+is best-effort, not a complete activity feed or durable replay service. Source
+support does not certify which behavior is enabled in a deployment.</p>
 
 
 

@@ -1012,6 +1012,8 @@
       
         
       
+        
+      
     
     
     
@@ -1131,6 +1133,34 @@
     
   
     Retrieval flow
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../holographic-memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Holographic memory and Binary Spatter Codes
   
 
     
@@ -1905,7 +1935,7 @@
   <span class="md-ellipsis">
     
   
-    Optional backends
+    Authority and projections
   
 
     
@@ -1921,7 +1951,7 @@
             <span class="md-nav__icon md-icon"></span>
             
   
-    Optional backends
+    Authority and projections
   
 
           </label>
@@ -2414,37 +2444,49 @@
 
 
 <h1 id="retrieval-policy-preview-and-rollback">Retrieval policy preview and rollback<a class="headerlink" href="#retrieval-policy-preview-and-rollback" title="Permanent link">&para;</a></h1>
-<p>Two admin operations review and apply an optional native result-presentation
-policy:</p>
+<p>Two SQLite admin operations review and apply an optional result-presentation
+policy. Use trusted Service dispatch or authenticated HTTP <code>/v1/dispatch</code>;
+these are not OpenSearch authority tools or a backend rollback.</p>
 <ul>
 <li><code>retrieval_policy_rollback_preview</code> compares the scope's current selection
   with one target version on a bounded authorized query window. It reports
   current/target versions, unsupported comparison options, the query-window
   corpus revision, changed returned IDs and a signed review token. It returns
   no content/source data and does not write audit or policy state.</li>
-<li><code>retrieval_policy_rollback_apply</code> requires the exact preview token and
-  <code>current_policy_revision</code>. It rechecks the sample and compare-and-swaps the
-  scoped selection revision in one SQLite transaction with an audit record.
-  A stale policy or changed sample refuses; preview again before retrying.</li>
+<li><code>retrieval_policy_rollback_apply</code> takes <code>review_token</code> and
+  <code>expected_policy_revision</code> (the preview's <code>current_policy_revision</code>). It
+  rechecks the sample at the original <code>as_of</code> and rejects a stale selection or
+  changed sample; preview again before retrying. The sample check precedes the
+  writer transaction. Policy compare-and-swap and success audit commit together.</li>
 </ul>
-<p>The absent state means <code>native-default-v1</code>: existing native lexical, BSC and
-entity behavior remains the default. An explicit admin apply can select one of
-the installed <code>result-diversity-v1</code> through <code>result-diversity-v4</code> policies for
-default Service <code>search</code> and <code>search_hybrid</code> calls. An explicit request policy
-takes precedence. With an active selection, <code>search_hybrid</code> uses the
-deterministic policy path and bypasses BSC and configured vector providers.
+<p>The absent state means <code>native-default-v1</code>: Service keeps its normal lexical,
+native hybrid or configured embedding route, as applicable. An explicit admin
+apply can select one of <code>result-diversity-v1</code> through <code>result-diversity-v4</code> for
+otherwise unoverridden Service <code>search</code> and <code>search_hybrid</code> calls. An explicit
+request policy, interval bound or <code>subject_id</code> bypasses the saved selection;
+<code>as_of</code> alone does not. With an applicable saved selection, <code>search_hybrid</code>
+uses the deterministic policy path and bypasses BSC and configured vectors.
 Selecting <code>native-default-v1</code> restores the original default.
 The selection is stored in a scope-hashed reserved row in the existing
 <code>documents</code> table and is independent for each namespace/workspace in the same
 database. It does not create facts or alter vectors, materializations, cleanup
-jobs or provider configuration.</p>
-<p>The preview reuses the bounded lexical query-window comparison. It does not
+jobs or provider configuration. A direct <code>Store.search*()</code> call does not read
+this Service setting, and <code>search_page</code> and <code>context_packet</code> do not inherit it.
+See the <a href="../retrieval/#1-follow-the-actual-route">retrieval route table</a>.</p>
+<p>The preview reuses the <a href="../retrieval/#compare-presentation-policies-on-a-shared-query-window">bounded lexical query-window comparison</a>,
+substituting <code>lexical-v1</code> for any <code>native-default-v1</code> arm. It does not
 simulate native BSC ranking, configured embedding-provider reranking,
 relationship traversal, normalization, typo fallback, expansion, or interval
 filters; these appear in <code>unsupported_options</code>. The IDs therefore describe the
 authorized query-window policy comparison, not a full-store or hybrid replay.
 No quality judgment is made. A source label used by diversity is not an
-independence or authority claim.</p>
+independence or authority claim. The default preview compares five results per
+arm, with up to 256 candidates, 32,768 logical steps and 200,000 SQLite
+instructions. No token is issued for incomplete comparison or a no-op target.
+Inspect <code>comparison_complete</code>, <code>policy_change_required</code>, <code>unsupported_options</code>
+and <code>changed_result_count</code> (null when incomplete) before deciding to apply.
+An empty delta in a complete sample is not proof that real hybrid order will
+stay the same.</p>
 <p>Both operations require an authenticated workspace admin. The preview token is
 bound to actor, scope, selected target, policy revision, fixed query window,
 and corpus revision. Its signature uses the active registered admin
@@ -2458,6 +2500,17 @@ return source text. The producer and consumer share a 16-KiB token limit; a
 preview refuses an oversized token instead of issuing an unusable one. Apply
 rechecks the active admin credential after acquiring the writer lock and
 returns the policy revision captured in that transaction.</p>
+<p>After applying, run a fresh rollback preview in the same scope and compare
+its <code>current_policy</code> and <code>current_policy_revision</code> with the apply response.
+Check an unoverridden positive query for the expected ranking metadata; identical
+result IDs do not prove the old ranker ran. To restore, preview
+<code>{"version":"native-default-v1"}</code> and apply its newly reviewed token. After
+an unconfirmed response, read the current policy before retrying.</p>
+<p>Source: <a href="https://github.com/starhound/palimpsest-memory/blob/1466823/palimpsest/retrieval_policy_rollback.py#L170-L308">preview and apply</a>
+and <a href="https://github.com/starhound/palimpsest-memory/blob/1466823/palimpsest/service.py#L548-L566">Service selection</a>.
+<a href="https://github.com/starhound/palimpsest-memory/blob/1466823/tests/test_retrieval_policy_rollback.py">Rollback tests</a>
+cover authorization, no provider calls, scoped writes, restart, restoration,
+concurrent CAS, rotated credentials and stale samples.</p>
 
 
 

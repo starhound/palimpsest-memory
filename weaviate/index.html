@@ -1010,6 +1010,8 @@
       
         
       
+        
+      
     
     
     
@@ -1126,6 +1128,34 @@
     
   
     Retrieval flow
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../holographic-memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Holographic memory and Binary Spatter Codes
   
 
     
@@ -1900,7 +1930,7 @@
   <span class="md-ellipsis">
     
   
-    Optional backends
+    Authority and projections
   
 
     
@@ -1916,7 +1946,7 @@
             <span class="md-nav__icon md-icon"></span>
             
   
-    Optional backends
+    Authority and projections
   
 
           </label>
@@ -2578,7 +2608,9 @@
 REST <code>/v1/objects</code> and <code>/v1/graphql</code> protocols directly, without a gateway or
 additional Python dependencies. This is a candidate-only derived index. SQLite
 remains authoritative for facts, scope, provenance, revisions and tombstones.
-A vector match must never itself authorize a fact or bypass Store validation.</p>
+This is not an MCP HTTP <code>--storage-backend</code> choice. A vector match cannot
+authorize a fact or bypass Store validation. See the pinned
+<a href="https://github.com/starhound/palimpsest-memory/blob/14668237d17816b075e2706474c03493dffbe968/palimpsest/weaviate_vector_backend.py">native source</a>.</p>
 <h2 id="explicit-lifecycle">Explicit lifecycle<a class="headerlink" href="#explicit-lifecycle" title="Permanent link">&para;</a></h2>
 <p>The native factory and explicit engine selector support <code>weaviate</code>. Constructing or closing an instance performs no network I/O.</p>
 <div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">palimpsest.weaviate_vector_backend</span><span class="w"> </span><span class="kn">import</span> <span class="n">WeaviateVectorBackend</span>
@@ -2642,12 +2674,14 @@ anonymous requests. There is no implicit retry.</p>
 native request shapes, create/update/get/delete, bearer attachment, schema
 inspection/creation, validation, score conversion and failure sanitization.
 A bounded-read probe also checks read size and response closure.</p>
-<p>These are protocol fixture tests, not a claim of a verified live Weaviate
-installation, production enablement or cross-version certification. This slice
-does not implement SDK support, distributed transactions,
+<p>These are protocol fixture tests for code present in this tree, not a claim of a
+verified live Weaviate installation, enablement or cross-version certification.
+The adapter does not implement SDK support, distributed transactions,
 retention identity, physical erasure or deletion certificates. A successful
 class-bound delete is not proof that historical destinations, backups or other
 derived copies were erased. Factory selection is tested through ResearchLayer; live deployment and migration require their own gates.</p>
+<p>See <a href="../vendor-safeguards/#weaviate">vendor safeguards</a> for response verification
+and why a replacement is not compare-and-swap.</p>
 <p>Protocol references:</p>
 <ul>
 <li><a href="https://docs.weaviate.io/weaviate/api/rest">Official REST API reference</a></li>
@@ -2657,6 +2691,10 @@ derived copies were erased. Factory selection is tested through ResearchLayer; l
 </ul>
 <h2 id="engine-configuration">Engine configuration<a class="headerlink" href="#engine-configuration" title="Permanent link">&para;</a></h2>
 <p>Set <code>PALIMPSEST_NATIVE_VECTOR_BACKEND=weaviate</code>, URL, DIMENSION and INDEX (the INDEX names the class, e.g. <code>PalimpsestVector</code>) with the shared native prefix. Bearer API key, timeout and explicit remote opt-in are supported. Only unnamed <code>vector</code> fields and bearer/none authentication are supported; conflicting auth refuses. The engine selector pins dimensions without network I/O. Index schema is still initialized only by an explicit operator call; selection never starts a service or backfills data.</p>
+<p>The embedding provider is configured separately. SQLite hybrid reranking looks
+up vectors for already eligible SQLite records rather than trusting standalone
+<code>nearVector</code> results. See <a href="../backends/#retrieval-is-not-interchangeable">retrieval boundaries</a>
+and <a href="../backend-switching/">backend switching</a>.</p>
 
 
 

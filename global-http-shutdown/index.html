@@ -1010,6 +1010,8 @@
       
         
       
+        
+      
     
     
     
@@ -1126,6 +1128,34 @@
     
   
     Retrieval flow
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../holographic-memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Holographic memory and Binary Spatter Codes
   
 
     
@@ -1905,7 +1935,7 @@
   <span class="md-ellipsis">
     
   
-    Optional backends
+    Authority and projections
   
 
     
@@ -1921,7 +1951,7 @@
             <span class="md-nav__icon md-icon"></span>
             
   
-    Optional backends
+    Authority and projections
   
 
           </label>
@@ -2414,7 +2444,8 @@
 
 
 <h1 id="global-http-signal-shutdown">Global HTTP signal shutdown<a class="headerlink" href="#global-http-signal-shutdown" title="Permanent link">&para;</a></h1>
-<p>The <code>adapters.global_http</code> CLI handles SIGINT and SIGTERM with a bounded
+<p>The SQLite JSON HTTP entry point (<code>palimpsest-global</code>, <code>adapters/global_http.py</code>)
+handles SIGINT and SIGTERM with a bounded
 request drain. The default <code>--shutdown-timeout</code> is <strong>5 seconds</strong> and accepts a
 finite value from <strong>0 through 300 seconds</strong>. Invalid values are refused before
 the database directory is created. Embedding callers of <code>serve()</code> retain
@@ -2439,11 +2470,18 @@ HTTP response is sent; if shutdown expires during that interval, the client may
 lose the acknowledgement and the outcome is unknown. Reconcile by reading the
 authoritative store or using the operation's idempotency contract. A missing
 response, timeout or reset never authorizes a blind retry.</p>
+<p>At cutover, stop routing new traffic, signal the owned process, and check its
+exit and logs for unfinished handlers before transferring writer ownership. A
+load-balancer timeout is not evidence of drain success. Verify the next
+listener's authenticated health and independent scoped readback. This policy
+does not fence separate MCP, stdio, maintenance CLI or external writers; see
+<a href="../deployment/#upgrade-procedure">deployment</a> and <a href="../mcp-http-shutdown/">MCP shutdown</a>.</p>
 <p>The disposable subprocess tests cover an admitted slow read that completes
 within the drain, refusal of post-signal requests, a committed write whose
 response is lost after the configured timeout, and invalid startup timeout
 configuration. They do not establish a hard process-exit deadline or cancel an
 in-flight synchronous operation.</p>
+<p>Source: <code>adapters/global_http.py</code>, <code>adapters/http_admission.py</code>, <code>palimpsest/source_refresh.py</code>, <code>tests/test_global_http_shutdown.py</code>.</p>
 
 
 

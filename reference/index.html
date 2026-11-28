@@ -1010,6 +1010,8 @@
       
         
       
+        
+      
     
     
     
@@ -1126,6 +1128,34 @@
     
   
     Retrieval flow
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../holographic-memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Holographic memory and Binary Spatter Codes
   
 
     
@@ -1898,7 +1928,7 @@
   <span class="md-ellipsis">
     
   
-    Optional backends
+    Authority and projections
   
 
     
@@ -1914,7 +1944,7 @@
             <span class="md-nav__icon md-icon"></span>
             
   
-    Optional backends
+    Authority and projections
   
 
           </label>
@@ -2403,6 +2433,45 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Client contracts">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#how-to-read-the-operation-catalog" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        How to read the operation catalog
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#find-an-operation-by-task" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Find an operation by task
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#maintainer-entry-points-outside-the-catalog" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Maintainer entry points outside the catalog
+      
+    </span>
+  </a>
+  
 </li>
       
         <li class="md-nav__item">
@@ -2453,7 +2522,94 @@
 <ul>
 <li><strong><a href="../api/">HTTP and Python entry points</a></strong> — request/response shape, scope boundaries and refusal behavior.</li>
 <li><strong><a href="operations/">Operation catalog</a></strong> — generated arguments, permissions and replay support. It is a lookup table, not a tutorial or a promise that every transport exposes every operation.</li>
+<li><strong><a href="../api/#mcp-discovery-and-opensearch-authority">OpenSearch authority tools</a></strong> — the separate eight-tool contract. No full SQLite Service parity.</li>
+<li><strong><a href="../agents/">Agent setup and provider contracts</a></strong> — stdio installer, Hermes tool discovery, credential binding and optional native context hooks. See <code>palimpsest/installer.py</code>, <code>palimpsest/client_setup.py</code>, <code>adapters/hermes.py</code> and <code>adapters/hermes_runtime_hooks.py</code>.</li>
 </ul>
+<h3 id="how-to-read-the-operation-catalog">How to read the operation catalog<a class="headerlink" href="#how-to-read-the-operation-catalog" title="Permanent link">&para;</a></h3>
+<p>The generated file is kept byte-for-byte in sync with <code>scripts/generate_docs_reference.py</code>. Registry metadata comes from <code>contracts/operations.py</code> and <code>contracts/knowledge.py</code>; execution and audit policies are bound in <code>contracts/execution.py</code> and enforced by <code>palimpsest/service.py</code>. See <code>ALIASES</code> in <code>contracts/operations.py</code> for compatibility names. The <strong>principal required</strong> column is operation metadata, not permission to use a remote route anonymously. <strong>Mutating</strong> is also an admission classification; an operation classified as a read can still create audit or derived state. Conversely, a logical read such as <code>context_packet</code> uses the mutation dispatch lane. <strong>Replay</strong> means an operation-specific contract, not blanket exactly-once behavior. Reuse the original request ID and payload only where supported; inspect receipts on unknown outcomes.</p>
+<p>Not all catalog entries are usable everywhere: <code>backup</code>/<code>restore</code> are disabled compatibility commands; use the recovery drill. <code>purge_expired</code> is not the supported retention purge, and source authorization secret material uses dedicated routes. Inspect the <a href="../api/#transport-and-support-map">transport and route map</a>, the exact handler and the deployed MCP tool list for availability and validation.</p>
+<h2 id="find-an-operation-by-task">Find an operation by task<a class="headerlink" href="#find-an-operation-by-task" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Need</th>
+<th>SQLite Service examples and their workflow</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Recall, cursor-bound pagination and bounded context</td>
+<td><a href="operations/#search"><code>search</code></a>, <a href="operations/#search_hybrid"><code>search_hybrid</code></a>, <a href="operations/#search_page"><code>search_page</code></a>, <a href="operations/#context_packet"><code>context_packet</code></a>, <code>inspect_context</code>, <code>temporal_normalize</code>, <code>search_capabilities</code>, <code>retrieval_attribution</code> and feedback. <a href="../retrieval/">Retrieval guide</a>; <code>palimpsest/search_pagination.py</code>, <code>palimpsest/retrieval.py</code>, <code>palimpsest/service.py</code>.</td>
+</tr>
+<tr>
+<td>Write, review, correct, forget</td>
+<td><a href="operations/#remember"><code>remember</code></a>, <a href="operations/#ingest_turn"><code>ingest_turn</code></a>, <code>candidate_*</code>, <code>capture_consent_*</code>, <code>correct</code>, <code>correction_*</code>, <code>forget</code>, <code>forget_cleanup_process</code>, <code>retention_*</code>. <a href="../memory/">Memory lifecycle</a>, <a href="../recovery/#deletion-limits">retention</a>; <code>palimpsest/store.py</code>, <code>palimpsest/retention.py</code>, <code>palimpsest/capture_consent.py</code>.</td>
+</tr>
+<tr>
+<td>Inspect evidence, resolve conflicts or revise policy</td>
+<td><code>provenance_*</code>, <code>stale_*</code>, <code>conflict_*</code>, <code>evidence_*</code>, <code>entity_identity_*</code>, <code>freshness_policy_*</code>, <code>retrieval_policy_*</code>, <code>retrieval_diagnostics</code>. <a href="../retrieval/">Retrieval and policy review</a>, <a href="../retrieval-policy-rollback/">rollback</a>; <code>palimpsest/service.py</code>, <code>palimpsest/freshness_impact.py</code>, <code>palimpsest/retrieval_policy_rollback.py</code>.</td>
+</tr>
+<tr>
+<td>Distinguish BSC recall from derived state maintenance</td>
+<td><code>bsc_sequence_recall</code>, <code>bsc_association_recall</code>, low-level <code>bsc_put_*</code>/<code>bsc_query_*</code>, and <code>bsc_*projection*</code> lifecycle. <a href="../engine-techniques/">Engine techniques</a>; <code>palimpsest/bsc_sequence.py</code>, <code>palimpsest/bsc_association.py</code>, <code>palimpsest/bsc_projection.py</code>.</td>
+</tr>
+<tr>
+<td>Inspect the workspace or activity</td>
+<td><code>list_facts</code>, <code>inspect</code>, <code>brain_map</code>, <code>memory_representations</code>, <code>lifecycle_summary</code>; dedicated graph and collection activity routes. <a href="../local-ui/">Workspace UI</a>, <a href="../graph-activity/">activity</a>; <code>adapters/local_ui.py</code>, <code>palimpsest/graph_activity.py</code>.</td>
+</tr>
+<tr>
+<td>Sessions, tasks, handoffs and agent feedback</td>
+<td><code>session_*</code>, <code>working_memory_*</code>, <code>workflow_*</code>, <code>prospective_*</code>, <code>document</code>, <code>doc_sync</code>, <code>outcome_feedback</code>, <code>usefulness_feedback</code>. <a href="../sessions/">Sessions</a>, <a href="../handoff-validation/">handoff verification</a>, <a href="../autonomous-loop/">autonomous-loop receipts</a>; <code>palimpsest/session_handoff.py</code>, <code>palimpsest/store.py</code>, <code>palimpsest/autonomous_loop.py</code>.</td>
+</tr>
+<tr>
+<td>Source connections, document RAG and reviewed promotion</td>
+<td><code>source_*</code>, <code>knowledge_status</code>, plus separate OAuth secret endpoints. <a href="../sources/">Sources</a>, <a href="../source-connections/">provider setup</a>; <code>contracts/knowledge.py</code>, <code>palimpsest/knowledge_service.py</code>, <code>adapters/source_auth_transport.py</code>.</td>
+</tr>
+<tr>
+<td>Repository registration/indexing and evidence</td>
+<td><code>code_*</code> operations: reviewed registration and paths, refresh, search, graph and task context. <a href="../coding/">Code intelligence</a>; <code>palimpsest/code_index.py</code>, <code>palimpsest/repository_registration.py</code>, <code>palimpsest/coding.py</code>.</td>
+</tr>
+<tr>
+<td>Operator inspection and administrative changes</td>
+<td><code>health</code>, <code>research_health</code>, <code>trace_status</code>, <code>lifecycle_integrity</code>, <code>maintenance_report</code>, <code>audit_*</code>, <code>credential_*</code>, <code>engine_settings_*</code>, <code>native_tls_inspect</code>. <a href="../operations/#diagnostics-and-telemetry">Diagnostics</a>, <a href="../security/">IAM</a>, <a href="../api/#administrative-settings">settings surfaces</a>.</td>
+</tr>
+</tbody>
+</table>
+<h2 id="maintainer-entry-points-outside-the-catalog">Maintainer entry points outside the catalog<a class="headerlink" href="#maintainer-entry-points-outside-the-catalog" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Task</th>
+<th>Entry point and limit</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Start, inspect or uninstall a client</td>
+<td><code>palimpsest install</code>, <code>doctor</code>, <code>uninstall</code> (<code>palimpsest/installer.py</code>). An optional probe is not model-task evidence. <code>palimpsest-cli --help</code> enumerates the SQLite local subset (<code>palimpsest/cli.py</code>).</td>
+</tr>
+<tr>
+<td>Operator control and diagnostics</td>
+<td><code>service-mode-read</code>, <code>service-mode-configure</code>, <code>operator-bundle</code>, <code>opensearch-drift-audit</code>, <code>retrieval-diagnostics</code> under <code>palimpsest-cli</code>; see <a href="../operations/">operations</a> and <a href="../degraded-read-only-mode/">degraded mode</a>. <code>palimpsest-audit keygen/checkpoint/verify</code> (<code>palimpsest/audit_cli.py</code>) handles independently retained audit evidence.</td>
+</tr>
+<tr>
+<td>Recovery and migration</td>
+<td><code>python -m palimpsest.recovery_drill</code>, <code>scripts/compare_recovery_state.py</code>, <code>python -m palimpsest.legacy_schema_preflight</code>, <code>python -m palimpsest.legacy_migration</code>; <a href="../recovery/">recovery</a> separates diagnostics, validated copies and writer cutover.</td>
+</tr>
+<tr>
+<td>Projection and backend change</td>
+<td><code>python -m palimpsest.backend_projection</code> and <code>python -m palimpsest.backend_lifecycle</code>; see <a href="../backend-projection/">projection</a> and <a href="../backend-switching/">parity</a>. <code>scripts/inspect_bsc_bindings.py</code> and <code>scripts/reconcile_bsc_bindings.py</code> are distinct local maintenance workflows, not authority migration or permission to auto-approve evidence.</td>
+</tr>
+<tr>
+<td>Connected-source helper and loop runner</td>
+<td><code>palimpsest-source-connect</code> (<code>palimpsest/source_connect_cli.py</code>) uses a dashboard pairing flow; <code>palimpsest-loop</code> (<code>palimpsest/autonomous_loop.py</code>) is a bounded receipt workflow, not an unrestricted background execution grant.</td>
+</tr>
+<tr>
+<td>Synthetic evidence and release checks</td>
+<td><code>scripts/snapshot_corpus.py</code>, <code>python -m palimpsest.corpus_snapshot</code>, <code>scripts/run_discovery.py</code>, <code>palimpsest-deployment-plan</code> (<code>palimpsest/deployment_plan.py</code>), <code>scripts/check_release_contract.py</code> and <code>scripts/verify_release_promotion.py</code>. <a href="../deployment/">Deployment</a>, <a href="../snapshot-verification/">snapshot verification</a>, <a href="../development/">development</a>. Verification is not deployment authorization.</td>
+</tr>
+</tbody>
+</table>
 <h2 id="optional-search-and-vector-backends">Optional search and vector backends<a class="headerlink" href="#optional-search-and-vector-backends" title="Permanent link">&para;</a></h2>
 <p>Read <a href="../backends/">the backend overview</a> first. Then choose the specific question:</p>
 <table>

@@ -1010,6 +1010,8 @@
       
         
       
+        
+      
     
     
     
@@ -1126,6 +1128,34 @@
     
   
     Retrieval flow
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../holographic-memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Holographic memory and Binary Spatter Codes
   
 
     
@@ -1468,6 +1498,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#choose-the-authority-first" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Choose the authority first
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#local-compose-service" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1475,6 +1516,34 @@
       
     </span>
   </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#first-start-runbook" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        First-start runbook
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="First-start runbook">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#authority-specific-configuration" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Authority-specific configuration
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
   
 </li>
       
@@ -1975,7 +2044,7 @@
   <span class="md-ellipsis">
     
   
-    Optional backends
+    Authority and projections
   
 
     
@@ -1991,7 +2060,7 @@
             <span class="md-nav__icon md-icon"></span>
             
   
-    Optional backends
+    Authority and projections
   
 
           </label>
@@ -2472,6 +2541,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#choose-the-authority-first" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Choose the authority first
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#local-compose-service" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2479,6 +2559,34 @@
       
     </span>
   </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#first-start-runbook" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        First-start runbook
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="First-start runbook">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#authority-specific-configuration" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Authority-specific configuration
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
   
 </li>
       
@@ -2525,30 +2633,82 @@
 
 
 <h1 id="deployment">Deployment<a class="headerlink" href="#deployment" title="Permanent link">&para;</a></h1>
+<h2 id="choose-the-authority-first">Choose the authority first<a class="headerlink" href="#choose-the-authority-first" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Intended installation</th>
+<th>Process and durable state</th>
+<th>Deployment boundary</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Full engine, local</td>
+<td><code>palimpsest-cli</code> or <code>palimpsest-mcp</code>; authoritative SQLite on a local filesystem</td>
+<td>Filesystem owner is trusted. Use the <a href="../agents/#mcp-clients">client installer</a> for supported stdio clients.</td>
+</tr>
+<tr>
+<td>Full engine, authenticated service</td>
+<td><code>palimpsest-global</code> for JSON HTTP; optionally <code>palimpsest-mcp-http --storage-backend sqlite</code> for MCP</td>
+<td>Provision the SQLite registry first. These are separate listeners, not interchangeable URLs.</td>
+</tr>
+<tr>
+<td>Narrow OpenSearch memory authority</td>
+<td><code>palimpsest-mcp-http --storage-backend opensearch</code>; scoped OpenSearch index</td>
+<td>Loopback MCP only, no <code>--db</code>, no SQLite fallback or full Service parity. Follow the <a href="../opensearch-memory-authority/">authority runbook</a>.</td>
+</tr>
+<tr>
+<td>Browser UI</td>
+<td><code>palimpsest-ui</code> in front of SQLite JSON HTTP, or the separate <code>python -m adapters.authority_viewer</code> bridge for OpenSearch authority</td>
+<td>Browser login is not an API credential. The authority bridge is read-only and OIDC-only. See <a href="../security/">security</a> and the <a href="../api/">support table</a>.</td>
+</tr>
+</tbody>
+</table>
+<p>Do not select the authority by changing an embedding provider or search index. Those are separate choices; <a href="../backends/">backends</a> describes projections, and <a href="../recovery/">recovery</a> defines what to back up.</p>
 <h2 id="local-compose-service">Local Compose service<a class="headerlink" href="#local-compose-service" title="Permanent link">&para;</a></h2>
-<div class="highlight"><pre><span></span><code>cp<span class="w"> </span>.env.example<span class="w"> </span>.env
-<span class="c1"># Set a strong token in the ignored file or your service secret manager.</span>
-<span class="c1"># Review local data ownership, UID/GID, namespace and workspace first.</span>
-<span class="nb">export</span><span class="w"> </span><span class="nv">PALIMPSEST_COMMIT</span><span class="o">=</span><span class="s2">"</span><span class="k">$(</span>git<span class="w"> </span>rev-parse<span class="w"> </span>HEAD<span class="k">)</span><span class="s2">"</span>
+<p>For a fresh SQLite JSON HTTP deployment, select a reviewed release commit or digest before running the example. On an existing service, inventory the mounted data first; do not run a fresh bootstrap on an empty replacement directory. Use an absolute local data directory and provide its owner and mode before starting. Supply <code>PALIMPSEST_TOKEN</code> through the process secret environment or a protected, ignored <code>.env</code>.</p>
+<div class="highlight"><pre><span></span><code><span class="c1"># Run from the selected clean checkout; select PALIMPSEST_DATA_DIR and UID/GID first.</span>
+<span class="nb">export</span><span class="w"> </span><span class="nv">PALIMPSEST_SOURCE_COMMIT</span><span class="o">=</span><span class="s2">"</span><span class="k">$(</span>git<span class="w"> </span>rev-parse<span class="w"> </span>HEAD<span class="k">)</span><span class="s2">"</span>
+<span class="nb">export</span><span class="w"> </span><span class="nv">PALIMPSEST_COMMIT</span><span class="o">=</span><span class="s2">"</span><span class="nv">$PALIMPSEST_SOURCE_COMMIT</span><span class="s2">"</span>
 docker<span class="w"> </span>compose<span class="w"> </span>config<span class="w"> </span>--quiet
 docker<span class="w"> </span>compose<span class="w"> </span>up<span class="w"> </span>-d<span class="w"> </span>--build
 docker<span class="w"> </span>compose<span class="w"> </span>ps
 </code></pre></div>
 <p>Compose binds HTTP to <code>127.0.0.1:15400</code>, runs as an unprivileged user, and mounts a local data directory. Make that directory writable by the configured UID/GID. Never print resolved Compose configuration containing credentials or commit <code>.env</code>.</p>
-<p>The source Compose image label is a build tag, not proof of code identity. Pin your deployment image and record <code>PALIMPSEST_COMMIT</code>; compare authenticated health with the expected Git SHA after startup. Use the latest tested release, not an arbitrary branch tip.</p>
+<p>The container listens on <code>0.0.0.0:15400</code> internally and publishes only to host loopback. <code>compose.yaml</code> runs JSON HTTP only; <code>Dockerfile</code> defaults to the <code>documents</code> extra, not <code>mcp</code> or <code>ui-sso</code>. The Compose tag and caller-supplied health stamp are not proof of image identity. Compare the authenticated health stamp against an independently recorded expected revision, and verify digest/image labels separately when deploying a release artifact. Compose uses its configured bearer for the healthcheck: rotating or revoking that credential without updating its secret input can make the container unhealthy while other credentials still work.</p>
+<h2 id="first-start-runbook">First-start runbook<a class="headerlink" href="#first-start-runbook" title="Permanent link">&para;</a></h2>
+<ol>
+<li>Record the intended revision/digest, owner, mounted database path or OpenSearch index identity, namespace, workspace, listener address, backend and client route. Save configuration separately from its secrets. On an existing SQLite store, confirm the expected database ID and rehearse the target against a restore before startup.</li>
+<li>For writable SQLite JSON HTTP, the bootstrap token seeds an admin only if the registry has no credential rows. Use that authority to provision separate least-privilege credentials, then test them. An existing registry does not take a new token from the environment. SQLite MCP HTTP does not bootstrap credentials; start it only after provisioning, with the same intended <code>--db</code>, <code>--namespace</code> and <code>--workspace</code>, and with the <code>mcp</code> extra installed. The host-side example listener is <code>palimpsest-mcp-http --db "$PALIMPSEST_DB" --namespace "$PALIMPSEST_NAMESPACE" --workspace "$PALIMPSEST_WORKSPACE" --host 127.0.0.1 --port 15300</code>.</li>
+<li>For OpenSearch authority, verify TLS, the embedding endpoint/model/dimension and index privileges before explicit <code>--initialize-authority</code>. That command verifies or creates the mapping and exits; it does not start serving, copy SQLite data or enable a projection. Start the loopback service without that flag. Keep separate read/write bearers and use the read bearer for a read-only viewer or client.</li>
+<li>Run the <a href="../operations/#check-health-and-actual-recall">authenticated health and recall checks</a>. Probe each enabled transport with the actual client: MCP initialization, discovery, health and a bounded read; browser login and scoped readback if configured. Use reviewed synthetic positive/negative controls, check missing/invalid credentials and out-of-scope results, and prove a read credential cannot perform a mutation. Prove write and readback only against an authorized disposable fixture with a suitable write credential.</li>
+<li>Test restart under the intended process owner and read back identity and the fixture again. If reboot persistence is a requirement, verify after an authorized reboot; <code>ps</code>, a running container and enabled restart policy do not establish it. Record the restore point, drain policy and owner for any later cutover.</li>
+</ol>
+<h3 id="authority-specific-configuration">Authority-specific configuration<a class="headerlink" href="#authority-specific-configuration" title="Permanent link">&para;</a></h3>
+<p>For OpenSearch authority, set <code>PALIMPSEST_OPENSEARCH_AUTHORITY_URL</code>, <code>PALIMPSEST_OPENSEARCH_AUTHORITY_INDEX</code>, <code>PALIMPSEST_OPENSEARCH_AUTHORITY_DIMENSION</code>, and the backend TLS/authentication settings. Set <code>REMOTE_GPU_EMBEDDING_URL</code> and <code>REMOTE_GPU_EMBEDDING_MODEL</code> explicitly; configure the provider credential separately if required. Do not also set <code>PALIMPSEST_NATIVE_VECTOR_BACKEND</code>. Set <code>PALIMPSEST_OPENSEARCH_AUTHORITY_READ_TOKEN</code> and <code>PALIMPSEST_OPENSEARCH_AUTHORITY_WRITE_TOKEN</code> for serving; the CLI's initialization branch does not start an MCP listener or provision client credentials.</p>
+<div class="highlight"><pre><span></span><code><span class="c1"># With the mcp extra installed and the authority environment supplied:</span>
+palimpsest-mcp-http<span class="w"> </span>--storage-backend<span class="w"> </span>opensearch<span class="w"> </span>--initialize-authority<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--namespace<span class="w"> </span><span class="s2">"</span><span class="nv">$PALIMPSEST_NAMESPACE</span><span class="s2">"</span><span class="w"> </span>--workspace<span class="w"> </span><span class="s2">"</span><span class="nv">$PALIMPSEST_WORKSPACE</span><span class="s2">"</span>
+palimpsest-mcp-http<span class="w"> </span>--storage-backend<span class="w"> </span>opensearch<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--namespace<span class="w"> </span><span class="s2">"</span><span class="nv">$PALIMPSEST_NAMESPACE</span><span class="s2">"</span><span class="w"> </span>--workspace<span class="w"> </span><span class="s2">"</span><span class="nv">$PALIMPSEST_WORKSPACE</span><span class="s2">"</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--host<span class="w"> </span><span class="m">127</span>.0.0.1<span class="w"> </span>--port<span class="w"> </span><span class="s2">"</span><span class="nv">$PALIMPSEST_MCP_PORT</span><span class="s2">"</span>
+</code></pre></div>
+<p>Choose <code>PALIMPSEST_MCP_PORT</code> explicitly; it is a shell variable in this example, not a server environment setting. If using the bundled authority viewer, its MCP URL is fixed to <code>http://127.0.0.1:15302/mcp</code> by <code>adapters/authority_viewer.py</code>; it does not follow the CLI's default port. Supply a protected read-token file (the viewer's <code>--read-token</code> takes the <strong>path</strong>), certificate/key and owned OIDC configuration, not the upstream cluster credentials. The SQLite viewer instead uses <code>--backend</code> and a server-side registry bearer. Both are optional; read the <a href="../local-ui/">viewer</a> and <a href="../security/">security</a> guides before exposing a browser listener.</p>
 <h2 id="remote-access">Remote access<a class="headerlink" href="#remote-access" title="Permanent link">&para;</a></h2>
-<p>Keep the service loopback-only behind an authenticated relay or reverse proxy. Use TLS across untrusted networks. Remote callers get credential-bound scope; proxy headers are not authority to select another identity. MCP and HTTP may be separate processes: verify and update each one independently.</p>
+<p>Keep API listeners on loopback behind an approved authenticated relay or reverse proxy; use TLS across untrusted networks. Forward the bearer only to its intended origin, do not forward client-supplied identity as authority, and do not expose OpenSearch credentials or its raw API to application clients. Browser OIDC and backend authentication remain separate. Verify and update each listener independently.</p>
 <h2 id="upgrade-procedure">Upgrade procedure<a class="headerlink" href="#upgrade-procedure" title="Permanent link">&para;</a></h2>
 <ol>
 <li>Resolve the intended release commit and preserve current image/configuration.</li>
-<li><a href="../recovery/">Back up and restore-test</a> data and key sidecars.</li>
-<li>Prove target Store and Service admission against the isolated restore.</li>
-<li>Run the release's tests and build the exact image.</li>
-<li>Stop all database writers for the final consistent snapshot and ownership switch.</li>
-<li>Start the new HTTP and MCP processes; read back commit, identity, integrity, relevant recall, negative recall, and unauthenticated refusal.</li>
+<li><a href="../recovery/">Back up and restore-test</a> the correct authority and its required configuration/key custody. For SQLite, include the sidecars and distinguish independent data stores from rebuildable projections.</li>
+<li>Prove target Store/Service admission or OpenSearch index/mapping admission against the isolated restore, including explicit migration where applicable.</li>
+<li>Run the release's checks and build or select the exact verified image. <code>palimpsest-deployment-plan</code> can compare local artifact/runtime evidence; it is not an installer, deployer or runtime health probe.</li>
+<li>Fence or stop all writers, including background refresh as applicable, reconcile outstanding mutations, then take the final consistent recovery point and switch ownership.</li>
+<li>Start only the intended listeners; read back the release and authority identity (where exposed), integrity or mapping readiness, scoped positive/negative recall, and unauthenticated refusal.</li>
 <li>Verify the actual agent client, then retain protected rollback artifacts.</li>
 </ol>
 <p>A refused schema is a stop condition, not permission to delete checkpoints or initialize over the database. Apply only an explicitly reviewed compatible migration on copies first. Reconcile writes accepted after cutover before any rollback.</p>
+<p>Source: <code>compose.yaml</code>, <code>Dockerfile</code>, <code>pyproject.toml</code>, <code>adapters/global_http.py</code>, <code>adapters/palimpsest_mcp_http.py</code>, <code>adapters/local_ui.py</code>, <code>adapters/authority_viewer.py</code>, <code>palimpsest/opensearch_authority.py</code>, <code>palimpsest/deployment_plan.py</code>, <code>scripts/verify_release_promotion.py</code>.</p>
 
 
 

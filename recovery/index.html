@@ -1010,6 +1010,8 @@
       
         
       
+        
+      
     
     
     
@@ -1126,6 +1128,34 @@
     
   
     Retrieval flow
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../holographic-memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Holographic memory and Binary Spatter Codes
   
 
     
@@ -1608,6 +1638,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#choose-the-recovery-unit" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Choose the recovery unit
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#recover-the-evidence-not-only-the-database" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -1623,6 +1664,17 @@
     <span class="md-ellipsis">
       
         Required checks
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#schema-admission-and-migration" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Schema admission and migration
       
     </span>
   </a>
@@ -1975,7 +2027,7 @@
   <span class="md-ellipsis">
     
   
-    Optional backends
+    Authority and projections
   
 
     
@@ -1991,7 +2043,7 @@
             <span class="md-nav__icon md-icon"></span>
             
   
-    Optional backends
+    Authority and projections
   
 
           </label>
@@ -2472,6 +2524,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#choose-the-recovery-unit" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Choose the recovery unit
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#recover-the-evidence-not-only-the-database" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2487,6 +2550,17 @@
     <span class="md-ellipsis">
       
         Required checks
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#schema-admission-and-migration" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Schema admission and migration
       
     </span>
   </a>
@@ -2525,24 +2599,59 @@
 
 
 <h1 id="backup-and-recovery">Backup and recovery<a class="headerlink" href="#backup-and-recovery" title="Permanent link">&para;</a></h1>
+<h2 id="choose-the-recovery-unit">Choose the recovery unit<a class="headerlink" href="#choose-the-recovery-unit" title="Permanent link">&para;</a></h2>
+<table>
+<thead>
+<tr>
+<th>Data</th>
+<th>Recovery unit</th>
+<th>Not a substitute</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>SQLite authority</td>
+<td>Identity-bound SQLite backup, manifest/evidence, required keys; preserve operator configuration and independently retained audit anchors separately.</td>
+<td>Live file copy, index export, health, or a synthetic corpus snapshot.</td>
+</tr>
+<tr>
+<td>SQLite-derived vector/search state</td>
+<td>Preserve independently where needed; rebuild only from authoritative eligible records with the correct model, dimension and destination identity. Reconcile outstanding cleanup and history.</td>
+<td>Treating a vendor index or migration-history snapshot as the authoritative database.</td>
+</tr>
+<tr>
+<td>OpenSearch authority</td>
+<td>OpenSearch snapshot of the authoritative index; separately protect scope, index/mapping identity, embedding configuration and service credentials. Restore into an isolated cluster/index and test the authority adapter against it.</td>
+<td>SQLite recovery tools, an optional OpenSearch projection, or a fresh initialization of an empty index.</td>
+</tr>
+</tbody>
+</table>
 <h2 id="recover-the-evidence-not-only-the-database">Recover the evidence, not only the database<a class="headerlink" href="#recover-the-evidence-not-only-the-database" title="Permanent link">&para;</a></h2>
 <p>Use the canonical <code>palimpsest.recovery_drill</code> module. It creates identity-bound backup evidence and validates restore artifacts, including required capture and attribution keys. A plain file copy or SQLite integrity result alone is not a proven recovery unit.</p>
 <div class="highlight"><pre><span></span><code>python<span class="w"> </span>-m<span class="w"> </span>palimpsest.recovery_drill<span class="w"> </span>--help
 python<span class="w"> </span>-m<span class="w"> </span>palimpsest.recovery_drill<span class="w"> </span>backup<span class="w"> </span>--help
 python<span class="w"> </span>-m<span class="w"> </span>palimpsest.recovery_drill<span class="w"> </span>restore-drill<span class="w"> </span>--help
+python<span class="w"> </span>-m<span class="w"> </span>palimpsest.recovery_drill<span class="w"> </span>rollback-check<span class="w"> </span>--help
 </code></pre></div>
 <p>Choose source, output, evidence, and expected database identity according to that command's current schema. Keep backup directories owner-only and off public documentation/artifact uploads. Never run a restore drill over the live path.</p>
 <h2 id="required-checks">Required checks<a class="headerlink" href="#required-checks" title="Permanent link">&para;</a></h2>
 <ul>
-<li>Obtain expected identity independently from the running service and your inventory.</li>
+<li>Use a database identity recorded in trusted inventory before the incident; cross-check authenticated health, not a newly generated or merely self-asserted identity.</li>
 <li>Preserve required <code>&lt;database&gt;.capture-key</code> and <code>&lt;database&gt;.attribution-key</code> with correct custody.</li>
-<li>Back up other configured SQLite projections separately and preserve destination identity.</li>
+<li>Protect source connection material and its configured key custody, operator sidecars, audit signing material and external stores according to their own recovery contracts. Do not assume the database drill backs up or decrypts every configured source/provider.</li>
 <li>Verify manifest/artifact binding, SQLite integrity, scoped record counts, and target Store/Service admission on a new path.</li>
 <li>Reconcile forgotten/deleted records since the snapshot before promoting restored data.</li>
 </ul>
 <p>Do not generate replacement evidence keys to make a restore appear valid. Missing or substituted keys must refuse. Ordinary admission of a current checkpointed restore uses <code>Store(path)</code>; <code>expected_database_id</code> is an explicit migration parameter, not a generic constructor assertion. Compare health identity after admission instead.</p>
+<p>Run <code>rollback-check</code> to inspect a validated backup without promoting it. <code>PYTHONPATH=. python scripts/compare_recovery_state.py --help</code> exposes a separate read-only comparison against an isolated current SQLite snapshot; a bounded comparison is neither cutover authorization nor proof that records outside its compared population match. Source: <code>palimpsest/recovery_drill.py</code>, <code>palimpsest/recovery_current_state.py</code>, <code>scripts/compare_recovery_state.py</code>, <code>palimpsest/recovery.py</code> (compatibility commands are not the drill).</p>
+<h2 id="schema-admission-and-migration">Schema admission and migration<a class="headerlink" href="#schema-admission-and-migration" title="Permanent link">&para;</a></h2>
+<p>Stop on an unrecognized or invalid checkpoint. Keep the original database, WAL/sidecars and deployment revision as evidence. <code>palimpsest/schema.py</code> checks the core layout; <code>palimpsest/extension_migrations.py</code> checks and applies registered extension checkpoints through the Service startup path. Validate the intended new Store/Service against an isolated restore before allowing it to open the only live copy.</p>
+<p>For a refused legacy predecessor, <code>python -m palimpsest.legacy_schema_preflight --help</code> describes the read-only evidence check. <code>python -m palimpsest.legacy_migration --help</code> describes the narrowly admitted conversion to a <strong>new</strong> path, with expected database ID and dry-run support. A recognized predecessor is not automatically an eligible migration source. Do not delete checkpoints or use these commands to force admission. See <code>palimpsest/legacy_schema_preflight.py</code> and <code>palimpsest/legacy_migration.py</code>.</p>
+<p>Authority changes are not schema migrations. There is no supported automatic SQLite↔OpenSearch migration, dual-write or fallback. An OpenSearch dimension/model change calls for a separately planned index/re-embedding and rollback path. See <a href="../opensearch-memory-authority/#backup-restore-and-index-lifecycle">index lifecycle and limits</a> and <a href="../backend-projection/">derived projection</a>; those workflows are not interchangeable.</p>
 <h2 id="deletion-limits">Deletion limits<a class="headerlink" href="#deletion-limits" title="Permanent link">&para;</a></h2>
 <p>A tombstone prevents ordinary recall, not forensic media recovery. Immutable evidence, audit/replay history, backups, and delivered messages have distinct retention. Unknown destination obligations cannot certify external deletion. Use retention preview and receipts; communicate partial outcomes accurately.</p>
+<p>In SQLite, use <code>retention_preview</code> (<code>retention-purge-v1</code>) for the scoped plan and its hash. Review eligible, held and cleanup counts; run <code>retention_execute</code> only with the returned <code>now</code>, policy version and preview hash, explicit confirmation, same authorized scope/actor and a stable request ID. If the live plan changed, preview again. Read back with <code>retention_receipt</code> under the same actor. <code>partial_policy_hold</code> and <code>partial_vector_cleanup_pending</code> are not completion; even <code>local_payload_purge_complete</code> is local-payload-only, not a disk scrub or proof of external deletion. <code>forget_cleanup_process</code> handles known jobs separately; retained migration snapshots can block a purge. See <code>palimpsest/retention.py</code>, <code>palimpsest/vector_invalidation.py</code>, and the <a href="../reference/operations/#retention_preview">operation catalog</a>.</p>
+<p>OpenSearch <code>memory_forget</code> removes searchable content/vector from the current document via a revision-checked tombstone; there is no SQLite-style retention preview/receipt there. Protect and expire snapshots separately, and reconcile post-snapshot forgets and corrections before promoting any restored authority (<code>palimpsest/opensearch_authority.py</code>).</p>
 
 
 

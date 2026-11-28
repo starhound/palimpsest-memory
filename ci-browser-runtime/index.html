@@ -1010,6 +1010,8 @@
       
         
       
+        
+      
     
     
     
@@ -1126,6 +1128,34 @@
     
   
     Retrieval flow
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../holographic-memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Holographic memory and Binary Spatter Codes
   
 
     
@@ -1702,6 +1732,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#reproduce-and-interpret-the-checks" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reproduce and interpret the checks
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -1953,7 +1994,7 @@
   <span class="md-ellipsis">
     
   
-    Optional backends
+    Authority and projections
   
 
     
@@ -1969,7 +2010,7 @@
             <span class="md-nav__icon md-icon"></span>
             
   
-    Optional backends
+    Authority and projections
   
 
           </label>
@@ -2460,6 +2501,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#reproduce-and-interpret-the-checks" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reproduce and interpret the checks
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -2481,27 +2533,24 @@
 
 
 <h1 id="rootless-browser-runtime">Rootless browser runtime<a class="headerlink" href="#rootless-browser-runtime" title="Permanent link">&para;</a></h1>
-<p>The Local UI workflow can reuse an attested browser library and font bundle
-built from <code>main</code>. It verifies producer identity, attestation, runtime
-compatibility and archived content before extraction. Private staging or an
-absent, outdated, or invalid artifact uses signed Ubuntu packages instead.
-See <a href="../ci-browser-runtime-trust/">browser artifact trust</a>.</p>
+<p>The Local UI workflow (<code>.github/workflows/local-ui.yml</code>) prepares Chromium libraries and fonts in a job-local directory before running UI checks. The intended fast path verifies a bundle built from <code>main</code>; an absent, incompatible or unverified bundle falls back to signed Ubuntu packages. See <a href="../ci-browser-runtime-trust/">browser artifact trust</a> for verification and the current reuse gap.</p>
 <p>The producer sets <code>BROWSER_RUNTIME_FULL_APT_CLOSURE=1</code> and resolves dependencies
 against a fresh empty dpkg status file. Its bundle therefore includes required
 libraries even when they are already installed on the producer. Absolute links
 from extracted packages become relative links inside the bundle; consumer
 validation continues to reject absolute or escaping archive links. The direct
 signed-apt fallback keeps its normal selection against the current runner.</p>
-<p>The workflow includes a real Chromium text-render check and records producer
-and consumer preparation timings in Actions summaries. Use the producer and
-consumer run links in release notes to inspect actual artifact reuse. A green
-fallback run alone does not establish reuse or a preparation-time improvement.
-The artifact does not change runner privileges or install libraries system-wide.</p>
+<p>The workflow installs the locked UI dependencies with <code>npm ci --ignore-scripts</code>, explicitly installs Chromium using the locked Playwright CLI, then runs <code>node ui/test-browser-runtime-font.cjs</code> to exercise text rendering. A successful package download is not a browser readiness test. The runtime itself neither elevates runner privileges nor installs system-wide libraries.</p>
 <h2 id="supported-fallback-host">Supported fallback host<a class="headerlink" href="#supported-fallback-host" title="Permanent link">&para;</a></h2>
 <p>The default CI runner is pinned to Ubuntu 24.04, matching the signed Noble
 APT sources used by the rootless browser runtime. An optional custom runner
 must provide the verified artifact runtime or use the supported Noble fallback.
 Unsupported fallback hosts fail before any APT request.</p>
+<h2 id="reproduce-and-interpret-the-checks">Reproduce and interpret the checks<a class="headerlink" href="#reproduce-and-interpret-the-checks" title="Permanent link">&para;</a></h2>
+<div class="highlight"><pre><span></span><code><span class="nv">PYTHONPATH</span><span class="o">=</span>.<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>unittest<span class="w"> </span>tests.test_browser_runtime_artifact<span class="w"> </span>tests.test_browser_runtime_workflow<span class="w"> </span>-v
+</code></pre></div>
+<p>On public base <code>1466823</code> with Python 3.14.4, the command reported 32 passes and one skip: the local fontconfig preference test needs fontconfig tools. These are verifier and workflow regressions, not a Chromium run on a hosted runner.</p>
+<p>For a hosted receipt, record the producer and consumer run/attempt, source SHAs, runner platform, <code>source=verified-artifact</code> or <code>source=signed-apt-fallback</code>, the consumer's <code>browser_runtime_prepare_ms</code> and the browser/font result. A green fallback is not reuse. To claim a speedup, compare the same preparation phase across repeated matched runs with cache and fallback status recorded; no hosted timing comparison is published here.</p>
 
 
 

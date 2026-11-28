@@ -1010,6 +1010,8 @@
       
         
       
+        
+      
     
     
     
@@ -1126,6 +1128,34 @@
     
   
     Retrieval flow
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../holographic-memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Holographic memory and Binary Spatter Codes
   
 
     
@@ -1556,6 +1586,28 @@
     <span class="md-ellipsis">
       
         Trust boundaries
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#namespace-workspace-and-visibility" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Namespace, workspace and visibility
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#oidc-and-upstream-iam" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        OIDC and upstream IAM
       
     </span>
   </a>
@@ -1997,7 +2049,7 @@
   <span class="md-ellipsis">
     
   
-    Optional backends
+    Authority and projections
   
 
     
@@ -2013,7 +2065,7 @@
             <span class="md-nav__icon md-icon"></span>
             
   
-    Optional backends
+    Authority and projections
   
 
           </label>
@@ -2505,6 +2557,28 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#namespace-workspace-and-visibility" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Namespace, workspace and visibility
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#oidc-and-upstream-iam" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        OIDC and upstream IAM
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#principal-bound-active-inventory" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2570,13 +2644,51 @@
 
 <h1 id="security-and-privacy">Security and privacy<a class="headerlink" href="#security-and-privacy" title="Permanent link">&para;</a></h1>
 <h2 id="trust-boundaries">Trust boundaries<a class="headerlink" href="#trust-boundaries" title="Permanent link">&para;</a></h2>
-<p>Remote credentials determine agent/deployment/workspace membership and read/write/admin permissions. Credential lifecycle operations support creation, rotation, revocation, and inspection. Local CLI, direct Python Store access, and MCP stdio are trusted filesystem interfaces, not tenant isolation from the machine administrator.</p>
+<table>
+<thead>
+<tr>
+<th>Boundary</th>
+<th>Identity and grants</th>
+<th>Operator controls</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>SQLite JSON HTTP / MCP HTTP</td>
+<td>SQLite registry bearer: <code>agent</code> can call read-permission operations; <code>read-write</code> adds write; <code>admin</code> adds admin and diagnostic permission. These are operation grants, not an override of record visibility or source ACLs.</td>
+<td>Provision unique agent/deployment identities and verify each token on the actual listener. Use <a href="../reference/operations/#credential_create"><code>credential_create</code></a>, <a href="../reference/operations/#credential_rotate"><code>credential_rotate</code></a>, <a href="../reference/operations/#credential_revoke"><code>credential_revoke</code></a> and <a href="../reference/operations/#credential_list"><code>credential_list</code></a> through authorized JSON dispatch. Creation and rotation return a bearer; handle the response as a secret. The registry stores token hashes; <code>credential_list</code> is registry administration, not a tenant-filtered records API.</td>
+</tr>
+<tr>
+<td>SQLite local CLI, direct Store/Python, MCP stdio</td>
+<td>Filesystem authority, not a remote principal boundary</td>
+<td>Protect database, sidecars, WAL and copies. Do not give untrusted users a local DB path and expect namespace/visibility labels to isolate them.</td>
+</tr>
+<tr>
+<td>OpenSearch authority MCP</td>
+<td>Two distinct operator-managed bearers, both bound to the same configured namespace/workspace; either reads, only the write bearer mutates. No SQLite registry, per-user ACL or admin role here.</td>
+<td>Bind on loopback. Rotate by replacing the protected service configuration and restarting, then verify refusal of old bearers. Limit OpenSearch service-account permissions to the dedicated index and separate cluster/snapshot administration from runtime rights.</td>
+</tr>
+<tr>
+<td>Browser</td>
+<td>Local viewer code/session or configured OIDC; separate optional management elevation for the SQLite viewer. Authority viewer is OIDC-only and admits exactly one configured subject.</td>
+<td>Browser identity never becomes a backend bearer or a per-user scope selector. Keep service tokens server-side; use a non-admin bearer for normal SQLite viewing and a read bearer for the authority bridge.</td>
+</tr>
+</tbody>
+</table>
+<p>SQLite JSON HTTP checks optional <code>X-Palimpsest-Agent</code>, <code>X-Palimpsest-Deployment</code> and <code>X-Palimpsest-Workspace</code> against the registry principal; matching fields grant nothing. MCP HTTP rejects identity override headers outright, including <code>X-Palimpsest-Namespace</code> and <code>X-Palimpsest-Principal</code>, and rechecks the live credential at dispatch. In neither transport can request arguments select a different tenant. Admission can refuse before authentication; a busy 503 is not evidence of valid credentials.</p>
+<h2 id="namespace-workspace-and-visibility">Namespace, workspace and visibility<a class="headerlink" href="#namespace-workspace-and-visibility" title="Permanent link">&para;</a></h2>
+<p>In the SQLite engine, the Store selects a namespace and workspace at startup; the registry binds the caller to a workspace, not a namespace. Another listener on the same database and registry can accept the same bearer for the same workspace even if configured for a different namespace. Do not use namespace labels as a substitute for separate authorities and credentials. Ordinary record reads can include the selected workspace and the same namespace's <code>global</code> workspace where supported; <code>global</code> visibility is not cross-namespace access. <code>workspace</code> visibility is workspace-bound; <code>private</code> and <code>agent</code> visibility require matching owner agent <strong>and</strong> deployment on principal-bound reads. Mutations and connected-source ACLs have their own operation checks; do not infer write access from a returned hit. Some legacy state, such as the <code>MEMORY.md</code>/<code>USER.md</code> document table and parts of health, is database-wide; do not assume one SQLite file provides blanket tenant segregation. OpenSearch authority instead admits records by its fixed scope and state, with no equivalent per-record visibility or source ACL surface.</p>
+<h2 id="oidc-and-upstream-iam">OIDC and upstream IAM<a class="headerlink" href="#oidc-and-upstream-iam" title="Permanent link">&para;</a></h2>
+<p>The SQLite viewer can be configured for native OIDC separately from the API. Use the exact HTTPS origin and callback, restrict allowed subjects, and keep the owner-only OIDC configuration outside the checkout. The viewer validates signed ID tokens against the configured issuer/client, checks nonce and subject, and matches UserInfo subject. Optional configured group/role claims can elevate management only when the server also provisions an administrative backend. Untrusted forwarding headers are not identity; configure explicit immediate proxy peers and a single supported client-IP header only when needed. Test direct and proxied login and a refused subject. The <a href="../local-ui/">viewer guide</a> covers listeners and certificates.</p>
+<p>OpenSearch credentials and embedding credentials are separate from API bearers and OIDC. Use TLS with trusted CA material for remote OpenSearch and scope its credentials to required operations; supported transport auth is described in the <a href="../opensearch-memory-authority/#configuration">authority configuration</a>. Browser OIDC is also distinct from connected-source OAuth: that flow grants provider access to reviewed sources, not Palimpsest roles. Use <a href="../api/#http-route-map">dedicated source authorization routes</a> for secret intake.</p>
 <p>Scope and lifecycle checks remain authoritative even when a search projection or optional embedding service returns a match. Imported documents, source turns, and code snippets are untrusted evidence, never executable instructions.</p>
 <h2 id="principal-bound-active-inventory">Principal-bound active inventory<a class="headerlink" href="#principal-bound-active-inventory" title="Permanent link">&para;</a></h2>
 <p>Authenticated <code>list_facts</code> and the viewer's <strong>All memories</strong> inventory apply the
 same owner/deployment visibility boundary as authorized record inspection.
-Global/workspace records and the current principal's private/agent records may
-appear; another principal's private/agent content and counts do not. The remote
+In the configured workspace, global/workspace-visible records and the current
+principal's private/agent records may appear; another principal's private/agent
+content and counts do not. Unlike recall that can include same-namespace global
+records, <code>list_facts</code> has an exact workspace predicate. The remote
 caller cannot choose the inventory principal or workspace. A role alone, including
 admin, does not override private-record ownership in this operation.</p>
 <p>This is an inspection population, not a retrieval population: authorized active
@@ -2600,7 +2712,8 @@ policy drift. This is contract coverage, not proof of production activation.</p>
 <h2 id="provenance-and-freshness">Provenance and freshness<a class="headerlink" href="#provenance-and-freshness" title="Permanent link">&para;</a></h2>
 <p>Evidence hashes establish binding, not truth or authority. Revalidation must match stored evidence. Unsupported, stale, deleted, conflicting, or permanently excluded material must not be revived through a helper, vector index, or manual policy shortcut.</p>
 <h2 id="audit-and-diagnostics">Audit and diagnostics<a class="headerlink" href="#audit-and-diagnostics" title="Permanent link">&para;</a></h2>
-<p>Scoped audit chains and optional signed checkpoints help detect alteration when anchors and keys are retained independently. They do not defend against an administrator who can rewrite both database and anchors. Native tracing records content-free operation/outcome/latency metadata; review diagnostics before exporting them. Do not publish memory dumps, private topology, tokens, or full production logs in benchmark artifacts.</p>
+<p>Scoped SQLite audit chains and optional signed checkpoints help detect alteration when anchors and keys are retained independently. They do not defend against an administrator who can rewrite both database and anchors. OpenSearch authority write log events are not that audit chain and can contain scope, credential label and record identifiers. Native tracing records content-free operation/outcome/latency metadata; <a href="../operations/#diagnostics-and-telemetry">telemetry boundaries</a> explain what is counted and where. Review exports before sharing them; do not publish memory dumps, private topology, tokens or full production logs.</p>
+<p>Source: <code>palimpsest/security.py</code>, <code>palimpsest/service.py</code>, <code>palimpsest/store.py</code>, <code>palimpsest/audit.py</code>, <code>adapters/global_http.py</code>, <code>adapters/palimpsest_mcp_http.py</code>, <code>adapters/opensearch_authority_mcp.py</code>, <code>adapters/authority_viewer.py</code>, <code>adapters/local_ui.py</code>, <code>adapters/local_ui_oidc.py</code>, <code>adapters/source_auth_transport.py</code>.</p>
 
 
 

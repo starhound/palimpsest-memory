@@ -1012,6 +1012,8 @@
       
         
       
+        
+      
     
     
     
@@ -1153,6 +1155,17 @@
       Table of contents
     </label>
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#compare-the-two-record-paths" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Compare the two record paths
+      
+    </span>
+  </a>
+  
+</li>
       
         <li class="md-nav__item">
   <a href="#1-identify-the-boundary" class="md-nav__link">
@@ -1344,6 +1357,34 @@
     
   
     Retrieval flow
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../holographic-memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Holographic memory and Binary Spatter Codes
   
 
     
@@ -2108,7 +2149,7 @@
   <span class="md-ellipsis">
     
   
-    Optional backends
+    Authority and projections
   
 
     
@@ -2124,7 +2165,7 @@
             <span class="md-nav__icon md-icon"></span>
             
   
-    Optional backends
+    Authority and projections
   
 
           </label>
@@ -2605,6 +2646,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#compare-the-two-record-paths" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Compare the two record paths
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#1-identify-the-boundary" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2796,6 +2848,47 @@
 <p><a href="../opensearch-memory-authority/">OpenSearch authority</a> stores records and embeddings
 in one OpenSearch document, without opening a SQLite database or falling back to
 it. The diagram and numbered sections below describe the default SQLite path.</p>
+<h2 id="compare-the-two-record-paths">Compare the two record paths<a class="headerlink" href="#compare-the-two-record-paths" title="Permanent link">&para;</a></h2>
+<p><img alt="Side-by-side authority modes: SQLite owns local records; OpenSearch owns records and embeddings in a separate MCP deployment. Each has its own retrieval path, and there is no SQLite fallback from OpenSearch." src="../assets/diagrams/authority-modes.svg" /></p>
+<table>
+<thead>
+<tr>
+<th>Boundary</th>
+<th>SQLite authority</th>
+<th>OpenSearch authority</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Authoritative state</td>
+<td>Local database: facts, review/evidence, scope and lifecycle</td>
+<td>Dedicated OpenSearch index: records, scope, revisions and their dense embeddings</td>
+</tr>
+<tr>
+<td>Capture and mutation</td>
+<td>Trusted local or authorized adapter calls; full source and review workflows</td>
+<td>Narrow MCP tool surface; current records are written with their vectors, and correction/forgetting require the expected revision</td>
+</tr>
+<tr>
+<td>Hybrid candidate admission</td>
+<td>Bounded deterministic candidates; the built-in BSC scorer ranks within that set by default</td>
+<td>Scoped lexical and dense-vector candidate queries; re-read current documents before combining eligible signals</td>
+</tr>
+<tr>
+<td>Optional vectors and graphs</td>
+<td>Derived candidate lookups, auxiliary BSC materialization, graph views and scoring are separate from record ownership</td>
+<td>Dense embedder is required; BSC is a ranking signal, not a separate store</td>
+</tr>
+<tr>
+<td>If the authority is unavailable</td>
+<td>Do not substitute a projection for the database</td>
+<td>Does not open or fall back to SQLite</td>
+</tr>
+</tbody>
+</table>
+<p>Compare the exact entry points and supported operations in <a href="../backends/">Backends</a>
+and <a href="../retrieval/">Retrieval flow</a>, and see <a href="../holographic-memory/">Holographic memory and BSC</a>
+for representations and their limits.</p>
 <h2 id="1-identify-the-boundary">1. Identify the boundary<a class="headerlink" href="#1-identify-the-boundary" title="Permanent link">&para;</a></h2>
 <p><img alt="SQLite-mode architecture: clients enter Service; SQLite owns evidence; retrieval applies eligibility before returning bounded context; optional indexes supply candidates." src="../assets/diagrams/system.svg" /></p>
 <p><a href="../assets/diagrams/system.svg">Open diagram at full size</a> · The steps and boundaries are explained in the text below.</p>
@@ -2847,7 +2940,7 @@ it. The diagram and numbered sections below describe the default SQLite path.</p
 <h2 id="3-follow-one-record-across-three-layers">3. Follow one record across three layers<a class="headerlink" href="#3-follow-one-record-across-three-layers" title="Permanent link">&para;</a></h2>
 <p><img alt="Record lifecycle: explicit capture creates a receipt and possibly a pending candidate; review produces a scoped fact; correction, conflict and forgetting keep distinct obligations; eligibility gates precede deterministic native BSC ranking; optional vectors and the OpenSearch-only mode are separate paths." src="../assets/diagrams/record-lifecycle-layers.svg" /></p>
 <p><a href="../assets/diagrams/record-lifecycle-layers.svg">Open diagram at full size</a> · Solid boxes are authoritative; the dashed derived layer and the separate storage mode are not substitutes for it.</p>
-<p>The lifecycle in the diagram has the same shape in either storage mode, though the OpenSearch authority serves a narrower subset without pending candidates, review or history. Read it from top to bottom: SQLite records capture and review, retrieval reads only admitted facts, and the derived layer supplies candidate order rather than permission.</p>
+<p>This diagram describes SQLite: the authority records capture and review, and a derived index affects candidate order rather than permission. OpenSearch authority has its own current-record lifecycle, without pending candidates, review or retained history.</p>
 <table>
 <thead>
 <tr>
@@ -2880,7 +2973,7 @@ it. The diagram and numbered sections below describe the default SQLite path.</p
 </table>
 <h3 id="default-retrieval-is-deterministic-not-provider-dependent">Default retrieval is deterministic, not provider-dependent<a class="headerlink" href="#default-retrieval-is-deterministic-not-provider-dependent" title="Permanent link">&para;</a></h3>
 <p>Ordinary public <code>search_hybrid</code> through <code>Service</code> and trusted-local <code>Store.search_hybrid()</code> share the native hybrid baseline: admitted lexical candidates, native BSC scoring, then fusion (<code>0.95 × (0.50 lexical + 0.35 BSC + 0.15 entity) + 0.05 rehearsal</code>). The scorer accepts at most 200 candidates, 4,096 characters per query/document and 32,768 characters total.</p>
-<p>Per-result <code>native_hms_status</code> reports what happened. <code>scored</code> adds <code>bsc_similarity</code>; <code>budget-exceeded</code> or <code>unavailable</code> preserves the authoritative lexical order without inventing a neutral similarity. Native BSC is deterministic binary-spatter-code similarity, not learned semantic understanding.</p>
+<p>Per-result <code>native_hms_status</code> reports what happened. <code>scored</code> adds <code>bsc_similarity</code>; on the native-only route, <code>budget-exceeded</code> or <code>unavailable</code> preserves lexical order without inventing a neutral similarity. A configured embedding route can still rerank admitted rows by a valid positive cosine signal. Native BSC is deterministic binary-spatter-code similarity, not learned semantic understanding.</p>
 <p>Plain <code>search</code>, CLI <code>search</code> and <code>search_page</code> are lexical/support routes and do not invoke this scoring. Explicit policy, interval, association and sequence routes keep their own contracts.</p>
 <p>Two labels are easy to misread. <code>retrieval_method=deterministic-fallback</code> can accompany successful native BSC scoring; it names the route, not a failed score. A health section describes the configured contract, not a query that actually ran.</p>
 <h3 id="optional-projection-is-explicit-and-replaceable">Optional projection is explicit and replaceable<a class="headerlink" href="#optional-projection-is-explicit-and-replaceable" title="Permanent link">&para;</a></h3>

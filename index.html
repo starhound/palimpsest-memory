@@ -1013,6 +1013,8 @@
       
         
       
+        
+      
     
     
     
@@ -1129,6 +1131,34 @@
     
   
     Retrieval flow
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="holographic-memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Holographic memory and Binary Spatter Codes
   
 
     
@@ -1893,7 +1923,7 @@
   <span class="md-ellipsis">
     
   
-    Optional backends
+    Authority and projections
   
 
     
@@ -1909,7 +1939,7 @@
             <span class="md-nav__icon md-icon"></span>
             
   
-    Optional backends
+    Authority and projections
   
 
           </label>
@@ -2434,13 +2464,30 @@
 </li>
       
         <li class="md-nav__item">
-  <a href="#default-sqlite-architecture" class="md-nav__link">
+  <a href="#two-authority-modes-one-ownership-rule" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Default SQLite architecture
+        Two authority modes, one ownership rule
       
     </span>
   </a>
+  
+    <nav class="md-nav" aria-label="Two authority modes, one ownership rule">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#the-default-sqlite-deployment" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        The default SQLite deployment
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
   
 </li>
       
@@ -2489,11 +2536,11 @@
 <div class="pm-hero">
 <p class="pm-kicker">Evidence-backed agent memory</p>
 <h1 id="memory-that-keeps-its-evidence">Memory that keeps its evidence<a class="headerlink" href="#memory-that-keeps-its-evidence" title="Permanent link">&para;</a></h1>
-<p class="pm-hero__lead">Palimpsest gives agents durable, scoped knowledge across conversations—and keeps the source, revision history and review state beside every claim. Remembering a sentence does not by itself make it trustworthy context.</p>
+<p class="pm-hero__lead">Palimpsest gives agents scoped memory across conversations. The default SQLite engine tracks review, evidence and revisions; experimental OpenSearch authority serves scoped current records and embeddings. Remembering a sentence does not by itself make it trustworthy context.</p>
 <div class="pm-hero__actions">
 <p><a class="md-button md-button--primary" href="getting-started/">Start with a first record</a> <a class="md-button" href="product-tour/">See the whole workflow</a></p>
 </div>
-<p class="pm-hero__note">One evidence authority per deployment—local SQLite by default · Python, HTTP and MCP adapters · eligibility before ranking · explicit refusal when evidence cannot support an answer</p>
+<p class="pm-hero__note">One record authority per deployment: local SQLite by default, or a dedicated OpenSearch index in experimental authority mode. Built-in binary ranking and optional learned vectors serve different roles.</p>
 </div>
 <h2 id="what-it-isand-what-it-refuses-to-be">What it is—and what it refuses to be<a class="headerlink" href="#what-it-isand-what-it-refuses-to-be" title="Permanent link">&para;</a></h2>
 <p>Palimpsest is a memory <strong>engine</strong>, not a chat log with a search box. It stores
@@ -2544,9 +2591,10 @@ authenticated HTTP.</p>
 </ul>
 </div>
 <h2 id="four-kinds-of-memory-four-different-rules">Four kinds of memory, four different rules<a class="headerlink" href="#four-kinds-of-memory-four-different-rules" title="Permanent link">&para;</a></h2>
-<p>The distinction that matters most: <strong>a candidate, a source passage and a
-working note are not durable knowledge</strong>. Only reviewed facts enter ordinary
-recall by default; everything else must be asked for explicitly.</p>
+<p>These distinctions apply to the full <strong>SQLite</strong> engine: a candidate, a source
+passage, and a working note are not durable knowledge. OpenSearch authority
+admits explicit writes directly; it does not have the SQLite candidate-review
+workflow, evidence receipts, or retained prior content.</p>
 <table>
 <thead>
 <tr>
@@ -2641,7 +2689,10 @@ straight to the <a href="reference/">reference</a> when you need a contract.</p>
 <p>The <a href="memory/">capture guide</a> contains a runnable disposable workflow ending in
 later-process recall; the <a href="retrieval/">retrieval guide</a> explains why an empty
 result should be diagnosed before lowering thresholds.</p>
-<h2 id="default-sqlite-architecture">Default SQLite architecture<a class="headerlink" href="#default-sqlite-architecture" title="Permanent link">&para;</a></h2>
+<h2 id="two-authority-modes-one-ownership-rule">Two authority modes, one ownership rule<a class="headerlink" href="#two-authority-modes-one-ownership-rule" title="Permanent link">&para;</a></h2>
+<p>Choose <strong>SQLite</strong> for the default local engine and its full review, evidence, and connector workflows. Choose <strong>OpenSearch authority</strong> for the experimental MCP service that stores records and embeddings together in OpenSearch. It opens no SQLite database and has a narrower operation surface. An external vector <strong>projection</strong> alongside SQLite serves a different purpose: it finds candidates but does not own records.</p>
+<p><a href="backends/">Choose a backend →</a> · <a href="retrieval/">Trace retrieval →</a> · <a href="holographic-memory/">Learn how holographic memory and BSC work →</a></p>
+<h3 id="the-default-sqlite-deployment">The default SQLite deployment<a class="headerlink" href="#the-default-sqlite-deployment" title="Permanent link">&para;</a></h3>
 <p><img alt="Architecture: clients enter Service authorization, SQLite owns durable evidence, eligible retrieval returns bounded context, and derived indexes supply candidates only." src="assets/diagrams/system.svg" /></p>
 <p><a href="assets/diagrams/system.svg">Open diagram at full size</a> · The steps and boundaries are explained in the text below.</p>
 <p><strong>In SQLite mode</strong>, clients do not write around the authority boundary, and a

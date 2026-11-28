@@ -826,6 +826,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Correction and stale evidence">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#follow-changes-over-time" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Follow changes over time
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -1150,6 +1167,8 @@
       
         
       
+        
+      
     
     
     
@@ -1266,6 +1285,34 @@
     
   
     Retrieval flow
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../holographic-memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Holographic memory and Binary Spatter Codes
   
 
     
@@ -2030,7 +2077,7 @@
   <span class="md-ellipsis">
     
   
-    Optional backends
+    Authority and projections
   
 
     
@@ -2046,7 +2093,7 @@
             <span class="md-nav__icon md-icon"></span>
             
   
-    Optional backends
+    Authority and projections
   
 
           </label>
@@ -2579,6 +2626,23 @@
     </span>
   </a>
   
+    <nav class="md-nav" aria-label="Correction and stale evidence">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#follow-changes-over-time" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Follow changes over time
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
 </li>
       
         <li class="md-nav__item">
@@ -2635,7 +2699,10 @@
 
 
 <h1 id="capture-review-and-lifecycle">Capture, review and lifecycle<a class="headerlink" href="#capture-review-and-lifecycle" title="Permanent link">&para;</a></h1>
-<p>This is the write/review companion to <a href="../retrieval/">retrieval</a>. Start with the states, then use the concrete workflow below.</p>
+<p>Use this chapter for the SQLite-backed review and lifecycle workflow. In native
+OpenSearch authority mode, use direct <code>memory_remember</code>, revision-checked
+<code>memory_correct</code> and <code>memory_forget</code> instead. That mode has no candidate inbox,
+historical recall or retention-preview tool. See <a href="../agents/#local-versus-remote">Agent clients</a>.</p>
 <p>In the dashboard, Lifecycle totals can include historical records while the
 library total describes the current active inventory. Their sampling information
 is shown separately; a displayed arithmetic difference does not identify a cause
@@ -2711,26 +2778,19 @@ no additional provenance repair is needed for this supported capture. Stable
 request IDs replay the original result; changed payloads conflict. Consent
 revocation still refuses approval. The command does not bypass the separate
 <code>candidate_review_approve</code> evidence fence for batch/manual proposals.</p>
-<p>Later, in a fresh process using the same explicit database and local scope:</p>
-<div class="highlight"><pre><span></span><code>python<span class="w"> </span>-m<span class="w"> </span>palimpsest.cli<span class="w"> </span>--db<span class="w"> </span><span class="s2">"</span><span class="nv">$DEMO_DB</span><span class="s2">"</span><span class="w"> </span>bsc-sequence-recall<span class="w"> </span>Cedar
-python<span class="w"> </span>-m<span class="w"> </span>palimpsest.cli<span class="w"> </span>--db<span class="w"> </span><span class="s2">"</span><span class="nv">$DEMO_DB</span><span class="s2">"</span><span class="w"> </span>bsc-sequence-recall<span class="w"> </span>Unknown
+<p>Later, in a fresh process using the same database and scope, search for the
+reviewed statement and run a no-match control. <code>search-hybrid</code> is the native
+hybrid read; it is not the same command as <code>search-page</code> (lexical pagination):</p>
+<div class="highlight"><pre><span></span><code>python<span class="w"> </span>-m<span class="w"> </span>palimpsest.cli<span class="w"> </span>--db<span class="w"> </span><span class="s2">"</span><span class="nv">$DEMO_DB</span><span class="s2">"</span><span class="w"> </span>search-hybrid<span class="w"> </span><span class="s1">'Cedar Verify backup'</span>
+python<span class="w"> </span>-m<span class="w"> </span>palimpsest.cli<span class="w"> </span>--db<span class="w"> </span><span class="s2">"</span><span class="nv">$DEMO_DB</span><span class="s2">"</span><span class="w"> </span>search-hybrid<span class="w"> </span><span class="s1">'xylophonic-neutrino-absent'</span>
 </code></pre></div>
-<p>The first returns the reviewed position/value and original source citation; the
-second abstains. Before approval, both return no eligible steps. These literal
-steps are bounded and never certify an entire episode as complete. Forgetting the
-returned memory ID suppresses later recall; retained source/audit evidence is not
-physically erased by forgetting.</p>
-<p>Run the entire <strong>synthetic fixture-only</strong> capture/review/resume artifact preflight
-with <code>PYTHONPATH=. python scripts/benchmark_reviewed_cli.py</code>. It creates only a
-new temporary database, independently checks the two fixture statements before
-fixture approval, starts fresh CLI processes, writes/reads task JSON, verifies
-citations and forget suppression, and compares a capable literal-file tool and a
-lossless summary. All three arms can tie; this is not an actual model-session
-study, semantic gain, relay timing or demonstrated superiority over good tools.</p>
+<p>The first should recall the approved statement; the second should have no
+eligible results. Before approval, the candidate is absent from ordinary recall.
+Literal sequence recall is a separate <a href="../agents/#native-hermes-explicit-episode-recall">feature demonstration</a>.</p>
 <h2 id="manual-local-example">Manual local example<a class="headerlink" href="#manual-local-example" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code>palimpsest-cli<span class="w"> </span>--db<span class="w"> </span>/absolute/local/demo.sqlite3<span class="w"> </span>inspect<span class="w"> </span>FACT_ID
 palimpsest-cli<span class="w"> </span>--db<span class="w"> </span>/absolute/local/demo.sqlite3<span class="w"> </span>provenance-inspect<span class="w"> </span>FACT_ID
-palimpsest-cli<span class="w"> </span>--db<span class="w"> </span>/absolute/local/demo.sqlite3<span class="w"> </span>provenance-repair<span class="w"> </span>FACT_ID<span class="w">   </span>--user-confirmed<span class="w"> </span>--request-id<span class="w"> </span>confirmation-1
+palimpsest-cli<span class="w"> </span>--db<span class="w"> </span>/absolute/local/demo.sqlite3<span class="w"> </span>correction_history<span class="w"> </span>FACT_ID
 </code></pre></div>
 <p><code>inspect</code>, <code>provenance-inspect</code> and <code>correction_history</code> are existing-database
 review commands. They open SQLite in read-only mode and do not initialize the
@@ -2741,14 +2801,11 @@ schema is refused unchanged: review is not permission to migrate or initialize
 it. Use the separate authorized setup/recovery path rather than relaxing
 schema admission. Local scope flags remain filesystem authority, not shared-user
 authentication.</p>
-<div class="highlight"><pre><span></span><code>palimpsest-cli<span class="w"> </span>--db<span class="w"> </span>/absolute/local/demo.sqlite3<span class="w"> </span>correction_history<span class="w"> </span>FACT_ID
-<span class="nv">PYTHONPATH</span><span class="o">=</span>.<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>unittest<span class="w"> </span>tests.test_cli_review_read_only<span class="w"> </span>-v
-</code></pre></div>
 <p>These read-only commands do not append durable access-audit rows; use the
 authenticated service when service-side access auditing is required. Mutation
 commands, including <code>correct</code>, <code>forget</code> and explicit provenance repair, retain
 their existing write and audit paths. Correction history still withholds field
-diffs for forgotten/excluded evidence. The versioned synthetic</p>
+diffs for forgotten/excluded evidence.</p>
 <p>Replace <code>FACT_ID</code> with an actual returned identifier. Explicit confirmation is a consequential operator action, not a generic workaround for excluded content. Secret, deleted, do-not-remember, injection-like, and other permanently ineligible categories cannot be repaired into context.</p>
 <h2 id="correction-and-stale-evidence">Correction and stale evidence<a class="headerlink" href="#correction-and-stale-evidence" title="Permanent link">&para;</a></h2>
 <p>Use <code>correct</code> to supersede a fact while preserving lineage. Corrections bind successor content to correction-event evidence. Stale revalidation requires matching stored evidence hash or version; a source URL alone is insufficient. Changed or unverifiable evidence stays suppressed pending review.</p>
@@ -2763,9 +2820,31 @@ changed since preview refuses the entire transaction; there are no per-item
 partial commits and no target search or guessing. Retrying the same request ID
 returns the same batch result; a changed payload conflicts. This operation does
 not add a correction to capture automatically or promote the source candidate.</p>
-<p>Conflicts preserve alternatives. Inspect the claims and resolve with explicit authority or confirmation; do not choose the newest timestamp by default. Historical/as-of and overlap filters are operation-specific.</p>
+<p>Conflicts preserve alternatives. Inspect the claims and resolve with explicit authority or confirmation; do not choose the newest timestamp by default.</p>
+<h3 id="follow-changes-over-time">Follow changes over time<a class="headerlink" href="#follow-changes-over-time" title="Permanent link">&para;</a></h3>
+<ul>
+<li>If the fact changed, use <code>correct</code> with the predecessor's exact ID and a
+  source for the replacement. Inspect <code>correction_history</code> to compare the
+  authorized before/after events and any available <code>field_diff</code>.</li>
+<li>If the evidence changed or is no longer usable, do not invent a replacement.
+  A refresh can withdraw a supporting passage; <code>stale_revalidate</code> checks stored
+  evidence identity. A stale or withdrawn claim can stop appearing without
+  becoming a correction or being erased. Projection invalidation (such as
+  <code>bsc_invalidate_projection</code>) affects a derived representation, not the fact.</li>
+<li>To ask what was valid at a specific time, use SQLite <code>search</code> with
+  <code>--as-of '2026-01-15T00:00:00Z'</code> after the query. For a window use both
+  <code>--overlap-start</code> and <code>--overlap-end</code> instead, on <code>search</code>. Historical queries
+  still enforce eligibility; a prior timestamp does not restore forgotten,
+  private, or retention-expired evidence. See <a href="../retrieval/">Retrieval</a>.</li>
+</ul>
 <h2 id="retention">Retention<a class="headerlink" href="#retention" title="Permanent link">&para;</a></h2>
-<p>Forgetting suppresses ordinary recall. It is not a promise to erase immutable source evidence, audit records, backups, or already-delivered text. Retention execution is preview/hash/confirmation gated; inspect receipts and cleanup obligations before reporting completion. Unknown vector destinations must remain unresolved rather than certified deleted.</p>
+<p>Use <code>palimpsest-cli --db /absolute/local/demo.sqlite3 forget FACT_ID</code> only after
+inspection, with the same local scope flags used to capture the record. Verify
+that scoped recall no longer returns it. Forgetting is not a promise to erase
+immutable source evidence, audit records, backups, or already-delivered text.
+If erasure is needed, follow the <a href="../recovery/#deletion-limits">retention and deletion workflow</a>:
+preview separately, confirm the exact review and inspect cleanup obligations
+before reporting completion. Unknown vector destinations remain unresolved.</p>
 <h2 id="feedback">Feedback<a class="headerlink" href="#feedback" title="Permanent link">&para;</a></h2>
 <p>Record decisions with citations, then provide explicit outcomes or usefulness feedback. Trust/rehearsal/confidence transitions are bounded and auditable; retrieval counts alone are not evidence of usefulness.</p>
 <div class="pm-next">

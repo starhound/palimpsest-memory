@@ -1012,6 +1012,8 @@
       
         
       
+        
+      
     
     
     
@@ -1131,6 +1133,34 @@
     
   
     Retrieval flow
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../holographic-memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Holographic memory and Binary Spatter Codes
   
 
     
@@ -2460,7 +2490,7 @@
   <span class="md-ellipsis">
     
   
-    Optional backends
+    Authority and projections
   
 
     
@@ -2476,7 +2506,7 @@
             <span class="md-nav__icon md-icon"></span>
             
   
-    Optional backends
+    Authority and projections
   
 
           </label>
@@ -3500,6 +3530,9 @@ LLM trained to remember. Its local SQLite records own identity, scope, revisions
 provenance, conflicts, consent, retention and audit state. Ranking scores never
 create authority. This page describes code paths, not a claim that every
 technique improves real task performance.</p>
+<p>Start with <a href="../holographic-memory/">Holographic Memory and Binary Spatter Codes</a>
+for a runnable example and a route/persistence table. This page is the deeper
+reference for retrieval, explicit projection maintenance, and evidence checks.</p>
 <h2 id="1-know-which-path-you-are-reading">1. Know which path you are reading<a class="headerlink" href="#1-know-which-path-you-are-reading" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
@@ -3518,12 +3551,16 @@ technique improves real task performance.</p>
 <td>Eligible <code>Store.search()</code> candidates, then native BSC text similarity + lexical + entity scores and bounded rehearsal signal</td>
 </tr>
 <tr>
-<td>Public <code>Service.dispatch('search_hybrid', …)</code> in the usual configuration</td>
-<td><code>ResearchLayer.configured_hybrid_search()</code>; shared native BSC/lexical/entity baseline when no embedding provider/index is configured; native BSC scores also accompany optional vector reranking (positive-vector ties use BSC, vector failure/no-signal retains lexical order)</td>
+<td>SQLite <code>Service.dispatch('search_hybrid', …)</code> in the usual configuration</td>
+<td><code>ResearchLayer.configured_hybrid_search()</code>; native BSC/lexical/entity fusion without an embedding provider/index. With both configured, a positive vector signal selects cosine ordering, with BSC breaking equal cosine scores. Failure or no positive vector signal preserves lexical order.</td>
 </tr>
 <tr>
 <td>Policy-bearing public hybrid requests</td>
 <td>Route to explicit policy implementations through <code>Store.search_hybrid()</code>/<code>Store.search()</code>; do not silently combine arbitrary policy, interval and vector paths</td>
+</tr>
+<tr>
+<td><a href="../opensearch-memory-authority/">OpenSearch authority</a> <code>memory_search_hybrid</code></td>
+<td>Its own bounded lexical/vector/entity union and current-document checks, then BSC contributes directly to the fused ranking. Not the SQLite optional-vector route.</td>
 </tr>
 <tr>
 <td><code>context_packet</code></td>
@@ -3531,14 +3568,14 @@ technique improves real task performance.</p>
 </tr>
 </tbody>
 </table>
-<p>Public hybrid requests now execute the same bounded native BSC scorer as direct
-Store hybrid retrieval. <code>native_hms_version: native-hms-v1</code> and per-row
+<p>Ordinary public SQLite hybrid requests use the same bounded native BSC scorer
+as direct Store hybrid retrieval. <code>native_hms_version: native-hms-v1</code> and per-row
 <code>native_hms_status: scored</code> attest actual scoring, with raw <code>bsc_similarity</code>
 and <code>bsc_dimensions</code>. Health describes the executable contract, not whether a
 particular request ran. <code>retrieval_method</code> retains the existing optional-vector
 compatibility labels; <code>deterministic-fallback</code> does not mean BSC was bypassed.
 Explicit policy/interval paths still do <strong>not</strong> silently opt into BSC ranking.</p>
-<p>Native scoring is all-or-nothing within 200 candidates, 4,096 characters per
+<p>SQLite native scoring is all-or-nothing within 200 candidates, 4,096 characters per
 query/document and 32,768 total characters. It never truncates evidence to fit:
 <code>budget-exceeded</code> or <code>unavailable</code> preserves lexical order with no invented score.
 Query and duplicate document vectors are computed once per call unless an
@@ -3851,20 +3888,24 @@ and conflict gates remain unchanged.</p>
 <p><code>palimpsest/holographic.py</code> implements Binary Spatter Codes (BSC), a binary form
 of hyperdimensional computing / vector-symbolic architecture:</p>
 <ul>
-<li><strong>Atoms:</strong> SHAKE-256 deterministically expands a symbol into an 8,192-bit
-  vector by default. These are pseudorandom symbol codes, <strong>not learned semantic
-  embeddings</strong>. Domain prefixes separate word/character/subject/relation symbols.</li>
+<li><strong>Atoms:</strong> SHAKE-256 deterministically expands a case-sensitive UTF-8 symbol
+  into an 8,192-bit code by default (1,024 packed bytes). These are pseudorandom
+  codes, <strong>not learned embeddings</strong>. Word, trigram, and versioned literal roles
+  occupy separate symbol domains.</li>
 <li><strong>Binding:</strong> bitwise XOR. Unbinding with the same key recovers the bound vector
   exactly (<code>(a XOR b) XOR b == a</code>). XOR alone is commutative; it does not encode
   subject/object order unless distinct roles or positions are supplied.</li>
 <li><strong>Bundling:</strong> bitwise majority vote; repeated inputs count repeatedly. Even
   ties use deterministic content-derived tie bits. Bundling is lossy and is not
   associative; it is not an exact replacement for storing the source assertions.</li>
-<li><strong>Similarity:</strong> normalized bipolar Hamming similarity in [-1, 1], with
-  independent pseudorandom atoms centered near zero.</li>
+<li><strong>Similarity:</strong> bipolar Hamming similarity is <code>1 - 2 * popcount(a XOR b) / d</code>
+  for bit dimension <code>d</code>. Independent pseudorandom atoms center near zero. The
+  atlas uses normalized distance <code>popcount(a XOR b) / d</code> for placement instead.</li>
 <li><strong>Text encoding:</strong> lowercased alphanumeric words plus character trigrams are
-  bundled. Shared surface forms can produce a signal; synonyms and paraphrases
-  have no general recall guarantee. Binding is not required by this text scorer.</li>
+  bundled under <code>word:</code> and <code>trigram:</code> symbols. Trigrams are taken from the
+  space-padded, normalized whole string; repeated occurrences still vote.
+  Shared surface forms can produce a signal; synonyms and paraphrases have no
+  general recall guarantee. This scorer does not bind, rotate, or decode records.</li>
 <li><strong>Associative experiments:</strong> <code>HolographicIndex.associate/recall</code> binds explicit
   subject/relation/value atoms and compares unbound values to supplied candidates.
   This is not automatic factual extraction or open-ended answer generation.</li>
@@ -3880,11 +3921,14 @@ role and episode-step operations above expose scoped literal evidence with optio
 persistence. The general <code>HolographicIndex</code>, lossy <code>encode_sequence</code> and Hadamard
 cleanup utilities are not default public retrieval, a learned associative corpus
 or a persistent compressed authoritative database.</p>
-<p>The direct Store scoring first normalizes lexical score within its candidate
-batch and maps Hamming similarity from [-1,1] to [0,1]. It combines lexical,
-BSC and entity signals, then adds a bounded explicit rehearsal contribution.
-These coefficients are hand-set heuristics, not calibrated probabilities. A
-candidate ranking change is not evidence of improved task completion.</p>
+<p>Direct Store scoring normalizes lexical score by the candidate-batch maximum
+and maps bipolar BSC similarity to <code>[0, 1]</code>. It weights lexical, BSC and entity
+scores at <code>0.50</code>, <code>0.35</code> and <code>0.15</code>, then weights the result at <code>0.95</code> with <code>0.05</code>
+for rehearsal (<code>min(count / 10, 1)</code>). No eligible evidence means abstention, not
+a zero-confidence guess. These are ranking heuristics, not probabilities or
+evidence of improved task completion. The <a href="../brain-map/">atlas</a> shows returned
+ranks separately from projected code distances; <a href="../graph-activity/">activity receipts</a>
+observe selected boundaries, not ranking traversal or hidden agent reasoning.</p>
 <h2 id="3-put-the-other-mechanisms-in-context">3. Put the other mechanisms in context<a class="headerlink" href="#3-put-the-other-mechanisms-in-context" title="Permanent link">&para;</a></h2>
 <ul>
 <li><strong>Evidence eligibility:</strong> principal-derived namespace/workspace, visibility,

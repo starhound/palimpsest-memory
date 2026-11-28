@@ -1190,6 +1190,8 @@
       
         
       
+        
+      
     
     
     
@@ -1306,6 +1308,34 @@
     
   
     Retrieval flow
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../holographic-memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Holographic memory and Binary Spatter Codes
   
 
     
@@ -2070,7 +2100,7 @@
   <span class="md-ellipsis">
     
   
-    Optional backends
+    Authority and projections
   
 
     
@@ -2086,7 +2116,7 @@
             <span class="md-nav__icon md-icon"></span>
             
   
-    Optional backends
+    Authority and projections
   
 
           </label>
@@ -2719,6 +2749,10 @@
 passages, and turn reviewed statements into durable memories. Source passages
 remain evidence records until someone approves an exact proposal. Indexing a
 file does not automatically make its contents trusted memories.</p>
+<p>Use this workflow on the full SQLite-backed service. Native OpenSearch memory
+authority does not expose connector, passage-search or proposal operations.
+For symbols and static call evidence rather than text passages, use the
+separate <a href="../coding/">Code intelligence</a> index.</p>
 <h2 id="connect-and-index">Connect and index<a class="headerlink" href="#connect-and-index" title="Permanent link">&para;</a></h2>
 <p>Open <strong>Integrations</strong>. Engine sign-in, including existing SSO, controls access
 to the dashboard. Connecting a provider is a separate authorization step that
@@ -2759,7 +2793,7 @@ source evidence to be accessible to the requesting agent.</p>
 </tr>
 <tr>
 <td>Local documents</td>
-<td>Choose a file, preview extraction, then explicitly index it into an owner-only source. The dashboard accepts files up to 700,000 bytes.</td>
+<td>Choose files, preview extraction, then explicitly index. Sources are private by default; workspace sharing requires confirmation. The dashboard accepts files up to 700,000 bytes each.</td>
 </tr>
 <tr>
 <td>Local Git</td>
@@ -2784,7 +2818,9 @@ image. PDF parsing has process, memory and time bounds. Scanned PDFs need an
 external OCR step; the engine does not invent text for images or unsupported
 files. Parser and byte-limit failures leave the prior published revision intact.</p>
 <h3 id="preview-a-local-upload">Preview a local upload<a class="headerlink" href="#preview-a-local-upload" title="Permanent link">&para;</a></h3>
-<p>Choose <strong>Preview extraction</strong> before the explicit <strong>Review and index document</strong> or <strong>Review and index new revision</strong> action. The preview shows
+<p>In the upload queue, choose <strong>Preview extraction</strong> for each file before
+<strong>Index previewed files</strong>. In an existing source's upload flow, the action is
+<strong>Review and index document</strong> or <strong>Review new revision</strong>. The preview shows
 up to 2,000 extracted characters, the extractor's reported character count, and
 whether the preview was truncated. Page counts appear only when reported; an
 unreported count is not zero. Empty, unavailable, refused and stale previews
@@ -2821,6 +2857,11 @@ Retrying the history read does not start a refresh. Explicitly choose the source
 refresh action to attempt indexing again. Access refusal withdraws the protected
 history and source details.</p>
 <h2 id="retrieval-and-citations">Retrieval and citations<a class="headerlink" href="#retrieval-and-citations" title="Permanent link">&para;</a></h2>
+<p>For source-backed RAG, retrieve passages with the same authorized scope that
+will use the answer. Cite the exact indexed passage, not an inventory listing
+or a provider grant. If the passage is no longer available, reload or refresh
+the source as authorized and use a newly verified citation; do not silently
+reuse obsolete text.</p>
 <p>Search source evidence in Integrations. Each result identifies the document,
 indexed engine revision ID, passage and content hash. The engine revision ID is
 an immutable identifier for the indexed revision; a provider revision or delta
@@ -2847,7 +2888,11 @@ an authorization refusal withdraws those passages from the current view.</p>
 <p>Authenticated MCP clients can discover <code>memory_source_search</code>,
 <code>memory_source_document</code>, <code>memory_source_documents</code>, <code>memory_source_list</code> and
 <code>memory_source_graph</code>. These preserve the engine credential's identity and
-scope. Principal-less stdio calls cannot claim ownership of connected accounts.
+scope. For example, call <code>memory_source_search</code> with tool arguments
+<code>{"query":"backup procedure","limit":5}</code>. To inspect a returned document,
+use <code>memory_source_document</code> with its exact <code>document_id</code> and check the cited
+revision and hash against the returned passage. Principal-less stdio calls
+cannot claim ownership of connected accounts.
 The <a href="../reference/operations/">HTTP contract reference</a> describes the canonical operations;
 normalized connector ingestion is an internal interface rather than a public
 way to assert cloud provenance.</p>
@@ -2895,11 +2940,13 @@ statements are not copied into the notice. A notice is review-only: it does not
 rewrite, reject, or delete the memory, send a message, or retry provider work.
 Source access and memory visibility are checked again whenever the inbox loads.</p>
 <h2 id="freshness-and-git-changes">Freshness and Git changes<a class="headerlink" href="#freshness-and-git-changes" title="Permanent link">&para;</a></h2>
-<p>Connected sources are scheduled for refresh after attachment. The default
-interval is 120 seconds; an operator can configure a bounded interval or disable
-recurring refresh. Status distinguishes the last successful publication, the
-next scheduled check, a running job and a failed refresh. A published revision
-is a snapshot, rather than a promise that no newer external commit exists.</p>
+<p>For a connected source with a refresh schedule, the default interval is 120
+seconds. Scheduling needs a writable service and an authorized active job;
+it is not a promise that every source refreshes on that cadence. An operator
+can configure the interval or disable recurring refresh. Use <strong>Refresh</strong> to
+request an explicit check when authorized. Compare the last successful index
+commit with the latest attempt and indexed revision before trusting a citation.
+A published revision is a snapshot, not proof no newer provider revision exists.</p>
 <p>Repository refresh pins the selected ref to an immutable commit. It diffs that
 commit against the indexed commit, reads changed blobs and records deletions and
 renames. Unchanged inputs and compatible chunk/vector cache entries are reused;

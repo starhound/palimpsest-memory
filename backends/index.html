@@ -82,7 +82,7 @@
     <div data-md-component="skip">
       
         
-        <a href="#native-searchvector-adapters" class="md-skip">
+        <a href="#storage-authority-and-vector-backends" class="md-skip">
           Skip to content
         </a>
       
@@ -1010,6 +1010,8 @@
       
         
       
+        
+      
     
     
     
@@ -1126,6 +1128,34 @@
     
   
     Retrieval flow
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../holographic-memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Holographic memory and Binary Spatter Codes
   
 
     
@@ -1900,7 +1930,7 @@
   <span class="md-ellipsis">
     
   
-    Optional backends
+    Authority and projections
   
 
     
@@ -1916,7 +1946,7 @@
             <span class="md-nav__icon md-icon"></span>
             
   
-    Optional backends
+    Authority and projections
   
 
           </label>
@@ -1989,6 +2019,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#retrieval-is-not-interchangeable" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Retrieval is not interchangeable
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#elasticsearch-and-opensearch" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2058,12 +2099,12 @@
   <a href="#version-090-candidate" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Version 0.9.0 candidate
+        Projection operations
       
     </span>
   </a>
   
-    <nav class="md-nav" aria-label="Version 0.9.0 candidate">
+    <nav class="md-nav" aria-label="Projection operations">
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
@@ -2582,6 +2623,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#retrieval-is-not-interchangeable" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Retrieval is not interchangeable
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#elasticsearch-and-opensearch" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2651,12 +2703,12 @@
   <a href="#version-090-candidate" class="md-nav__link">
     <span class="md-ellipsis">
       
-        Version 0.9.0 candidate
+        Projection operations
       
     </span>
   </a>
   
-    <nav class="md-nav" aria-label="Version 0.9.0 candidate">
+    <nav class="md-nav" aria-label="Projection operations">
       <ul class="md-nav__list">
         
           <li class="md-nav__item">
@@ -2739,11 +2791,71 @@
   
 
 
-<h1 id="native-searchvector-adapters">Native search/vector adapters<a class="headerlink" href="#native-searchvector-adapters" title="Permanent link">&para;</a></h1>
-<p>In SQLite storage mode these adapters are derived projections; their scores
-cannot authorize a memory, repair provenance, or override scope and lifecycle
-checks. The separate <a href="../opensearch-memory-authority/">OpenSearch memory authority</a>
-mode uses a dedicated index and no SQLite store.</p>
+<h1 id="storage-authority-and-vector-backends">Storage authority and vector backends<a class="headerlink" href="#storage-authority-and-vector-backends" title="Permanent link">&para;</a></h1>
+<p>Choose <strong>one authoritative store per deployment</strong>. The authority is where a
+record is committed, corrected, forgotten and recovered. A vector projection
+accelerates or reranks retrieval; it does not own the record, authorize recall,
+or repair provenance. In particular, <strong>OpenSearch has two different roles</strong>
+with different configuration and index schemas.</p>
+<table>
+<thead>
+<tr>
+<th>Choice</th>
+<th>Role in this source tree</th>
+<th>Evidence and limits</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>SQLite (<code>--storage-backend sqlite</code>, default for MCP HTTP)</td>
+<td>Local transactional record authority; owns facts, evidence, review, revisions and lifecycle</td>
+<td>Default engine path and <a href="../recovery/">SQLite recovery tooling</a>; use a local filesystem, not a shared network mount</td>
+</tr>
+<tr>
+<td>OpenSearch (<code>--storage-backend opensearch</code>, MCP HTTP only)</td>
+<td>Experimental record authority; text and embedding commit together in one scoped document</td>
+<td><a href="../opensearch-memory-authority/">Native CRUD and hybrid recall</a>; reduced tool surface, no SQLite fallback, index snapshots are operator-managed</td>
+</tr>
+<tr>
+<td>Default local SQLite vector store or explicit <code>sqlite3</code> selector</td>
+<td>Optional derived enrichment, not the authoritative SQLite database</td>
+<td>Local storage and validation tests; the explicit wrapper does not supply the default store's retention identity</td>
+</tr>
+<tr>
+<td>Native <code>opensearch</code> vector selector</td>
+<td>Derived OpenSearch REST adapter</td>
+<td>Fixture-tested protocol and a narrowly scoped, identity-checked active-index cleanup path; never snapshot erasure proof</td>
+</tr>
+<tr>
+<td>Native <code>elasticsearch</code> vector selector</td>
+<td>Derived Elasticsearch REST adapter</td>
+<td>Fixture-tested protocol; no record-authority mode or certified destination cleanup</td>
+</tr>
+<tr>
+<td>Native <code>mongodb</code> or <code>weaviate</code> vector selector</td>
+<td><a href="../mongodb/">MongoDB</a> driver or <a href="../weaviate/">Weaviate</a> REST/GraphQL projection</td>
+<td>Implemented in this tree; driver fakes or HTTP fixtures, not live-vendor validation or record authority</td>
+</tr>
+</tbody>
+</table>
+<p>Only <code>palimpsest-mcp-http</code> offers this storage selector. In its SQLite branch
+<code>--db</code> supplies the local database path; the local data CLI (<code>python -m
+palimpsest.cli</code>), Python Store, JSON HTTP service and MCP stdio also use the
+SQLite engine. The OpenSearch branch rejects an explicit <code>--db</code> and a separate
+vector selector. There is no built-in dual-write or automatic switch between
+authorities. See the <a href="https://github.com/starhound/palimpsest-memory/blob/14668237d17816b075e2706474c03493dffbe968/adapters/palimpsest_mcp_http.py#L313-L403">MCP HTTP CLI and startup branch at this revision</a>.</p>
+<h3 id="retrieval-is-not-interchangeable">Retrieval is not interchangeable<a class="headerlink" href="#retrieval-is-not-interchangeable" title="Permanent link">&para;</a></h3>
+<p>SQLite plain <code>search</code> and <code>search_page</code> are lexical. Its default <code>search_hybrid</code>
+uses eligible SQLite candidates and adds deterministic BSC and entity signals.
+Optional embedding reranking looks up vectors by those eligible record IDs;
+it does not send a corpus-wide vendor k-NN query as a substitute for SQLite
+admission. If enrichment cannot be used, the SQLite hybrid path retains
+deterministic retrieval. OpenSearch authority instead queries its own lexical,
+k-NN and entity channels, rereads current documents and adds BSC to the fused
+ranking. An embedding outage fails that hybrid search; it does not fall back
+to lexical-only results or SQLite. Shared signal names do not establish equal
+ranking, filtering, provenance, pagination or client compatibility. See
+<a href="../retrieval/">retrieval</a> and the <a href="https://github.com/starhound/palimpsest-memory/blob/14668237d17816b075e2706474c03493dffbe968/palimpsest/research.py#L531-L656">SQLite research routing and vector checks</a>.</p>
 <h2 id="elasticsearch-and-opensearch">Elasticsearch and OpenSearch<a class="headerlink" href="#elasticsearch-and-opensearch" title="Permanent link">&para;</a></h2>
 <p><code>palimpsest.native_search_backends.create_native_vector_backend</code> explicitly selects native REST clients for Elasticsearch 8.x and OpenSearch 2.x. Constructors perform no I/O. Call <code>initialize()</code> explicitly to create a missing cosine-vector index or validate an existing mapping. Incompatible mappings refuse; existing indexes are never rewritten.</p>
 <div class="highlight"><pre><span></span><code><span class="kn">from</span><span class="w"> </span><span class="nn">palimpsest.native_search_backends</span><span class="w"> </span><span class="kn">import</span> <span class="n">create_native_vector_backend</span>
@@ -2760,35 +2872,59 @@ mode uses a dedicated index and no SQLite store.</p>
 <h2 id="explicit-environment-selection">Explicit environment selection<a class="headerlink" href="#explicit-environment-selection" title="Permanent link">&para;</a></h2>
 <p><code>PALIMPSEST_NATIVE_VECTOR_BACKEND</code> is the engine's explicit opt-in selector. <code>palimpsest.native_search_backends.native_vector_backend_from_environment</code> builds the backend from:</p>
 <ul>
-<li><code>PALIMPSEST_NATIVE_VECTOR_BACKEND</code>: <code>elasticsearch</code>, <code>opensearch</code>, <code>mongodb</code>, or <code>weaviate</code></li>
+<li><code>PALIMPSEST_NATIVE_VECTOR_BACKEND</code>: <code>sqlite3</code>, <code>elasticsearch</code>, <code>opensearch</code>, <code>mongodb</code>, or <code>weaviate</code></li>
 <li><code>PALIMPSEST_NATIVE_VECTOR_URL</code>: endpoint, loopback-only unless <code>PALIMPSEST_NATIVE_VECTOR_ALLOW_REMOTE</code> is explicitly <code>1</code>/<code>true</code>/<code>yes</code></li>
 <li><code>PALIMPSEST_NATIVE_VECTOR_INDEX</code>: index name</li>
 <li><code>PALIMPSEST_NATIVE_VECTOR_DIMENSION</code>: pinned vector dimension</li>
-<li><code>PALIMPSEST_NATIVE_VECTOR_API_KEY</code>: optional bearer key</li>
+<li><code>PALIMPSEST_NATIVE_VECTOR_API_KEY</code>: key for bearer or API-key auth where supported</li>
 <li><code>PALIMPSEST_NATIVE_VECTOR_TIMEOUT</code>: optional per-request timeout</li>
 <li><code>PALIMPSEST_NATIVE_VECTOR_FIELD</code>: optional document vector field</li>
 </ul>
-<p>An absent selector returns <code>None</code> and changes nothing. Incomplete or invalid explicit configuration raises <code>ValueError</code> (variable names only, never values) instead of being silently ignored, and the research layer rejects the same bad configuration during engine construction. Selection performs no request and never creates an index; <code>initialize()</code> stays an explicit operator call.</p>
-<p>When the remote-GPU embedding provider is configured (<code>REMOTE_GPU_EMBEDDING_URL</code>), the selected backend becomes the derived enrichment vector store; the SQLite store stays the memory authority, and provider failure still falls back to deterministic retrieval. Forget cleanup treats the remote destination identity as unknown, so deletion acknowledgement remains non-authoritative.</p>
+<p>Use <code>PATH</code> and <code>DIMENSION</code> only (besides <code>BACKEND</code>) for explicit <code>sqlite3</code>.
+MongoDB also needs <code>DATABASE</code> and <code>COLLECTION</code>; Weaviate uses <code>INDEX</code> for its
+class name. See the <a href="https://github.com/starhound/palimpsest-memory/blob/14668237d17816b075e2706474c03493dffbe968/palimpsest/native_search_backends.py#L563-L693">selector implementation</a>.</p>
+<p>An absent selector leaves the default unchanged: when embedding enrichment is
+enabled and configured, the local derived store uses <code>PALIMPSEST_VECTOR_DB</code>
+or <code>&lt;memory database&gt;.vectors.sqlite3</code>. <code>REMOTE_GPU_EMBEDDING_URL</code> configures an
+embedding service; <code>PALIMPSEST_EMBEDDING_ENABLED=0</code> disables this SQLite
+enrichment path. Invalid explicit selector configuration refuses at construction,
+even if enrichment is disabled. Selection performs no network request, creates
+no native index, and does not copy vectors. Provision the destination explicitly.</p>
 <p>Document CRUD uses the vendor REST paths, not a private gateway. Search returns cosine-scale scores from the supported cosine mappings. <code>get()</code> returns <code>(vector, metadata)</code> to match the local vector-store interface. Reads revalidate shape and dimension. Versioned metadata validates model, hash, scope, and generation identity through the shared vector policy.</p>
 <h2 id="verification-and-integration-boundary">Verification and integration boundary<a class="headerlink" href="#verification-and-integration-boundary" title="Permanent link">&para;</a></h2>
-<p>Loopback fixture protocol tests cover the implementation, environment selection and its failure boundaries, and existing gateway compatibility. <strong>No real Elasticsearch/OpenSearch deployment has yet been verified.</strong> The native factory is explicitly callable by applications, and explicit <code>PALIMPSEST_NATIVE_VECTOR_*</code> environment selection is wired into research-layer construction, where invalid configuration is rejected. Generic gateway configuration remains separate. Index refresh/visibility follows backend behavior; document-write acknowledgement is not immediate search visibility.</p>
-<p>The <a href="../mongodb/">MongoDB native adapter</a> supports explicit engine selection with an optional official driver. The <a href="../weaviate/">Weaviate native adapter</a> supports class-bound REST objects, cosine nearVector queries and explicit engine selection. Remote deletion acknowledgement is not authoritative retention proof, and no remote destination identity certification is provided. Production data/configuration is unchanged. This module is not a replacement authoritative NoSQL database.</p>
+<p>Native clients speak vendor protocols. The generic HTTP gateway clients in
+<code>palimpsest.vector_adapters</code> implement a different contract and are not returned
+by the native factory. Ordinary vector-write acknowledgement is not necessarily
+immediate search visibility. Neither adapter availability nor fixture coverage
+certifies a live cluster, driver authentication, migration, or retrieval quality.</p>
+<p>Only the exact default <code>SQLiteVectorStore</code> and the exact native OpenSearch
+adapter participate in the SQLite Store's <a href="https://github.com/starhound/palimpsest-memory/blob/14668237d17816b075e2706474c03493dffbe968/palimpsest/vector_lifecycle.py#L1-L12">tracked cleanup protocol</a>.
+For OpenSearch that means a verified concrete destination, tracked write
+generation, shard acknowledgement and absence readback. Changed or unknown
+destinations and uncertain writes keep obligations pending. This never proves
+absence from snapshots, backups or historical destinations.</p>
 <h2 id="read-only-readiness-inspection">Read-only readiness inspection<a class="headerlink" href="#read-only-readiness-inspection" title="Permanent link">&para;</a></h2>
 <p>Call <code>backend.inspect()</code> before a planned backend change. It reports <code>ready</code>, a fixed <code>reason</code>, backend type and dimension without exposing endpoint or credentials. Inspection sends a GET only; it never initializes or rewrites an index. Missing and incompatible indexes stay unready. Readiness is not data parity, migration completion or deletion proof.</p>
 <h2 id="release-scope">Release scope<a class="headerlink" href="#release-scope" title="Permanent link">&para;</a></h2>
-<p>Version 0.8.0 introduced native Elasticsearch/OpenSearch protocol clients, explicit engine selection, bounded response reads and read-only readiness inspection. It does not enable a remote backend by default or certify live vendor-service behavior. Safe data migration/switching and native MongoDB/Weaviate support remain outside this delivered slice.</p>
-<p>Native authentication may also be selected with <code>PALIMPSEST_NATIVE_VECTOR_AUTH_MODE</code>, <code>_USERNAME</code> and <code>_PASSWORD</code> (the full common prefix applies). Keep secret values in the service secret manager, never URLs or repository files. Unknown backend selectors produce fixed errors without echoing the value. Remote opt-in accepts explicit boolean spellings only; typos refuse.</p>
+<p>This page describes the pinned public source, not an assertion that a package,
+image or running service includes or enables these paths. Verify the installed
+artifact and its CLI. The native vector adapters, finite projection tool and
+experimental MCP authority are implemented here. Automatic cross-authority
+migration, full OpenSearch feature parity and additional record authorities
+are not provided.</p>
 <h2 id="result-integrity-and-bounds">Result integrity and bounds<a class="headerlink" href="#result-integrity-and-bounds" title="Permanent link">&para;</a></h2>
 <p>Native reads and document acknowledgements bind the requested document ID and configured index. Search validates returned vector identity, refuses cross-index hits, timeouts and failed-shard partial results, and never treats them as complete success. OpenSearch readiness also requires enabled kNN settings. Outgoing serialized JSON is capped at 8 MiB before transmission; incoming reads have a separate 8 MiB allocation cap plus one detection byte. The outgoing cap does not promise streaming serialization.</p>
-<h2 id="version-090-candidate">Version 0.9.0 candidate<a class="headerlink" href="#version-090-candidate" title="Permanent link">&para;</a></h2>
-<p>The 0.9.0 candidate adds optional official-driver MongoDB and native Weaviate protocols with explicit engine selection, restart-scoped SQLite switch-back, bounded identity-parity reports, native ApiKey/Basic authentication, stricter result binding/partial-search refusal and shared readiness diagnostics. All vendor execution described here is fixture verification only; live services, distributed migration and production remote-backend activation remain unverified. No implicit copy or backfill occurs when switching.</p>
+<h2 id="version-090-candidate">Projection operations<a class="headerlink" href="#version-090-candidate" title="Permanent link">&para;</a></h2>
+<p>See <a href="../backend-switching/">backend switching</a> for read-only checks and the
+<a href="../backend-projection/">explicit projection tool</a> for a finite known-key copy.
+Neither command transfers record authority.</p>
 <h3 id="reviewed-workflow-label-expansion">Reviewed workflow-label expansion<a class="headerlink" href="#reviewed-workflow-label-expansion" title="Permanent link">&para;</a></h3>
-<p>Explicit <code>expansion_policy={"version":"query-expansion-v2","aliases":["workflow-next-action"]}</code> selects <code>next action</code> / <code>next_action</code> equivalence only with ticket context. <code>git-working-tree-v1</code> similarly enables lowercase <code>worktree</code> / <code>working tree</code> with <code>git</code> context, excluding quoted/path targets, case-sensitive identifiers, and negated queries. All packs are fixed in a reviewable registry and remain opt-in; see <a href="../lexical-alias-packs/">reviewed lexical alias packs</a>. Exact eligible evidence is preferred, and default matching remains unchanged. This is not arbitrary identifier splitting or semantic search. The frozen artifact study scored baseline memory 3/4 versus ordinary tools and a good summary 4/4; a separate targeted policy-enabled follow-up passed the failed case without changing its original score.</p>
+<p><a href="../lexical-alias-packs/">Reviewed lexical alias packs</a> are SQLite retrieval
+policies, not vector-adapter settings or OpenSearch authority features.</p>
 <h3 id="native-protocol-regression-isolation">Native protocol regression isolation<a class="headerlink" href="#native-protocol-regression-isolation" title="Permanent link">&para;</a></h3>
 <p>Native backend protocol tests use per-test loopback nodes and drain admitted
 request handlers during cleanup. A client timeout does not cancel a write already
-admitted by a backend; these tests never retry an uncertain mutation. The</p>
+admitted by a backend; diagnose an uncertain mutation before taking further action.</p>
 <h3 id="administrator-tls-certificate-inspection">Administrator TLS certificate inspection<a class="headerlink" href="#administrator-tls-certificate-inspection" title="Permanent link">&para;</a></h3>
 <p><code>native_tls_inspect</code> (MCP tool <code>memory_native_tls_inspect</code>) performs one bounded,
 read-only TLS handshake for the explicitly configured native Elasticsearch or

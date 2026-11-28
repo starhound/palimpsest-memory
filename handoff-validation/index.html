@@ -1008,6 +1008,8 @@
       
         
       
+        
+      
     
     
     
@@ -1124,6 +1126,34 @@
     
   
     Retrieval flow
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../holographic-memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Holographic memory and Binary Spatter Codes
   
 
     
@@ -1888,7 +1918,7 @@
   <span class="md-ellipsis">
     
   
-    Optional backends
+    Authority and projections
   
 
     
@@ -1904,7 +1934,7 @@
             <span class="md-nav__icon md-icon"></span>
             
   
-    Optional backends
+    Authority and projections
   
 
           </label>
@@ -2395,6 +2425,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#reproduce-the-contract" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reproduce the contract
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#version-1-admission" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2481,6 +2522,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#reproduce-the-contract" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Reproduce the contract
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#version-1-admission" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2545,14 +2597,19 @@
 
 
 <h1 id="session-handoff-validation">Session handoff validation<a class="headerlink" href="#session-handoff-validation" title="Permanent link">&para;</a></h1>
-<p>Session handoffs carry untrusted working-session text. The SHA-256 field proves internal integrity, not origin or authority. Imports remain scoped to the authenticated Store and create working items or reviewable candidates, never durable facts automatically.</p>
+<p>Session handoffs carry untrusted working-session text. A matching SHA-256 detects inconsistency against the hashed body; anyone who can change the body can compute a new hash. It does not establish origin or authority. Imports remain scoped to the authenticated Store and create working items or reviewable candidates, never durable facts automatically. This is a session export/import format, not the <a href="../agents/#native-bsc-results-at-the-final-request-boundary">native Hermes final model-request boundary</a>.</p>
+<h2 id="reproduce-the-contract">Reproduce the contract<a class="headerlink" href="#reproduce-the-contract" title="Permanent link">&para;</a></h2>
+<p>From the repository root, use the <code>audit</code> extra for signature tests and the <a href="../development/#contributing">development test environment</a> for transport coverage:</p>
+<div class="highlight"><pre><span></span><code><span class="nv">PYTHONPATH</span><span class="o">=</span>.<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>unittest<span class="w"> </span>tests.test_session_handoff<span class="w"> </span>tests.test_session_handoff_boundaries<span class="w"> </span>tests.test_session_export_selection<span class="w"> </span>tests.test_handoff_signatures<span class="w"> </span>-v
+</code></pre></div>
+<p>On public base <code>1466823</code> with Python 3.14.4, these four modules reported 32 passes with no skips. The fixtures use disposable Stores, synthetic text and test-only keys. Inspect positive selection and replay, refusals, and readback separately: a preview is not an import; a validated hash or signature is not import permission; a candidate identifier is not a recalled fact. Check that replay returns the original candidate IDs without creating more, and that refused or late-failed requests leave no partial batch. These tests do not certify anyone's signing setup, transmission confidentiality, installed-client behavior or human handoff quality.</p>
 <h2 id="version-1-admission">Version 1 admission<a class="headerlink" href="#version-1-admission" title="Permanent link">&para;</a></h2>
 <p>JSON strings and bytes must be valid bounded UTF-8 with no duplicate object keys or nonfinite numbers. Boolean and floating versions are refused. Direct mapping inputs are checked for serializable finite data too. Encoding/parse failures use fixed <code>HandoffError</code> messages without rejected input excerpts.</p>
 <p>The envelope, scope, session and item field sets are exact. Each item requires a sequential integer <code>seq</code> starting at one, text/source/timestamp fields and a boolean <code>pinned</code> value. Unknown extension fields are refused instead of silently copied; negotiate a new format version rather than treating a hash-consistent extra field as trusted metadata.</p>
 <p>Session status must be open or closed. Creation timestamps must parse; open sessions have no closure timestamp, and closed sessions require closure at or after creation. Existing timestamp parsing supports legacy SQLite timestamps and compact UTC offsets. These checks do not authenticate the source's claimed times.</p>
 <p>Namespace and workspace strings are nonblank, control-free and at most 200 characters. Source fields are nonblank, control-free and at most 4,096 characters. Import request IDs are nonblank, control-free strings of at most 200 characters. Validation precedes session/candidate mutations. Payload text remains untrusted content, not executable instructions.</p>
 <h2 id="selection-and-replay">Selection and replay<a class="headerlink" href="#selection-and-replay" title="Permanent link">&para;</a></h2>
-<p>Export responses now include <code>available_item_count</code> and <code>truncated</code> alongside <code>item_count</code>; these response fields do not change the version-1 hashed body. Selection is still bounded by the requested limit, not a full session archive. Counts reflect reads made during export and are not a cross-process concurrency snapshot guarantee.</p>
+<p>Export responses include <code>available_item_count</code> and <code>truncated</code> alongside <code>item_count</code>; these response fields do not change the version-1 hashed body. Selection is still bounded by the requested limit, not a full session archive. Counts reflect reads made during export and are not a cross-process concurrency snapshot guarantee.</p>
 <p>Candidate imports honor explicit request IDs. The stored request payload binds mode, document hash, destination scope, target label and importing actor. Exact replay returns original candidate identifiers without reenqueuing; changed document, target or actor under the same key conflicts. Consent is rechecked before replay. Candidate creation and request persistence share one transaction; late failure leaves neither a partial new batch nor a success ledger. Without an explicit request ID, existing per-item actor/document-derived replay remains supported.</p>
 <p>The candidate target label binds idempotency; it does not open a working session or widen scope. Candidate approval remains a separate authenticated action. The regression suite uses disposable real Stores and exported documents; no live memories were modified to establish these behaviors.</p>
 <h2 id="select-and-redact-before-export">Select and redact before export<a class="headerlink" href="#select-and-redact-before-export" title="Permanent link">&para;</a></h2>
@@ -2566,7 +2623,7 @@
 <h2 id="optional-detached-signatures">Optional detached signatures<a class="headerlink" href="#optional-detached-signatures" title="Permanent link">&para;</a></h2>
 <p>A handoff’s SHA-256 remains an integrity check. <code>session_signature_verify</code> can additionally verify a detached <strong>Ed25519</strong> signature, using public keys configured by the operator in <code>PALIMPSEST_HANDOFF_TRUST_KEYS</code>. Neither an envelope nor a request can supply trusted keys. The engine never loads a private signing key. The <code>audit</code> extra provides Ed25519 verification.</p>
 <p>The detached envelope has exactly <code>format: "palimpsest-session-signature"</code>, integer <code>version: 1</code>, <code>canonical_payload: "session-handoff-canonical-v1"</code>, <code>algorithm: "Ed25519"</code>, a <code>key_id</code>, and <code>signature_b64</code>. The key ID is lowercase SHA-256 of the 32-byte raw Ed25519 public key. Sign these exact bytes externally: the UTF-8/ASCII prefix <code>palimpsest-session-handoff-signature-v1</code> followed by a zero byte, then the complete validated handoff document <strong>including its sha256 field</strong>, serialized as UTF-8 JSON with sorted keys, separators <code>,</code> and <code>:</code>, and <code>ensure_ascii=False</code>. Arrays retain their order. Other algorithms, canonical versions, extra envelope fields and unsupported handoff versions are refused.</p>
-<p>The operator trust file has <code>format: "palimpsest-handoff-trust"</code>, integer <code>version: 1</code>, and a <code>keys</code> object mapping each key ID to <code>{ "algorithm": "Ed25519", "public_key_b64": "RAW_PUBLIC_KEY_BASE64", "revoked": false }</code>. It contains only public keys. The regular file and its containing directory must belong to the service account or root and must not be group/world writable; final-file symlinks are refused. At most 64 keys and 65,536 encoded bytes are admitted. Set <code>revoked: true</code> to revoke a key; verification rereads the operator file on every call. No signing configuration is activated by this change.</p>
+<p>The operator trust file has <code>format: "palimpsest-handoff-trust"</code>, integer <code>version: 1</code>, and a <code>keys</code> object mapping each key ID to <code>{ "algorithm": "Ed25519", "public_key_b64": "RAW_PUBLIC_KEY_BASE64", "revoked": false }</code>. It contains only public keys. The regular file and its containing directory must belong to the service account or root and must not be group/world writable; final-file symlinks are refused. At most 64 keys and 65,536 encoded bytes are admitted. Set <code>revoked: true</code> to revoke a key; verification rereads the operator file on every call. The feature does not activate a signing configuration.</p>
 <div class="highlight"><pre><span></span><code>python<span class="w"> </span>-m<span class="w"> </span>palimpsest.cli<span class="w"> </span>session-signature-verify<span class="w"> </span>handoff.json<span class="w"> </span>--signature<span class="w"> </span>signature.json
 </code></pre></div>
 <p>This CLI command opens no database. Its content-free result is <code>configured_key_signature_valid</code> for an accepted configured key, or <code>unsigned_untrusted</code> when no signature is supplied. A missing, revoked or unknown key, altered payload, invalid signature or unavailable configuration is refused. The verification result is <strong>not an import authorization token</strong>. Import the original handoff through the existing scope, consent and replay checks; signatures never grant foreign-scope access, memory promotion, or authority to overwrite a session. An unsigned import remains explicitly untrusted input, and repeated verification does not authorize repeated mutations.</p>

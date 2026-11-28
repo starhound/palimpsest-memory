@@ -1117,6 +1117,8 @@
       
         
       
+        
+      
     
     
     
@@ -1233,6 +1235,34 @@
     
   
     Retrieval flow
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../holographic-memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Holographic memory and Binary Spatter Codes
   
 
     
@@ -1997,7 +2027,7 @@
   <span class="md-ellipsis">
     
   
-    Optional backends
+    Authority and projections
   
 
     
@@ -2013,7 +2043,7 @@
             <span class="md-nav__icon md-icon"></span>
             
   
-    Optional backends
+    Authority and projections
   
 
           </label>
@@ -2572,6 +2602,11 @@
 <p>Use working sessions for the state of an investigation: what has been tried,
 what remains unresolved, and which context must survive a handoff. Keep durable
 project knowledge in reviewed facts and commitments in prospective tasks.</p>
+<p>These are full SQLite Service operations, not native OpenSearch authority
+tools. An agent's client session, the browser login session and an engine
+working session are different things. Export and import move selected engine
+working context; they do not reload a client, sync its transcript, or prove
+that a model received the imported notes.</p>
 <h2 id="choose-the-right-record">Choose the right record<a class="headerlink" href="#choose-the-right-record" title="Permanent link">&para;</a></h2>
 <table>
 <thead>
@@ -2656,7 +2691,8 @@ credentials for their server-derived scope.</p>
     <span class="nb">print</span><span class="p">(</span><span class="n">call</span><span class="p">(</span><span class="s2">"session_get"</span><span class="p">,</span> <span class="n">session_id</span><span class="o">=</span><span class="s2">"backup-resumed"</span><span class="p">,</span> <span class="n">limit</span><span class="o">=</span><span class="mi">20</span><span class="p">))</span>
     <span class="n">call</span><span class="p">(</span><span class="s2">"session_close"</span><span class="p">,</span> <span class="n">session_id</span><span class="o">=</span><span class="s2">"backup-investigation"</span><span class="p">)</span>
 </code></pre></div>
-<p>The envelope carries format/version, source scope, session state, ordered items,
+<p>Inspect the imported target and its pins before using it. The envelope carries
+format/version, source scope, session state, ordered items,
 pin flags and a SHA-256 digest. Inspect <code>truncated</code> and <code>available_item_count</code>:
 a bounded export may contain only part of a session. The maximum document is
 262,144 bytes, with at most 1,000 items and 32,768 bytes per item; request limits

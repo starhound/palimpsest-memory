@@ -1010,6 +1010,8 @@
       
         
       
+        
+      
     
     
     
@@ -1126,6 +1128,34 @@
     
   
     Retrieval flow
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../holographic-memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Holographic memory and Binary Spatter Codes
   
 
     
@@ -1898,7 +1928,7 @@
   <span class="md-ellipsis">
     
   
-    Optional backends
+    Authority and projections
   
 
     
@@ -1914,7 +1944,7 @@
             <span class="md-nav__icon md-icon"></span>
             
   
-    Optional backends
+    Authority and projections
   
 
           </label>
@@ -2269,6 +2299,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#engine-facet-inventory" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Engine facet inventory
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#verify-runnable-documentation-not-just-prose" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2295,6 +2336,17 @@
     <span class="md-ellipsis">
       
         GitHub Pages
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#build-and-release-safety" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Build and release safety
       
     </span>
   </a>
@@ -2586,6 +2638,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#engine-facet-inventory" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Engine facet inventory
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#verify-runnable-documentation-not-just-prose" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2612,6 +2675,17 @@
     <span class="md-ellipsis">
       
         GitHub Pages
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#build-and-release-safety" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Build and release safety
       
     </span>
   </a>
@@ -2651,12 +2725,13 @@
 
 <h1 id="development-and-documentation">Development and documentation<a class="headerlink" href="#development-and-documentation" title="Permanent link">&para;</a></h1>
 <h2 id="contributing">Contributing<a class="headerlink" href="#contributing" title="Permanent link">&para;</a></h2>
-<p>Work from a clean isolated branch. Use test-first changes and disposable databases. Keep one authoritative engine behind thin interfaces; preserve scope, provenance, temporal behavior, request replay, and error classification across adapters.</p>
-<div class="highlight"><pre><span></span><code>python<span class="w"> </span>-m<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span><span class="s1">'.[mcp,audit,code]'</span><span class="w"> </span>-r<span class="w"> </span>requirements-lint.txt<span class="w"> </span>-r<span class="w"> </span>requirements-hermes-test.txt
+<p>Work from a clean isolated branch and a fresh virtual environment. Use disposable data. Trace operations from <code>contracts/operations.py</code> through <code>palimpsest/service.py</code> to the responsible engine and adapters. Preserve scope, provenance, temporal behavior, replay and typed errors across surfaces. The separate OpenSearch authority has a smaller contract; do not assume parity from matching tool names.</p>
+<div class="highlight"><pre><span></span><code>python<span class="w"> </span>-m<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>-e<span class="w"> </span><span class="s1">'.[mcp,audit,code,documents,ui-sso]'</span><span class="w"> </span>-r<span class="w"> </span>requirements-lint.txt<span class="w"> </span>-r<span class="w"> </span>requirements-hermes-test.txt<span class="w"> </span>-r<span class="w"> </span>requirements-docs.txt
 <span class="c1"># Point to a separate read-only checkout at eb8421ba9864cd58b0cf246cdffc6d45f6949372.</span>
 <span class="nb">export</span><span class="w"> </span><span class="nv">PALIMPSEST_HERMES_SOURCE</span><span class="o">=</span>/path/to/pinned-hermes-agent
 <span class="nv">PYTHONPATH</span><span class="o">=</span>.<span class="w"> </span>python<span class="w"> </span>scripts/suite_preflight.py
-<span class="nv">PYTHONPATH</span><span class="o">=</span>.<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>unittest<span class="w"> </span>discover<span class="w"> </span>-s<span class="w"> </span>tests<span class="w"> </span>-p<span class="w"> </span><span class="s1">'test_*.py'</span><span class="w"> </span>-q
+<span class="nv">PYTHONPATH</span><span class="o">=</span>.<span class="w"> </span>python<span class="w"> </span>scripts/run_discovery.py<span class="w"> </span>--workers<span class="w"> </span><span class="m">2</span><span class="w"> </span>--deadline<span class="w"> </span><span class="m">870</span><span class="w"> </span>--start<span class="w"> </span>tests<span class="w"> </span>--report<span class="w"> </span>/new/local/discovery.json
+<span class="nv">PYTHONPATH</span><span class="o">=</span>.<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>unittest<span class="w"> </span>discover<span class="w"> </span>-s<span class="w"> </span>evaluation<span class="w"> </span>-p<span class="w"> </span><span class="s1">'test_*.py'</span><span class="w"> </span>-q
 git<span class="w"> </span>diff<span class="w"> </span>--check
 </code></pre></div>
 <h3 id="full-suite-preflight">Full-suite preflight<a class="headerlink" href="#full-suite-preflight" title="Permanent link">&para;</a></h3>
@@ -2691,37 +2766,30 @@ No engine database, runtime configuration, service or dependency is changed;
 no network request, installation or automatic cleanup of other files occurs.
 Source hashes check the reviewed integration files, not authenticity of an
 entire external checkout or installation in the active Hermes runtime.</p>
-<p>Focused tests accelerate iteration; the final exact-head gate is separate. PR checks actively verify Python 3.14, adapter contracts, and dependency-light installation. Minimum package compatibility metadata is not a cross-version verification claim. Tagged releases additionally run recovery-related contracts, evaluations, self-index verification, Compose checks, and image build. Do not suppress CI when hosted success is the acceptance criterion.</p>
+<p>Keep the discovery report and logs, including failures and skips. The PR workflows target Python 3.14 and have separate adapter, evaluation and dependency-light checks. Minimum package compatibility metadata is not a cross-version result. Tagged validation and <a href="#build-and-release-safety">artifact promotion</a> are separate. Public-source fixtures that need unavailable history are not recreated by fetching private history, and their skips do not count as passes.</p>
 <h3 id="pr-base-admission">PR base admission<a class="headerlink" href="#pr-base-admission" title="Permanent link">&para;</a></h3>
 <p>The required full-suite job ends with <strong>Reject an advanced PR base</strong>. On a
 pull-request event it verifies that the tested checkout has exactly the event's
 base and head as its two parents, validates the literal base branch reference,
-and compares the current remote base with the event's base SHA. A moved base,
+and compares the fetched remote base with the event's base SHA. A moved base,
 missing remote branch, malformed reference or nonmatching checkout refuses the
-gate. Remote lookup has a 20-second deadline and is not retried automatically;
-only fixed diagnostic codes are printed, not branch names, credentials or
-retrieved content. Existing test, evaluation, adapter and installation gates
-are unchanged; manual workflow dispatch is not a PR merge authorization.</p>
+gate. The single fetch is not retried; the workflow does not set a separate per-fetch timeout at this base. Outward diagnostics are fixed codes; manual workflow dispatch is not a PR merge authorization.</p>
 <div class="highlight"><pre><span></span><code><span class="nv">PYTHONPATH</span><span class="o">=</span>.<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>unittest<span class="w"> </span>tests.test_pr_base_admission<span class="w"> </span>tests.test_ci_prerequisites<span class="w"> </span>tests.test_ci_runner_routing<span class="w"> </span>-v
 </code></pre></div>
 <p>These regressions execute the actual workflow shell against disposable local
 Git remotes, including concurrent base advancement and an unchanged positive
 control. An authenticated loopback HTTP Git origin additionally requires the
 correct synthetic bearer-derived Basic header, refuses missing/wrong tokens,
-and verifies that repository configuration is unchanged. The private GitHub
-origin needs authentication even after a successful checkout: with
+and verifies that repository configuration is unchanged. A Git origin may require authentication even after a successful checkout: with
 <code>persist-credentials: false</code>, the final lookup receives the read-only Actions
 token in that step only and supplies its header through process-local Git
-configuration, not a URL, argument, or saved config. The lookup remains bounded
-and non-retrying with fixed outward diagnostics. These fixtures do not start
+configuration, not a credential embedded in a URL or saved remote. These fixtures do not start
 GitHub Actions or prove GitHub accepted the current candidate. This check observes the base at its
 final lookup: it is <strong>not an atomic merge lock</strong>, cannot invalidate a previously
 completed green run after a later upstream change, and does not replace
 up-to-date-branch/merge-queue protection or the coordinator's final integrated
 tree readback. A stale result requires fresh checks on a reconciled candidate,
-not reusing older-head green or weakening the required gates. Tagged full
-release validation remains tag-only; this adds no scheduled or master-push
-canonical suite.</p>
+not reusing older-head green or weakening the required gates.</p>
 <h3 id="deterministic-lifecycle-fixture-clocks">Deterministic lifecycle fixture clocks<a class="headerlink" href="#deterministic-lifecycle-fixture-clocks" title="Permanent link">&para;</a></h3>
 <p>A migration/retention test must first prove its source was actually admitted.
 Do not use a calendar deadline that eventually expires against the live clock,
@@ -2738,12 +2806,80 @@ snapshot retention, content-free preview and clock restoration.</p>
 <p>This focused gate includes real disposable CLI/HTTP/MCP paths, migration expiry
 refusal and historical-destination/transaction cleanup fences. It does not
 replace exact-head PR checks or certify deployment, physical erasure, faster
-retrieval or an engine feature. Versioned evidence is retained in</p>
+retrieval or an engine feature. Record the test IDs and observations with your receipt.</p>
+<h2 id="engine-facet-inventory">Engine facet inventory<a class="headerlink" href="#engine-facet-inventory" title="Permanent link">&para;</a></h2>
+<p>These are source and focused test entry points at public base <code>1466823</code>, not a release checklist or a claim that every test path ran in the same environment. Read each row's gap alongside its test. The <a href="../evaluation/">evaluation page</a> gives the comparisons with actual synthetic measurements.</p>
+<table>
+<thead>
+<tr>
+<th>Facet</th>
+<th>Implementation and focused evidence</th>
+<th>Gap / boundary</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Durable memory and reviewed capture</td>
+<td><code>palimpsest/store.py</code>, <code>palimpsest/candidate_review.py</code>; <code>tests/test_capture_provenance_binding.py</code>, <code>tests/test_correction_provenance_binding.py</code>, <code>tests/test_temporal_intervals.py</code></td>
+<td>Pending evidence is not durable approval; correction times and scope are tested, not the truth of user claims.</td>
+</tr>
+<tr>
+<td>SQLite query routing and pagination</td>
+<td><code>palimpsest/service.py</code>, <code>palimpsest/native_hms.py</code>, <code>palimpsest/search_pagination.py</code>; <code>tests/test_default_bsc_routing.py</code>, <code>tests/test_search_pagination.py</code>, <code>tests/test_hms_vector_fusion.py</code></td>
+<td>Default plain and paged reads are lexical; native hybrid ranks admitted candidates without requiring persistent BSC projections. Opt-in dense reranking ignores incompatible vectors without rewriting them and is not direct dense candidate discovery. Cursor validity is bounded, not a durable query snapshot.</td>
+</tr>
+<tr>
+<td>Retrieval options and rollback</td>
+<td><code>palimpsest/search_capabilities.py</code>, <code>palimpsest/retrieval_policy_rollback.py</code>; <code>tests/test_policy_composition_counterexamples.py</code>, <code>tests/test_retrieval_policy_rollback.py</code></td>
+<td>Capability discovery is not query validation or authorization. A scoped policy rollback is not a fact/vector migration or a deployment change.</td>
+</tr>
+<tr>
+<td>BSC evidence and projections</td>
+<td><code>palimpsest/bsc_association.py</code>, <code>palimpsest/bsc_sequence.py</code>, <code>palimpsest/bsc_projection.py</code>; <code>tests/test_bsc_source_binding.py</code>, <code>tests/test_bsc_sequence_gaps.py</code>, <code>tests/test_bsc_ablation.py</code></td>
+<td>Reviewed literal recall does not infer relations from prose or certify a complete episode. Persistent and experimental projections are distinct from native default scoring.</td>
+</tr>
+<tr>
+<td>Authority and derived vectors</td>
+<td><code>palimpsest/opensearch_authority.py</code>, <code>adapters/opensearch_authority_mcp.py</code>, <code>palimpsest/backend_projection.py</code>; <code>tests/test_opensearch_authority_mcp.py</code>, <code>tests/test_backend_projection.py</code>, <code>tests/test_native_search_backends.py</code></td>
+<td>Experimental OpenSearch authority is a separate MCP HTTP route, not SQLite failover or a projection. Protocol fixtures are not live cluster acceptance.</td>
+</tr>
+<tr>
+<td>Forget, retention and restore</td>
+<td><code>palimpsest/retention.py</code>, <code>palimpsest/vector_lifecycle.py</code>, <code>palimpsest/recovery_drill.py</code>; <code>tests/test_retention_completion_fences.py</code>, <code>tests/test_recovery_drill.py</code></td>
+<td>SQLite backup fixtures distinguish committed WAL data from uncommitted writes. A preview or restore does not establish physical erasure, external snapshot cleanup, or disaster-recovery time.</td>
+</tr>
+<tr>
+<td>Sessions and final model context</td>
+<td><code>palimpsest/session_handoff.py</code>, <code>adapters/hermes_runtime_hooks.py</code>; <code>tests/test_session_handoff_boundaries.py</code>, <code>tests/test_hermes_bsc_handoff.py</code>, <code>tests/test_hermes_frame_freshness.py</code></td>
+<td>Handoff admission is not prompt delivery; pinned native assembly tests use a fake model network. Opt-in revalidation is not a freshness lease or an installed-runtime receipt.</td>
+</tr>
+<tr>
+<td>Code intelligence</td>
+<td><code>palimpsest/code_index.py</code>, <code>palimpsest/coding_search.py</code>; <code>tests/test_code_rename_citation_accuracy.py</code>, <code>tests/test_code_index_crash_recovery.py</code></td>
+<td>Repo/revision/path/span and recovery checks on authored fixtures do not establish understanding of arbitrary repositories or better coding outcomes.</td>
+</tr>
+<tr>
+<td>Sources and access</td>
+<td><code>palimpsest/knowledge_service.py</code>, <code>palimpsest/source_policy.py</code>, <code>palimpsest/source_turns.py</code>; <code>tests/test_knowledge_scope.py</code>, <code>tests/test_source_refresh.py</code>, <code>tests/test_source_turn_evidence.py</code></td>
+<td>Source receipts and indexed passages are not automatic memory promotion. Scope and refresh fixtures do not certify live vendor accounts or future revocation propagation.</td>
+</tr>
+<tr>
+<td>Adapter authorization and failure</td>
+<td><code>contracts/operations.py</code>, <code>adapters/global_http.py</code>, <code>adapters/mcp_execution.py</code>; <code>tests/test_generated_authorization.py</code>, <code>tests/test_schema_cross_surface.py</code>, <code>tests/test_mcp_queue_drain.py</code></td>
+<td>Positive and negative contract evidence, not a whole-deployment security audit or a throughput guarantee. A refusal is not an empty successful recall.</td>
+</tr>
+<tr>
+<td>Viewer and graph activity</td>
+<td><code>adapters/local_ui.py</code>, <code>palimpsest/graph_activity.py</code>; <code>tests/test_atlas_representations.py</code>, <code>tests/test_graph_request_activity.py</code>, <code>ui/test-browser-runtime-font.cjs</code></td>
+<td>API/graph fixtures, browser rendering and actual user navigation are separate. A visualization is not authoritative evidence or an independent task measurement.</td>
+</tr>
+</tbody>
+</table>
 <h2 id="verify-runnable-documentation-not-just-prose">Verify runnable documentation, not just prose<a class="headerlink" href="#verify-runnable-documentation-not-just-prose" title="Permanent link">&para;</a></h2>
 <p>Documentation changes need a real diff and reproducible execution evidence. Work in an isolated branch/worktree; never validate examples against a personal or production database. Restrict writes to the owned pages and diagrams. Record the source revision, interpreter, commands, exit status and assertions; never invent service responses or count a successful syntax check as a successful lifecycle run.</p>
 <p>For the <a href="../guides/#disposable-capture-to-retention-lab">lifecycle lab</a>, execute the exact Python block from the page, then exercise the documented CLI against its printed database with <code>--namespace docs/demo --workspace lab</code>. Assert pending claims are absent from recall, reviewed claims are present, an unrelated query is empty, correction changes recall and preserves history, and retention preview is not reported as purge completion.</p>
 <p>For onboarding transport changes, start disposable loopback JSON HTTP and MCP HTTP servers with synthetic credentials and a fresh local database. Verify authenticated health, unauthenticated refusal, scoped positive/negative recall and MCP initialization/tool listing. Launch the viewer with a temporary home/state directory, confirm its login boundary and backend dispatch, and cleanly stop only processes created by the test. Never probe live remote backends to make an optional-backend claim. MCP attachment is not native-provider injection; neither proves an existing conversation refreshed its cached provider.</p>
-<p>Trace command names and payloads to <code>palimpsest/cli.py</code>, <code>contracts/operations.py</code>, <code>palimpsest/service.py</code> and the relevant adapter. Check entry points/extras in <code>pyproject.toml</code>. Distinguish tested behavior, source-only statements and future design. In particular, shared OpenSearch is not a currently runnable setup route.</p>
+<p>Trace command names and payloads to <code>palimpsest/cli.py</code>, <code>contracts/operations.py</code>, <code>palimpsest/service.py</code> and the relevant adapter. Check entry points/extras in <code>pyproject.toml</code>. Distinguish tested behavior, source-only statements and future design. A public local example does not certify a shared OpenSearch deployment.</p>
 <h2 id="build-this-site">Build this site<a class="headerlink" href="#build-this-site" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code>python<span class="w"> </span>-m<span class="w"> </span>pip<span class="w"> </span>install<span class="w"> </span>-r<span class="w"> </span>requirements-docs.txt
 python<span class="w"> </span>-m<span class="w"> </span>unittest<span class="w"> </span>tests.test_docs_information_architecture<span class="w"> </span>-q
@@ -2755,8 +2891,15 @@ mkdocs<span class="w"> </span>serve
 </code></pre></div>
 <p>Run these from the repository root; <code>mkdocs serve</code> is optional interactive preview after the gates pass. The site source is <code>docs/site/</code>; navigation is explicit in <code>mkdocs.yml</code>. The operation reference is generated from the current canonical registry. The <code>--check</code> gate must not silently regenerate unrelated owned files; regenerate only when the contract actually changes and that edit is authorized. Add explanatory guides by hand; do not claim generated argument inventories document every behavioral nuance.</p>
 <h2 id="github-pages">GitHub Pages<a class="headerlink" href="#github-pages" title="Permanent link">&para;</a></h2>
-<p>The documentation workflow builds on relevant pull requests and publishes only from the default branch or explicit default-branch dispatch. In repository <strong>Settings → Pages</strong>, select <strong>GitHub Actions</strong>. The public artifact contains only curated current documentation, not private databases, engineering logs, or the entire repository.</p>
-<p>Repository-level engineering notes and benchmark evidence stay in Git for provenance but are not part of the product documentation site. New user-facing capabilities must update the guide, operation reference, examples, and adapter verification together.</p>
+<p>At base <code>1466823</code>, <code>.github/workflows/docs.yml</code> builds and validates on same-repository pull requests or manual dispatch; it does not deploy Pages. A configured <code>site_url</code> or a successful strict build is not a publish receipt. Publish only the curated build, not the checkout, test logs or runtime data, through a separately authorized deployment path.</p>
+<h2 id="build-and-release-safety">Build and release safety<a class="headerlink" href="#build-and-release-safety" title="Permanent link">&para;</a></h2>
+<p>The docs build is not a package build or release promotion. For a local source change, use the static checks below; they do not publish anything:</p>
+<div class="highlight"><pre><span></span><code>python<span class="w"> </span>scripts/check_ci_dependency_lock.py
+python<span class="w"> </span>scripts/check_ci_boundaries.py
+python<span class="w"> </span>scripts/check_release_contract.py
+</code></pre></div>
+<p>Tagged <code>.github/workflows/release-gates.yml</code> builds from an allowlisted <code>git archive</code> of the tag, not the runner checkout. It rejects unexpected file types and sensitive file patterns, then reloads and smoke-tests the exported image without network, host mounts or persistent data. <code>.github/workflows/publish-release.yml</code> separates read-only verification from the explicitly requested, environment-gated publishing job. Consult the <a href="https://github.com/starhound/palimpsest-memory/blob/1466823/RELEASE.md">public release procedure</a> for exact run, image and download identity requirements. A green docs or smoke job does not transfer artifact identity across revisions.</p>
+<p>Keep checkouts credential-free after checkout, avoid running untrusted inputs in privileged jobs, and do not import private fixtures or raw logs into the docs artifact. See <a href="../ci-browser-runtime-trust/">browser trust</a> and <a href="../ci-dependency-caches/">locked dependencies</a> for those separate build inputs.</p>
 <h2 id="keep-the-documentation-navigable">Keep the documentation navigable<a class="headerlink" href="#keep-the-documentation-navigable" title="Permanent link">&para;</a></h2>
 <p>Each page has <strong>one primary home</strong> in the six-section navigation. Start is a
 walkthrough; Guides are task-oriented; Engine explains concepts; Operate is the

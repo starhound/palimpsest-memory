@@ -13,7 +13,7 @@
         <link rel="canonical" href="https://starhound.github.io/palimpsest-memory/lexical-alias-packs/">
       
       
-        <link rel="prev" href="../retrieval/">
+        <link rel="prev" href="../holographic-memory/">
       
       
         <link rel="next" href="../retrieval-policy-rollback/">
@@ -1012,6 +1012,8 @@
       
         
       
+        
+      
     
     
     
@@ -1131,6 +1133,34 @@
     
   
     Retrieval flow
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../holographic-memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Holographic memory and Binary Spatter Codes
   
 
     
@@ -1905,7 +1935,7 @@
   <span class="md-ellipsis">
     
   
-    Optional backends
+    Authority and projections
   
 
     
@@ -1921,7 +1951,7 @@
             <span class="md-nav__icon md-icon"></span>
             
   
-    Optional backends
+    Authority and projections
   
 
           </label>
@@ -2414,24 +2444,78 @@
 
 
 <h1 id="reviewed-lexical-alias-packs">Reviewed lexical alias packs<a class="headerlink" href="#reviewed-lexical-alias-packs" title="Permanent link">&para;</a></h1>
-<p>Optional query expansion uses the immutable registry in
-<code>palimpsest/lexical_alias_packs.py</code>. A caller must select one pack and its
-version explicitly through <code>expansion_policy</code>; the registry does not alter
-default retrieval. Each pack fixes its forms, required context terms, literal
-exclusions, and maximum number of alternate expansions.</p>
-<p><code>git-working-tree-v1</code> selects lowercase <code>worktree</code> and <code>working tree</code> only in a
-single clause containing <code>git</code>. It refuses a missing or repeated selection,
-quoted or path targets, case variants/identifier-boundary uses, and negated
-queries. When exact retrieval returns no supported evidence, the bounded
-fallback admits only a source that supports the original query after the
-reviewed spelling rewrite. The original source content is never rewritten.</p>
-<p>The existing <code>query-expansion-v1</code> postgres engine pack and
-<code>query-expansion-v2</code> ticket workflow pack are registered alongside it. Their
-versions and rule forms remain stable. An alias pack is a lexical recall aid,
-not a synonym generator, semantic parser, truth claim, or evidence of source
-independence. New vocabulary requires a new reviewed registry entry and
-counterexamples for context ambiguity, case-sensitive identifiers, quoting,
-negation, and unrelated queries.</p>
+<p>Alias packs are an <strong>opt-in lexical fallback</strong> for SQLite. They are not the
+built-in token equivalences used by <a href="../retrieval/#2-apply-eligibility-before-ranking">ordinary retrieval</a>.
+Select exactly one registered version and its matching <code>aliases</code> entry through
+<code>expansion_policy</code>. The <a href="https://github.com/starhound/palimpsest-memory/blob/1466823/palimpsest/lexical_alias_packs.py#L6-L30">immutable registry</a>
+fixes the accepted forms, context and exclusions; each pack allows one alternate.</p>
+<table>
+<thead>
+<tr>
+<th><code>version</code></th>
+<th>Only permitted <code>aliases</code> entry</th>
+<th>Forms</th>
+<th>Required query context</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>query-expansion-v1</code></td>
+<td><code>postgres-engine</code></td>
+<td><code>postgres</code>, <code>postgresql</code></td>
+<td><code>database</code></td>
+</tr>
+<tr>
+<td><code>query-expansion-v2</code></td>
+<td><code>workflow-next-action</code></td>
+<td><code>next_action</code>, <code>next action</code></td>
+<td><code>ticket</code></td>
+</tr>
+<tr>
+<td><code>git-working-tree-v1</code></td>
+<td><code>git-working-tree</code></td>
+<td><code>worktree</code>, <code>working tree</code></td>
+<td><code>git</code></td>
+</tr>
+</tbody>
+</table>
+<p>All three reject ambiguous target selection and quoted or path targets. Git
+requires one lowercase, identifier-bounded occurrence and refuses negated
+queries; its fallback also does not rewrite protected or negated evidence.
+For example, <code>git worktree cleanup</code> with this Service <code>search_hybrid</code> payload:</p>
+<div class="highlight"><pre><span></span><code><span class="p">{</span>
+<span class="w">  </span><span class="nt">"query"</span><span class="p">:</span><span class="w"> </span><span class="s2">"git worktree cleanup"</span><span class="p">,</span>
+<span class="w">  </span><span class="nt">"expansion_policy"</span><span class="p">:</span><span class="w"> </span><span class="p">{</span><span class="nt">"version"</span><span class="p">:</span><span class="w"> </span><span class="s2">"git-working-tree-v1"</span><span class="p">,</span><span class="w"> </span><span class="nt">"aliases"</span><span class="p">:</span><span class="w"> </span><span class="p">[</span><span class="s2">"git-working-tree"</span><span class="p">]}</span>
+<span class="p">}</span>
+</code></pre></div>
+<p>With only the eligible statement <code>Git working tree cleanup preserves tracked
+files</code>, unmodified search abstains. Here explicit hybrid takes the lexical
+policy branch: exact search finds no supported row, then the reviewed fallback
+can return the original statement with its citation. It does <strong>not</strong> run BSC
+or a vector provider. If the exact pass returns eligible evidence, fallback is
+skipped. <code>expansion_retrieval.method</code> (<code>exact</code> or <code>bounded-query-expansion</code>) and
+<code>fallback_attempted</code> report the branch; a valid, unsupported query is distinct
+from refusal of <code>git "worktree" cleanup</code> or <code>git not worktree cleanup</code>.</p>
+<p>The two passes share one SQLite snapshot, effective instant and work budget.
+The fallback requires a single eligible fact to support the original query in
+the reviewed token view, not a fuzzy relationship join. No source text is
+changed. A request must have one non-relational clause, at most 32 substantive
+terms, at most 2,048 UTF-8 bytes and a result limit of 1–100. By default there
+are up to 64 candidates per pass, 1,000,000 shared Python work units and
+200,000 shared SQL steps. Work-budget failure is refusal, not empty recall.
+Use <code>search</code> or <code>search_hybrid</code> on a surface that accepts the field;
+<code>as_of</code> is allowed, but other search policies, <code>subject_id</code>, intervals and
+<code>search_page</code> are not composable with it. <code>context_packet</code> can also pass an
+expansion policy to lexical attribution, subject to its separate contract.
+The structural <code>search_capabilities</code> inventory at this revision does not
+list the Git version; the actual policy validator and transport schema govern.</p>
+<p>The <a href="https://github.com/starhound/palimpsest-memory/blob/1466823/palimpsest/query_expansion.py#L17-L54">policy implementation</a>
+and <a href="https://github.com/starhound/palimpsest-memory/blob/1466823/palimpsest/typo_fallback.py#L129-L181">shared exact/fallback loop</a>
+are exercised by <a href="https://github.com/starhound/palimpsest-memory/blob/1466823/tests/test_query_expansion.py">Postgres tests</a>,
+<a href="https://github.com/starhound/palimpsest-memory/blob/1466823/tests/test_workflow_field_expansion.py">workflow tests</a>
+and <a href="https://github.com/starhound/palimpsest-memory/blob/1466823/tests/test_git_worktree_alias_pack.py#L14-L63">Git tests</a>.
+The reviewed forms are not a synonym generator, semantic parser, truth claim
+or evidence of source independence.</p>
 
 
 
@@ -2467,7 +2551,7 @@ negation, and unrelated queries.</p>
       <nav class="md-footer__inner md-grid" aria-label="Footer" >
         
           
-          <a href="../retrieval/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Retrieval flow">
+          <a href="../holographic-memory/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Holographic memory and Binary Spatter Codes">
             <div class="md-footer__button md-icon">
               
               <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
@@ -2477,7 +2561,7 @@ negation, and unrelated queries.</p>
                 Previous
               </span>
               <div class="md-ellipsis">
-                Retrieval flow
+                Holographic memory and Binary Spatter Codes
               </div>
             </div>
           </a>

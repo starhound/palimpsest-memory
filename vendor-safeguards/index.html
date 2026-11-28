@@ -1010,6 +1010,8 @@
       
         
       
+        
+      
     
     
     
@@ -1126,6 +1128,34 @@
     
   
     Retrieval flow
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../holographic-memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Holographic memory and Binary Spatter Codes
   
 
     
@@ -1900,7 +1930,7 @@
   <span class="md-ellipsis">
     
   
-    Optional backends
+    Authority and projections
   
 
     
@@ -1916,7 +1946,7 @@
             <span class="md-nav__icon md-icon"></span>
             
   
-    Optional backends
+    Authority and projections
   
 
           </label>
@@ -2144,6 +2174,17 @@
     <span class="md-ellipsis">
       
         Weaviate
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
+  <a href="#elasticsearch-and-opensearch" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Elasticsearch and OpenSearch
       
     </span>
   </a>
@@ -2487,6 +2528,17 @@
   
 </li>
       
+        <li class="md-nav__item">
+  <a href="#elasticsearch-and-opensearch" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Elasticsearch and OpenSearch
+      
+    </span>
+  </a>
+  
+</li>
+      
     </ul>
   
 </nav>
@@ -2508,13 +2560,26 @@
 
 
 <h1 id="native-vendor-safeguards">Native vendor safeguards<a class="headerlink" href="#native-vendor-safeguards" title="Permanent link">&para;</a></h1>
-<p>MongoDB and Weaviate remain derived indexes; SQLite remains authoritative. These checks are tested with official-driver fakes and loopback REST fixtures, not live vendor installations.</p>
+<p>These are safeguards for <a href="../backends/">derived vector adapters</a>, not the
+authority transaction or a vendor data-erasure guarantee. SQLite still decides
+which sources and revisions may be recalled. The pinned
+<a href="https://github.com/starhound/palimpsest-memory/blob/14668237d17816b075e2706474c03493dffbe968/tests/test_native_vendor_safeguards.py">vendor safeguard tests</a>
+use PyMongo-compatible fakes and loopback REST fixtures, not live services.</p>
 <h2 id="mongodb">MongoDB<a class="headerlink" href="#mongodb" title="Permanent link">&para;</a></h2>
 <p>Writes reject records whose compact UTF-8 JSON representation exceeds 16 MiB before calling the driver. This JSON work limit is not an exact BSON size estimate: the official driver and server may impose additional encoding and document-size restrictions. Metadata must be recursively JSON-compatible, including string object keys, finite numbers, lists and no opaque Python objects. Reads and search results apply the same JSON representation limit after the driver has returned; this is not a pre-allocation bound on driver decoding. Search results are ordered by descending shared cosine score and then key.</p>
 <h2 id="weaviate">Weaviate<a class="headerlink" href="#weaviate" title="Permanent link">&para;</a></h2>
 <p>Write responses must match the requested metadata and normalized vector, not merely contain the expected object UUID. Before a replacement, the existing model, dimension, namespace, workspace and generation policy must match; content hashes and source revisions may advance within that space. A mismatch refuses the overwrite. This GET-before-PUT check is not a server-side compare-and-swap and cannot eliminate external write races.</p>
 <p>Schema inspection refuses duplicate property names instead of accepting the final duplicate. Success statuses are method-specific: GET and PUT require 200, POST permits 200/201, and DELETE requires 204. An unexpected success status is an uncertain operation outcome, not permission to replay a mutation.</p>
-<p>These safeguards do not create indexes automatically, copy data on backend selection or certify deletion from historical destinations. Vendor activation and real-service acceptance are separate operator gates.</p>
+<h2 id="elasticsearch-and-opensearch">Elasticsearch and OpenSearch<a class="headerlink" href="#elasticsearch-and-opensearch" title="Permanent link">&para;</a></h2>
+<p>The native REST vector clients bind document reads and acknowledgements to
+the requested index and document ID and refuse timed-out or failed-shard search
+results. Their <a href="../backends/#read-only-readiness-inspection">readiness checks</a> do
+not prove data parity or deletion. Only the exact native OpenSearch adapter
+has the <a href="../backend-switching/#cleanup-limits">tracked cleanup path</a>, limited to
+the verified active index. This is unrelated to <a href="../opensearch-memory-authority/#tool-and-lifecycle-reference">OpenSearch authority writes</a>.</p>
+<p>No safeguard here creates an index on selection, copies data implicitly or
+certifies deletion from historical destinations. A timeout can leave an
+unconfirmed write; inspect the intended destination before considering a retry.</p>
 
 
 

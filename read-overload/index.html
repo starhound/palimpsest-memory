@@ -1010,6 +1010,8 @@
       
         
       
+        
+      
     
     
     
@@ -1126,6 +1128,34 @@
     
   
     Retrieval flow
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../holographic-memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Holographic memory and Binary Spatter Codes
   
 
     
@@ -1953,7 +1983,7 @@
   <span class="md-ellipsis">
     
   
-    Optional backends
+    Authority and projections
   
 
     
@@ -1969,7 +1999,7 @@
             <span class="md-nav__icon md-icon"></span>
             
   
-    Optional backends
+    Authority and projections
   
 
           </label>
@@ -2498,7 +2528,7 @@ a fairness guarantee or exactly-once audit accounting.</p>
     <span class="k">assert</span> <span class="n">refusal</span><span class="o">.</span><span class="n">code</span> <span class="o">==</span> <span class="mi">503</span> <span class="ow">and</span> <span class="n">refusal</span><span class="o">.</span><span class="n">retry_safe</span>
     <span class="c1"># Return control to the caller. If still relevant, submit a fresh read later</span>
     <span class="c1"># within your own finite deadline/backoff budget; this example never retries.</span>
-    <span class="n">rows</span> <span class="o">=</span> <span class="p">[]</span>
+    <span class="k">raise</span>  <span class="c1"># Do not present a refused read as a successful empty result.</span>
 </code></pre></div>
 <p><code>RetryableReadOverload</code> remains an <code>urllib.error.HTTPError</code> for compatibility,
 but has the fixed string <code>read not admitted; caller may retry</code>. Its response is
@@ -2521,8 +2551,30 @@ is not a promise of exactly-once ancillary events. The HTTP helper does not wrap
 MCP. Canonical MCP read admission refusals have a separate fixed tool error
 (<code>read not admitted; caller may retry; no tool invocation</code>); write and unknown
 tool refusals stay generic, with no automatic retry on either transport.</p>
+<table>
+<thead>
+<tr>
+<th>What the client observes</th>
+<th>What to conclude</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Exact fixed JSON refusal from the trusted JSON HTTP origin</td>
+<td>This attempt did not dispatch. Only the three documented <code>RemoteClient</code> methods classify it as a typed retry-safe read refusal. A later read is a new attempt.</td>
+</tr>
+<tr>
+<td>Canonical SQLite MCP fixed read execution error</td>
+<td>No tool invocation for that attempt. This is an MCP tool error, including eligible queue refusals, not the JSON HTTP helper's exception.</td>
+</tr>
+<tr>
+<td>Other 503 (including <code>degraded_read_only</code>, proxy errors and server-level MCP limits), transport timeout, EOF, reset or lost response</td>
+<td>Not the helper's positive non-admission signal. For a mutation, treat the outcome as unknown until operation-specific receipt or authoritative readback resolves it.</td>
+</tr>
+</tbody>
+</table>
 <h2 id="verification-and-limits">Verification and limits<a class="headerlink" href="#verification-and-limits" title="Permanent link">&para;</a></h2>
-<p>The versioned synthetic contract report is</p>
+<p>Run the synthetic transport/client controls:</p>
 <div class="highlight"><pre><span></span><code><span class="nv">PYTHONPATH</span><span class="o">=</span>.<span class="w"> </span>python<span class="w"> </span>-m<span class="w"> </span>unittest<span class="w"> </span>tests.test_remote_read_overload<span class="w"> </span>-v
 </code></pre></div>
 <p>The tests exercise authenticated read-lane saturation before Service invocation,
@@ -2533,6 +2585,7 @@ There is no new automatic retry, production activation, live performance claim,
 queue configuration, aggregate resource ceiling or model task-benefit result.
 See <a href="../operations/">Operations</a> for admission boundaries and
 <a href="../api/">HTTP and Python API</a> for the ordinary client contract.</p>
+<p>Source: <code>palimpsest/client.py</code>, <code>palimpsest/read_overload.py</code>, <code>adapters/http_admission.py</code>, <code>adapters/global_http.py</code>, <code>adapters/mcp_http_admission.py</code>, <code>adapters/mcp_execution.py</code>.</p>
 
 
 

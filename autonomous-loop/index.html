@@ -1095,6 +1095,8 @@
       
         
       
+        
+      
     
     
     
@@ -1211,6 +1213,34 @@
     
   
     Retrieval flow
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../holographic-memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Holographic memory and Binary Spatter Codes
   
 
     
@@ -1975,7 +2005,7 @@
   <span class="md-ellipsis">
     
   
-    Optional backends
+    Authority and projections
   
 
     
@@ -1991,7 +2021,7 @@
             <span class="md-nav__icon md-icon"></span>
             
   
-    Optional backends
+    Authority and projections
   
 
           </label>
@@ -2529,6 +2559,10 @@
 verified checkpoints, and progress/delivery receipts. Nothing starts this flow
 automatically: it has no scheduler, watcher, daemon, network listener, or
 notification sender. Every command requires an explicit task-local <code>--state-dir</code>.</p>
+<p>Use it only when a human or an external coordinator already runs and verifies
+the work. It is not a memory capture mode, a Hermes plugin, or an SQLite or
+OpenSearch requirement. A safe first check is <code>palimpsest-loop --help</code>; from
+source, use <code>python -m palimpsest.autonomous_loop --help</code>.</p>
 <p>All participants for a repository must use the same canonical state directory
 to share the ownership fence. Separate state directories are independent; this
 is not a distributed GitHub issue lock. GitHub assignee reconciliation is a
@@ -2543,7 +2577,8 @@ owner, owner process identity, expiration time, worktree, and full Git head. A
 checkpoint records the last passing milestone and its head. Keep the returned
 owner token private; it authorizes checkpoint updates for that issue.</p>
 <h2 id="claim-and-checkpoint">Claim and checkpoint<a class="headerlink" href="#claim-and-checkpoint" title="Permanent link">&para;</a></h2>
-<p>Run from a trusted worktree with <code>gh</code> already authenticated. Claiming performs a
+<p>Run from a trusted worktree with <code>gh</code> already authenticated and a deliberate
+task-local state directory. Claiming performs a
 read-only <code>gh issue view</code> request. A closed issue or an issue assigned to someone
 else is refused. The owner PID must be live on this Linux host; provide the PID
 of the long-running task owner, not the short-lived CLI process.</p>
