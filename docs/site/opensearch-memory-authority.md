@@ -8,7 +8,7 @@ record's text, metadata, entity keys and embedding together. Clients speak
 Streamable HTTP MCP at `/mcp`; the server speaks OpenSearch REST directly, not
 a generic vector gateway. See the pinned [CLI branch](https://github.com/starhound/palimpsest-memory/blob/14668237d17816b075e2706474c03493dffbe968/adapters/palimpsest_mcp_http.py#L313-L403),
 [MCP tool registry](https://github.com/starhound/palimpsest-memory/blob/14668237d17816b075e2706474c03493dffbe968/adapters/opensearch_authority_mcp.py#L134-L191)
-and [storage implementation](https://github.com/starhound/palimpsest-memory/blob/14668237d17816b075e2706474c03493dffbe968/palimpsest/opensearch_authority.py#L165-L372).
+and [storage implementation](https://github.com/starhound/palimpsest-memory/blob/main/palimpsest/opensearch_authority.py#L188-L427).
 
 This is not the same feature as pointing SQLite at a derived OpenSearch vector
 projection. In SQLite mode, `PALIMPSEST_NATIVE_VECTOR_BACKEND=opensearch` selects
@@ -336,7 +336,7 @@ not an OpenSearch `DELETE`.
 | Tool | Role | Important bounds and behavior |
 | --- | --- | --- |
 | `memory_health` | read | Verifies mapping, model, scope and cluster/index identity |
-| `memory_search_hybrid` | read | `limit` 1–20; `prefetch` caps at 8; query ≤ 1024 characters; abstains when nothing is eligible |
+| `memory_search_hybrid` | read | `limit` 1–20; `prefetch` caps at 8; query ≤ 4096 characters; queries over 1024 characters are searched in up to five bounded chunks, then ranked by the strongest current revision match; abstains when nothing is eligible |
 | `memory_usage` | read | Content-free counters for recall, searches, reads and writes; rolling hour/day and since restart. |
 | `memory_browse` | read | `limit` 1–25; `offset` 0–1000; newest-first active records only |
 | `memory_inspect` | read | Returns the current active revision; a forgotten record refuses |
@@ -378,9 +378,12 @@ intended creation.
 
 ## Retrieval behavior
 
-Recall is not a single vector lookup. For a query, the server:
+Recall is not a single vector lookup. A query longer than 1,024 characters
+(up to the 4,096-character ceiling) is first split at paragraph, line,
+sentence and word boundaries into at most five bounded chunks of at most
+1,024 characters each. For the query, or each chunk, the server:
 
-1. embeds the query with the pinned model;
+1. embeds the text with the pinned model;
 2. runs a lexical `match` on `content`, a k-NN search on `vector`, and, when
    entities are present, an entity-key filter — all restricted to the current
    namespace, workspace, active state and model;
@@ -393,8 +396,12 @@ Recall is not a single vector lookup. For a query, the server:
 5. fuses the surviving rows with BSC and scores them as 30% lexical rank, 40%
    embedding cosine, 20% BSC similarity and 10% entity overlap.
 
-Each retrieval leg asks for at most `min(24, limit * 3)` candidates. The weights,
-semantic floor and window are provisional. An empty eligible set yields
+Each retrieval leg asks for at most `min(24, limit * 3)` candidates. For a
+chunked query, per-chunk survivors are merged by strongest score per document
+revision and re-read once more after the fan-out, so an early chunk cannot
+resurrect a revision corrected or forgotten while a later chunk was searched;
+repeat mentions do not add score. The weights, semantic floor and window are
+provisional. An empty eligible set yields
 `insufficient_evidence`; an unavailable embedding service, incomplete search or
 failed BSC scoring yields an error, not the same empty result. Health, browse,
 inspect and forget do not compute embeddings. There is no threshold setting,

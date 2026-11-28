@@ -63,6 +63,9 @@ class NativeMcpTests(unittest.TestCase):
             self.assertEqual(call('memory_browse')['structuredContent']['results'][0]['id'], ident)
             search = call('memory_search_hybrid', {'query': 'Copper Orchid'})['structuredContent']
             self.assertEqual(search['results'][0]['id'], ident)
+            long_query = 'context ' * 180 + 'Copper Orchid' + ' background' * 130
+            long_search = call('memory_search_hybrid', {'query': long_query, 'prefetch': True})['structuredContent']
+            self.assertEqual([row['id'] for row in long_search['results']], [ident])
             corrected = call('memory_correct', {'id': ident, 'expected_revision': 1,
                              'content': 'Silver Orchid is the fixture project.', 'source': 'test'}, write)['structuredContent']
             self.assertEqual(corrected['revision'], 2)
@@ -73,6 +76,7 @@ class NativeMcpTests(unittest.TestCase):
             usage = call('memory_usage')['structuredContent']['windows']['since_start']
             self.assertEqual(usage['remember']['calls'], 1)  # unauthorized attempt excluded
             self.assertEqual(usage['prefetch']['empty'], 1)
+            self.assertEqual(usage['prefetch']['ok'], 1)
             self.assertEqual(usage['search']['ok'], 1)
             self.assertEqual(usage['forget']['errors'], 1)
             self.assertEqual(usage['forget']['ok'], 1)

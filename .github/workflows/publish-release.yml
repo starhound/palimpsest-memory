@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Stable version without v (e.g. 0.14.8)'
+        description: 'Stable version without v (e.g. 0.14.9)'
         required: true
         type: string
       release_run_id:
@@ -31,6 +31,10 @@ env:
   BROWSER_RUN_ID: ${{ inputs.browser_run_id }}
   VERSION: ${{ inputs.version }}
   PUBLISH_REQUESTED: ${{ inputs.publish }}
+  # Pinned by `scripts/promote_release.sh preflight`; the publish job binds the
+  # run's human approval to this exact environment through the Actions
+  # approvals API, never through anonymous settings reads.
+  PUBLIC_RELEASE_ENV_ID: ${{ vars.PUBLIC_RELEASE_ENVIRONMENT_ID }}
 
 jobs:
   verify:

@@ -860,7 +860,7 @@ class Service:
             return dict(
                 self.store.health(),
                 engine="Palimpsest",
-                version="0.14.8",
+                version="0.14.9",
                 commit=os.environ.get("PALIMPSEST_COMMIT", "unknown"),
                 retrieval=retrieval,
                 native_hms=native_hms_contract(self.store),
