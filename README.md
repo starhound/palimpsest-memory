@@ -153,6 +153,13 @@ backend credential stays server-side; the normal viewer session is read-only.
 
 ## How retrieval works
 
+Read the [Engine handbook](docs/site/engine.md) for the two data paths, the
+[Retrieval guide](docs/site/retrieval.md) for routing and ranking, and
+[Holographic memory and Binary Spatter Codes](docs/site/holographic-memory.md)
+for a worked example of Palimpsest's built-in binary representation. BSC is
+deterministic; it is not a learned text embedding, a third record store, or a
+measure of whether a memory is true.
+
 In **SQLite mode**, `search_hybrid` uses native holographic/BSC scoring by default;
 the HTTP/MCP path and the direct Store path share the native scorer, and no
 provider, vector server or rebuild step is needed to compute request-local BSC

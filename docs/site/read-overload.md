@@ -19,7 +19,7 @@ except RetryableReadOverload as refusal:
     assert refusal.code == 503 and refusal.retry_safe
     # Return control to the caller. If still relevant, submit a fresh read later
     # within your own finite deadline/backoff budget; this example never retries.
-    rows = []
+    raise  # Do not present a refused read as a successful empty result.
 ```
 
 `RetryableReadOverload` remains an `urllib.error.HTTPError` for compatibility,
@@ -48,9 +48,15 @@ MCP. Canonical MCP read admission refusals have a separate fixed tool error
 (`read not admitted; caller may retry; no tool invocation`); write and unknown
 tool refusals stay generic, with no automatic retry on either transport.
 
+| What the client observes | What to conclude |
+| --- | --- |
+| Exact fixed JSON refusal from the trusted JSON HTTP origin | This attempt did not dispatch. Only the three documented `RemoteClient` methods classify it as a typed retry-safe read refusal. A later read is a new attempt. |
+| Canonical SQLite MCP fixed read execution error | No tool invocation for that attempt. This is an MCP tool error, including eligible queue refusals, not the JSON HTTP helper's exception. |
+| Other 503 (including `degraded_read_only`, proxy errors and server-level MCP limits), transport timeout, EOF, reset or lost response | Not the helper's positive non-admission signal. For a mutation, treat the outcome as unknown until operation-specific receipt or authoritative readback resolves it. |
+
 ## Verification and limits
 
-The versioned synthetic contract report is
+Run the synthetic transport/client controls:
 
 ```bash
 PYTHONPATH=. python -m unittest tests.test_remote_read_overload -v
@@ -64,3 +70,5 @@ There is no new automatic retry, production activation, live performance claim,
 queue configuration, aggregate resource ceiling or model task-benefit result.
 See [Operations](operations.md) for admission boundaries and
 [HTTP and Python API](api.md) for the ordinary client contract.
+
+Source: `palimpsest/client.py`, `palimpsest/read_overload.py`, `adapters/http_admission.py`, `adapters/global_http.py`, `adapters/mcp_http_admission.py`, `adapters/mcp_execution.py`.

@@ -1,5 +1,27 @@
 # Graph activity receipts and HTTP pull subscriptions
 
+## Read the layers separately
+
+The [memory atlas](brain-map.md) overlays several kinds of data on the same
+canvas. Do not read the animation as a replay of an agent's thoughts, model
+state, or the engine's internal ranking traversal.
+
+| What you see | What produced it |
+| --- | --- |
+| Sphere positions and violet dashed comparisons | A bounded [Binary Spatter Code](holographic-memory.md) display projection and exact code comparisons within the loaded set. No recall, relationship write, or observed event. |
+| Stored links and blue illustrative flow | Recorded graph relationships and optional decorative motion. Neither a return receipt nor validation of a claim. |
+| Gold recall ranks | An explicit hybrid request's returned order over eligible evidence, not an order inferred from sphere geometry. |
+| Mint returned-citation signals | Short-lived receipts for observed returned memory-to-citation relationships when those endpoints still pass admission. Not a trace of which ranker ran or how it reached a result. |
+| Graph selection, accepted request, or commit receipts | Distinct observations of the named API boundary. A selection or request attempt is not a committed mutation; even a commit receipt does not prove network delivery. |
+
+The local viewer's [live collection stream and short replay](brain-map.md#short-recorded-receipt-timeline)
+are separate from the response-only and HTTP pull contracts below. The viewer
+replays only a bounded buffer of received, unexpired receipts; it does not rerun
+retrieval or expose durable history. A missing pulse can mean no compatible
+receipt was emitted, delivery was lost, or the path is no longer visible.
+
+## Response-only graph selection
+
 This source preview adds **opt-in response-only selection receipts** to the
 existing authenticated HTTP `brain_map` and MCP `memory_brain_map` operations.
 The source also includes the accepted bounded HTTP pull contract below. The viewer now has a separately explicit [Observe one search](brain-map.md#observe-one-search-source-preview) workflow for one-shot returned-citation pulses. This is not continuous monitoring or production activation.
@@ -414,6 +436,8 @@ uses credential-wide logout for this cleanup. Unknown mutation outcomes are not
 retried; an uncertain open remains bounded by its original 60-second lease.
 Earlier section-specific statements that a particular backend slice did not wire
 the viewer describe those slices, not a promise of continuous browser support.
-Only returned-citation search edges animate here; graph-selection, request and
-mutation nodes do not become inferred paths. #263 durable replay and full #258
-continuous activity remain unimplemented. No production configuration is changed.
+Only returned-citation search edges animate in this one-shot workflow;
+graph-selection, request and mutation nodes do not become inferred paths. The
+separate [collection stream](brain-map.md#memory-overview-2d-and-cross-client-sse)
+is best-effort, not a complete activity feed or durable replay service. Source
+support does not certify which behavior is enabled in a deployment.

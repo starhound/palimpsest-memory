@@ -5,6 +5,11 @@ passages, and turn reviewed statements into durable memories. Source passages
 remain evidence records until someone approves an exact proposal. Indexing a
 file does not automatically make its contents trusted memories.
 
+Use this workflow on the full SQLite-backed service. Native OpenSearch memory
+authority does not expose connector, passage-search or proposal operations.
+For symbols and static call evidence rather than text passages, use the
+separate [Code intelligence](coding.md) index.
+
 ## Connect and index
 
 Open **Integrations**. Engine sign-in, including existing SSO, controls access
@@ -28,7 +33,7 @@ source evidence to be accessible to the requesting agent.
 | GitLab | Sign in through the server's isolated glab device flow, review its broad `api` and `write_repository` consent scopes, then choose a project and branch. Palimpsest's GitLab API calls remain read-only. |
 | Google Drive | The installed rclone browser helper opens provider consent on your computer and returns an authorized profile to the engine. Select approved files or folders afterward. |
 | OneDrive | The installed rclone browser helper opens Microsoft consent on your computer, then lets you select approved files or folders. |
-| Local documents | Choose a file, preview extraction, then explicitly index it into an owner-only source. The dashboard accepts files up to 700,000 bytes. |
+| Local documents | Choose files, preview extraction, then explicitly index. Sources are private by default; workspace sharing requires confirmation. The dashboard accepts files up to 700,000 bytes each. |
 | Local Git | An operator-approved repository alias and tracked ref. Browser requests cannot supply filesystem paths. |
 
 Provider logos are bundled with the application. The browser never receives
@@ -52,7 +57,9 @@ files. Parser and byte-limit failures leave the prior published revision intact.
 
 ### Preview a local upload
 
-Choose **Preview extraction** before the explicit **Review and index document** or **Review and index new revision** action. The preview shows
+In the upload queue, choose **Preview extraction** for each file before
+**Index previewed files**. In an existing source's upload flow, the action is
+**Review and index document** or **Review new revision**. The preview shows
 up to 2,000 extracted characters, the extractor's reported character count, and
 whether the preview was truncated. Page counts appear only when reported; an
 unreported count is not zero. Empty, unavailable, refused and stale previews
@@ -97,6 +104,12 @@ history and source details.
 
 ## Retrieval and citations
 
+For source-backed RAG, retrieve passages with the same authorized scope that
+will use the answer. Cite the exact indexed passage, not an inventory listing
+or a provider grant. If the passage is no longer available, reload or refresh
+the source as authorized and use a newly verified citation; do not silently
+reuse obsolete text.
+
 Search source evidence in Integrations. Each result identifies the document,
 indexed engine revision ID, passage and content hash. The engine revision ID is
 an immutable identifier for the indexed revision; a provider revision or delta
@@ -126,7 +139,11 @@ an authorization refusal withdraws those passages from the current view.
 Authenticated MCP clients can discover `memory_source_search`,
 `memory_source_document`, `memory_source_documents`, `memory_source_list` and
 `memory_source_graph`. These preserve the engine credential's identity and
-scope. Principal-less stdio calls cannot claim ownership of connected accounts.
+scope. For example, call `memory_source_search` with tool arguments
+`{"query":"backup procedure","limit":5}`. To inspect a returned document,
+use `memory_source_document` with its exact `document_id` and check the cited
+revision and hash against the returned passage. Principal-less stdio calls
+cannot claim ownership of connected accounts.
 The [HTTP contract reference](reference/operations.md) describes the canonical operations;
 normalized connector ingestion is an internal interface rather than a public
 way to assert cloud provenance.
@@ -184,11 +201,13 @@ Source access and memory visibility are checked again whenever the inbox loads.
 
 ## Freshness and Git changes
 
-Connected sources are scheduled for refresh after attachment. The default
-interval is 120 seconds; an operator can configure a bounded interval or disable
-recurring refresh. Status distinguishes the last successful publication, the
-next scheduled check, a running job and a failed refresh. A published revision
-is a snapshot, rather than a promise that no newer external commit exists.
+For a connected source with a refresh schedule, the default interval is 120
+seconds. Scheduling needs a writable service and an authorized active job;
+it is not a promise that every source refreshes on that cadence. An operator
+can configure the interval or disable recurring refresh. Use **Refresh** to
+request an explicit check when authorized. Compare the last successful index
+commit with the latest attempt and indexed revision before trusting a citation.
+A published revision is a snapshot, not proof no newer provider revision exists.
 
 Repository refresh pins the selected ref to an immutable commit. It diffs that
 commit against the indexed commit, reads changed blobs and records deletions and

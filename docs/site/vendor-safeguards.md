@@ -1,6 +1,10 @@
 # Native vendor safeguards
 
-MongoDB and Weaviate remain derived indexes; SQLite remains authoritative. These checks are tested with official-driver fakes and loopback REST fixtures, not live vendor installations.
+These are safeguards for [derived vector adapters](backends.md), not the
+authority transaction or a vendor data-erasure guarantee. SQLite still decides
+which sources and revisions may be recalled. The pinned
+[vendor safeguard tests](https://github.com/starhound/palimpsest-memory/blob/14668237d17816b075e2706474c03493dffbe968/tests/test_native_vendor_safeguards.py)
+use PyMongo-compatible fakes and loopback REST fixtures, not live services.
 
 ## MongoDB
 
@@ -12,4 +16,15 @@ Write responses must match the requested metadata and normalized vector, not mer
 
 Schema inspection refuses duplicate property names instead of accepting the final duplicate. Success statuses are method-specific: GET and PUT require 200, POST permits 200/201, and DELETE requires 204. An unexpected success status is an uncertain operation outcome, not permission to replay a mutation.
 
-These safeguards do not create indexes automatically, copy data on backend selection or certify deletion from historical destinations. Vendor activation and real-service acceptance are separate operator gates.
+## Elasticsearch and OpenSearch
+
+The native REST vector clients bind document reads and acknowledgements to
+the requested index and document ID and refuse timed-out or failed-shard search
+results. Their [readiness checks](backends.md#read-only-readiness-inspection) do
+not prove data parity or deletion. Only the exact native OpenSearch adapter
+has the [tracked cleanup path](backend-switching.md#cleanup-limits), limited to
+the verified active index. This is unrelated to [OpenSearch authority writes](opensearch-memory-authority.md#tool-and-lifecycle-reference).
+
+No safeguard here creates an index on selection, copies data implicitly or
+certifies deletion from historical destinations. A timeout can leave an
+unconfirmed write; inspect the intended destination before considering a retry.

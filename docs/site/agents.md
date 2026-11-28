@@ -1,5 +1,19 @@
 # Agent clients
 
+Pick the authority first, then connect the client to a supported transport. A
+client integration does not make SQLite and OpenSearch interchangeable.
+
+| What your agent needs | Supported starting point |
+| --- | --- |
+| Full local workflow: sources, review, session tools and evidence | SQLite mode over local MCP stdio, or the documented authenticated SQLite service. |
+| Scoped recall and current-record CRUD from an OpenSearch authority | The dedicated loopback MCP HTTP service with separate read and write credentials. There is no SQLite fallback, source-review parity, or automatic write grant. |
+
+Use [deployment](deployment.md) for the transport and scope matrix,
+[OpenSearch authority](opensearch-memory-authority.md) for its exact tool list,
+and [Hermes credentials](hermes-credentials.md) for credential binding. The
+Hermes experiments later on this page are not capabilities of every MCP server
+or evidence that a particular installed agent automatically receives results.
+
 ## MCP clients
 
 The reversible installer supports Claude Code, Codex, and OpenCode on the machine where the database is local.

@@ -1,5 +1,16 @@
 # Memory atlas and query snapshots
 
+The local atlas shows authorized stored records, derived geometry, returned
+recall ranks, and observed event receipts as separate layers. It does not show
+an agent's hidden reasoning or the engine's internal ranking traversal. See
+[Holographic Memory and Binary Spatter Codes](holographic-memory.md) for the
+encoding and [activity receipts](graph-activity.md) for event semantics.
+
+The sphere and query snapshots below describe the local SQLite viewer. The
+separate [OpenSearch authority](opensearch-memory-authority.md) viewer bridge
+forwards recall to its own MCP search and does not expose SQLite's
+`memory_representations` or `brain_map` routes.
+
 ## Entire collection · 3D
 
 The default **Brain map** opens one orbitable canvas of the complete authorized
@@ -77,14 +88,18 @@ animation.
 
 **BSC memory space** is the default content-derived projection of the current
 authorized sphere. For each inspected record it asks the engine for a code of the
-complete stored text as an 8192-bit Binary Spatter Code using
+complete stored text as an 8,192-bit Binary Spatter Code using
 `bsc-encode-text-v1`. It does not train or call a learned semantic model, and
-it does not change the stored record. SQLite remains authoritative; vectors are
-read from a validated existing projection or computed on request. This view
-never persists them. At most 512 records are selected in deterministic opaque-ID
-order for display, in eight-record batches. A record can report `source_limit`,
-`empty`, `batch_limit` or `unavailable` instead of a code. Text is never silently
-truncated; native limits are 4,096 characters per record and 32,768 per batch.
+it does not change the stored record. The local SQLite viewer's
+`/api/atlas-representations` calls `memory_representations`; codes are read
+from a validated existing projection or computed on request. This route
+reports `retrieval_used=false` and never persists them. At most 512 records are
+selected in deterministic opaque-ID order for display, in eight-record batches.
+A record can report `source_limit`, `empty`, `batch_limit` or `unavailable`
+instead of a code. Text is never silently truncated; native limits are 4,096
+characters per record and 32,768 per batch.
+Unauthorized or invalid IDs fail the request, and the engine rechecks source
+identity and eligibility after encoding before returning any codes.
 Authorized active records excluded from retrieval can remain inspectable, but
 representation availability does not grant retrieval eligibility.
 
@@ -94,19 +109,21 @@ It can distort distance and can move existing points when the loaded corpus
 changes. Identical codes can overlap. Entities, sources and records without
 a displayed code keep organizational positions outside this projected core.
 Violet dashed links are computed comparisons, separate from stored edges and
-mint receipt signals. The view reports exact Hamming
-distances and nearest neighbors among vectors it has loaded. Similarity here is
+mint receipt signals. The view reports exact Hamming distances and nearest
+neighbors among codes it has loaded. Similarity here is
 a property of this encoding and this bounded set. It is not learned meaning,
 truth, confidence, evidence strength, or a guarantee of useful recall. Exact
 neighbors and scores are measurements, not judgments. Loading this view is
 read-only and does not run retrieval. Enter **Recall query** in the side panel
-and choose **Run recall** to use the normal retrieval path. This explicit query
-displays its actual returned
-ranking and scores. Gold rings identify returned ranks on the sphere; the panel
-shows the returned lexical, BSC, entity, rehearsal and final scores when present,
-with `not reported` for absent values. Scores are displayed to four decimal
-places. Native scoring status reports unavailable or budget-limited scoring.
-Neither the ranking nor an internal traversal is inferred from the layout.
+and choose **Run recall** to submit `/api/search`. The local SQLite proxy calls
+`search_hybrid` with `limit=20` and `prefetch=true`: the server ranks eligible
+evidence independently of the codes and positions loaded in the browser. Gold
+rings place returned ranks on matching nodes; the panel shows returned lexical,
+BSC, entity, rehearsal and final scores when present, with `not reported` for
+missing values. Scores are shown to four decimal places. Native scoring status
+can distinguish `scored`, `budget-exceeded`, and `unavailable` when reported.
+A `deterministic-fallback` route label alone does not say whether BSC ran. The
+viewer displays returned rows, not the full Service abstention envelope.
 
 The **Recall results** toggle hides or restores ranks and scores without rerunning
 the query. **Stored connections** controls recorded links and illustrative blue
@@ -324,10 +341,10 @@ standalone CLI command, the cached Hermes provider or an implicit source-ingesti
   provenance content hash, not an independently authenticated source document).
 - IDs hash the server namespace, record workspace, node type and recorded
   identifier. Stable IDs do not authorize access; every query is filtered anew.
-- Edges are explicitly `basis=recorded`: memory-to-tag or memory-to-provenance.
-  No similarity edges, biological-network claims, learned-model claims or live
-  paths are synthesized. BSC means Binary Spatter Codes;
-  Default `representations.experimental_bsc=unavailable` means no BSC nodes are
+- Ordinary edges are `basis=recorded`: memory-to-tag or memory-to-provenance.
+  No similarity edges or live paths are synthesized. The optional computed BSC
+  attachment below is a separate edge type.
+- Default `representations.experimental_bsc=unavailable` means no BSC nodes are
   requested/emitted. Opt in with `include_bsc=true` to compute an
   `experimental_bsc` node from each surviving memory's **complete** content.
   This uses the existing deterministic `holographic.encode_text` (8192 bits,

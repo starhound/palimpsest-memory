@@ -1,6 +1,9 @@
 # MCP HTTP signal shutdown
 
-The MCP HTTP CLI has an opt-in signal shutdown path. Start it with
+The SQLite MCP HTTP CLI (`palimpsest-mcp-http --storage-backend sqlite`) has an
+opt-in signal shutdown path. OpenSearch authority refuses supervised drain
+options; stdio and embedded apps do not inherit the CLI process supervisor.
+Start the SQLite listener with
 `--drain-on-exit`; `--drain-timeout-ms` accepts an integer from **0 through
 30,000 ms** and defaults to **1,000 ms**. Without the opt-in, the CLI keeps the
 direct Uvicorn launcher and its existing admission and lifespan behavior.
@@ -57,3 +60,12 @@ unknown outcome; the supervisor never retries it. These checks do not claim
 that a killed operation was rolled back. The supervisor never sweeps unrelated
 or detached process IDs; any separately owned worker must enforce its own
 parent-death and deadline cleanup.
+
+For a controlled cutover, stop new client traffic, signal the supervised parent
+once, and verify exit, remaining-work warnings and authoritative mutation
+readback before switching writers. Set the outer process manager's grace above
+the intended supervisor budget, or it can truncate the process lifecycle.
+[Operations](operations.md#bounded-mcp-embedding-host-drain) covers the
+separate terminal fence for application embedders.
+
+Source: `adapters/palimpsest_mcp_http.py`, `adapters/palimpsest_mcp.py`, `adapters/mcp_http_admission.py`, `adapters/mcp_execution.py`, `tests/test_mcp_http_supervisor.py`, `tests/test_mcp_queue_drain.py`.

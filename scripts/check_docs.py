@@ -2,6 +2,7 @@
 from html.parser import HTMLParser
 from pathlib import Path
 import re
+from urllib.parse import unquote, urlsplit
 import xml.etree.ElementTree as ET
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -62,16 +63,29 @@ def nav_errors(config, docs):
         if path.relative_to(docs).as_posix() not in seen:errors.append('orphan navigation page '+str(path.relative_to(docs)))
     return errors
 
+def rendered_target(site, page, target, mount):
+    """Resolve relative or root-relative links under the configured site mount."""
+    if not target:
+        return page
+    if target.startswith('/'):
+        if target == mount.rstrip('/') or target.startswith(mount):
+            target = target[len(mount.rstrip('/')):]
+        return (site / unquote(target).lstrip('/')).resolve()
+    return (page.parent / unquote(target)).resolve()
+
+
 def main():
     import yaml
-    errors=nav_errors(yaml.load((ROOT/'mkdocs.yml').read_text(),Loader=yaml.BaseLoader),ROOT/'docs/site')
+    config=yaml.load((ROOT/'mkdocs.yml').read_text(),Loader=yaml.BaseLoader)
+    errors=nav_errors(config,ROOT/'docs/site')
+    mount=urlsplit(config.get('site_url','')).path.rstrip('/')+'/'
     for path in (ROOT/'docs/site/assets/diagrams').glob('*.svg'):
         errors.extend(str(path)+': '+error for error in svg_errors(path.read_text()))
     pages=[ROOT/'README.md', *sorted((ROOT/'docs/site').rglob('*.md'))]
     for path in pages:
         text=path.read_text()
         if text.count('```') % 2: errors.append(f'{path}: unbalanced code fences')
-        for word in ('CodeGraph','Holographic Memory','Promptfoo','Langfuse','OpenMemory','Graphiti','Mem0','retired'):
+        for word in ('CodeGraph','Promptfoo','Langfuse','OpenMemory','Graphiti','Mem0','retired'):
             if word.lower() in text.lower(): errors.append(f'{path}: non-current feature mention {word}')
         for target in re.findall(r'\[[^\]]*\]\(([^)]+)\)',text):
             if '://' in target or target.startswith('#'): continue
@@ -82,24 +96,16 @@ def main():
     for path,page in html.items():
         for href in page.links:
             if href.startswith(('http:','https:','mailto:','javascript:','//')): continue
-            target,_,fragment=href.partition('#')
-            if target.startswith('/palimpsest-engine/'):
-                resolved=(site/target[len('/palimpsest-engine/'):]).resolve()
-            elif target.startswith('/'):
-                resolved=(site/target.lstrip('/')).resolve()
-            else:
-                resolved=(path.parent/target).resolve() if target else path
+            link=urlsplit(href)
+            fragment=unquote(link.fragment)
+            resolved=rendered_target(site,path,link.path,mount)
             if resolved.is_dir(): resolved=resolved/'index.html'
             if not resolved.exists(): errors.append(f'{path}: missing rendered link {href}')
             elif fragment and resolved in html and fragment not in html[resolved].ids:
                 errors.append(f'{path}: missing rendered anchor {href}')
         for src,alt in page.images:
             if src.startswith(('http:','https:','data:','//')):continue
-            if src.startswith('/palimpsest-engine/'):
-                target=(site/src[len('/palimpsest-engine/'):].split('#')[0]).resolve()
-            elif src.startswith('/'):
-                target=(site/src.lstrip('/').split('#')[0]).resolve()
-            else:target=(path.parent/src.split('#')[0]).resolve()
+            target=rendered_target(site,path,urlsplit(src).path,mount)
             if not target.is_file():errors.append(f'{path}: missing rendered image {src}')
             if 'assets/diagrams/' in src and not alt.strip():errors.append(f'{path}: diagram needs alt text')
     if errors: raise SystemExit('\n'.join(errors))

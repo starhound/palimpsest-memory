@@ -6,6 +6,22 @@
 in one OpenSearch document, without opening a SQLite database or falling back to
 it. The diagram and numbered sections below describe the default SQLite path.
 
+## Compare the two record paths
+
+![Side-by-side authority modes: SQLite owns local records; OpenSearch owns records and embeddings in a separate MCP deployment. Each has its own retrieval path, and there is no SQLite fallback from OpenSearch.](assets/diagrams/authority-modes.svg)
+
+| Boundary | SQLite authority | OpenSearch authority |
+| --- | --- | --- |
+| Authoritative state | Local database: facts, review/evidence, scope and lifecycle | Dedicated OpenSearch index: records, scope, revisions and their dense embeddings |
+| Capture and mutation | Trusted local or authorized adapter calls; full source and review workflows | Narrow MCP tool surface; current records are written with their vectors, and correction/forgetting require the expected revision |
+| Hybrid candidate admission | Bounded deterministic candidates; the built-in BSC scorer ranks within that set by default | Scoped lexical and dense-vector candidate queries; re-read current documents before combining eligible signals |
+| Optional vectors and graphs | Derived candidate lookups, auxiliary BSC materialization, graph views and scoring are separate from record ownership | Dense embedder is required; BSC is a ranking signal, not a separate store |
+| If the authority is unavailable | Do not substitute a projection for the database | Does not open or fall back to SQLite |
+
+Compare the exact entry points and supported operations in [Backends](backends.md)
+and [Retrieval flow](retrieval.md), and see [Holographic memory and BSC](holographic-memory.md)
+for representations and their limits.
+
 ## 1. Identify the boundary
 
 ![SQLite-mode architecture: clients enter Service; SQLite owns evidence; retrieval applies eligibility before returning bounded context; optional indexes supply candidates.](assets/diagrams/system.svg)

@@ -2,9 +2,20 @@
 from pathlib import Path
 import tempfile
 import unittest
-from scripts.check_docs import Page, nav_errors, svg_errors
+from scripts.check_docs import Page, nav_errors, rendered_target, svg_errors
 
 class DocsStructureTests(unittest.TestCase):
+    def test_project_site_links_resolve_with_exact_mount_prefix(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)
+            page=root/'guide'/'index.html'
+            mount='/palimpsest-memory/'
+            self.assertEqual(rendered_target(root,page,mount,mount),root)
+            self.assertEqual(rendered_target(root,page,mount+'assets/chart.svg',mount),root/'assets'/'chart.svg')
+            self.assertEqual(rendered_target(root,page,'/palimpsest-memory-other/',mount),root/'palimpsest-memory-other')
+            self.assertEqual(rendered_target(root,page,'../reference/',mount),root/'reference')
+            self.assertEqual(rendered_target(root,page,'',mount),page)
+
     def test_parser_tracks_images_and_alt(self):
         p=Page('<h2 id="gates">Read</h2><a href="../engine/">Engine</a><img src="assets/diagrams/system.svg" alt="Authority boundary">')
         self.assertEqual(p.images,[('assets/diagrams/system.svg','Authority boundary')])

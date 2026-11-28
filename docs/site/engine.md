@@ -6,7 +6,7 @@ Read these pages in order for the mental model. Start with the system boundary, 
 
 -   **1 · Architecture**
 
-    Where clients enter, who owns facts, and why external indexes cannot become authorities.
+    Where clients enter, why exactly one store owns records, and how SQLite authority differs from OpenSearch authority and from an optional projection.
 
     [Follow the system →](architecture.md)
 
@@ -20,36 +20,30 @@ Read these pages in order for the mental model. Start with the system boundary, 
 
     BSC/HDC algebra, lexical support, entity evidence, optional embeddings and actual dispatch paths.
 
-    [Inspect the mechanisms →](engine-techniques.md)
+    [Inspect the mechanisms →](engine-techniques.md) · [Understand holographic memory and BSC →](holographic-memory.md)
 
 </div>
 
 ## What stores evidence, and what only helps find it?
 
-![Backend model: SQLite owns evidence and lifecycle; optional indexes return candidates, embedding providers produce vectors, and native OpenSearch has a guarded derived lifecycle.](assets/diagrams/backend-model.svg)
+| Component | Responsibility |
+| --- | --- |
+| SQLite authority (default) | Owns local facts, review and source evidence, revisions, scope, and lifecycle. The full local workflow uses this mode. |
+| OpenSearch authority (experimental) | Owns records, scope, and revision state in a dedicated index, with each record's embedding in the same document. This MCP mode never opens SQLite or falls back to it. It is not full feature parity. |
+| Embedding provider | Converts input into a dense vector for a configured model. It does not own facts or decide access. |
+| Optional projection | Stores derived vectors or other candidate data. It can be rebuilt and cannot make an ineligible record eligible. |
+| Binary Spatter Code (BSC) | Deterministic binary representation computed by the built-in holographic memory machinery. Its similarity is neither a learned semantic score nor proof a claim is true. |
 
-[Open backend model at full size](assets/diagrams/backend-model.svg). This static diagram needs no script renderer; the same boundaries are described below.
-
-| Component | Responsibility | Operational consequence |
-| --- | --- | --- |
-| SQLite evidence store | Authoritative facts, source/review lineage, scope and lifecycle state | Keep on local storage; back up identity and required key sidecars, not just vectors |
-| Native retrieval | Default hybrid lexical/BSC/entity scoring; separate plain lexical and explicit-policy routes | Works without an embedding API; inspect per-result native scoring status |
-| Optional vector/index backend | Derived candidate lookup/projection | Availability or similarity does not authorize recall; SQLite eligibility still applies |
-| Optional embedding provider | Converts content/query into vectors | Separate from index storage; provider/model/dimension changes need compatibility and validation checks |
-| Native OpenSearch lifecycle | Optional tracked materialization and cleanup with destination identity and exact readback | Requires explicit operator setup; selection does not backfill data |
-
-An embedding provider is not the evidence database, and a vector server is not the model producing its vectors. A configured backend name does not prove a remote service was called. Optional backend adapters and explicit projection tooling have their own [validation and lifecycle gates](backends.md); do not infer production readiness from adapter presence. The native OpenSearch lifecycle is implemented; shared authoritative storage and activation in a particular deployment are separate claims.
+Start with [Architecture](architecture.md) for the two data paths, or [Backends](backends.md) to choose a mode. An OpenSearch **projection** is an optional index serving a SQLite-authoritative deployment. [OpenSearch **authority**](opensearch-memory-authority.md) is a different deployment mode, not that projection with a different name.
 
 ## Follow one claim through the engine
 
-1. Capture creates source evidence and, for supported paths, a pending candidate.
-2. Review binds an exact claim to evidence or explicit confirmation; it is not automatic truth adjudication.
-3. Retrieval chooses candidates, then enforces scope, provenance and lifecycle eligibility before bounded context delivery.
-4. Correction supersedes a claim while retaining lineage; conflicts and stale evidence need their own decisions.
-5. A [freshness impact preview](retrieval.md#compare-impact-and-review-a-process-local-change) compares a proposed age policy without changing facts; explicit reviewed activation is local to one process.
-6. Forgetting suppresses recall. Retention and external cleanup have separate preview/confirmation/receipt obligations.
+1. **Write or review it.** The SQLite workflow can admit an explicit fact or promote a candidate through review. OpenSearch authority commits a memory and its embedding together, with revision checks on correction and forgetting.
+2. **Find candidates.** A SQLite hybrid call starts from a bounded deterministic candidate set. An OpenSearch hybrid call draws from scoped lexical and vector queries. Plain search and special policy routes can select differently; hybrid does not mean every signal runs on every request.
+3. **Rank candidates that qualify.** SQLite's built-in BSC and entity scores contribute to its default hybrid ranking; learned embeddings are optional there. OpenSearch authority combines lexical rank, dense similarity, BSC, and entity match after checking candidate revisions.
+4. **Return bounded evidence or abstain.** Scope, current revision, and route-specific evidence checks can rule out candidates. An empty result is not permission to invent an answer or search a different authority.
 
-Run the [disposable lifecycle lab](guides.md#disposable-capture-to-retention-lab) to observe these transitions. The [existing lifecycle diagram](memory.md) and [retrieval routing diagram](retrieval.md) remain the detailed flows.
+For a local exercise, start with [Capture and review](memory.md). For route selection and score meanings, see [Retrieval flow](retrieval.md).
 
 ## Compare selection before changing defaults
 

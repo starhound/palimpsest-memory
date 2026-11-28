@@ -12,7 +12,7 @@
 
 </div>
 
-<p class="pm-hero__note">One evidence authority per deployment—local SQLite by default · Python, HTTP and MCP adapters · eligibility before ranking · explicit refusal when evidence cannot support an answer</p>
+<p class="pm-hero__note">One record authority per deployment: local SQLite by default, or a dedicated OpenSearch index in experimental authority mode. Built-in binary ranking and optional learned vectors serve different roles.</p>
 
 </div>
 
@@ -163,7 +163,13 @@ The [capture guide](memory.md) contains a runnable disposable workflow ending in
 later-process recall; the [retrieval guide](retrieval.md) explains why an empty
 result should be diagnosed before lowering thresholds.
 
-## Default SQLite architecture
+## Two authority modes, one ownership rule
+
+Choose **SQLite** for the default local engine and its full review, evidence, and connector workflows. Choose **OpenSearch authority** for the experimental MCP service that stores records and embeddings together in OpenSearch. It opens no SQLite database and has a narrower operation surface. An external vector **projection** alongside SQLite serves a different purpose: it finds candidates but does not own records.
+
+[Choose a backend →](backends.md) · [Trace retrieval →](retrieval.md) · [Learn how holographic memory and BSC work →](holographic-memory.md)
+
+### The default SQLite deployment
 
 ![Architecture: clients enter Service authorization, SQLite owns durable evidence, eligible retrieval returns bounded context, and derived indexes supply candidates only.](assets/diagrams/system.svg)
 

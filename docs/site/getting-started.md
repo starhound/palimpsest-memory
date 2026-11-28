@@ -10,6 +10,13 @@ Choose one route. A new local engine, an agent attached to an existing service, 
 
 ## Choose SQLite or OpenSearch authority
 
+Choose based on which system must own records, not just where you want to run
+vector search. If you want local records with an external candidate index,
+keep SQLite authority and configure an explicitly supported [projection](backend-projection.md).
+If you want OpenSearch to own records, use its dedicated authority mode.
+See [how the engine works](engine.md) for where BSC, dense embeddings, and
+the authority boundary meet.
+
 Use one authoritative backend per deployment. The MCP HTTP server can use
 either of the following modes; they are not interchangeable at runtime.
 

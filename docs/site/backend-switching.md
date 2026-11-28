@@ -5,8 +5,10 @@ The vector databases below are separate, derived enrichment indexes. Selecting
 a different index is not a migration, backfill, data copy, or deletion of the
 previous index.
 
-See [OpenSearch memory authority](opensearch-memory-authority.md) for the
-separate experimental MCP HTTP mode that does not use SQLite.
+This guide changes `PALIMPSEST_NATIVE_VECTOR_BACKEND`, not
+`palimpsest-mcp-http --storage-backend`. See [OpenSearch memory authority](opensearch-memory-authority.md#limitations-and-migration)
+if you need to change where records are committed and recovered; there is no
+automatic migration between authorities.
 
 ## Explicit local SQLite
 
@@ -50,9 +52,10 @@ Closing the selected backend closes its writer. The caller owns backend lifetime
    Existing SQLite records can be read back; nothing copied them from B.
 
 Do not assign a new backend on a running ResearchLayer as a switching mechanism.
-This slice supplies no copy command, idempotent migration promise, or implicit
-backfill/index initialization/delete. Model, dimension, content, scope, and revision
-must still match the current caller expectations for enrichment use.
+Switching never invokes the separate [known-key projection command](backend-projection.md),
+initializes the target, deletes the old index, or fills a missing corpus.
+Model, dimension, content, scope and revision must match current authoritative
+expectations before a vector can enrich retrieval.
 
 ## Read-only compatibility report
 
@@ -71,8 +74,9 @@ not ready. Missing, mismatching, unavailable, and ambiguous results are separate
 aggregate counts. Store readiness checks must also pass. A report contains only
 counts, readiness booleans, and fixed reasons: no keys, endpoints, metadata,
 credentials, or provider exception strings. It performs no writes to either store.
-It checks identity compatibility, not numeric equality of embeddings or exhaustive
-index coverage. There is no cross-store snapshot; quiesce writers for stable results.
+It checks compatible identities and component agreement within tolerance, not
+exhaustive coverage, identical rankings, or application admission. There is no
+cross-store snapshot; quiesce writers for stable results.
 
 Run inspection using the current explicit native selector:
 
@@ -93,12 +97,14 @@ successful live authentication, exhaustive parity, or deletion proof.
 
 ## Cleanup limits
 
-Remote destination cleanup remains unknown without existing research-layer
-proof mechanisms. This slice does not change those mechanisms or weaken their
-conservative checks. The explicit SQLite wrapper also does not impersonate the
-exact SQLiteVectorStore type used for retention proof: its cleanup remains
-unknown under those checks. Keep required cleanup obligations and previous
-backend storage; switching or a successful report cannot discharge them.
+Keep cleanup obligations and custody of prior destinations. The SQLite Store
+recognizes only the exact default `SQLiteVectorStore` and the exact native
+OpenSearch adapter for tracked cleanup. For OpenSearch, concrete destination
+identity, tracked generation and deletion readback must all agree. A changed
+target or uncertain earlier write stays pending. The explicit `sqlite3` wrapper,
+Elasticsearch, MongoDB and Weaviate do not qualify for that proof. Switching or
+a successful parity report cannot discharge obligations or certify erasure
+from another destination, replica or backup.
 
 Tests use disposable SQLite databases and loopback vendor protocol fixtures or
 fakes only. They establish no live driver authentication or production readiness.
@@ -116,3 +122,6 @@ Candidate keys containing control characters or invalid UTF-8 surrogates, source
 Use `parity_report(..., timeout=seconds)` or the inspection CLI's `--timeout SECONDS` with a candidate file to set a cooperative total deadline from greater than zero through 300 seconds. It is checked between inspections and record reads; remaining records count as unavailable and `deadline_exceeded` prevents a ready result. It cannot interrupt a synchronous driver call already in progress; configure the backend's own timeout too. The default preserves existing behavior without a total deadline.
 
 CLI resource-close failures produce a fixed `cleanup_failed` JSON report and nonzero exit, and remaining stores are still closed. Vendor exceptions, endpoint strings and credentials are not emitted in that report.
+
+Source: [explicit SQLite wrapper and parity CLI](https://github.com/starhound/palimpsest-memory/blob/14668237d17816b075e2706474c03493dffbe968/palimpsest/backend_lifecycle.py)
+and [tracked cleanup capability selection](https://github.com/starhound/palimpsest-memory/blob/14668237d17816b075e2706474c03493dffbe968/palimpsest/vector_lifecycle.py#L38-L69).

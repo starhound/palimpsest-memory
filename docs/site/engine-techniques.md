@@ -6,25 +6,30 @@ provenance, conflicts, consent, retention and audit state. Ranking scores never
 create authority. This page describes code paths, not a claim that every
 technique improves real task performance.
 
+Start with [Holographic Memory and Binary Spatter Codes](holographic-memory.md)
+for a runnable example and a route/persistence table. This page is the deeper
+reference for retrieval, explicit projection maintenance, and evidence checks.
+
 ## 1. Know which path you are reading
 
 | Entry point | Candidate source and ranker |
 | --- | --- |
 | `Store.search()` | Scoped FTS5/lexical and clause-support checks with bounded typed-entity evidence; no BSC scoring |
 | Direct `Store.search_hybrid()` without policy overrides | Eligible `Store.search()` candidates, then native BSC text similarity + lexical + entity scores and bounded rehearsal signal |
-| Public `Service.dispatch('search_hybrid', …)` in the usual configuration | `ResearchLayer.configured_hybrid_search()`; shared native BSC/lexical/entity baseline when no embedding provider/index is configured; native BSC scores also accompany optional vector reranking (positive-vector ties use BSC, vector failure/no-signal retains lexical order) |
+| SQLite `Service.dispatch('search_hybrid', …)` in the usual configuration | `ResearchLayer.configured_hybrid_search()`; native BSC/lexical/entity fusion without an embedding provider/index. With both configured, a positive vector signal selects cosine ordering, with BSC breaking equal cosine scores. Failure or no positive vector signal preserves lexical order. |
 | Policy-bearing public hybrid requests | Route to explicit policy implementations through `Store.search_hybrid()`/`Store.search()`; do not silently combine arbitrary policy, interval and vector paths |
+| [OpenSearch authority](opensearch-memory-authority.md) `memory_search_hybrid` | Its own bounded lexical/vector/entity union and current-document checks, then BSC contributes directly to the fused ranking. Not the SQLite optional-vector route. |
 | `context_packet` | Bounded serialization of eligible evidence and explicit retrieval attribution; not an independent memory authority |
 
-Public hybrid requests now execute the same bounded native BSC scorer as direct
-Store hybrid retrieval. `native_hms_version: native-hms-v1` and per-row
+Ordinary public SQLite hybrid requests use the same bounded native BSC scorer
+as direct Store hybrid retrieval. `native_hms_version: native-hms-v1` and per-row
 `native_hms_status: scored` attest actual scoring, with raw `bsc_similarity`
 and `bsc_dimensions`. Health describes the executable contract, not whether a
 particular request ran. `retrieval_method` retains the existing optional-vector
 compatibility labels; `deterministic-fallback` does not mean BSC was bypassed.
 Explicit policy/interval paths still do **not** silently opt into BSC ranking.
 
-Native scoring is all-or-nothing within 200 candidates, 4,096 characters per
+SQLite native scoring is all-or-nothing within 200 candidates, 4,096 characters per
 query/document and 32,768 total characters. It never truncates evidence to fit:
 `budget-exceeded` or `unavailable` preserves lexical order with no invented score.
 Query and duplicate document vectors are computed once per call unless an
@@ -398,20 +403,24 @@ and conflict gates remain unchanged.
 `palimpsest/holographic.py` implements Binary Spatter Codes (BSC), a binary form
 of hyperdimensional computing / vector-symbolic architecture:
 
-- **Atoms:** SHAKE-256 deterministically expands a symbol into an 8,192-bit
-  vector by default. These are pseudorandom symbol codes, **not learned semantic
-  embeddings**. Domain prefixes separate word/character/subject/relation symbols.
+- **Atoms:** SHAKE-256 deterministically expands a case-sensitive UTF-8 symbol
+  into an 8,192-bit code by default (1,024 packed bytes). These are pseudorandom
+  codes, **not learned embeddings**. Word, trigram, and versioned literal roles
+  occupy separate symbol domains.
 - **Binding:** bitwise XOR. Unbinding with the same key recovers the bound vector
   exactly (`(a XOR b) XOR b == a`). XOR alone is commutative; it does not encode
   subject/object order unless distinct roles or positions are supplied.
 - **Bundling:** bitwise majority vote; repeated inputs count repeatedly. Even
   ties use deterministic content-derived tie bits. Bundling is lossy and is not
   associative; it is not an exact replacement for storing the source assertions.
-- **Similarity:** normalized bipolar Hamming similarity in [-1, 1], with
-  independent pseudorandom atoms centered near zero.
+- **Similarity:** bipolar Hamming similarity is `1 - 2 * popcount(a XOR b) / d`
+  for bit dimension `d`. Independent pseudorandom atoms center near zero. The
+  atlas uses normalized distance `popcount(a XOR b) / d` for placement instead.
 - **Text encoding:** lowercased alphanumeric words plus character trigrams are
-  bundled. Shared surface forms can produce a signal; synonyms and paraphrases
-  have no general recall guarantee. Binding is not required by this text scorer.
+  bundled under `word:` and `trigram:` symbols. Trigrams are taken from the
+  space-padded, normalized whole string; repeated occurrences still vote.
+  Shared surface forms can produce a signal; synonyms and paraphrases have no
+  general recall guarantee. This scorer does not bind, rotate, or decode records.
 - **Associative experiments:** `HolographicIndex.associate/recall` binds explicit
   subject/relation/value atoms and compares unbound values to supplied candidates.
   This is not automatic factual extraction or open-ended answer generation.
@@ -428,11 +437,14 @@ persistence. The general `HolographicIndex`, lossy `encode_sequence` and Hadamar
 cleanup utilities are not default public retrieval, a learned associative corpus
 or a persistent compressed authoritative database.
 
-The direct Store scoring first normalizes lexical score within its candidate
-batch and maps Hamming similarity from [-1,1] to [0,1]. It combines lexical,
-BSC and entity signals, then adds a bounded explicit rehearsal contribution.
-These coefficients are hand-set heuristics, not calibrated probabilities. A
-candidate ranking change is not evidence of improved task completion.
+Direct Store scoring normalizes lexical score by the candidate-batch maximum
+and maps bipolar BSC similarity to `[0, 1]`. It weights lexical, BSC and entity
+scores at `0.50`, `0.35` and `0.15`, then weights the result at `0.95` with `0.05`
+for rehearsal (`min(count / 10, 1)`). No eligible evidence means abstention, not
+a zero-confidence guess. These are ranking heuristics, not probabilities or
+evidence of improved task completion. The [atlas](brain-map.md) shows returned
+ranks separately from projected code distances; [activity receipts](graph-activity.md)
+observe selected boundaries, not ranking traversal or hidden agent reasoning.
 
 ## 3. Put the other mechanisms in context
 

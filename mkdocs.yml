@@ -1,4 +1,5 @@
 site_name: Palimpsest Memory
+site_url: https://starhound.github.io/palimpsest-memory/
 site_description: Learn, use and operate evidence-backed agent memory
 repo_url: https://github.com/starhound/palimpsest-memory
 repo_name: starhound/palimpsest-memory
@@ -74,6 +75,7 @@ nav:
       - engine.md
       - Architecture: architecture.md
       - Retrieval flow: retrieval.md
+      - Holographic memory and Binary Spatter Codes: holographic-memory.md
       - Reviewed lexical aliases: lexical-alias-packs.md
       - Retrieval policy rollback: retrieval-policy-rollback.md
       - Techniques and algorithms: engine-techniques.md
@@ -96,7 +98,7 @@ nav:
       - reference/index.md
       - HTTP and Python API: api.md
       - Operation catalog: reference/operations.md
-      - Optional backends:
+      - Authority and projections:
           - Overview: backends.md
           - Vector validation: vector-validation.md
           - Explicit projection: backend-projection.md

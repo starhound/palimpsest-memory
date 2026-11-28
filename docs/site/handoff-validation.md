@@ -1,6 +1,16 @@
 # Session handoff validation
 
-Session handoffs carry untrusted working-session text. The SHA-256 field proves internal integrity, not origin or authority. Imports remain scoped to the authenticated Store and create working items or reviewable candidates, never durable facts automatically.
+Session handoffs carry untrusted working-session text. A matching SHA-256 detects inconsistency against the hashed body; anyone who can change the body can compute a new hash. It does not establish origin or authority. Imports remain scoped to the authenticated Store and create working items or reviewable candidates, never durable facts automatically. This is a session export/import format, not the [native Hermes final model-request boundary](agents.md#native-bsc-results-at-the-final-request-boundary).
+
+## Reproduce the contract
+
+From the repository root, use the `audit` extra for signature tests and the [development test environment](development.md#contributing) for transport coverage:
+
+```bash
+PYTHONPATH=. python -m unittest tests.test_session_handoff tests.test_session_handoff_boundaries tests.test_session_export_selection tests.test_handoff_signatures -v
+```
+
+On public base `1466823` with Python 3.14.4, these four modules reported 32 passes with no skips. The fixtures use disposable Stores, synthetic text and test-only keys. Inspect positive selection and replay, refusals, and readback separately: a preview is not an import; a validated hash or signature is not import permission; a candidate identifier is not a recalled fact. Check that replay returns the original candidate IDs without creating more, and that refused or late-failed requests leave no partial batch. These tests do not certify anyone's signing setup, transmission confidentiality, installed-client behavior or human handoff quality.
 
 ## Version 1 admission
 
@@ -14,7 +24,7 @@ Namespace and workspace strings are nonblank, control-free and at most 200 chara
 
 ## Selection and replay
 
-Export responses now include `available_item_count` and `truncated` alongside `item_count`; these response fields do not change the version-1 hashed body. Selection is still bounded by the requested limit, not a full session archive. Counts reflect reads made during export and are not a cross-process concurrency snapshot guarantee.
+Export responses include `available_item_count` and `truncated` alongside `item_count`; these response fields do not change the version-1 hashed body. Selection is still bounded by the requested limit, not a full session archive. Counts reflect reads made during export and are not a cross-process concurrency snapshot guarantee.
 
 Candidate imports honor explicit request IDs. The stored request payload binds mode, document hash, destination scope, target label and importing actor. Exact replay returns original candidate identifiers without reenqueuing; changed document, target or actor under the same key conflicts. Consent is rechecked before replay. Candidate creation and request persistence share one transaction; late failure leaves neither a partial new batch nor a success ledger. Without an explicit request ID, existing per-item actor/document-derived replay remains supported.
 
@@ -40,7 +50,7 @@ A handoff’s SHA-256 remains an integrity check. `session_signature_verify` can
 
 The detached envelope has exactly `format: "palimpsest-session-signature"`, integer `version: 1`, `canonical_payload: "session-handoff-canonical-v1"`, `algorithm: "Ed25519"`, a `key_id`, and `signature_b64`. The key ID is lowercase SHA-256 of the 32-byte raw Ed25519 public key. Sign these exact bytes externally: the UTF-8/ASCII prefix `palimpsest-session-handoff-signature-v1` followed by a zero byte, then the complete validated handoff document **including its sha256 field**, serialized as UTF-8 JSON with sorted keys, separators `,` and `:`, and `ensure_ascii=False`. Arrays retain their order. Other algorithms, canonical versions, extra envelope fields and unsupported handoff versions are refused.
 
-The operator trust file has `format: "palimpsest-handoff-trust"`, integer `version: 1`, and a `keys` object mapping each key ID to `{ "algorithm": "Ed25519", "public_key_b64": "RAW_PUBLIC_KEY_BASE64", "revoked": false }`. It contains only public keys. The regular file and its containing directory must belong to the service account or root and must not be group/world writable; final-file symlinks are refused. At most 64 keys and 65,536 encoded bytes are admitted. Set `revoked: true` to revoke a key; verification rereads the operator file on every call. No signing configuration is activated by this change.
+The operator trust file has `format: "palimpsest-handoff-trust"`, integer `version: 1`, and a `keys` object mapping each key ID to `{ "algorithm": "Ed25519", "public_key_b64": "RAW_PUBLIC_KEY_BASE64", "revoked": false }`. It contains only public keys. The regular file and its containing directory must belong to the service account or root and must not be group/world writable; final-file symlinks are refused. At most 64 keys and 65,536 encoded bytes are admitted. Set `revoked: true` to revoke a key; verification rereads the operator file on every call. The feature does not activate a signing configuration.
 
 ```sh
 python -m palimpsest.cli session-signature-verify handoff.json --signature signature.json
