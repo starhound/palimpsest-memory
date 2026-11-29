@@ -21,6 +21,7 @@ COPY pyproject.toml README.md LICENSE ./
 COPY palimpsest ./palimpsest
 COPY adapters ./adapters
 COPY contracts ./contracts
+COPY integrations/openclaw ./integrations/openclaw
 COPY --from=glab-build /out/glab /usr/local/bin/glab
 
 ARG PALIMPSEST_EXTRAS="documents"

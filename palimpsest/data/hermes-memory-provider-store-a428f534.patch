@@ -1,0 +1,1052 @@
+diff --git a/agent/agent_init.py b/agent/agent_init.py
+index 4da4cc1b6b..4c961211f3 100644
+--- a/agent/agent_init.py
++++ b/agent/agent_init.py
+@@ -1163,7 +1163,7 @@ def _init_memory(agent, _agent_cfg, skip_memory, platform, memory_manager=None):
+         # Memory is optional — don't break agent init
+         with suppress(Exception):
+             from tools.memory_tool import (
+-                MemoryStore, get_builtin_memory_config, get_builtin_memory_store_flags,
++                make_memory_store, get_builtin_memory_config, get_builtin_memory_store_flags,
+             )
+             mem_config = get_builtin_memory_config(_agent_cfg)
+             agent._memory_enabled, agent._user_profile_enabled = get_builtin_memory_store_flags(
+@@ -1176,11 +1176,13 @@ def _init_memory(agent, _agent_cfg, skip_memory, platform, memory_manager=None):
+                 agent._memory_enabled = agent._user_profile_enabled = False
+             agent._memory_nudge_interval = int(mem_config.get("nudge_interval", 10))
+             if agent._memory_enabled or agent._user_profile_enabled:
+-                agent._memory_store = MemoryStore(
++                agent._memory_store = make_memory_store(
++                    hermes_home=str(get_hermes_home()),
+                     memory_char_limit=mem_config.get("memory_char_limit", 2200),
+                     user_char_limit=mem_config.get("user_char_limit", 1375),
+                     memory_enabled=agent._memory_enabled,
+                     user_profile_enabled=agent._user_profile_enabled,
++                    memory_config=mem_config,
+                 )
+                 agent._memory_store.load_from_disk()
+ 
+diff --git a/agent/memory_provider.py b/agent/memory_provider.py
+index c27bf9ffad..d4545871c0 100644
+--- a/agent/memory_provider.py
++++ b/agent/memory_provider.py
+@@ -13,7 +13,10 @@ import re
+ import threading
+ from abc import ABC, abstractmethod
+ from dataclasses import dataclass
+-from typing import Any, Callable, Dict, List, Optional
++from typing import Any, Callable, Dict, List, Optional, TYPE_CHECKING
++
++if TYPE_CHECKING:
++    from tools.memory_tool_store import MemoryStore
+ 
+ logger = logging.getLogger(__name__)
+ 
+@@ -137,6 +140,44 @@ class MemoryProvider(ABC):
+         """User-facing hint for the "provider unavailable" warning (``initialize()`` never runs then)."""
+         return ""
+ 
++    def create_memory_store(
++        self, *, hermes_home: str, memory_char_limit: int, user_char_limit: int,
++        memory_enabled: bool, user_profile_enabled: bool,
++    ) -> Optional[MemoryStore]:
++        """OPTIONAL: the store that owns the built-in ``memory`` tool's MEMORY.md / USER.md for
++        this profile, or ``None`` when this provider has no store to offer (the default: the
++        built-in file store is used).
++
++        Normally this provider runs *beside* the built-in file store. Return a store here when
++        the provider keeps its own durable, revision-guarded memory and should own what the
++        built-in ``memory`` tool reads and writes. The host calls this only when the user set
++        ``memory.provider_store: true`` and this provider is the selected ``memory.provider``
++        for the current profile, so an existing install is unaffected.
++
++        Contract:
++
++        - Build everything from the ``hermes_home`` passed in (the current profile; never a
++          hardcoded ``~/.hermes``) and keep that binding on the returned instance. The host may
++          call this on an uninitialized instance and from a different thread/profile than
++          ``initialize()``'s, so do not read or rebind instance state set there.
++        - Return a NEW ``tools.memory_tool_store.MemoryStore`` instance per call (it supplies the
++          tool-facing methods and the frozen system-prompt snapshot). The opt-in is a promise:
++          returning ``None``, raising, or returning anything else makes the host fail closed for
++          this profile instead of writing MEMORY.md / USER.md — a provider that cannot own the
++          store must have the user turn ``memory.provider_store`` off, not be silently replaced.
++        - Once a store is returned it owns the profile's memory: do NOT fall back to MEMORY.md /
++          USER.md inside it.
++        - Set ``allows_unattended_maintenance()`` on the returned store to ``True`` only if its
++          writes are revision-guarded (compare-and-swap), so unattended background-review
++          ``patch``/``remove`` ops may run without staging. Such a store applies one operation
++          per call; a multi-op batch or a pre-resolved entry is refused with a one-op
++          instruction. ``memory.write_approval`` still stages them when the user enabled it.
++        - The hook hands a live Python object back, so it needs the provider loaded in the
++          agent's own process; under ``plugins.isolation: host`` it cannot be used and the host
++          fails closed rather than writing MEMORY.md.
++        """
++        return None
++
+     def system_prompt_block(self) -> str:
+         """STATIC system-prompt text; "" to skip. Recalled context goes through prefetch(), not here."""
+         return ""
+diff --git a/cli-config.yaml.example b/cli-config.yaml.example
+index 3b2633502e..4d05758df4 100644
+--- a/cli-config.yaml.example
++++ b/cli-config.yaml.example
+@@ -1052,6 +1052,10 @@ memory:
+   memory_char_limit: 2200   # ~800 tokens
+   user_char_limit: 1375     # ~500 tokens
+ 
++  # Opt in: the active memory provider builds the built-in memory tool's store
++  # (MemoryProvider.create_memory_store) instead of MEMORY.md/USER.md. Off by default.
++  # provider_store: false
++
+   # Periodic memory nudge: remind the agent to consider saving memories
+   # every N user turns. Set to 0 to disable. Only active when memory is enabled.
+   nudge_interval: 10        # Nudge every 10 user turns (0 = disabled)
+diff --git a/hermes_cli/config_defaults.py b/hermes_cli/config_defaults.py
+index 4dc8a75ca0..e2a07aec0e 100644
+--- a/hermes_cli/config_defaults.py
++++ b/hermes_cli/config_defaults.py
+@@ -1266,6 +1266,9 @@ DEFAULT_CONFIG = {
+         # true = foreground writes prompt inline; background writes are staged (/memory
+         # pending|approve <id>|reject <id>). To disable memory: memory_enabled.
+         "write_approval": False,
++        # Opt in: the active memory provider builds the built-in memory tool's store
++        # (MemoryProvider.create_memory_store) instead of MEMORY.md/USER.md. Off by default.
++        "provider_store": False,
+         "memory_char_limit": 2200,   # ~800 tokens at 2.75 chars/token
+         "user_char_limit": 1375,     # ~500 tokens at 2.75 chars/token
+         # Periodic built-in memory review; 0 when an external provider auto-extracts.
+diff --git a/tests/tools/test_memory_provider_store.py b/tests/tools/test_memory_provider_store.py
+new file mode 100644
+index 0000000000..580008cc9f
+--- /dev/null
++++ b/tests/tools/test_memory_provider_store.py
+@@ -0,0 +1,479 @@
++"""A memory provider may own the built-in MEMORY.md / USER.md store (vendor-neutral hook).
++
++These pin the host contract behind ``MemoryProvider.create_memory_store()`` and
++``MemoryStore.allows_unattended_maintenance()``: the provider store is used only under an
++explicit opt-in and only for the selected, active provider; with the opt-in off, an unsupported
++or declining provider keeps the file store unchanged; a provider that opted in but is missing,
++incompatible, declining, or failing fails closed without ever touching MEMORY.md/USER.md; a
++trusted store's unsupported unattended shape is refused with a one-op instruction instead of
++being queued for approval; and an explicit ``memory.write_approval`` gate is never bypassed.
++"""
++import json
++from types import SimpleNamespace
++from unittest.mock import patch
++
++import pytest
++
++import run_agent  # pre-import: its interrupted-update probe must run at collection
++from agent import agent_init
++from hermes_constants import get_hermes_home
++from tools import memory_tool, skill_provenance, write_approval
++from tools.memory_tool_store import MemoryStore
++from tools.memory_provider_store import STORE_OPT_IN_KEY, UnavailableMemoryStore
++
++PROVIDER = "test-provider"
++
++
++class ProviderStore(MemoryStore):
++    """A provider-owned store: no disk access, records what the memory tool applied."""
++
++    def __init__(self, *, allow_unattended=True):
++        super().__init__()
++        self.allow_unattended = allow_unattended
++        self.applied = []
++        self.loads = 0
++
++    def allows_unattended_maintenance(self):
++        return self.allow_unattended
++
++    def load_from_disk(self):
++        self.loads += 1
++
++    def add(self, target, content):
++        self.applied.append(("add", target, content))
++        return {"success": True, "message": "Entry added."}
++
++    def patch(self, target, old_text, new_text, matched_entry=None):
++        self.applied.append(("patch", target, old_text, new_text))
++        return {"success": True, "message": "Entry patched."}
++
++    def remove(self, target, old_text, matched_entry=None):
++        self.applied.append(("remove", target, old_text))
++        return {"success": True, "message": "Entry removed."}
++
++    def apply_batch(self, target, operations):
++        self.applied.append(("batch", target, list(operations)))
++        return {"success": True, "message": "Batch applied."}
++
++    def resolve_entry(self, target, old_text, verb):
++        return {"success": True, "matched_entry": old_text}
++
++    def resolve_batch_entries(self, target, operations):
++        return {"success": True, "matched_entries": [None] * len(operations)}
++
++
++class Provider:
++    """A provider stub exposing only what the host hook may rely on."""
++
++    name = PROVIDER
++
++    def __init__(self, store=None, error=None):
++        self.store, self.error, self.calls = store, error, []
++
++    def create_memory_store(self, *, hermes_home, memory_char_limit, user_char_limit,
++                            memory_enabled, user_profile_enabled):
++        self.calls.append({
++            "hermes_home": hermes_home, "memory_char_limit": memory_char_limit,
++            "user_char_limit": user_char_limit, "memory_enabled": memory_enabled,
++            "user_profile_enabled": user_profile_enabled,
++        })
++        if self.error is not None:
++            raise self.error
++        return self.store
++
++
++def install_provider(monkeypatch, provider):
++    """Stand in for ``plugins.memory`` discovery; records the loader arguments."""
++    loaded = []
++
++    def load(name, *, register_skills=None, manager=None):
++        loaded.append((name, register_skills))
++        return provider
++
++    monkeypatch.setattr("plugins.memory.load_memory_provider", load)
++    return loaded
++
++
++def install_missing_provider(monkeypatch):
++    """Stand in for discovery of a provider that is not installed; returns the names asked for."""
++    asked = []
++
++    def load(name, *, register_skills=None, manager=None):
++        asked.append(name)  # discovery found nothing: the provider is not installed
++
++    monkeypatch.setattr("plugins.memory.load_memory_provider", load)
++    return asked
++
++
++def build(monkeypatch, provider, *, section=None, hermes_home=None, installed=None, **limits):
++    if installed is None:
++        install_provider(monkeypatch, provider)
++    section = {"provider": PROVIDER, STORE_OPT_IN_KEY: True} if section is None else section
++    return memory_tool.make_memory_store(
++        hermes_home=str(get_hermes_home()) if hermes_home is None else hermes_home,
++        memory_char_limit=limits.get("memory_char_limit", 2200),
++        user_char_limit=limits.get("user_char_limit", 1375),
++        memory_enabled=limits.get("memory_enabled", True),
++        user_profile_enabled=limits.get("user_profile_enabled", True),
++        memory_config=section,
++    )
++
++
++def invoke(store, **args):
++    return json.loads(memory_tool.memory_tool(target="memory", store=store, **args))
++
++
++@pytest.fixture
++def background(monkeypatch):
++    """Unattended background-review origin with the write-approval gate off."""
++    monkeypatch.setattr(write_approval, "write_approval_enabled", lambda _subsystem: False)
++    token = skill_provenance.set_current_write_origin(skill_provenance.BACKGROUND_REVIEW)
++    try:
++        yield
++    finally:
++        skill_provenance.reset_current_write_origin(token)
++
++
++# -- selection: explicit opt-in, selected provider, this profile ---------------------------
++
++def test_file_store_never_claims_unattended_maintenance():
++    assert MemoryStore().allows_unattended_maintenance() is False
++
++
++def test_provider_store_is_not_consulted_without_explicit_opt_in(monkeypatch):
++    provider = Provider(store=ProviderStore())
++    loaded = install_provider(monkeypatch, provider)
++
++    store = memory_tool.make_memory_store(
++        hermes_home=str(get_hermes_home()), memory_char_limit=2200, user_char_limit=1375,
++        memory_enabled=True, user_profile_enabled=True, memory_config={"provider": PROVIDER})
++
++    assert type(store) is MemoryStore
++    assert provider.calls == [] and loaded == []
++
++
++def test_opt_in_without_a_provider_keeps_the_file_store(monkeypatch):
++    store = memory_tool.make_memory_store(
++        hermes_home=str(get_hermes_home()), memory_config={STORE_OPT_IN_KEY: True})
++
++    assert type(store) is MemoryStore
++
++
++def test_core_provider_sentinel_never_loads_a_plugin(monkeypatch):
++    loaded = install_provider(monkeypatch, Provider(store=ProviderStore()))
++
++    store = memory_tool.make_memory_store(
++        hermes_home=str(get_hermes_home()),
++        memory_config={"provider": "builtin", STORE_OPT_IN_KEY: True})
++
++    assert type(store) is MemoryStore
++    assert loaded == []
++
++
++def test_unsupported_provider_fails_closed_under_the_opt_in(monkeypatch):
++    provider = SimpleNamespace(name=PROVIDER)
++    loaded = install_provider(monkeypatch, provider)
++
++    store = build(monkeypatch, provider, installed=loaded)
++
++    assert isinstance(store, UnavailableMemoryStore)
++    assert "create_memory_store" in store.reason
++    assert loaded and loaded[0][1] is False  # register_skills=False: inspection, not activation
++    assert store.add("memory", "must never reach MEMORY.md")["success"] is False
++    assert not (get_hermes_home() / "memories" / "MEMORY.md").exists()
++
++
++def test_unsupported_provider_with_the_opt_in_off_keeps_the_file_store(monkeypatch):
++    provider = SimpleNamespace(name=PROVIDER)
++    loaded = install_provider(monkeypatch, provider)
++
++    store = build(monkeypatch, provider, installed=loaded,
++                  section={"provider": PROVIDER, STORE_OPT_IN_KEY: False})
++
++    assert type(store) is MemoryStore
++
++
++def test_missing_provider_fails_closed_under_the_opt_in(monkeypatch):
++    """Selected + opted in but not installed: no silent MEMORY.md fallback."""
++    asked = install_missing_provider(monkeypatch)
++
++    store = build(monkeypatch, None, installed=[])
++
++    assert isinstance(store, UnavailableMemoryStore)
++    assert asked == [PROVIDER]
++    assert "could not be loaded" in store.reason
++    assert store.remove("memory", "anything")["success"] is False
++    assert not (get_hermes_home() / "memories" / "MEMORY.md").exists()
++
++
++def test_missing_provider_with_the_opt_in_off_keeps_the_file_store(monkeypatch):
++    """Defaults unchanged: without the opt-in, a missing provider is pre-upgrade behavior."""
++    asked = install_missing_provider(monkeypatch)
++
++    store = build(monkeypatch, None, installed=[],
++                  section={"provider": PROVIDER, STORE_OPT_IN_KEY: False})
++
++    assert type(store) is MemoryStore
++    assert asked == []
++
++
++def test_provider_declining_this_profile_fails_closed_under_the_opt_in(monkeypatch):
++    store = build(monkeypatch, Provider(store=None))
++
++    assert isinstance(store, UnavailableMemoryStore)
++    assert "declined" in store.reason
++    assert store.apply_batch("memory", [{"action": "add", "content": "x"}])["success"] is False
++    assert not (get_hermes_home() / "memories" / "MEMORY.md").exists()
++
++
++def test_factory_receives_exactly_the_profile_and_limits(monkeypatch):
++    custom = ProviderStore()
++    provider = Provider(store=custom)
++
++    store = build(monkeypatch, provider, memory_char_limit=4321, user_char_limit=1234,
++                  memory_enabled=False, user_profile_enabled=True)
++
++    assert store is custom
++    assert provider.calls == [{
++        "hermes_home": str(get_hermes_home()), "memory_char_limit": 4321,
++        "user_char_limit": 1234, "memory_enabled": False, "user_profile_enabled": True,
++    }]
++
++
++def test_host_feature_gate_skips_the_factory(monkeypatch):
++    provider = Provider(store=ProviderStore())
++    monkeypatch.setattr("tools.hosted_tool_policy.host_feature_enabled", lambda _feature: False)
++
++    store = build(monkeypatch, provider)
++
++    assert type(store) is MemoryStore
++    assert provider.calls == []
++
++
++# -- fail closed once a provider owns the profile's store ---------------------------------
++
++def test_factory_failure_fails_closed_without_a_disk_store(monkeypatch):
++    store = build(monkeypatch, Provider(error=RuntimeError("authority unreachable")))
++    assert isinstance(store, UnavailableMemoryStore)
++
++    store.load_from_disk()
++    result = store.add("memory", "must never reach MEMORY.md")
++
++    assert result["success"] is False
++    assert not (get_hermes_home() / "memories" / "MEMORY.md").exists()
++
++
++def test_invalid_factory_result_fails_closed(monkeypatch):
++    store = build(monkeypatch, Provider(store=object()))
++
++    assert isinstance(store, UnavailableMemoryStore)
++    assert store.add("memory", "not a store")["success"] is False
++
++
++def test_store_built_for_another_profile_fails_closed(monkeypatch):
++    provider = Provider(store=ProviderStore())
++
++    store = build(monkeypatch, provider, hermes_home=str(get_hermes_home() / "not-this-profile"))
++
++    assert isinstance(store, UnavailableMemoryStore)
++    assert provider.calls == []
++
++
++def test_unavailable_store_renders_no_prompt_block_and_refuses_batches():
++    store = UnavailableMemoryStore("test")
++    store.load_from_disk()
++
++    assert store.format_for_system_prompt("memory") in (None, "")
++    assert store.apply_batch("memory", [{"action": "add", "content": "x"}])["success"] is False
++    assert not (get_hermes_home() / "memories" / "MEMORY.md").exists()
++
++
++# -- both store paths (foreground agent init, standalone/gateway) use the hook -------------
++
++def test_standalone_store_path_uses_the_provider_store(monkeypatch):
++    custom = ProviderStore()
++    install_provider(monkeypatch, Provider(store=custom))
++    monkeypatch.setattr("hermes_cli.config.load_config", lambda: {"memory": {
++        "provider": PROVIDER, STORE_OPT_IN_KEY: True,
++        "memory_char_limit": 3100, "user_char_limit": 900}})
++
++    store = memory_tool.load_on_disk_store()
++
++    assert store is custom and custom.loads == 1
++
++
++def test_agent_init_uses_the_provider_store(monkeypatch):
++    custom = ProviderStore()
++    install_provider(monkeypatch, Provider(store=custom))
++    monkeypatch.setattr(agent_init, "resolve_memory_provider", lambda *a, **k: None)
++    agent = SimpleNamespace(enabled_toolsets=["memory"], disabled_toolsets=None, tools=[],
++                            _emit_startup_warning=lambda *a: None)
++
++    agent_init._init_memory(agent, {"memory": {"provider": PROVIDER, STORE_OPT_IN_KEY: True}},
++                            False, "cli")
++
++    assert agent._memory_store is custom and custom.loads == 1
++
++
++def test_a_real_user_plugin_directory_can_own_the_store(tmp_path, monkeypatch):
++    """End to end through plugins.memory discovery: no loader monkeypatch."""
++    monkeypatch.setenv("HERMES_HOME", str(tmp_path))
++    (tmp_path / "memories").mkdir()
++    plugin = tmp_path / "plugins" / "probe-provider"
++    plugin.mkdir(parents=True)
++    (plugin / "plugin.yaml").write_text(
++        "name: probe-provider\nversion: 1.0.0\ndescription: probe\n", encoding="utf-8")
++    (plugin / "__init__.py").write_text(
++        "from agent.memory_provider import MemoryProvider\n"
++        "from tools.memory_tool_store import MemoryStore\n"
++        "\n"
++        "class ProbeStore(MemoryStore):\n"
++        "    def load_from_disk(self):\n"
++        "        self.loads = 1\n"
++        "    def allows_unattended_maintenance(self):\n"
++        "        return True\n"
++        "\n"
++        "class ProbeProvider(MemoryProvider):\n"
++        "    @property\n"
++        "    def name(self):\n"
++        "        return 'probe-provider'\n"
++        "    def is_available(self):\n"
++        "        return True\n"
++        "    def initialize(self, session_id, **kwargs):\n"
++        "        pass\n"
++        "    def get_tool_schemas(self):\n"
++        "        return []\n"
++        "    def create_memory_store(self, *, hermes_home, memory_char_limit, user_char_limit,\n"
++        "                            memory_enabled, user_profile_enabled):\n"
++        "        self.seen_home = hermes_home\n"
++        "        return ProbeStore(memory_char_limit, user_char_limit,\n"
++        "                          memory_enabled=memory_enabled,\n"
++        "                          user_profile_enabled=user_profile_enabled)\n"
++        "\n"
++        "def register(ctx):\n"
++        "    ctx.register_memory_provider(ProbeProvider())\n",
++        encoding="utf-8")
++
++    from tools.memory_provider_store import selected_provider_owns_store
++    section = {"provider": "probe-provider", STORE_OPT_IN_KEY: True}
++    assert selected_provider_owns_store(section) == "probe-provider"
++
++    store = memory_tool.make_memory_store(hermes_home=str(tmp_path), memory_config=section)
++
++    assert type(store).__name__ == "ProbeStore"
++    assert store.allows_unattended_maintenance() is True
++    assert not (tmp_path / "memories" / "MEMORY.md").exists()
++
++
++# -- unattended maintenance: only the opted-in store, never the approval gate ------------
++
++def test_provider_store_applies_one_unattended_correction_without_staging(background):
++    store = ProviderStore(allow_unattended=True)
++    with patch.object(write_approval, "stage_write") as stage:
++        result = invoke(store, action="patch", old_text="old", content="updated")
++        stage.assert_not_called()
++
++    assert result.get("success") is True, result
++    assert store.applied == [("patch", "memory", "old", "updated")]
++
++
++def test_provider_store_removal_runs_unattended_without_staging(background):
++    store = ProviderStore(allow_unattended=True)
++    with patch.object(write_approval, "stage_write") as stage:
++        result = invoke(store, action="remove", old_text="old statement")
++        stage.assert_not_called()
++
++    assert result.get("success") is True, result
++    assert store.applied == [("remove", "memory", "old statement")]
++
++
++def test_file_store_still_stages_unattended_corrections(background):
++    store = MemoryStore()
++    assert store.add("memory", "An old synthetic statement.")["success"]
++    with patch.object(write_approval, "stage_write", return_value={"id": "fixture"}) as stage:
++        result = invoke(store, action="patch", old_text="old", content="updated")
++
++    assert result.get("staged") is True, result
++    stage.assert_called_once()
++
++
++def test_explicit_write_approval_still_stages_a_provider_store_write(background, monkeypatch):
++    monkeypatch.setattr(write_approval, "write_approval_enabled", lambda _subsystem: True)
++    store = ProviderStore(allow_unattended=True)
++    with patch.object(write_approval, "stage_write", return_value={"id": "fixture"}) as stage:
++        result = invoke(store, action="remove", old_text="old statement")
++
++    assert result.get("staged") is True, result
++    assert store.applied == []
++    stage.assert_called_once()
++
++
++def test_trusted_store_rejects_a_multi_operation_batch_without_approval_debt(background):
++    """A trusted store takes one guarded write; a batch is refused, not parked for approval."""
++    store = ProviderStore(allow_unattended=True)
++    with patch.object(write_approval, "stage_write") as stage:
++        result = invoke(store, operations=[
++            {"action": "patch", "old_text": "one", "content": "three"},
++            {"action": "remove", "old_text": "two"},
++        ])
++
++    assert result.get("success") is False, result
++    assert "ONE operation per call" in result["error"], result
++    assert "staged" not in result
++    assert store.applied == []
++    stage.assert_not_called()
++
++
++def test_trusted_store_rejects_a_pre_resolved_entry_without_approval_debt(background):
++    """A staged-approval artifact (matched_entry) cannot ride a live guarded write."""
++    store = ProviderStore(allow_unattended=True)
++    with patch.object(write_approval, "stage_write") as stage:
++        result = invoke(store, operations=[
++            {"action": "remove", "old_text": "two", "matched_entry": "two, in full"},
++        ])
++
++    assert result.get("success") is False, result
++    assert "matched_entry" in result["error"], result
++    assert "ONE operation per call" in result["error"], result
++    assert store.applied == []
++    stage.assert_not_called()
++
++
++def test_trusted_store_runs_a_one_operation_batch_without_staging(background):
++    store = ProviderStore(allow_unattended=True)
++    operations = [{"action": "patch", "old_text": "old", "content": "updated"}]
++    with patch.object(write_approval, "stage_write") as stage:
++        result = invoke(store, operations=operations)
++
++    assert result.get("success") is True, result
++    assert store.applied == [("batch", "memory", operations)]
++    stage.assert_not_called()
++
++
++def test_trusted_store_batch_with_write_approval_on_stays_supported(background, monkeypatch):
++    """The user's explicit gate still applies to every write, batch included."""
++    monkeypatch.setattr(write_approval, "write_approval_enabled", lambda _subsystem: True)
++    store = ProviderStore(allow_unattended=True)
++    with patch.object(write_approval, "stage_write", return_value={"id": "fixture"}) as stage:
++        result = invoke(store, operations=[
++            {"action": "patch", "old_text": "one", "content": "three"},
++            {"action": "remove", "old_text": "two"},
++        ])
++
++    assert result.get("staged") is True, result
++    assert store.applied == []
++    stage.assert_called_once()
++
++
++def test_store_that_cannot_answer_is_treated_as_unsupported(background):
++    class Broken(ProviderStore):
++        def allows_unattended_maintenance(self):
++            raise RuntimeError("store policy unavailable")
++
++    store = Broken()
++    with patch.object(write_approval, "stage_write", return_value={"id": "fixture"}) as stage:
++        result = invoke(store, action="patch", old_text="old", content="updated")
++
++    assert result.get("staged") is True, result
++    assert store.applied == []
++    stage.assert_called_once()
+\ No newline at end of file
+diff --git a/tools/memory_provider_store.py b/tools/memory_provider_store.py
+new file mode 100644
+index 0000000000..4d49925d28
+--- /dev/null
++++ b/tools/memory_provider_store.py
+@@ -0,0 +1,195 @@
++"""Optional provider-owned MEMORY.md / USER.md store — a vendor-neutral host hook.
++
++A memory provider plugin normally runs *beside* the built-in file store in ``$HERMES_HOME/
++memories``. A provider that keeps its own durable, revision-guarded memory (an authority
++database, a remote service) can instead own what the built-in ``memory`` tool reads and
++writes for one profile. It implements two optional members:
++
++* ``MemoryProvider.create_memory_store(*, hermes_home, memory_char_limit, user_char_limit,
++  memory_enabled, user_profile_enabled)`` — return the store instance that owns this
++  profile's memory, or ``None`` to decline this profile (or when the provider does not
++  support store ownership). Implementations must build the store from ``hermes_home`` and
++  must not assume ``initialize()`` has run: the host builds the store while initializing the
++  agent, before the provider instance for the session exists.
++* ``MemoryStore.allows_unattended_maintenance()`` — return ``True`` only when the store's own
++  writes are revision-guarded (compare-and-swap or equivalent), so an unattended
++  background-review ``patch``/``remove`` may run through the store's normal write path rather
++  than being staged for approval. The default is ``False``.
++
++Selection is deliberately conservative. All of these must hold before the provider's store
++replaces the file store:
++
++1. ``memory.provider_store`` is explicitly truthy (default off — an existing install never
++   changes behavior by upgrading);
++2. ``memory.provider`` names a non-core provider (the built-in sentinels are not providers);
++3. the host feature gate allows ``builtin_memory`` (a hosted scope never reads or writes this
++   host's profile state);
++4. the requested ``hermes_home`` is this process's current profile home;
++5. the provider loads, implements the hook, and returns a ``MemoryStore`` — any other outcome
++   fails closed once 1–2 hold, it never quietly restores the file store.
++
++A provider that lacks the hook, whose ``create_memory_store()`` returns ``None``, or that cannot
++be loaded, keeps today's built-in file store unchanged when the opt-in is off. Once the user
++opted in (``memory.provider_store: true``) for a selected non-core provider, that opt-in is a
++promise: every one of those cases raises :class:`ProviderStoreUnavailable` and the host fails
++closed with :class:`UnavailableMemoryStore`. Only ``memory.provider_store: false`` (the
++default) or a core provider sentinel restores the file store — silently writing
++MEMORY.md/USER.md while the provider is selected would fork the user's memory between two
++backends without saying so.
++
++A provider that opted in but cannot produce a usable store yields
++:class:`UnavailableMemoryStore`, a fail-closed store that refuses reads and writes. Only the
++provider knows where its records live; writing the profile's files instead would fork the
++user's memory between two stores.
++"""
++
++from __future__ import annotations
++
++import logging
++from pathlib import Path
++from typing import Any, Optional
++
++from hermes_constants import get_hermes_home, hermes_home_key
++from tools.memory_tool_store import MemoryStore
++
++logger = logging.getLogger(__name__)
++
++#: ``memory.<key>`` — the explicit opt-in that lets the active provider own the built-in store.
++STORE_OPT_IN_KEY = "provider_store"
++
++
++class ProviderStoreUnavailable(RuntimeError):
++    """The selected provider owns this profile's store but could not provide a usable one."""
++
++
++class UnavailableMemoryStore(MemoryStore):
++    """Fail-closed stand-in for a provider-owned store that could not be built.
++
++    It never reads or writes MEMORY.md / USER.md (``load_from_disk`` renders no prompt block and
++    ``_mutate`` refuses every change), so a broken provider can neither fork the user's memory
++    onto disk nor silently substitute the file store after the user selected the provider.
++    """
++
++    def __init__(self, reason: str, *, memory_char_limit: int = 2200, user_char_limit: int = 1375,
++                 memory_enabled: bool = True, user_profile_enabled: bool = True):
++        super().__init__(memory_char_limit, user_char_limit, memory_enabled=memory_enabled,
++                         user_profile_enabled=user_profile_enabled)
++        self.reason = reason
++
++    def load_from_disk(self):
++        logger.warning(
++            "Provider-owned memory store unavailable for this profile; MEMORY.md/USER.md are "
++            "not loaded and no file fallback is used: %s", self.reason)
++
++    def _mutate(self, target: str, mutate, *, skip_drift: bool = False) -> dict[str, Any]:
++        return {
++            "success": False,
++            "done": True,
++            "error": (
++                "Memory is unavailable: the configured memory provider owns this profile's memory "
++                f"store but could not provide it ({self.reason}). Nothing was written, and the "
++                "built-in MEMORY.md/USER.md files are not used while a provider store is selected. "
++                f"Fix that provider, or set memory.{STORE_OPT_IN_KEY}: false to use the built-in "
++                "file store again."
++            ),
++        }
++
++
++def selected_provider_owns_store(memory_config: Optional[dict[str, Any]] = None) -> Optional[str]:
++    """Provider name that explicitly owns the built-in store for this profile, or ``None``.
++
++    Reads only the normalized ``memory`` config section: opt-in off, no provider, or a core
++    provider sentinel all mean "the built-in file store", which is the pre-upgrade behavior.
++    """
++    from utils import is_truthy_value
++
++    section = memory_config if isinstance(memory_config, dict) else {}
++    if not is_truthy_value(section.get(STORE_OPT_IN_KEY), default=False):
++        return None
++    name = str(section.get("provider") or "").strip()
++    if not name:
++        return None
++    from agent.memory_provider import is_core_memory_provider
++
++    return None if is_core_memory_provider(name) else name
++
++
++def _unavailable(name: str, problem: str) -> ProviderStoreUnavailable:
++    """Fail-closed error for an explicit opt-in that the provider cannot honour.
++
++    The opt-in is the user's statement that MEMORY.md/USER.md must not be this profile's memory.
++    Dropping back to the files here would fork the user's memory between two backends while
++    looking like success, so every unhonourable opt-in is an error with the two real remedies.
++    """
++    return ProviderStoreUnavailable(
++        f"{problem} Because memory.{STORE_OPT_IN_KEY}: true asks memory provider {name!r} to own "
++        f"this profile's memory, the built-in MEMORY.md/USER.md store is not used instead and "
++        f"memory stays unavailable. Install/enable that provider (in a plugin host it needs "
++        f"plugins.isolation: in_process), or set memory.{STORE_OPT_IN_KEY}: false (or "
++        f"memory.provider: builtin) to use the built-in file store.")
++
++
++def provider_memory_store(
++    *, hermes_home: Optional[str | Path] = None, memory_char_limit: int = 2200,
++    user_char_limit: int = 1375, memory_enabled: bool = True, user_profile_enabled: bool = True,
++    memory_config: Optional[dict[str, Any]] = None,
++) -> Optional[MemoryStore]:
++    """Build the selected provider's store for this profile, or ``None`` when it does not own it.
++
++    ``None`` means "use the built-in file store": the opt-in is off, ``memory.provider`` names a
++    core sentinel, or the host feature gate refuses profile state. When the user explicitly
++    opted in for a selected non-core provider, every other outcome — a different profile asked
++    for, provider missing, without the hook, declining, failing, or returning the wrong type —
++    raises :class:`ProviderStoreUnavailable`, so the caller fails closed instead of falling back
++    to MEMORY.md/USER.md.
++    """
++    name = selected_provider_owns_store(memory_config)
++    if name is None:
++        return None
++
++    from tools.hosted_tool_policy import host_feature_enabled
++
++    if not host_feature_enabled("builtin_memory"):
++        # A hosted scope never reads or writes this host's profile state; its memory tool (and
++        # so this store) is not dispatched at all, which is the existing hosted policy.
++        logger.debug("Hosted scope: not building provider-owned store %r", name)
++        return None
++
++    home = get_hermes_home() if hermes_home is None else Path(hermes_home)
++    current = get_hermes_home()
++    if hermes_home_key(home) != hermes_home_key(current):
++        raise _unavailable(
++            name, f"Provider store for {name!r} was requested for profile "
++                  f"{hermes_home_key(home)}, but the current profile is {hermes_home_key(current)}.")
++
++    from plugins.memory import load_memory_provider
++
++    # register_skills=False: this is a storage inspection, not provider activation. The session
++    # manager loads and initializes its own instance later.
++    provider = load_memory_provider(name, register_skills=False)
++    if provider is None:
++        raise _unavailable(
++            name, f"Memory provider {name!r} could not be loaded, so it cannot provide that store.")
++
++    factory = getattr(provider, "create_memory_store", None)
++    if not callable(factory):
++        raise _unavailable(
++            name, f"Memory provider {name!r} does not implement create_memory_store(), so it "
++                  f"cannot own the built-in memory tool's store.")
++
++    store = factory(
++        hermes_home=str(home),
++        memory_char_limit=memory_char_limit,
++        user_char_limit=user_char_limit,
++        memory_enabled=memory_enabled,
++        user_profile_enabled=user_profile_enabled,
++    )
++    if store is None:
++        raise _unavailable(
++            name, f"Memory provider {name!r} declined this profile (create_memory_store() "
++                  f"returned None), so it cannot provide that store.")
++    if not isinstance(store, MemoryStore):
++        raise _unavailable(
++            name, f"{name}.create_memory_store() returned {type(store).__name__}, not a "
++                  f"MemoryStore.")
++    return store
+\ No newline at end of file
+diff --git a/tools/memory_tool.py b/tools/memory_tool.py
+index d90a7bdd5a..1e9a8d3b30 100644
+--- a/tools/memory_tool.py
++++ b/tools/memory_tool.py
+@@ -44,19 +44,64 @@ from tools.memory_tool_store import (
+     ENTRY_DELIMITER, FAILURE_CLASS, MEMORY_BLOCK_HEADERS, PATCH_DROP_HINT, MemoryStore, _scan_memory_content)
+ 
+ 
++def make_memory_store(*, hermes_home: Optional[str | Path] = None, memory_char_limit: int = 2200,
++                      user_char_limit: int = 1375, memory_enabled: bool = True,
++                      user_profile_enabled: bool = True,
++                      memory_config: Optional[dict[str, Any]] = None) -> MemoryStore:
++    """Build the store the built-in memory tool reads and writes for this profile.
++
++    The active memory provider owns the store when it explicitly opted in
++    (``memory.provider_store``) and implements ``MemoryProvider.create_memory_store()``; see
++    :mod:`tools.memory_provider_store`. Without that opt-in (the default) everything keeps the
++    built-in file store unchanged. With it, a provider that is missing, does not support the
++    hook, declines this profile, or fails yields a fail-closed store: it never falls back to
++    MEMORY.md/USER.md.
++    """
++    from tools.memory_provider_store import (
++        ProviderStoreUnavailable, UnavailableMemoryStore, provider_memory_store)
++
++    if memory_config is None:
++        memory_config = get_builtin_memory_config()
++    try:
++        custom = provider_memory_store(
++            hermes_home=hermes_home, memory_char_limit=memory_char_limit,
++            user_char_limit=user_char_limit, memory_enabled=memory_enabled,
++            user_profile_enabled=user_profile_enabled, memory_config=memory_config)
++    except Exception as exc:
++        # A provider that owns this profile's memory must never be replaced by the file store:
++        # that would silently fork the user's memory between two backends. Its own message
++        # already carries the remedy, so show it verbatim.
++        reason = str(exc) if isinstance(exc, ProviderStoreUnavailable) else f"{type(exc).__name__}: {exc}"
++        logger.warning("Provider-owned memory store unavailable; failing closed: %s",
++                       reason, exc_info=True)
++        return UnavailableMemoryStore(
++            reason, memory_char_limit=memory_char_limit,
++            user_char_limit=user_char_limit, memory_enabled=memory_enabled,
++            user_profile_enabled=user_profile_enabled)
++    if custom is not None:
++        return custom
++    return MemoryStore(memory_char_limit, user_char_limit, memory_enabled=memory_enabled,
++                       user_profile_enabled=user_profile_enabled)
++
++
+ def load_on_disk_store() -> MemoryStore:
+     """Fresh on-disk MemoryStore with configured limits/flags for contexts with no live
+     agent (gateway, Desktop, ``/memory``) so approvals enforce the SAME caps as
+-    ``agent_init``. Falls back to defaults if config can't load; never raises."""
++    ``agent_init``. Uses the same provider-owned store as ``agent_init``. Falls back to
++    defaults if config can't load; never raises."""
+     try:
+         from hermes_cli.config import load_config
+         config = load_config() or {}
+         mem_cfg = get_builtin_memory_config(config)
+         memory_enabled, user_profile_enabled = get_builtin_memory_store_flags(config)
+-        store = MemoryStore(int(mem_cfg.get("memory_char_limit", 2200)), int(mem_cfg.get("user_char_limit", 1375)),
+-                            memory_enabled=memory_enabled, user_profile_enabled=user_profile_enabled)
++        store = make_memory_store(
++            hermes_home=str(get_hermes_home()),
++            memory_char_limit=int(mem_cfg.get("memory_char_limit", 2200)),
++            user_char_limit=int(mem_cfg.get("user_char_limit", 1375)),
++            memory_enabled=memory_enabled, user_profile_enabled=user_profile_enabled,
++            memory_config=mem_cfg)
+     except Exception:
+-        store = MemoryStore()  # config optional — fall back to defaults rather than break /memory
++        store = make_memory_store()  # config optional — keep the configured storage route
+     store.load_from_disk()
+     return store
+ 
+@@ -176,14 +221,71 @@ def destructive_ops(payload: dict[str, Any]) -> list[dict[str, Any]]:
+     return [op for op in ops if (op or {}).get("action") in _BG_DELETE_ACTIONS]
+ 
+ 
++def _store_allows_unattended_maintenance(store) -> bool:
++    """Whether *store* claims its own unattended destructive writes are safe (revision-guarded).
++
++    Opt-in lives on the store (``allows_unattended_maintenance``), because only the store knows
++    whether its writes are compare-and-swap rather than a plain read-modify-write of a file. A
++    store that cannot answer, or answers anything but a boolean ``True``, is treated as a file
++    store and stages. This is only the store's claim; the user's explicit gate is checked apart.
++    """
++    allows = getattr(store, "allows_unattended_maintenance", None)
++    if not callable(allows):
++        return False
++    try:
++        return allows() is True
++    except Exception:
++        logger.debug("Unattended-maintenance policy unavailable from %s; staging",
++                     type(store).__name__, exc_info=True)
++        return False
++
++
++def _write_approval_required() -> bool:
++    """Whether ``memory.write_approval`` is on. Fails closed to staging if it cannot be read."""
++    try:
++        from tools import write_approval as wa
++        return bool(wa.write_approval_enabled(wa.MEMORY))
++    except Exception:
++        return True
++
++
++def _unattended_shape_refusal(operations: Optional[list[dict[str, Any]]]) -> Optional[str]:
++    """Why a trusted store cannot run this unattended call as-is, or ``None`` when it can.
++
++    A revision-guarded store applies one compare-and-swap per write; a batch would be several
++    independent guarded writes with no rollback, and a pre-resolved ``matched_entry`` belongs to
++    an approval record, not to a live guarded write. Such a call is refused with a one-operation
++    instruction instead of being staged: staging would only park work the store cannot replay the
++    way the caller asked, adding approval debt nobody asked for.
++    """
++    if operations is None:
++        return None
++    if (len(operations) == 1 and isinstance(operations[0], dict)
++            and operations[0].get("matched_entry") is None):
++        return None
++    FAILURE_CLASS.set("invalid_args")
++    return tool_error(
++        "This memory store applies revision-guarded (compare-and-swap) writes, and an unattended "
++        "background-review change may run only as ONE operation per call. Nothing was written or "
++        "staged. Reissue each change as its own memory call — one 'patch' or 'remove' with "
++        "old_text, without a batch 'operations' list or a pre-resolved matched_entry.",
++        success=False)
++
++
+ def _background_delete_gate(store, action, operations, target="memory", content=None,
+                             old_text=None) -> Optional[str]:
+     """Fail-closed operation gate for unattended background-review forks (#105921): ``add``
+-    stays available (it is all any review prompt asks for), while ``patch``/``remove`` —
+-    single or inside a batch — are never applied unattended. The op is staged in the pending
+-    store instead of merely denied: the fork's own review summary is never published back, so
+-    a plain denial would drop the consolidation request with no surfacing path at all. A
+-    staging failure fails closed to a plain denial."""
++    stays available (it is all any review prompt asks for), while ``patch``/``remove`` — single
++    or inside a batch — are never applied unattended by default. A store whose own writes are
++    revision-guarded may opt in (``allows_unattended_maintenance``): one such operation then runs
++    through its normal validated write path, and a shape that store cannot apply safely (a
++    multi-op batch, a pre-resolved ``matched_entry``) is refused with a one-op instruction rather
++    than queued. An explicit ``memory.write_approval`` still stages every write, foreground or
++    background. Otherwise the op is staged in the pending store instead of merely denied: the
++    fork's own review summary is never published back, so a plain denial would drop the
++    consolidation request with no surfacing path at all. A staging failure fails closed to a
++    plain denial.
++    """
+     from tools.skill_provenance import is_unattended_review
+ 
+     if not is_unattended_review():
+@@ -193,6 +295,9 @@ def _background_delete_gate(store, action, operations, target="memory", content=
+                {"action": action, "target": target, "content": content, "old_text": old_text})
+     if not destructive_ops(payload):
+         return None
++    if _store_allows_unattended_maintenance(store) and not _write_approval_required():
++        # Same store, one guarded write: run it. Anything else is refused rather than queued.
++        return _unattended_shape_refusal(operations)
+     detail = ("; ".join(_batch_op_line(op) for op in operations) if operations is not None
+               else _batch_op_line({"action": action, "content": content, "old_text": old_text}))
+     try:
+diff --git a/tools/memory_tool_store.py b/tools/memory_tool_store.py
+index fc0c193f10..09ee2bd602 100644
+--- a/tools/memory_tool_store.py
++++ b/tools/memory_tool_store.py
+@@ -199,6 +199,18 @@ class MemoryStore:
+     def target_enabled(self, target: str) -> bool:
+         return self.user_profile_enabled if target == "user" else self.memory_enabled
+ 
++    def allows_unattended_maintenance(self) -> bool:
++        """Whether an unattended background-review ``patch``/``remove`` may run through this
++        store's own write path instead of being staged for approval.
++
++        Default ``False``: the file store is a plain read-modify-write of MEMORY.md / USER.md,
++        so a concurrent writer can invalidate what an unattended edit saw. A provider-owned
++        store whose writes are revision-guarded overrides this (see
++        :mod:`tools.memory_provider_store`). This is only the STORE's opinion: an explicit
++        ``memory.write_approval`` still stages every write, foreground or background.
++        """
++        return False
++
+     def reset_consolidation_failures(self) -> None:
+         """Call at turn start."""
+         self._consolidation_failures = 0
+diff --git a/website/docs/developer-guide/memory-provider-plugin.md b/website/docs/developer-guide/memory-provider-plugin.md
+index 83282891cb..ae1c45d15d 100644
+--- a/website/docs/developer-guide/memory-provider-plugin.md
++++ b/website/docs/developer-guide/memory-provider-plugin.md
+@@ -221,6 +221,58 @@ each operation's previous content reflects earlier operations in that batch.
+ Older Hermes versions can omit `previous_content`. Providers that require exact
+ identity should skip destructive mirroring when it is absent.
+ 
++### Owning the built-in memory store
++
++A provider that keeps its own durable, revision-guarded memory can own what the
++built-in `memory` tool reads and writes for a profile, instead of running beside
++`MEMORY.md` / `USER.md`:
++
++```python
++def create_memory_store(self, *, hermes_home, memory_char_limit,
++                        user_char_limit, memory_enabled, user_profile_enabled):
++    """Return the store that owns this profile's memory, or None to decline."""
++    return MyAuthorityStore(hermes_home=hermes_home, memory_char_limit=memory_char_limit,
++                            user_char_limit=user_char_limit, memory_enabled=memory_enabled,
++                            user_profile_enabled=user_profile_enabled)
++```
++
++The store must be a fresh `tools.memory_tool_store.MemoryStore` instance built from the
++`hermes_home` passed in; the host may call this on an uninitialized instance, before
++`initialize()` runs for the session. The hook is used only when the user sets:
++
++```yaml
++memory:
++  provider: my-provider
++  provider_store: true   # default: false — explicit opt-in
++```
++
++and only for the selected provider on the current profile. Without the opt-in (the default)
++nothing changes, so an existing install is unaffected by upgrading. With it, the provider must
++be able to honour it: a provider that cannot be loaded, does not implement the hook, returns
++`None`, or raises yields a fail-closed store that refuses reads and writes rather than forking
++the user's memory between two backends. The host never falls back to `MEMORY.md` / `USER.md`
++while the opt-in stands — turn `provider_store` off to return to the files. Do not fall back to
++the files inside your store either.
++
++Both store paths use the hook: the foreground agent (`agent_init`) and the standalone one
++used by the gateway, Desktop and `/memory`. Because the hook hands a live Python object to
++the host, it needs the provider loaded in the agent's own process; under
++`plugins.isolation: host` it cannot be used, and with the opt-in on the host fails closed
++instead of writing `MEMORY.md`. The store may override:
++
++```python
++def allows_unattended_maintenance(self) -> bool:
++    return True   # only if writes are revision-guarded (compare-and-swap)
++```
++
++With that, an unattended background-review `patch` / `remove` (one operation per call) runs
++through the store's normal write path instead of being staged for approval. One operation per
++call is the contract: a multi-op batch, or an operation carrying a pre-resolved
++`matched_entry`, is refused with a reissue-as-one-op message rather than queued for approval —
++staging would only park work such a store cannot replay the way the caller asked. An explicit
++`memory.write_approval` still stages every write, foreground or background. The default is
++`False`, which keeps the existing staging behavior.
++
+ ### Oversized prefetch results
+ 
+ External `prefetch()` results are returned in full by default, preserving the

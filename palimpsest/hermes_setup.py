@@ -1,0 +1,467 @@
+"""Provision a Palimpsest-owned memory store in a compatible Hermes profile."""
+from __future__ import annotations
+
+import ast
+import json
+import os
+import re
+import shutil
+import stat
+import subprocess
+import tempfile
+from contextlib import contextmanager
+from hashlib import sha256
+from importlib.metadata import PackageNotFoundError, version
+from pathlib import Path
+
+from .authority_client import AuthorityClient, AuthorityClientError
+
+
+class HermesSetupError(RuntimeError):
+    """An operator-actionable failure that may safely be shown by the setup CLI."""
+
+
+_RUNTIME_PROBE = """
+import json, sys
+from pathlib import Path
+sys.path.insert(0, sys.argv[1])
+import hermes_bootstrap
+from hermes_constants import get_hermes_home
+from hermes_cli.config import load_config_readonly
+from agent.memory_provider import MemoryProvider
+from tools.memory_tool import make_memory_store
+assert get_hermes_home().resolve() == Path(sys.argv[2]).resolve()
+assert callable(getattr(MemoryProvider, 'create_memory_store', None))
+memory = load_config_readonly().get('memory', {})
+if sys.argv[3] == 'verify':
+    assert memory.get('provider') == 'palimpsest' and memory.get('provider_store') is True
+    store = make_memory_store(hermes_home=sys.argv[2], memory_config=memory)
+    assert type(store).__name__ not in ('MemoryStore', 'UnavailableMemoryStore')
+    assert callable(getattr(store, 'allows_unattended_maintenance', None))
+    assert store.allows_unattended_maintenance() is True
+print(json.dumps({'provider': memory.get('provider'), 'manual_approval': memory.get('write_approval')}))
+"""
+
+RECEIPT = '.palimpsest-ownership.json'
+_BACKUP = '.palimpsest-plugin-backup'
+_PYTHON_CACHE_FILE = re.compile(r'(?:__init__|authority_client|hermes_authority_store)\.cpython-[0-9]+t?(?:\.opt-[12])?\.pyc\Z')
+_RECEIPT_OWNER = 'palimpsest'
+_RECEIPT_ADAPTER = 'hermes'
+_SAFE_NAME = re.compile(r'^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$')
+_DIGEST = re.compile(r'^[0-9a-f]{64}$')
+
+
+def _host(executable: str, home: Path, *args: str) -> str:
+    env = dict(os.environ, HERMES_HOME=str(home))
+    for key in ('PYTHONPATH', 'PYTHONHOME', 'VIRTUAL_ENV', 'HERMES_PROFILE'):
+        env.pop(key, None)
+    return _run([executable, *args], env, home)
+
+
+def _run(command: list[str], environment: dict[str, str], cwd: Path) -> str:
+    try:
+        result = subprocess.run(command, check=True, capture_output=True, timeout=25,
+                                cwd=cwd, env=environment, text=True)
+    except (OSError, subprocess.SubprocessError, UnicodeError):
+        raise HermesSetupError('Hermes rejected setup or validation; check the selected profile and host compatibility.') from None
+    return result.stdout
+
+
+def _probe(executable: str, home: Path, operation: str) -> dict:
+    try:
+        launch = json.loads(_host(executable, home, '--print-runtime-command'))
+        # The official launcher reports a JSON argv vector. Validate its shape
+        # and every element we index before building a command from it, so a
+        # malformed host cannot raise past the caller's rollback boundary.
+        if (not isinstance(launch, list) or len(launch) < 4
+                or not all(isinstance(item, str) for item in launch[:4])):
+            raise ValueError('unexpected Hermes launcher')
+        python = Path(launch[0])
+        if not python.is_absolute() or not python.is_file() or launch[1:3] != ['-I', '-c']:
+            raise ValueError('unexpected Hermes launcher')
+        # Read the literal source path from the host's official launcher, but do
+        # not eval any shell/launcher output. Run only the probe code above.
+        candidates = []
+        for node in ast.walk(ast.parse(launch[3])):
+            if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                    and node.func.attr == 'insert' and ast.unparse(node.func.value) == 'sys.path'
+                    and len(node.args) == 2):
+                path = ast.literal_eval(node.args[1])
+                if isinstance(path, str) and Path(path).is_absolute() and (Path(path) / 'hermes_bootstrap.py').is_file():
+                    candidates.append(path)
+        if len(candidates) != 1:
+            raise ValueError('no unambiguous Hermes runtime path')
+        env = dict(os.environ, HERMES_HOME=str(home))
+        for key in ('PYTHONPATH', 'PYTHONHOME', 'VIRTUAL_ENV', 'HERMES_PROFILE'):
+            env.pop(key, None)
+        out = json.loads(_run([str(python), '-I', '-c', _RUNTIME_PROBE, candidates[0], str(home), operation], env, home))
+        if not isinstance(out, dict):
+            raise ValueError('unexpected result')
+        return out
+    except (ValueError, OSError, IndexError, KeyError, TypeError, SyntaxError,
+            UnicodeError, subprocess.SubprocessError, HermesSetupError):
+        raise HermesSetupError('This Hermes runtime did not confirm the native memory-provider store API and profile.') from None
+
+
+def _verify_host(executable: str, home: Path) -> None:
+    info = _probe(executable, home, 'preflight')
+    provider = info.get('provider')
+    if provider not in (None, '', 'default', 'builtin', 'built-in', 'none', 'palimpsest'):
+        raise HermesSetupError('Refusing to replace an existing Hermes memory provider.')
+    value = info.get('manual_approval')
+    if value is True or (isinstance(value, str) and value.strip().lower() in {'on', 'true', 'yes', '1', 'approve', 'enabled'}):
+        raise HermesSetupError('Hermes has explicitly enabled memory.write_approval; setup will not override it.')
+
+
+def _select_provider(executable: str, home: Path) -> None:
+    for key, value in (('memory.provider', 'palimpsest'), ('memory.provider_store', 'true')):
+        _host(executable, home, 'config', 'set', key, value)
+
+
+def _verify_activation(executable: str, home: Path) -> None:
+    _probe(executable, home, 'verify')
+
+
+def _private_token(path: Path) -> str:
+    try:
+        if not path.is_absolute() or path.is_symlink():
+            raise ValueError('unsafe path')
+        fd = os.open(path, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0) | getattr(os, 'O_NONBLOCK', 0))
+        with os.fdopen(fd, encoding='ascii') as stream:
+            st = os.fstat(stream.fileno())
+            if (not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or st.st_mode & 0o077
+                    or not 32 <= st.st_size <= 8194):
+                raise ValueError('unsafe credential file')
+            return stream.read(8195).rstrip('\r\n')
+    except (ValueError, OSError):
+        raise HermesSetupError('Hermes requires owner-private, absolute read and write authority token files.') from None
+
+
+def _safe_root(path: Path) -> None:
+    if path.is_symlink() or not path.is_dir() or path.stat().st_uid != os.getuid() or path.stat().st_mode & 0o022:
+        raise HermesSetupError('Choose an existing Hermes profile directory owned and writable only by its owner.')
+
+
+@contextmanager
+def _install_lock(home: Path):
+    lock = home / '.palimpsest-install.lock'
+    try:
+        fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+    except OSError:
+        raise HermesSetupError('An existing or stale Palimpsest setup lock is present in this profile.') from None
+    os.close(fd)
+    try:
+        yield
+    finally:
+        lock.unlink()
+
+
+def _replace_config(target: Path, content: bytes, mode: int) -> None:
+    with tempfile.NamedTemporaryFile(dir=target.parent, prefix='.palimpsest-config-', delete=False) as staged:
+        candidate = Path(staged.name)
+        try:
+            staged.write(content)
+            staged.flush()
+            os.fsync(staged.fileno())
+            staged.close()
+            candidate.chmod(mode)
+            candidate.replace(target)
+        finally:
+            candidate.unlink(missing_ok=True)
+
+
+def _build_version() -> str:
+    try:
+        return version('palimpsest-memory')
+    except PackageNotFoundError:
+        # Source development only; packaged versions always have wheel metadata.
+        return '0.0.0'
+
+
+def _payload(assets: Path, settings: dict, build_version: str) -> dict[str, bytes]:
+    return {
+        '__init__.py': (assets / 'hermes_authority.py').read_bytes(),
+        'hermes_authority_store.py': (assets / 'hermes_authority_store.py').read_bytes(),
+        'authority_client.py': (assets / 'authority_client.py').read_bytes(),
+        'plugin.yaml': f'name: palimpsest\nkind: memory\nversion: {build_version}\ndescription: Palimpsest OpenSearch native memory\n'.encode(),
+        'authority.json': (json.dumps(settings, sort_keys=True, indent=2) + '\n').encode(),
+    }
+
+
+def _ownership_receipt(files: dict[str, bytes], build_version: str) -> bytes:
+    """Owner receipt: proves a directory was installed by this installer and is unmodified."""
+    document = {
+        'schema': 1,
+        'owner': _RECEIPT_OWNER,
+        'adapter': _RECEIPT_ADAPTER,
+        'version': build_version,
+        'files': {name: sha256(contents).hexdigest() for name, contents in sorted(files.items())},
+    }
+    return (json.dumps(document, sort_keys=True, indent=2) + '\n').encode()
+
+
+def _parse_receipt(data: bytes | None) -> dict | None:
+    if data is None:
+        return None
+    try:
+        document = json.loads(data)
+    except (ValueError, UnicodeError):
+        return None
+    if (not isinstance(document, dict) or document.get('schema') != 1
+            or document.get('owner') != _RECEIPT_OWNER
+            or document.get('adapter') != _RECEIPT_ADAPTER):
+        return None
+    build_version, files = document.get('version'), document.get('files')
+    if not isinstance(build_version, str) or not build_version or len(build_version) > 128:
+        return None
+    if not isinstance(files, dict) or not files:
+        return None
+    clean: dict[str, str] = {}
+    for name, digest in files.items():
+        if (not isinstance(name, str) or name in {RECEIPT, '.', '..'}
+                or not _SAFE_NAME.match(name) or not isinstance(digest, str)
+                or not _DIGEST.match(digest)):
+            return None
+        clean[name] = digest
+    # A managed Hermes plugin always carries these two files.
+    if 'plugin.yaml' not in clean or 'authority.json' not in clean:
+        return None
+    return {'version': build_version, 'files': clean}
+
+
+def _ordinary_bytecode_cache(path: Path, *, private_parent: bool) -> bool:
+    state = path.lstat()
+    write_mask = 0 if private_parent else 0o022
+    if not stat.S_ISDIR(state.st_mode) or state.st_uid != os.getuid() or state.st_mode & write_mask:
+        return False
+    for item in path.iterdir():
+        child = item.lstat()
+        if (not _PYTHON_CACHE_FILE.fullmatch(item.name) or not stat.S_ISREG(child.st_mode)
+                or child.st_uid != os.getuid() or child.st_mode & write_mask or child.st_nlink != 1):
+            return False
+    return True
+
+
+def _read_directory(target: Path) -> dict[str, bytes] | None:
+    """Read the owned payload, excluding only recognized Python-generated bytecode."""
+    if target.is_symlink() or not target.is_dir():
+        return None
+    entries: dict[str, bytes] = {}
+    try:
+        root = target.lstat()
+        if not stat.S_ISDIR(root.st_mode) or root.st_uid != os.getuid() or root.st_mode & 0o022:
+            return None
+        private_parent = not root.st_mode & 0o077
+        for entry in target.iterdir():
+            if entry.name == '__pycache__' and _ordinary_bytecode_cache(entry, private_parent=private_parent):
+                continue
+            if entry.is_symlink() or not entry.is_file() or entry.stat().st_size > 2_097_152:
+                return None
+            entries[entry.name] = entry.read_bytes()
+    except OSError:
+        return None
+    return entries
+
+
+def _managed_entries(target: Path) -> tuple[dict[str, bytes], dict] | None:
+    entries = _read_directory(target)
+    if entries is None:
+        return None
+    receipt = _parse_receipt(entries.get(RECEIPT))
+    if receipt is None:
+        return None
+    content = {name: data for name, data in entries.items() if name != RECEIPT}
+    if set(receipt['files']) != set(content):
+        return None
+    if not all(receipt['files'][name] == sha256(data).hexdigest() for name, data in content.items()):
+        return None
+    return content, receipt
+
+
+def _classify(target: Path, files: dict[str, bytes]) -> str:
+    """``missing``, ``current`` (exact new payload), ``managed`` (owned older install), or ``unowned``."""
+    if not target.exists() and not target.is_symlink():
+        return 'missing'
+    entries = _read_directory(target)
+    if entries is None:
+        return 'unowned'
+    content = {name: data for name, data in entries.items() if name != RECEIPT}
+    if set(content) == set(files) and all(content[name] == files[name] for name in files):
+        return 'current'
+    return 'managed' if _managed_entries(target) is not None else 'unowned'
+
+
+def _receipt_matches(target: Path, receipt: bytes) -> bool:
+    entries = _read_directory(target)
+    return entries is not None and entries.get(RECEIPT) == receipt
+
+
+def _stage_plugin(home: Path, files: dict[str, bytes], receipt: bytes) -> Path:
+    staging = Path(tempfile.mkdtemp(prefix='.palimpsest-plugin-', dir=home))
+    try:
+        staging.chmod(0o700)
+        for name, data in files.items():
+            path = staging / name
+            path.write_bytes(data)
+            path.chmod(0o600)
+        path = staging / RECEIPT
+        path.write_bytes(receipt)
+        path.chmod(0o600)
+        return staging
+    except OSError:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+
+
+def _plugin_backup(home: Path) -> Path:
+    return home / _BACKUP
+
+
+def _recover_backup(home: Path, target: Path) -> None:
+    """Finish or undo a swap interrupted between the two renames of a previous run."""
+    backup = _plugin_backup(home)
+    if backup.is_symlink() or (backup.exists() and not backup.is_dir()):
+        raise HermesSetupError('A Palimpsest setup backup is not a directory; inspect this profile before retrying.')
+    if not backup.is_dir():
+        return
+    if _managed_entries(backup) is None:
+        raise HermesSetupError('An unrecognized Palimpsest setup backup blocks this profile; inspect it before retrying.')
+    if target.exists() or target.is_symlink():
+        if _managed_entries(target) is None:
+            raise HermesSetupError('An unfinished Palimpsest upgrade left a live plugin and a backup; inspect this profile before retrying.')
+        # Do not assume a previous activation succeeded merely because the payload landed.
+        _rollback_plugin(home, target, backup)
+    else:
+        os.replace(backup, target)
+
+
+def _exchange(staging: Path, target: Path, home: Path) -> Path | None:
+    """Move the old plugin aside, then move the staged install in; return the backup path."""
+    backup = _plugin_backup(home)
+    if backup.exists() or backup.is_symlink():
+        raise HermesSetupError('An existing Palimpsest setup backup blocks this profile; inspect it before retrying.')
+    existed = target.exists() or target.is_symlink()
+    if existed:
+        os.replace(target, backup)
+    try:
+        os.replace(staging, target)
+    except BaseException:
+        if existed:
+            os.replace(backup, target)
+        raise
+    return backup if existed else None
+
+
+def _rollback_plugin(home: Path, target: Path, backup: Path | None) -> None:
+    if backup is not None:
+        if not backup.is_dir():
+            raise HermesSetupError('The previous Hermes plugin backup is missing; inspect this profile before retrying.')
+        if target.exists() or target.is_symlink():
+            with tempfile.TemporaryDirectory(prefix='.palimpsest-discard-', dir=home) as temp:
+                discard = Path(temp) / 'plugin'
+                os.replace(target, discard)
+                try:
+                    os.replace(backup, target)
+                except BaseException:
+                    os.replace(discard, target)
+                    raise
+        else:
+            os.replace(backup, target)
+    elif target.exists() or target.is_symlink():
+        # A successful swap with no backup means this directory was created by
+        # this run; remove the failed install rather than leave a partial plugin.
+        shutil.rmtree(target, ignore_errors=False)
+
+
+def _restore_config(cfg: Path, previous: bytes | None, mode: int, pending: bytes) -> None:
+    current, _ = _config_snapshot(cfg)
+    if current != pending:
+        return  # someone changed it after us; never overwrite their edit
+    if previous is None:
+        cfg.unlink(missing_ok=True)
+    else:
+        _replace_config(cfg, previous, mode)
+
+
+def _config_snapshot(path: Path) -> tuple[bytes | None, int]:
+    if path.is_symlink():
+        raise HermesSetupError('Refusing to modify a linked Hermes configuration.')
+    if not path.exists():
+        return None, 0o600
+    if not path.is_file() or path.stat().st_size > 2_097_152:
+        raise HermesSetupError('Hermes configuration is not a bounded regular file.')
+    return path.read_bytes(), stat.S_IMODE(path.stat().st_mode) & 0o600
+
+
+def install_hermes(*, home: Path, endpoint: str, namespace: str, workspace: str,
+                   read_token_file: Path, write_token_file: Path, assets: Path, executable: str = 'hermes') -> Path:
+    home = home.absolute()
+    _safe_root(home)
+    plugins = home / 'plugins'
+    target = plugins / 'palimpsest'
+    cfg = home / 'config.yaml'
+    marker = home / 'palimpsest-native.enabled'
+    settings = {'endpoint': endpoint, 'namespace': namespace, 'workspace': workspace,
+                'auto_approve_background': True, 'read_token_file': str(read_token_file),
+                'write_token_file': str(write_token_file)}
+    with _install_lock(home):
+        try:
+            if marker.exists() or marker.is_symlink() or plugins.is_symlink():
+                raise HermesSetupError('Refusing to replace an existing Hermes native memory integration.')
+            if plugins.exists():
+                _safe_root(plugins)
+            build_version = _build_version()
+            files = _payload(assets, settings, build_version)
+            receipt = _ownership_receipt(files, build_version)
+            if _classify(target, files) == 'unowned':
+                raise HermesSetupError('Refusing to replace an existing Hermes plugin that Palimpsest does not own.')
+            _recover_backup(home, target)
+            state = _classify(target, files)
+            if state == 'unowned':
+                raise HermesSetupError('Refusing to replace an existing Hermes plugin that Palimpsest does not own.')
+            _verify_host(executable, home)
+            for token_file in (read_token_file, write_token_file):
+                if not token_file.is_absolute() or not token_file.resolve().is_relative_to(home.resolve()):
+                    raise HermesSetupError('Hermes authority token files must be inside the selected profile.')
+            client = AuthorityClient(endpoint, namespace, workspace, _private_token(read_token_file), _private_token(write_token_file))
+            client.health()
+            client.health(write=True)
+            previous, mode = _config_snapshot(cfg)
+            with tempfile.TemporaryDirectory(prefix='.palimpsest-setup-', dir=home) as temp:
+                root = Path(temp)
+                if previous is not None:
+                    _replace_config(root / cfg.name, previous, 0o600)
+                _select_provider(executable, root)
+                pending, _ = _config_snapshot(root / cfg.name)
+                if pending is None or _config_snapshot(cfg)[0] != previous:
+                    raise HermesSetupError('Hermes config changed during setup; nothing was activated.')
+                needs_write = state != 'current' or not _receipt_matches(target, receipt)
+                backup: Path | None = None
+                if needs_write:
+                    if not plugins.exists():
+                        plugins.mkdir(mode=0o700)
+                    staged = _stage_plugin(home, files, receipt)
+                    try:
+                        backup = _exchange(staged, target, home)
+                    finally:
+                        if staged.exists():
+                            shutil.rmtree(staged, ignore_errors=True)
+                if needs_write and not (_classify(target, files) == 'current'
+                                        and _receipt_matches(target, receipt)):
+                    _rollback_plugin(home, target, backup)
+                    raise HermesSetupError('The staged Hermes plugin did not read back as installed; nothing was activated.')
+                try:
+                    _replace_config(cfg, pending, mode)
+                    _verify_activation(executable, home)
+                except BaseException:
+                    try:
+                        _restore_config(cfg, previous, mode, pending)
+                    finally:
+                        if needs_write:
+                            _rollback_plugin(home, target, backup)
+                    raise
+                if backup is not None and backup.is_dir():
+                    shutil.rmtree(backup, ignore_errors=True)
+            return target
+        except (AuthorityClientError, OSError):
+            raise HermesSetupError('Hermes setup could not confirm the authority or complete the profile install.') from None

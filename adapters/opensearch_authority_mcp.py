@@ -98,7 +98,7 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
     limiter = anyio.CapacityLimiter(max_requests)
     usage = AuthorityUsage()
 
-    async def run(method, *args, write=False, operation=None):
+    async def run(method, *args, write=False, operation=None, report_role=False):
         context = _request_authorization.get()
         if context is None or context[0] is not service:
             raise ToolError('unauthorized')
@@ -118,7 +118,7 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
             if audit is not None:
                 _AUDIT.warning('%s', json.dumps({**audit, 'phase': 'confirmed',
                                                 'record_id': result['id'], 'revision': result['revision']}))
-            return result
+            return {**result, 'credential_role': role} if report_role else result
         except WriteConflict:
             raise ToolError('memory revision conflict; inspect before retrying') from None
         except ValueError:
@@ -138,8 +138,8 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
     async def memory_health() -> dict:
-        """Verify the authoritative OpenSearch index mapping and scope."""
-        return await run(check_health)
+        """Verify the authoritative OpenSearch index mapping, scope, and caller's credential role."""
+        return await run(check_health, report_role=True)
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
     async def memory_usage() -> dict:

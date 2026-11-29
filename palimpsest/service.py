@@ -22,6 +22,38 @@ from .security import CredentialRegistry
 from .store import Store, validate_string
 from .tracing import TRACED_OPERATIONS
 
+_PACKAGE_NAME = "palimpsest-memory"
+
+
+def _engine_version() -> str:
+    """Return the version of the running package; never a hardcoded literal.
+
+    A source checkout is authoritative for its own declared version (the
+    release candidate under test), while an installed wheel falls back to the
+    distribution metadata shipped with it.  Both paths are single-sourced, so
+    the engine health response cannot drift from ``pyproject.toml`` or the
+    installed distribution the way a literal did.
+    """
+    source = Path(__file__).resolve().parent.parent / "pyproject.toml"
+    if source.is_file():
+        try:
+            import tomllib
+        except ImportError:  # Python 3.10 declares the tomli runtime extra
+            import tomli as tomllib  # type: ignore[import-not-found]
+        try:
+            project = tomllib.loads(source.read_text(encoding="utf-8"))["project"]
+            declared = project.get("version") if project.get("name") == _PACKAGE_NAME else None
+        except (OSError, KeyError, TypeError, ValueError, AttributeError):
+            declared = None
+        if isinstance(declared, str) and declared:
+            return declared
+    from importlib.metadata import PackageNotFoundError, version as distribution_version
+
+    try:
+        return distribution_version(_PACKAGE_NAME)
+    except PackageNotFoundError:
+        return "unknown"
+
 
 class DegradedReadOnlyError(ContractError):
     """A valid write refused before it reaches a handler in degraded mode."""
@@ -860,7 +892,7 @@ class Service:
             return dict(
                 self.store.health(),
                 engine="Palimpsest",
-                version="0.14.9",
+                version=_engine_version(),
                 commit=os.environ.get("PALIMPSEST_COMMIT", "unknown"),
                 retrieval=retrieval,
                 native_hms=native_hms_contract(self.store),

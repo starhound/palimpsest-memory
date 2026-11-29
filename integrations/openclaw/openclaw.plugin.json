@@ -1,0 +1,125 @@
+{
+  "id": "palimpsest-memory",
+  "name": "Palimpsest Memory",
+  "description": "Palimpsest authoritative memory for OpenClaw: authenticated authority health, fused automatic recall, and revision-guarded durable memory tools.",
+  "kind": "memory",
+  "activation": {
+    "onStartup": true,
+    "onCapabilities": ["tool", "hook"]
+  },
+  "contracts": {
+    "conversationAccess": ["read"],
+    "tools": [
+      "palimpsest_health",
+      "palimpsest_recall",
+      "palimpsest_inspect",
+      "palimpsest_remember",
+      "palimpsest_correct",
+      "palimpsest_forget"
+    ]
+  },
+  "toolMetadata": {
+    "palimpsest_health": { "optional": true, "replaySafe": true },
+    "palimpsest_recall": { "optional": true, "replaySafe": true },
+    "palimpsest_inspect": { "optional": true, "replaySafe": true },
+    "palimpsest_remember": { "sideEffecting": true },
+    "palimpsest_correct": { "sideEffecting": true },
+    "palimpsest_forget": { "sideEffecting": true }
+  },
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "endpoint": {
+        "type": "string",
+        "default": "http://127.0.0.1:15301/mcp",
+        "description": "Literal loopback authority endpoint: http://127.0.0.1:<port>/mcp or http://[::1]:<port>/mcp. No credentials, query or fragment."
+      },
+      "namespace": {
+        "type": "string",
+        "default": "openclaw",
+        "description": "Expected server-controlled namespace reported by authenticated authority health."
+      },
+      "workspace": {
+        "type": "string",
+        "default": "global",
+        "description": "Expected server-controlled workspace reported by authenticated authority health."
+      },
+      "autoRecall": {
+        "type": "boolean",
+        "default": true,
+        "description": "Inject a bounded, framed fused-recall block before the model prompt for trusted owner turns."
+      },
+      "recallLimit": {
+        "type": "integer",
+        "minimum": 1,
+        "maximum": 20,
+        "default": 6,
+        "description": "Maximum fused recall records per automatic recall block or search page."
+      },
+      "recallBudgetBytes": {
+        "type": "integer",
+        "minimum": 512,
+        "maximum": 32768,
+        "default": 4096,
+        "description": "UTF-8 byte budget for one automatic recall block."
+      },
+      "timeoutMs": {
+        "type": "integer",
+        "minimum": 250,
+        "maximum": 15000,
+        "default": 3000,
+        "description": "Per-request authority timeout. Reads are retried on the next turn; writes are never retried."
+      },
+      "allowConversationAudience": {
+        "type": "boolean",
+        "default": false,
+        "description": "Allow recall reads in group/channel conversations. Owner-private turns are always allowed."
+      },
+      "allowConversationWrites": {
+        "type": "boolean",
+        "default": false,
+        "description": "Allow durable writes from conversation audience. Owner-directed writes are the default."
+      }
+    }
+  },
+  "uiHints": {
+    "endpoint": {
+      "label": "Authority endpoint",
+      "help": "Loopback MCP endpoint served by palimpsest-mcp-http in authority mode.",
+      "advanced": true
+    },
+    "namespace": {
+      "label": "Authority namespace",
+      "help": "Must match the scope reported by authenticated authority health.",
+      "advanced": true
+    },
+    "workspace": {
+      "label": "Authority workspace",
+      "help": "Must match the scope reported by authenticated authority health.",
+      "advanced": true
+    },
+    "recallLimit": {
+      "label": "Recall records per turn",
+      "advanced": true
+    },
+    "recallBudgetBytes": {
+      "label": "Recall byte budget",
+      "advanced": true
+    },
+    "timeoutMs": {
+      "label": "Authority timeout (ms)",
+      "advanced": true
+    },
+    "allowConversationAudience": {
+      "label": "Recall in group conversations",
+      "help": "Off by default: Palimpsest is the owner's private memory partition.",
+      "advanced": true
+    },
+    "allowConversationWrites": {
+      "label": "Allow writes from group conversations",
+      "help": "Off by default. Owner-directed curation is the trusted write path.",
+      "advanced": true
+    }
+  }
+}
