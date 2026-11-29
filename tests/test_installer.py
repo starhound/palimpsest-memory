@@ -45,6 +45,25 @@ class InstallerTests(unittest.TestCase):
             self.assertEqual(installer.install('hermes', legacy_hermes=True), target)
             self.assertEqual((target / '__init__.py').stat().st_ino, stamp)
 
+    def test_hermes_activation_stages_real_provider_payload_for_host(self):
+        from pathlib import Path
+
+        def check_assets(*, assets, **options):
+            base = Path(installer.PROJECT) / 'integrations' / 'hermes'
+            for deployed, source in (('hermes_authority.py', 'authority.py'),
+                                     ('hermes_authority_store.py', 'authority_store.py')):
+                self.assertEqual((assets / deployed).read_bytes(), (base / source).read_bytes())
+            self.assertEqual((assets / 'authority_client.py').read_bytes(),
+                             (Path(installer.PROJECT) / 'palimpsest' / 'authority_client.py').read_bytes())
+            return options['home']
+
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            with patch('palimpsest.hermes_setup.install_hermes', side_effect=check_assets):
+                self.assertEqual(installer.install('hermes', endpoint='http://127.0.0.1:15302/mcp',
+                                 namespace='agent/default', workspace='test', hermes_home=base,
+                                 read_token_file=base / 'read.token', write_token_file=base / 'write.token'), base)
+
     def test_openclaw_activation_requires_both_roles_before_touching_host(self):
         from tests.test_authority_client import authority_fixture
 

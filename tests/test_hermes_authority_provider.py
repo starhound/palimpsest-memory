@@ -394,8 +394,8 @@ class HermesAuthorityTests(unittest.TestCase):
     def install_plugin(self) -> None:
         """Lay out the plugin exactly as the installer deploys it."""
         plugin = self.home / "plugins" / "palimpsest"
-        shutil.copyfile(REPO / "adapters" / "hermes_authority.py", plugin / "__init__.py")
-        shutil.copyfile(REPO / "adapters" / "hermes_authority_store.py",
+        shutil.copyfile(REPO / "integrations" / "hermes" / "authority.py", plugin / "__init__.py")
+        shutil.copyfile(REPO / "integrations" / "hermes" / "authority_store.py",
                         plugin / "hermes_authority_store.py")
         shutil.copyfile(REPO / "palimpsest" / "authority_client.py", plugin / "authority_client.py")
 
@@ -477,8 +477,8 @@ class ProviderLoadTests(HermesAuthorityTests):
             store = self.make_store()
             self.assertNotEqual(type(store).__name__, "PalimpsestMemoryStore")  # built-in store
 
-        for source in (REPO / "adapters" / "hermes_authority.py",
-                       REPO / "adapters" / "hermes_authority_store.py"):
+        for source in (REPO / "integrations" / "hermes" / "authority.py",
+                       REPO / "integrations" / "hermes" / "authority_store.py"):
             text = source.read_text()
             for forbidden in ("15302", "15300", "/home/", "Path.home()", "os.environ.get('PALIMPSEST"):
                 self.assertNotIn(forbidden, text, f"{source.name} carries private topology")
