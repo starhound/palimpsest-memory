@@ -1174,7 +1174,7 @@ def _install_wheel(interpreter: str, wheel, sha256: str, *, force: bool = False)
 
 
 def _run_pip_check(interpreter: str, *, phase: str) -> None:
-    result = _run([interpreter, "-m", "pip", "check", "--disable-pip-version-check"],
+    result = _run([interpreter, "-I", "-m", "pip", "--isolated", "check", "--disable-pip-version-check"],
                   timeout=120)
     if result.returncode != 0:
         if phase == "before":
@@ -1184,15 +1184,17 @@ def _run_pip_check(interpreter: str, *, phase: str) -> None:
 
 
 def _verify_installation(interpreter: str, expected_version: str, scratch_dir) -> None:
+    # An isolated interpreter excludes the caller's cwd and PYTHONPATH. Confirm
+    # both the metadata and resolved import belong to the target environment.
     version_result = _run([
-        interpreter, "-c",
-        "import importlib.metadata as m; print(m.version('palimpsest-memory'))",
+        interpreter, "-I", "-c",
+        "import importlib.metadata as m, palimpsest, sys; from pathlib import Path; "
+        "d=m.distribution('palimpsest-memory'); origin=Path(palimpsest.__file__).resolve(); "
+        "assert origin.is_relative_to(Path(sys.prefix).resolve()); "
+        "assert origin == Path(d.locate_file('palimpsest/__init__.py')).resolve(); print(d.version)",
     ], timeout=60)
     if version_result.returncode != 0 or version_result.stdout.strip() != expected_version:
-        raise UpdateError(f"The installed Palimpsest version is not {expected_version}.")
-    import_result = _run([interpreter, "-c", "import palimpsest"], timeout=60)
-    if import_result.returncode != 0:
-        raise UpdateError("The installed Palimpsest package cannot be imported.")
+        raise UpdateError(f"Could not verify Palimpsest {expected_version} in the target environment.")
     script = Path(interpreter).with_name("palimpsest-cli")
     if not script.is_file() and os.name == "nt":
         script = script.with_suffix(".exe")

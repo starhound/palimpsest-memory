@@ -1330,6 +1330,7 @@ class IsolatedInstallTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.tmp = Path(tempfile.mkdtemp(prefix="palimpsest-updater-venv-"))
+        cls.addClassCleanup(shutil.rmtree, cls.tmp, True)
         cls.old_wheel = build_wheel(cls.tmp / "palimpsest_memory-0.14.9-py3-none-any.whl",
                                     "0.14.9")
         cls.new_wheel = build_wheel(cls.tmp / "palimpsest_memory-0.14.10-py3-none-any.whl",
@@ -1340,22 +1341,32 @@ class IsolatedInstallTests(unittest.TestCase):
         except (OSError, subprocess.SubprocessError) as exc:  # pragma: no cover
             raise unittest.SkipTest(f"cannot create a virtual environment: {exc}")
         cls.python = cls.venv_dir / "bin" / "python"
+        # PR CI installs project metadata in the checkout and exports PYTHONPATH.
+        # Seed and inspect only the fixture venv, never the publishing checkout.
         install = subprocess.run(
-            [str(cls.python), "-m", "pip", "install", "--no-index", "--no-deps",
-             "--disable-pip-version-check", str(cls.old_wheel)],
-            capture_output=True, text=True, timeout=180)
-        if install.returncode != 0:  # pragma: no cover
-            raise unittest.SkipTest(f"cannot install the fixture wheel: {install.stderr[-300:]}")
+            [str(cls.python), "-I", "-m", "pip", "--isolated", "install", "--force-reinstall",
+             "--no-index", "--no-deps", "--disable-pip-version-check", str(cls.old_wheel)],
+            capture_output=True, text=True, timeout=180, cwd=cls.tmp, env=updater._subprocess_env())
+        if install.returncode != 0:
+            raise AssertionError(f"cannot install the fixture wheel: {install.stderr[-300:]}")
+        cls.checkout = cls.tmp / "publishing-checkout"
+        metadata = cls.checkout / "palimpsest_memory-0.14.10.dist-info"
+        metadata.mkdir(parents=True)
+        (metadata / "METADATA").write_text("Metadata-Version: 2.1\nName: palimpsest-memory\nVersion: 0.14.10\n")
 
-    @classmethod
-    def tearDownClass(cls):
-        shutil.rmtree(cls.tmp, ignore_errors=True)
+    def setUp(self):
+        # Run the production updater with newer checkout metadata in its working directory.
+        self.addCleanup(os.chdir, Path.cwd())
+        os.chdir(self.checkout)
 
     def installed_version(self):
         result = subprocess.run(
-            [str(self.python), "-c",
-             "import importlib.metadata as m; print(m.version('palimpsest-memory'))"],
-            capture_output=True, text=True, timeout=60,
+            [str(self.python), "-I", "-c", "import importlib.metadata as m, palimpsest, sys; "
+             "from pathlib import Path; d = m.distribution('palimpsest-memory'); "
+             "origin = Path(palimpsest.__file__).resolve(); "
+             "assert origin.is_relative_to(Path(sys.prefix).resolve()); "
+             "assert Path(d.locate_file('palimpsest/__init__.py')).resolve() == origin; print(d.version)"],
+            capture_output=True, text=True, timeout=60, cwd=self.tmp,
             env=updater._subprocess_env())
         self.assertEqual(result.returncode, 0, result.stderr)
         return result.stdout.strip()
