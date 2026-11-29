@@ -26,7 +26,7 @@ export const CONFIG_DEFAULTS = Object.freeze({
 
 const CONFIG_KEYS = new Set(Object.keys(CONFIG_DEFAULTS));
 const SECRET_LIKE = /(token|secret|credential|password|passwd|bearer|api[-_]?key)/i;
-const SCOPE_PATTERN = /^[A-Za-z0-9._:-]{1,64}$/;
+const INVALID_SCOPE_CHAR = /[^A-Za-z0-9._:-]/;
 const HOSTS = new Set(["127.0.0.1", "[::1]", "::1"]);
 
 export const CONFIG_SCHEMA = Object.freeze({
@@ -112,8 +112,10 @@ export function assertLoopbackEndpoint(value) {
 }
 
 function assertScope(value, name) {
-  if (typeof value !== "string" || !SCOPE_PATTERN.test(value)) {
-    throw new ConfigError(`${name} must be 1-64 characters of letters, digits, dot, colon, underscore or dash`);
+  const parts = typeof value === "string" && value.length <= 64
+    ? (name === "namespace" ? value.split("/") : [value]) : [];
+  if (!parts.length || parts.some((part) => !part || INVALID_SCOPE_CHAR.test(part))) {
+    throw new ConfigError(`${name} must be 1-64 characters of letters, digits, dot, colon, underscore or dash${name === "namespace" ? ", with optional slash separators" : ""}`);
   }
   return value;
 }

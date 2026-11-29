@@ -86,7 +86,9 @@ tools keep working.
 
 `namespace` and `workspace` are **expectations**, not routing inputs: the
 server derives scope and the plugin verifies the health response matches. A
-client-supplied scope header would be rejected by the authority server.
+namespace can contain slash-separated segments (for example `agent/default`);
+a workspace is a single segment. Neither value is normalized. A client-supplied
+scope header would be rejected by the authority server.
 
 Credentials come only from the Gateway environment:
 

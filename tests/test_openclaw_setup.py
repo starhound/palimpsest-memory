@@ -8,9 +8,21 @@ from unittest.mock import patch
 
 from palimpsest.openclaw_setup import (
     OpenClawSetupError,
+    _normalize_scope,
     install_openclaw,
     restore_openclaw_config,
 )
+
+
+class AuthorityScopeTests(unittest.TestCase):
+    def test_namespaces_support_slash_separated_scopes_without_normalization(self):
+        self.assertEqual(_normalize_scope('agent/default', 'namespace'), 'agent/default')
+        for invalid in ('/agent', 'agent/', 'agent//default', 'agent/default\n', 'x' * 65):
+            with self.subTest(invalid=invalid), self.assertRaises(OpenClawSetupError):
+                _normalize_scope(invalid, 'namespace')
+        with self.assertRaises(OpenClawSetupError):
+            _normalize_scope('other/profile', 'workspace')
+
 
 ENDPOINT = "http://127.0.0.1:15391/mcp"
 DEFAULTS = {

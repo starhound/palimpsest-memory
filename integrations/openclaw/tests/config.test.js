@@ -85,6 +85,14 @@ test("refuses equal or malformed role credentials without echoing them", () => {
   }
 });
 
+test("preserves slash-separated authority namespaces without accepting malformed separators", () => {
+  assert.equal(normalizeConfig({ namespace: "agent/default" }, {}).namespace, "agent/default");
+  for (const namespace of ["/agent", "agent/", "agent//default", "agent/default\n", "x".repeat(65)]) {
+    assert.throws(() => normalizeConfig({ namespace }, {}), ConfigError, namespace);
+  }
+  assert.throws(() => normalizeConfig({ workspace: "other/profile" }, {}), ConfigError);
+});
+
 test("rejects unknown config keys and out-of-range values", () => {
   assert.throws(() => normalizeConfig({ surprise: true }, {}), ConfigError);
   assert.throws(() => normalizeConfig({ recallLimit: 21 }, {}), ConfigError);

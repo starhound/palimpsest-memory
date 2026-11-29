@@ -39,7 +39,7 @@ WRITE_ENV = "PALIMPSEST_WRITE_TOKEN"
 
 _ENTRY_PATH = f"plugins.entries.{PLUGIN_ID}"
 _SLOT_PATH = "plugins.slots.memory"
-_SCOPE_RE = re.compile(r"^[A-Za-z0-9._:-]{1,64}$")
+_SCOPE_SEGMENT = re.compile(r"[A-Za-z0-9._:-]+")
 _SECRET_LIKE = re.compile(r"(token|secret|credential|password|passwd|bearer|api[-_]?key)", re.I)
 _RUNTIME_FILES = ("index.js", "package.json", "openclaw.plugin.json")
 _MIN_HOST_VERSION = (2026, 11, 11)
@@ -310,8 +310,10 @@ def _normalize_endpoint(value: str) -> str:
 
 
 def _normalize_scope(value: str, name: str) -> str:
-    if not isinstance(value, str) or not _SCOPE_RE.match(value):
-        raise _fail(f"{name} must be 1-64 characters of letters, digits, dot, colon, underscore or dash")
+    parts = (value.split("/") if name == "namespace" else [value]) if isinstance(value, str) and len(value) <= 64 else []
+    if not parts or any(not _SCOPE_SEGMENT.fullmatch(part) for part in parts):
+        suffix = ", with optional slash separators" if name == "namespace" else ""
+        raise _fail(f"{name} must be 1-64 characters of letters, digits, dot, colon, underscore or dash{suffix}")
     return value
 
 
