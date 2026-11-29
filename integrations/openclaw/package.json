@@ -1,0 +1,35 @@
+{
+  "name": "palimpsest-openclaw-memory",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Palimpsest authoritative memory slot plugin for OpenClaw",
+  "license": "MIT",
+  "files": [
+    "index.js",
+    "lib/",
+    "openclaw.plugin.json",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=24.16.0 <25 || >=26.1.0"
+  },
+  "scripts": {
+    "test": "node --test"
+  },
+  "openclaw": {
+    "extensions": ["./index.js"],
+    "compat": {
+      "pluginApi": ">=2026.11.11",
+      "minGatewayVersion": "2026.11.11"
+    }
+  },
+  "peerDependencies": {
+    "openclaw": ">=2026.11.11"
+  },
+  "peerDependenciesMeta": {
+    "openclaw": {
+      "optional": true
+    }
+  }
+}

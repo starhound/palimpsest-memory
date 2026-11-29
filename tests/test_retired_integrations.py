@@ -64,11 +64,30 @@ class RetirementInventoryTests(unittest.TestCase):
         self.assertRegex(text, r'(?m)^version = "\d+\.\d+\.\d+"$')
 
     def test_ci_and_container_do_not_install_upstream_runtimes(self):
-        for rel in ('.github/workflows/pull-request.yml', '.github/workflows/release-gates.yml', 'Dockerfile', 'compose.yaml'):
+        # The Python engine must never acquire a Node, npm, bun or upstream
+        # runtime dependency.  First-party OpenClaw plugin tests are the only
+        # permitted Node use, and they run from the tagged workflow alone.
+        # local-ui.yml is a separate first-party UI lane, not the engine.
+        node_pipeline_markers = ('promptfoo', 'npm install', 'npm ci', 'langfuse', 'mem0',
+                                 'graphiti_core', 'neo4j', 'bun ')
+        for rel in ('.github/workflows/pull-request.yml', 'Dockerfile', 'compose.yaml'):
             text = (ROOT / rel).read_text()
-            for marker in ('promptfoo', 'setup-node', 'npm install', 'langfuse', 'mem0', 'graphiti_core', 'neo4j', 'bun '):
+            lowered = text.lower()
+            for marker in (*node_pipeline_markers, 'setup-node', 'actions/setup-node@'):
                 with self.subTest(file=rel, marker=marker):
-                    self.assertNotIn(marker, text.lower() if marker.islower() else text)
+                    self.assertNotIn(marker, lowered if marker.islower() else text)
+        release = (ROOT / '.github/workflows/release-gates.yml').read_text()
+        lowered = release.lower()
+        for marker in node_pipeline_markers:
+            with self.subTest(file='release-gates.yml', marker=marker):
+                self.assertNotIn(marker, lowered)
+        # Exactly one pinned Node action may prepare the first-party OpenClaw
+        # plugin test runtime.  It installs no packages and does not build the
+        # Python engine; the version must satisfy OpenClaw's supported range.
+        self.assertEqual(lowered.count('uses: actions/setup-node@'), 1)
+        self.assertRegex(release, r'(?m)^      - uses: actions/setup-node@[0-9a-f]{40}  # v4\.4\.0$')
+        self.assertEqual(re.findall(r"(?m)^          node-version: '([^']+)'$", release), ['26.12.1'])
+        self.assertIn('node --test integrations/openclaw/tests/*.test.js', release)
 
     def test_engine_source_has_no_upstream_imports_or_subprocess_hot_path(self):
         banned = re.compile(r'^\s*(?:from|import)\s+(?:langfuse|mem0|graphiti_core|neo4j|openai|qdrant_client)\b', re.M)
@@ -210,6 +229,12 @@ class RetiredOperationContractTests(unittest.TestCase):
         package_version = re.search(r'(?m)^version = "([^"]+)"$',
                                     (ROOT / 'pyproject.toml').read_text()).group(1)
         self.assertEqual(health['version'], package_version)
+        # The health version is runtime-derived; a literal cannot drift from the
+        # declared package version again.
+        source = (ROOT / 'palimpsest/service.py').read_text()
+        self.assertIsNone(re.search(r'version="\d+\.\d+\.\d+"', source),
+                          'engine health version must be derived, not hardcoded')
+        self.assertIn('version=_engine_version(),', source)
         self.assertEqual(len(health['retired_integrations']), 7)
         research = self.service.dispatch('research_health', {})
         self.assertEqual(research['configured_memory_backend'], 'deterministic')

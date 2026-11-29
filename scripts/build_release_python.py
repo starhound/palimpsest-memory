@@ -40,7 +40,18 @@ FIXED_SOURCE = frozenset({
     "adapters/local_ui_assets/providers/gitlab.svg",
     "adapters/local_ui_assets/providers/google-drive.png",
     "adapters/local_ui_assets/providers/onedrive.svg",
+    "integrations/openclaw/README.md",
+    "integrations/openclaw/index.js",
+    "integrations/openclaw/lib/authority.js",
+    "integrations/openclaw/lib/config.js",
+    "integrations/openclaw/lib/framing.js",
+    "integrations/openclaw/lib/mcp-client.js",
+    "integrations/openclaw/lib/plugin.js",
+    "integrations/openclaw/lib/recall.js",
+    "integrations/openclaw/openclaw.plugin.json",
+    "integrations/openclaw/package.json",
     "palimpsest/data/coding_corpus.json",
+    "palimpsest/data/hermes-memory-provider-store-a428f534.patch",
     "palimpsest/data/service-extensions-v1.json",
     "palimpsest/data/store-legacy-predecessors.json",
     "palimpsest/data/store-legacy-v2-reconstruction-v1.json",
@@ -172,24 +183,42 @@ def verify_record(archive: zipfile.ZipFile, record: str) -> None:
 SMOKE = r"""
 import asyncio
 import http.client
+import json
 import runpy
 import sys
 import threading
 from importlib.metadata import distribution
 from pathlib import Path
 
-target, version = Path(sys.argv[1]), sys.argv[2]
+target, version, scripts = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
 sys.path.insert(0, str(target))
 import adapters.local_ui as ui
 import adapters.palimpsest_mcp as mcp
 import adapters.palimpsest_mcp_http as mcp_http
 import contracts
 import palimpsest.cli as cli
+import palimpsest.service as engine
 
 for module in (ui, mcp, mcp_http, contracts, cli):
     if not Path(module.__file__).resolve().is_relative_to(target):
         raise RuntimeError(f'not imported from the artifact: {module.__file__}')
-assert distribution('palimpsest-memory').version == version
+dist = distribution('palimpsest-memory')
+assert dist.version == version
+assert engine._engine_version() == version, engine._engine_version()
+expected_scripts = set(scripts.split(','))
+installed_scripts = {point.name for point in dist.entry_points if point.group == 'console_scripts'}
+assert installed_scripts == expected_scripts, (installed_scripts, expected_scripts)
+for name in sorted(expected_scripts):
+    launcher = target / 'bin' / name
+    assert launcher.is_file() and not launcher.is_symlink(), launcher
+plugin = target / 'integrations' / 'openclaw'
+assert json.loads((plugin / 'openclaw.plugin.json').read_text())['id'] == 'palimpsest-memory'
+assert (plugin / 'index.js').is_file() and (plugin / 'lib' / 'plugin.js').is_file()
+plugin_package = json.loads((plugin / 'package.json').read_text())
+assert plugin_package['private'] is True and plugin_package['license'] == 'MIT'
+assert plugin_package['engines']['node'] == '>=24.16.0 <25 || >=26.1.0'
+assert 'tests' not in {entry.rstrip('/') for entry in plugin_package['files']}
+assert not (plugin / 'tests').exists() and not (plugin / 'node_modules').exists()
 assert 'memory_search' in {tool.name for tool in asyncio.run(mcp.mcp.list_tools())}
 with ui.Viewer(0, 'http://127.0.0.1:1', Path('not-used')) as viewer:
     thread = threading.Thread(target=viewer.serve_forever, daemon=True)
@@ -231,7 +260,8 @@ def isolated_environment(home: Path) -> dict[str, str]:
     return {**env, "HOME": str(home), "PIP_CONFIG_FILE": os.devnull}
 
 
-def smoke_install(path: Path, digest: str, scratch: Path, project_version: str) -> None:
+def smoke_install(path: Path, digest: str, scratch: Path, project_version: str,
+                  scripts: dict[str, str]) -> None:
     if sha256(path) != digest:
         raise ValueError(f"SHA-256 mismatch for {path.name}")
     target = scratch / "installed"
@@ -243,7 +273,9 @@ def smoke_install(path: Path, digest: str, scratch: Path, project_version: str) 
     subprocess.run([*python, "-m", "pip", "--isolated", "install", "--no-index", "--no-cache-dir",
                     "--no-deps", "--no-build-isolation", "--require-hashes", "--target", str(target),
                     "-r", str(requirements)], check=True, cwd=scratch, env=env, timeout=90)
-    subprocess.run([*python, "-c", SMOKE, str(target), project_version], check=True, cwd=scratch, env=env, timeout=45)
+    names = ",".join(sorted(scripts))
+    subprocess.run([*python, "-c", SMOKE, str(target), project_version, names],
+                   check=True, cwd=scratch, env=env, timeout=45)
     if not (scratch / "smoke.sqlite3").is_file():
         raise ValueError("installed CLI did not create its smoke database")
 
@@ -281,7 +313,7 @@ def build(output: Path) -> None:
         verify_wheel(wheel, source, project)
         artifacts = {path: sha256(path) for path in (sdist, wheel)}
         for path, digest in artifacts.items():
-            smoke_install(path, digest, scratch / f"smoke-{path.suffix[1:]}", project["version"])
+            smoke_install(path, digest, scratch / f"smoke-{path.suffix[1:]}", project["version"], project["scripts"])
             print(f"Install smoke passed: {path.name}")
         output.mkdir(parents=True, exist_ok=True)
         for path, digest in artifacts.items():

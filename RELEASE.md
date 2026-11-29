@@ -28,18 +28,18 @@ config/image validation, whitespace checks, and static release-contract checks.
 
 ## Release assets
 
-If `v0.14.9` is published, look for these four files in
+If `v0.14.10` is published, look for these four files in
 [GitHub Releases](https://github.com/starhound/palimpsest-memory/releases):
 
 | File | Purpose |
 | --- | --- |
-| `palimpsest_memory-0.14.9-py3-none-any.whl` | Python wheel |
-| `palimpsest_memory-0.14.9.tar.gz` | Python source distribution |
+| `palimpsest_memory-0.14.10-py3-none-any.whl` | Python wheel |
+| `palimpsest_memory-0.14.10.tar.gz` | Python source distribution |
 | `palimpsest-memory-linux-amd64.tar.gz` | Offline Docker image for Linux `amd64` |
 | `SHA256SUMS` | SHA-256 checksums for the other three files |
 
 GHCR is intended to serve the same staged Linux `amd64` image as
-`ghcr.io/starhound/palimpsest-memory:0.14.9`, without a rebuild. This release
+`ghcr.io/starhound/palimpsest-memory:0.14.10`, without a rebuild. This release
 does not publish Palimpsest to PyPI. A tag, a draft release, or a private
 Actions artifact is not a public release. If the assets are not available,
 use the [source quickstart](README.md#quickstart) from an accessible checkout.
@@ -57,12 +57,12 @@ sha256sum --check --strict SHA256SUMS
 ```sh
 python3 -m venv .venv
 . .venv/bin/activate
-python -m pip install ./palimpsest_memory-0.14.9-py3-none-any.whl
+python -m pip install ./palimpsest_memory-0.14.10-py3-none-any.whl
 DEMO_DIR="$(mktemp -d "${TMPDIR:-/tmp}/palimpsest-demo.XXXXXX")"
 palimpsest-cli --db "$DEMO_DIR/memory.sqlite3" health
 ```
 
-To install the sdist instead, use `python -m pip install ./palimpsest_memory-0.14.9.tar.gz`
+To install the sdist instead, use `python -m pip install ./palimpsest_memory-0.14.10.tar.gz`
 in a fresh virtual environment after checking the same manifest. Pip may
 fetch Python dependencies or build tools; this is not a PyPI install of
 Palimpsest itself. With either package installed, skip the source install in
@@ -70,13 +70,47 @@ the [quickstart](README.md#quickstart) and continue at the `DEMO_DIR` command.
 That SQLite walkthrough needs no extras; install the relevant extras for MCP,
 additional code grammars, or audit signing.
 
+### Update an existing installation
+
+With the wheel-installed virtual environment active, check the published stable
+release, or apply the update explicitly:
+
+```sh
+palimpsest update --check
+palimpsest update
+```
+
+The updater reads the canonical public GitHub release anonymously. It only
+applies immutable stable releases, verifies the exact wheel against GitHub's
+asset digest and the release checksum manifest, and keeps the prior verified
+wheel for rollback. Apply requires the current install to match its published
+wheel, not just its version number. The updater does not upgrade dependencies;
+if prerequisites changed, prepare a fresh virtual environment instead of
+updating in place. Rollback handles reported install or verification failures,
+not a process or machine crash during pip replacement. The checksums verify
+bytes against GitHub's immutable release records; they are not a signature.
+
+The updater replaces only the wheel in the active virtual environment. It does
+not refresh host copies of either provider. Re-run `palimpsest install openclaw`
+against the updated wheel to refresh its managed copy. For Hermes, re-run
+`palimpsest install hermes` with the same profile and authority options; only
+receipt-owned, unmodified modules or an exact matching install can be reused.
+See [Hermes setup and credentials](docs/site/hermes-credentials.md) and the
+[OpenClaw plugin guide](integrations/openclaw/README.md).
+
+For a source checkout or a service with its own deployment procedure, use
+`palimpsest update --stage-only` to download the verified wheel without applying
+it. The updater does not change memory data, restart services, activate agent
+plugins, or recreate containers. Keep existing mounts and configuration when
+moving a Docker or systemd deployment to a new version.
+
 ### Run the Docker image
 
 After the image is public, use the versioned registry tag:
 
 ```sh
-docker pull --platform linux/amd64 ghcr.io/starhound/palimpsest-memory:0.14.9 &&
-  IMAGE=ghcr.io/starhound/palimpsest-memory:0.14.9
+docker pull --platform linux/amd64 ghcr.io/starhound/palimpsest-memory:0.14.10 &&
+  IMAGE=ghcr.io/starhound/palimpsest-memory:0.14.10
 ```
 
 For an offline machine, download and verify the four files as above before
@@ -86,7 +120,7 @@ Do not proceed to the smoke test if the pull or load failed.
 ```sh
 sha256sum --check --strict SHA256SUMS &&
   docker image load --input ./palimpsest-memory-linux-amd64.tar.gz &&
-  IMAGE=palimpsest-memory:0.14.9
+  IMAGE=palimpsest-memory:0.14.10
 ```
 
 With either image, run a disposable SQLite health check without opening a port
@@ -108,13 +142,13 @@ vector projections are not additional authorities.
 ## Promote a verified release
 
 1. While the target repository is private, tag the exact `main` candidate
-   with an unused `v0.14.9-rc.N` tag (replace `N` with a positive integer).
+   with an unused `v0.14.10-rc.N` tag (replace `N` with a positive integer).
    Dispatch `local-ui.yml` on `main` and verify it and `Tagged release gates`
    passed for that same commit. Record both run IDs and confirm the tagged
    run's staged artifact exists and has not expired. The upload is retained
    for 14 days.
 2. Dispatch `publish-release.yml` (shown as **Promote a verified release**) on
-   `main` with `version=0.14.9` (no `v`), `release_run_id` set to that successful
+   `main` with `version=0.14.10` (no `v`), `release_run_id` set to that successful
    tagged run ID, `browser_run_id` set to the successful Local UI dispatch run
    ID, and `publish=false`. The rehearsal checks both runs' identities
    and all staged files without pushing an image or creating a release. If the
@@ -140,7 +174,7 @@ vector projections are not additional authorities.
    fail with HTTP 403 on shared runners.
 4. After explicit publication approval and a [disclosure review](docs/public-release-checklist.md)
    of the repository and its Actions history, make the same clean repository
-   public, and create `v0.14.9` at the already-verified `main` commit. Verify
+   public, and create `v0.14.10` at the already-verified `main` commit. Verify
    the tag resolves to that exact SHA. Never move a stable tag.
 5. Dispatch the same workflow on `main` using the same version and both run
    IDs, explicitly setting `publish=true`, then have a required reviewer approve

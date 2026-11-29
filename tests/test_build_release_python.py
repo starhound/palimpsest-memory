@@ -1,5 +1,6 @@
 """Release packaging contract (the full install smoke runs in the artifact builder)."""
 
+import json
 import subprocess
 import tempfile
 import unittest
@@ -7,6 +8,9 @@ import zipfile
 from pathlib import Path
 
 from scripts import build_release_python as release
+
+ROOT = Path(__file__).resolve().parents[1]
+PLUGIN = ROOT / "integrations" / "openclaw"
 
 
 class CommittedSourceTests(unittest.TestCase):
@@ -62,4 +66,52 @@ class ArchiveValidationTests(unittest.TestCase):
             wheel = scratch / "palimpsest_memory-1.0-py3-none-any.whl"
             wheel.write_bytes(b"intentionally invalid wheel")
             with self.assertRaisesRegex(ValueError, "SHA-256 mismatch"):
-                release.smoke_install(wheel, "0" * 64, scratch, "1.0")
+                release.smoke_install(wheel, "0" * 64, scratch, "1.0", {})
+
+    def test_smoke_verifies_every_declared_entry_point_and_bundled_plugin_metadata(self):
+        # The install smoke must fail on missing launchers or drifted plugin
+        # metadata, not only on the palimpsest-cli happy path.
+        self.assertIn("sys.argv[3]", release.SMOKE)
+        self.assertIn("entry_points", release.SMOKE)
+        self.assertIn("installed_scripts == expected_scripts", release.SMOKE)
+        self.assertIn("plugin_package['license'] == 'MIT'", release.SMOKE)
+
+
+class BundledOpenClawPackageTests(unittest.TestCase):
+    def test_plugin_package_declares_engine_license_and_supported_node_range(self):
+        package = json.loads((PLUGIN / "package.json").read_text(encoding="utf-8"))
+        self.assertIs(package["private"], True)
+        self.assertEqual(package["license"], "MIT")
+        # OpenClaw's own engines expression; Node 22, 23 and 25 are unsupported.
+        self.assertEqual(package["engines"]["node"], ">=24.16.0 <25 || >=26.1.0")
+        self.assertEqual(sorted(package["files"]), ["README.md", "index.js", "lib/", "openclaw.plugin.json"])
+        self.assertNotIn("tests", {entry.rstrip("/") for entry in package["files"]})
+
+    def test_plugin_readme_documents_node_floor_and_activation_token_modes(self):
+        text = (PLUGIN / "README.md").read_text(encoding="utf-8")
+        self.assertIn("24.16.0+", text)
+        self.assertIn("26.1.0+", text)
+        self.assertNotIn("Node.js 22+", text)
+        # CLI activation requires both exact roles; a manually installed plugin
+        # keeps an explicit degraded/unavailable mode instead of falling back.
+        self.assertIn("requires both `PALIMPSEST_READ_TOKEN` and `PALIMPSEST_WRITE_TOKEN`", text)
+        self.assertIn("`read` and `write` role", text)
+        self.assertIn("`degraded`", text)
+        self.assertIn("`unavailable`", text)
+        self.assertIn("MIT", text)
+
+    def test_release_stage_bundles_plugin_assets_but_never_tests(self):
+        bundled = {name for name in release.FIXED_SOURCE if name.startswith("integrations/openclaw/")}
+        self.assertEqual(bundled, {
+            "integrations/openclaw/README.md",
+            "integrations/openclaw/index.js",
+            "integrations/openclaw/lib/authority.js",
+            "integrations/openclaw/lib/config.js",
+            "integrations/openclaw/lib/framing.js",
+            "integrations/openclaw/lib/mcp-client.js",
+            "integrations/openclaw/lib/plugin.js",
+            "integrations/openclaw/lib/recall.js",
+            "integrations/openclaw/openclaw.plugin.json",
+            "integrations/openclaw/package.json",
+        })
+        self.assertFalse([name for name in release.FIXED_SOURCE if "/tests/" in name])

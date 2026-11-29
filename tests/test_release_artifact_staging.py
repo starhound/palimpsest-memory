@@ -105,10 +105,13 @@ class ReleaseArtifactWorkflowTests(unittest.TestCase):
             subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
             inputs = ("Dockerfile", ".dockerignore", "compose.yaml", "pyproject.toml", "README.md",
                       "LICENSE", "palimpsest/module.py", "adapters/module.py", "contracts/module.py",
+                      "integrations/openclaw/README.md", "integrations/openclaw/index.js",
+                      "integrations/openclaw/lib/plugin.js", "integrations/openclaw/openclaw.plugin.json",
+                      "integrations/openclaw/package.json", "integrations/openclaw/tests/plugin.test.js",
                       "evaluation/manifest.json")
             for name in inputs:
                 path = repo / name
-                path.parent.mkdir(exist_ok=True)
+                path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text('[project]\nversion="0.14.8"\n' if name == "pyproject.toml" else "committed")
             subprocess.run(["git", "add", "."], cwd=repo, check=True)
             subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
@@ -126,8 +129,9 @@ class ReleaseArtifactWorkflowTests(unittest.TestCase):
                 docker() {
                   case "$*" in
                     'compose build palimpsest')
-                      [[ "$PWD" != "$WORKSPACE_FIXTURE" && ! -e .git && ! -e .env && ! -e palimpsest/.env && ! -e evaluation ]]
-                      [[ "$(<README.md)" == committed && -f Dockerfile && -f compose.yaml ]]
+                      [[ "$PWD" != "$WORKSPACE_FIXTURE" && ! -e .git && ! -e .env && ! -e palimpsest/.env && ! -e evaluation ]] || return 9
+                      [[ "$(<README.md)" == committed && -f Dockerfile && -f compose.yaml ]] || return 9
+                      [[ -f integrations/openclaw/lib/plugin.js && -f integrations/openclaw/openclaw.plugin.json && ! -e integrations/openclaw/tests ]] || return 9
                       [[ "$DOCKER_DEFAULT_PLATFORM" == linux/amd64 && "$PALIMPSEST_PACKAGE_VERSION" == 0.14.8 ]];;
                     'compose config --images') echo palimpsest-memory:fixture;;
                     'image inspect '*) echo "${IMAGE_PLATFORM_FIXTURE:-linux/amd64}";;

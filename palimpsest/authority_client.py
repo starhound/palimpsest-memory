@@ -1,0 +1,133 @@
+"""Bounded loopback MCP client for the Palimpsest OpenSearch authority."""
+from __future__ import annotations
+
+import ipaddress
+import json
+import math
+import secrets
+from urllib.error import HTTPError
+from urllib.parse import urlsplit
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
+
+
+class AuthorityClientError(RuntimeError):
+    """Authority could not be identified or the requested operation did not complete."""
+
+
+_READ_TOOLS = frozenset({'memory_health', 'memory_usage', 'memory_search_hybrid',
+                         'memory_browse', 'memory_inspect'})
+_WRITE_TOOLS = frozenset({'memory_remember', 'memory_correct', 'memory_forget'})
+_MAX_RESPONSE_BYTES = 1_048_576
+
+
+class _NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def _endpoint(value: str) -> str:
+    try:
+        parsed = urlsplit(value)
+        host = ipaddress.ip_address(parsed.hostname or '')
+        port = parsed.port
+        valid = (parsed.scheme == 'http' and host.is_loopback and port is not None
+                 and 0 < port <= 65535 and parsed.path == '/mcp' and value.isascii()
+                 and parsed.username is None and parsed.password is None
+                 and not any(c.isspace() or c in '#?\\' for c in value))
+    except (ValueError, TypeError, AttributeError):
+        valid = False
+    if not valid:
+        raise AuthorityClientError('Authority endpoint must be an explicit loopback HTTP /mcp URL.')
+    return value
+
+
+def _credential(value: str) -> str:
+    if not isinstance(value, str) or not 32 <= len(value) <= 8192 or any(not 33 <= ord(c) <= 126 for c in value):
+        raise AuthorityClientError('A valid dedicated authority credential is required.')
+    return value
+
+
+class AuthorityClient:
+    def __init__(self, endpoint: str, namespace: str, workspace: str, read_token: str,
+                 write_token: str | None = None, *, timeout: float = 4.):
+        self.endpoint = _endpoint(endpoint)
+        if any(not isinstance(part, str) or not part or len(part) > 256
+               or part.strip() != part for part in (namespace, workspace)):
+            raise AuthorityClientError('An exact authority namespace and workspace are required.')
+        if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not math.isfinite(timeout) or not 0 < timeout <= 30:
+            raise AuthorityClientError('Authority timeout must be greater than zero and at most 30 seconds.')
+        self.namespace, self.workspace = namespace, workspace
+        self._read_token = _credential(read_token)
+        self._write_token = None if write_token is None else _credential(write_token)
+        if self._write_token is not None and secrets.compare_digest(self._read_token, self._write_token):
+            raise AuthorityClientError('Authority read and write credentials must differ.')
+        self._timeout = timeout
+        self._opener = build_opener(ProxyHandler({}), _NoRedirect())
+
+    def health(self, *, write: bool = False) -> dict:
+        token = self._write_token if write else self._read_token
+        if token is None:
+            raise AuthorityClientError('This client has no authority write credential.')
+        status = self._rpc('memory_health', {}, token)
+        dimension = status.get('embedding_dimension')
+        if (status.get('status') != 'ok' or status.get('engine') != 'Palimpsest'
+                or status.get('memory_backend') != 'opensearch' or status.get('authoritative') is not True
+                or status.get('namespace') != self.namespace or status.get('workspace') != self.workspace
+                or type(dimension) is not int or dimension < 1):
+            raise AuthorityClientError('The server did not confirm the configured OpenSearch authority scope.')
+        if status.get('credential_role') != ('write' if write else 'read'):
+            raise AuthorityClientError('The server did not confirm the dedicated credential role.')
+        return status
+
+    def call(self, tool: str, arguments: dict) -> dict:
+        if not isinstance(arguments, dict):
+            raise AuthorityClientError('Invalid memory tool arguments.')
+        if tool == 'memory_health' and not arguments:
+            return self.health()
+        if tool in _WRITE_TOOLS:
+            if self._write_token is None:
+                raise AuthorityClientError('This client has no authority write credential.')
+            self.health(write=True)  # No mutation is sent until this credential sees the exact authority.
+            return self._rpc(tool, arguments, self._write_token)
+        if tool in _READ_TOOLS and tool != 'memory_health':
+            return self._rpc(tool, arguments, self._read_token)
+        raise AuthorityClientError('Unsupported authority memory operation.')
+
+    def _rpc(self, tool: str, arguments: dict, token: str) -> dict:
+        request_id = secrets.token_hex(16)
+        try:
+            body = json.dumps({'jsonrpc': '2.0', 'id': request_id, 'method': 'tools/call',
+                               'params': {'name': tool, 'arguments': arguments}}, allow_nan=False).encode()
+            request = Request(self.endpoint, data=body, headers={
+                'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json',
+                'Accept': 'application/json, text/event-stream',
+            })
+            with self._opener.open(request, timeout=self._timeout) as response:
+                if response.status != 200 or response.headers.get_content_type() != 'application/json':
+                    raise ValueError('unexpected transport response')
+                raw = response.read(_MAX_RESPONSE_BYTES + 1)
+            if len(raw) > _MAX_RESPONSE_BYTES:
+                raise ValueError('response exceeds bounds')
+            envelope = json.loads(raw)
+            if envelope['jsonrpc'] != '2.0' or envelope['id'] != request_id or 'error' in envelope:
+                raise ValueError('invalid RPC response')
+            result = envelope['result']
+            if result.get('isError') is True:
+                raise ValueError('tool rejected request')
+            data = result.get('structuredContent')
+            if 'structuredContent' not in result:
+                # Some supported FastMCP versions serialize untyped dict tools
+                # as a single text part even with json_response enabled.
+                parts = result.get('content')
+                if (isinstance(parts, list) and len(parts) == 1 and isinstance(parts[0], dict)
+                        and parts[0].get('type') == 'text' and isinstance(parts[0].get('text'), str)):
+                    data = json.loads(parts[0]['text'])
+            if not isinstance(data, dict):
+                raise ValueError('object response required')
+            return data
+        except HTTPError as error:
+            error.close()
+            raise AuthorityClientError('Authority HTTP request was refused.') from None
+        except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError):
+            # Response bodies and transport errors can include memory content or credentials.
+            raise AuthorityClientError('Authority operation refused or unconfirmed; inspect before retrying a write.') from None

@@ -1,0 +1,143 @@
+"""Real HTTP tests for the agent-host authority transport (no live memory)."""
+import json
+import socket
+import threading
+import time
+import unittest
+from contextlib import contextmanager
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from palimpsest.authority_client import AuthorityClient, AuthorityClientError
+
+
+@contextmanager
+def authority_fixture(override=None, redirect=None):
+    calls = []
+    health = {'status': 'ok', 'engine': 'Palimpsest', 'memory_backend': 'opensearch',
+              'authoritative': True, 'namespace': 'agent/default', 'workspace': 'profile',
+              'embedding_dimension': 768}
+    health.update(override or {})
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, format, *args):
+            pass
+
+        def do_POST(self):
+            request = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+            tool = request['params']['name']
+            calls.append((self.path, self.headers['Authorization'], tool))
+            if redirect:
+                self.send_response(307)
+                self.send_header('Location', redirect)
+                self.end_headers()
+                return
+            if tool == 'memory_health':
+                role = 'write' if self.headers['Authorization'] == 'Bearer ' + 'w' * 32 else 'read'
+                data = {'credential_role': role, **health}
+            else:
+                data = {'id': 'x', 'revision': 7}
+            envelope = {'jsonrpc': '2.0', 'id': request['id'], 'result': {'structuredContent': data}}
+            raw = json.dumps(envelope).encode()
+            self.send_response(200)
+            self.send_header('Content-Type', 'application/json')
+            self.send_header('Content-Length', str(len(raw)))
+            self.end_headers()
+            self.wfile.write(raw)
+
+    with ThreadingHTTPServer(('127.0.0.1', 0), Handler) as server:
+        thread = threading.Thread(target=server.serve_forever, kwargs={'poll_interval': .02}, daemon=True)
+        thread.start()
+        try:
+            yield f'http://127.0.0.1:{server.server_port}/mcp', calls
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+class AuthorityClientTests(unittest.TestCase):
+    def client(self, url, write: str | None = 'w' * 32):
+        return AuthorityClient(url, 'agent/default', 'profile', 'r' * 32, write, timeout=2)
+
+    def test_write_uses_dedicated_credential_and_rechecks_scope_before_mutation(self):
+        with authority_fixture() as (url, calls):
+            client = self.client(url)
+            self.assertEqual(client.health()['embedding_dimension'], 768)
+            self.assertEqual(client.call('memory_correct', {'id': 'x', 'expected_revision': 6}),
+                             {'id': 'x', 'revision': 7})
+            self.assertEqual(calls, [('/mcp', 'Bearer ' + 'r' * 32, 'memory_health'),
+                                     ('/mcp', 'Bearer ' + 'w' * 32, 'memory_health'),
+                                     ('/mcp', 'Bearer ' + 'w' * 32, 'memory_correct')])
+
+    def test_wrong_backend_or_scope_never_receives_mutation(self):
+        for configuration in ({'workspace': 'something-else'}, {'authoritative': False},
+                              {'credential_role': 'read'}, {'credential_role': None}):
+            with self.subTest(configuration=configuration), authority_fixture(configuration) as (url, calls):
+                with self.assertRaises(AuthorityClientError):
+                    self.client(url).call('memory_forget', {'id': 'x', 'expected_revision': 1})
+                self.assertEqual([call[2] for call in calls], ['memory_health'])
+
+    def test_read_only_client_cannot_dispatch_a_write(self):
+        with authority_fixture() as (url, calls):
+            with self.assertRaises(AuthorityClientError):
+                self.client(url, write=None).call('memory_forget', {'id': 'x', 'expected_revision': 1})
+            self.assertFalse(calls)
+
+    def test_redirect_is_refused_without_forwarding_secret(self):
+        with authority_fixture() as (destination, dest_calls), authority_fixture(redirect=destination) as (url, calls):
+            with self.assertRaises(AuthorityClientError):
+                self.client(url).health()
+            self.assertEqual(len(calls), 1)
+            self.assertFalse(dest_calls)
+
+    def test_native_mcp_http_lifecycle_through_the_client(self):
+        try:
+            import uvicorn
+            from adapters.opensearch_authority_mcp import AuthorityCredentials, create_authority_app
+        except ModuleNotFoundError as error:
+            if error.name in {'mcp', 'uvicorn'}:
+                self.skipTest('install the MCP extra to exercise the real HTTP envelope')
+            raise
+        from palimpsest.opensearch_authority import OpenSearchAuthority
+        from tests.test_opensearch_authority import Embeddings, OpenSearchFixture
+
+        scope = ('agent/default', 'profile')
+        store = OpenSearchAuthority(OpenSearchFixture(), Embeddings(), *scope)
+        store.initialize()
+        app = create_authority_app(store, AuthorityCredentials('r' * 32, 'w' * 32, scope[1]))
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+            listener.bind(('127.0.0.1', 0))
+            host, port = listener.getsockname()
+            server = uvicorn.Server(uvicorn.Config(app, host=host, port=port, log_level='critical'))
+            task = threading.Thread(target=server.run, kwargs={'sockets': [listener]}, daemon=True)
+            task.start()
+            try:
+                deadline = time.monotonic() + 5
+                while not server.started and task.is_alive() and time.monotonic() < deadline:
+                    time.sleep(.01)
+                self.assertTrue(server.started, 'disposable native MCP listener did not start')
+                client = self.client(f'http://{host}:{port}/mcp')
+                self.assertEqual(client.health()['credential_role'], 'read')
+                self.assertEqual(client.health(write=True)['credential_role'], 'write')
+                created = client.call('memory_remember', {'content': 'Tin Petal is a fixture project.',
+                                      'source': 'host-integration-test', 'request_id': 'native-http-fixture'})
+                record = created['id']
+                self.assertEqual(created['revision'], 1)
+                self.assertIn(record, [row['id'] for row in client.call('memory_search_hybrid', {
+                    'query': 'Tin Petal', 'prefetch': True})['results']])
+                correction = {'id': record, 'expected_revision': 1, 'content': 'Tin Petal is an isolated fixture.',
+                              'source': 'host-integration-test'}
+                self.assertEqual(client.call('memory_correct', correction)['revision'], 2)
+                with self.assertRaises(AuthorityClientError):
+                    client.call('memory_correct', correction)
+                self.assertEqual(client.call('memory_forget', {'id': record, 'expected_revision': 2})['status'], 'deleted')
+                self.assertFalse(client.call('memory_search_hybrid', {'query': 'Tin Petal'})['results'])
+            finally:
+                server.should_exit = True
+                task.join(5)
+                self.assertFalse(task.is_alive(), 'disposable listener did not stop')
+
+    def test_rejects_remote_and_credential_bearing_urls(self):
+        for url in ('http://example.invalid/mcp', 'http://localhost.example.invalid/mcp',
+                    'http://user:secret@127.0.0.1:34123/mcp', 'http://127.0.0.1:34123/mcp?token=secret'):
+            with self.subTest(url=url), self.assertRaises(AuthorityClientError):
+                self.client(url)

@@ -46,6 +46,8 @@ class NativeMcpTests(unittest.TestCase):
             self.assertEqual({t['name'] for t in tools}, {'memory_health', 'memory_usage', 'memory_search_hybrid', 'memory_inspect', 'memory_browse',
                              'memory_remember', 'memory_correct', 'memory_forget'})
             self.assertTrue(call('memory_health')['structuredContent']['authoritative'])
+            self.assertEqual(call('memory_health')['structuredContent']['credential_role'], 'read')
+            self.assertEqual(call('memory_health', token=write)['structuredContent']['credential_role'], 'write')
             payload = {'content': 'Copper Orchid is the fixture project.', 'source': 'test', 'request_id': 'http-fixture'}
             self.assertTrue(call('memory_remember', payload)['isError'])
             self.assertTrue(call('memory_remember', dict(payload, workspace='forged'), write)['isError'])
