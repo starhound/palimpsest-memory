@@ -37,9 +37,14 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
-packages = ["palimpsest", "adapters", "contracts", "integrations.openclaw"]
+packages = ["palimpsest", "adapters", "contracts", "integrations", "integrations.hermes", "integrations.openclaw", "integrations.opencode", "integrations.claude_code", "integrations.codex"]
 
 [tool.setuptools.package-data]
-palimpsest = ["data/*.json", "data/hermes-memory-provider-store-a428f534.patch"]
+palimpsest = ["data/*.json"]
+integrations = ["README.md"]
+"integrations.hermes" = ["README.md", "data/hermes-memory-provider-store-a428f534.patch"]
+"integrations.opencode" = ["README.md"]
+"integrations.claude_code" = ["README.md"]
+"integrations.codex" = ["README.md"]
 "integrations.openclaw" = ["README.md", "index.js", "lib/*.js", "openclaw.plugin.json", "package.json"]
 adapters = ["mcp_presentation.json", "local_ui.html", "local_ui.js", "local_ui_assets/*.js", "local_ui_assets/*.css", "local_ui_assets/*.txt", "local_ui_assets/map/*.svg", "local_ui_assets/providers/*.svg", "local_ui_assets/providers/*.png", "local_ui_assets/fonts/*.woff2", "local_ui_assets/fonts/*.txt"]

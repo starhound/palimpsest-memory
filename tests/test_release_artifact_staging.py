@@ -105,6 +105,10 @@ class ReleaseArtifactWorkflowTests(unittest.TestCase):
             subprocess.run(["git", "init", "-q"], cwd=repo, check=True)
             inputs = ("Dockerfile", ".dockerignore", "compose.yaml", "pyproject.toml", "README.md",
                       "LICENSE", "palimpsest/module.py", "adapters/module.py", "contracts/module.py",
+                      "integrations/__init__.py", "integrations/README.md",
+                      "integrations/hermes/__init__.py", "integrations/hermes/data/hermes-memory-provider-store-a428f534.patch",
+                      "integrations/opencode/__init__.py", "integrations/claude_code/__init__.py",
+                      "integrations/codex/__init__.py", "integrations/openclaw/__init__.py", "integrations/openclaw/setup.py",
                       "integrations/openclaw/README.md", "integrations/openclaw/index.js",
                       "integrations/openclaw/lib/plugin.js", "integrations/openclaw/openclaw.plugin.json",
                       "integrations/openclaw/package.json", "integrations/openclaw/tests/plugin.test.js",

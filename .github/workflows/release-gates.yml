@@ -97,6 +97,9 @@ jobs:
           # Never send the runner checkout, Hermes checkout, build products, or runtime state to Docker.
           git archive HEAD -- Dockerfile .dockerignore compose.yaml pyproject.toml README.md LICENSE \
             palimpsest adapters contracts \
+            integrations/__init__.py integrations/README.md \
+            integrations/hermes integrations/opencode integrations/claude_code integrations/codex \
+            integrations/openclaw/__init__.py integrations/openclaw/setup.py \
             integrations/openclaw/README.md integrations/openclaw/index.js \
             integrations/openclaw/lib integrations/openclaw/openclaw.plugin.json integrations/openclaw/package.json \
             | tar -xf - -C "$context"
