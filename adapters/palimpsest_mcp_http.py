@@ -27,6 +27,7 @@ from adapters.mcp_http_admission import (
     McpHttpAdmissionMiddleware,
 )
 from contracts.operations import validate
+from palimpsest.opensearch_credentials import CredentialRegistryUnavailable
 from palimpsest.security import AuthenticationError
 from palimpsest.service import Service
 from palimpsest.store import (
@@ -94,6 +95,9 @@ class RegistryAuthMiddleware:
         except AuthenticationError:
             await JSONResponse({'error': 'unauthorized'}, status_code=401,
                                headers={'WWW-Authenticate': 'Bearer'})(scope, receive, send)
+            return
+        except CredentialRegistryUnavailable:
+            await JSONResponse({'error': 'authority_unavailable'}, status_code=503)(scope, receive, send)
             return
         if any(name.lower() in _SCOPE_HEADERS for name, _ in headers):
             await JSONResponse({'error': 'scope is server-controlled'}, status_code=403)(scope, receive, send)

@@ -21,6 +21,7 @@ from starlette.responses import JSONResponse
 
 from palimpsest.authority_usage import AuthorityUsage
 from palimpsest.opensearch_authority import SCHEMA, WriteConflict
+from palimpsest.opensearch_credentials import CredentialRegistryUnavailable
 from palimpsest.security import AuthenticationError
 
 from .http_admission import (
@@ -156,6 +157,21 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
     if any(callback is not None and not callable(callback) for callback in (audit_checkpoint_signer, audit_checkpoint_verifier)):
         raise ValueError('audit callbacks must be callable')
 
+    def reauthenticate(method, *args, **kwargs):
+        # Translate only authentication failures, before any tool side effects.
+        try:
+            return method(*args, **kwargs)
+        except CredentialRegistryUnavailable:
+            raise ToolError('credential registry unavailable') from None
+        except AuthenticationError:
+            raise ToolError('unauthorized') from None
+
+    def authenticate_role(token):
+        return reauthenticate(credentials.authenticate, token, workspace=store.workspace)
+
+    def authenticate_principal(token):
+        return reauthenticate(credentials.authenticate_principal, token, store.workspace)
+
     async def run(method, *args, write=False, operation=None, report_role=False, correction_actor=False):
         context = _request_authorization.get()
         if context is None or context[0] is not service:
@@ -163,12 +179,11 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
         audit_write = write and operation not in (None, 'candidate_inspect', 'evidence_read', 'evidence_verify')
         principal = credentials.writer_label
         if (correction_actor or (audit_write and audit_chain is not None)) and hasattr(credentials, 'authenticate_principal'):
-            actor = await anyio.to_thread.run_sync(credentials.authenticate_principal, context[1], store.workspace,
-                                                  limiter=limiter)
+            actor = await anyio.to_thread.run_sync(authenticate_principal, context[1], limiter=limiter)
             principal = actor.principal_id
             role = 'write' if actor.role in ('admin', 'read-write') else 'read'
         else:
-            role = await authenticate(context[1])
+            role = await anyio.to_thread.run_sync(authenticate_role, context[1], limiter=limiter)
         if write and role != 'write':
             raise ToolError('write credential required')
         if correction_actor:
@@ -365,7 +380,7 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
                 raise ToolError('unauthorized')
             if not hasattr(credentials, 'authenticate_principal'):
                 raise ToolError('admin credential required')
-            actor = credentials.authenticate_principal(context[1], store.workspace)
+            actor = authenticate_principal(context[1])
             if actor.role != 'admin' or actor.workspace != store.workspace:
                 raise ToolError('admin credential required')
             if audit_checkpoint_signer is None:
@@ -389,8 +404,7 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
                 raise ToolError('unauthorized')
             if not hasattr(credentials, 'authenticate_principal'):
                 return None
-            return await anyio.to_thread.run_sync(credentials.authenticate_principal, context[1], store.workspace,
-                                                  limiter=limiter)
+            return await anyio.to_thread.run_sync(authenticate_principal, context[1], limiter=limiter)
 
         if literal_bsc.strict_sources:
             @server.tool(annotations=ToolAnnotations(readOnlyHint=False))
@@ -443,11 +457,11 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
             if context is None or context[0] is not service:
                 raise ToolError('unauthorized')
             if hasattr(credentials, 'authenticate_principal'):
-                principal = credentials.authenticate_principal(context[1], store.workspace)
+                principal = authenticate_principal(context[1])
                 if principal.role not in ('admin', 'read-write'):
                     raise ToolError('write credential required')
                 return principal.principal_id
-            if credentials.authenticate(context[1], workspace=store.workspace) != 'write':
+            if authenticate_role(context[1]) != 'write':
                 raise ToolError('write credential required')
             return credentials.writer_label
 
@@ -474,7 +488,7 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
             context = _request_authorization.get()
             if context is None or context[0] is not service:
                 raise AuthenticationError('unauthorized')
-            return credentials.authenticate_principal(context[1], store.workspace)
+            return authenticate_principal(context[1])
 
         register_credential_management_tools(server, registry, current_principal, workspace=store.workspace)
         if document_runtime is not None:

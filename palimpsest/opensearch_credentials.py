@@ -38,10 +38,25 @@ def _now() -> str:
     return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
 
-class OpenSearchCredentialRegistry:
-    """Store credential records in a dedicated, concrete OpenSearch index."""
+class CredentialRegistryUnavailable(RuntimeError):
+    """Authentication could not establish a reliable registry result."""
 
-    def __init__(self, backend: Any, namespace: str, workspace: str):
+
+class OpenSearchCredentialRegistry:
+    """Store credential records in a dedicated, concrete OpenSearch index.
+
+    V1 defaults to the first active match in document-ID and credential-list
+    order. Opt in to reject_ambiguous_tokens only after reviewing existing
+    digests: any repeated matching digest, even revoked, denies authentication.
+    This instance-local read policy is not a migration or a write-side uniqueness
+    guarantee. V1 provisioning can still create duplicates.
+    """
+
+    def __init__(self, backend: Any, namespace: str, workspace: str, *,
+                 reject_ambiguous_tokens: bool = False):
+        if type(reject_ambiguous_tokens) is not bool:
+            raise TypeError("reject_ambiguous_tokens must be a bool")
+        self._reject_ambiguous_tokens = reject_ambiguous_tokens
         for value, name in ((namespace, "namespace"), (workspace, "workspace")):
             if not isinstance(value, str) or not value.strip() or len(value) > 256 or "\x00" in value:
                 raise ValueError(f"invalid {name}")
@@ -106,9 +121,10 @@ class OpenSearchCredentialRegistry:
     def _principal_doc_id(self, agent, deployment):
         return _sha([self.namespace, self.workspace, agent, deployment])
 
-    def _read(self, ident):
+    def _read(self, ident, *, realtime=False):
         doc_id = self._principal_doc_id(*ident)
-        doc = self.backend._request("GET", "/_doc/" + doc_id, allow_not_found=True)
+        path = "/_doc/" + doc_id + ("?realtime=true" if realtime else "")
+        doc = self.backend._request("GET", path, allow_not_found=True)
         if isinstance(doc, dict) and doc.get("found") is False:
             if doc.get("_id") != doc_id or doc.get("_index") != self.backend.index:
                 raise RuntimeError("invalid credential registry absence readback")
@@ -125,28 +141,53 @@ class OpenSearchCredentialRegistry:
             raise RuntimeError("credential CAS identity unavailable")
         return doc
 
-    def _enumerate(self):
+    def _enumerate(self, *, authentication=False):
         self.verify()
-        query = {"size": 10000, "query": {"bool": {"filter": [
+        limit = 10000
+        query = {"size": limit, "query": {"bool": {"filter": [
             {"term": {"namespace": self.namespace}}, {"term": {"workspace": self.workspace}}]}},
             "sort": [{"_id": "asc"}]}
-        response = self.backend._request("POST", "/_search", query)
-        hits = response.get("hits", {}).get("hits") if isinstance(response, dict) else None
-        if not isinstance(hits, list):
-            raise RuntimeError("invalid scoped credential enumeration")
+        path = "/_search"
+        if authentication:
+            path += "?allow_partial_search_results=false"
+            query.pop("sort")  # Completeness, not hit order, matters for authentication.
+            query.update(track_total_hits=True, _source=[*self.scope, "agent", "deployment"])
+        response = self.backend._request("POST", path, query)
+        envelope = response.get("hits") if isinstance(response, dict) else None
+        if not isinstance(envelope, dict):
+            raise RuntimeError("invalid credential enumeration envelope")
+        hits = envelope.get("hits")
+        if not isinstance(hits, list) or len(hits) >= limit:
+            raise RuntimeError("invalid or oversized scoped credential enumeration")
+        if authentication:
+            shards, total = response.get("_shards"), envelope.get("total")
+            if ("error" in response or response.get("timed_out") is not False
+                    or response.get("terminated_early", False) is not False
+                    or not isinstance(shards, dict)
+                    or any(type(shards.get(key)) is not int for key in ("total", "successful", "failed"))
+                    or shards["total"] < 1 or shards["successful"] != shards["total"] or shards["failed"] != 0
+                    or not isinstance(total, dict) or total.get("relation") != "eq"
+                    or type(total.get("value")) is not int or total["value"] != len(hits)):
+                raise RuntimeError("incomplete credential enumeration")
         docs = []
+        seen = set()
         for hit in hits:
-            source = hit.get("_source", {})
+            source = hit.get("_source") if isinstance(hit, dict) else None
+            if not isinstance(source, dict):
+                raise RuntimeError("invalid credential enumeration hit")
             ident = (source.get("agent"), source.get("deployment"))
             if (hit.get("_index") != self.backend.index or source.get("namespace") != self.namespace
                     or source.get("workspace") != self.workspace or not all(isinstance(x, str) for x in ident)
                     or hit.get("_id") != self._principal_doc_id(*ident)):
                 raise RuntimeError("credential enumeration scope mismatch")
-            current = self._read(ident)
+            if authentication and ident in seen:
+                raise RuntimeError("duplicate credential enumeration hit")
+            seen.add(ident)
+            current = self._read(ident, realtime=authentication)
             if current is not None:
                 docs.append(current)
-        if len(hits) == 10000:
-            raise RuntimeError("credential enumeration exceeded bounded result size")
+            elif authentication:
+                raise RuntimeError("missing credential principal during enumeration")
         self.verify()
         return docs
 
@@ -201,16 +242,46 @@ class OpenSearchCredentialRegistry:
             raise AuthenticationError("unauthorized")
         if workspace is not None and workspace != self.workspace:
             raise AuthenticationError("unauthorized")
-        token_hash = self._token_hash(token)
-        for doc in self._enumerate():
-            src = doc["_source"]
-            if src["revoked_at"] is not None:
-                continue
-            for cred in src["credentials"]:
-                if (cred.get("token_hash") == token_hash and cred.get("revoked_at") is None):
-                    return Principal(src["principal_id"], src["agent"], src["deployment"],
-                                     self.workspace, src["role"], cred["id"])
+        try:
+            token_hash = self._token_hash(token)
+        except UnicodeEncodeError:
+            raise AuthenticationError("unauthorized") from None
+        match = None
+        matching_digests = 0
+        try:
+            docs = self._enumerate(authentication=True)
+            for doc in sorted(docs, key=lambda doc: doc["_id"]):
+                src = doc["_source"]
+                if not self._valid_revocation(src) or not src["principal_id"]:
+                    raise RuntimeError("invalid principal state")
+                ids = set()
+                for cred in src["credentials"]:
+                    if not isinstance(cred, dict) or not self._valid_revocation(cred):
+                        raise RuntimeError("invalid credential state")
+                    ident, digest = cred.get("id"), cred.get("token_hash")
+                    if (not isinstance(ident, str) or not ident or ident in ids
+                            or not isinstance(digest, str) or len(digest) != 64
+                            or any(c not in "0123456789abcdef" for c in digest)):
+                        raise RuntimeError("invalid credential identity")
+                    ids.add(ident)
+                    if secrets.compare_digest(digest, token_hash):
+                        matching_digests += 1
+                        if match is None and src["revoked_at"] is None and cred["revoked_at"] is None:
+                            match = src, cred
+        except (RuntimeError, ValueError, TypeError, AttributeError):
+            raise CredentialRegistryUnavailable("credential registry unavailable") from None
+        if self._reject_ambiguous_tokens and matching_digests > 1:
+            raise AuthenticationError("unauthorized")
+        if match is not None:
+            src, cred = match
+            return Principal(src["principal_id"], src["agent"], src["deployment"],
+                             self.workspace, src["role"], cred["id"])
         raise AuthenticationError("unauthorized")
+
+    @staticmethod
+    def _valid_revocation(record):
+        return "revoked_at" in record and (
+            record["revoked_at"] is None or isinstance(record["revoked_at"], str))
 
     @staticmethod
     def require(principal, role, workspace=None):

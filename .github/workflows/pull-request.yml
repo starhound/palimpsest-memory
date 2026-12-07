@@ -72,6 +72,7 @@ jobs:
             tests.test_opensearch_authority_temporal tests.test_opensearch_aggregate_live \
             tests.test_opensearch_candidates tests.test_opensearch_hms_live \
             tests.test_opensearch_provenance tests.test_opensearch_credentials_live \
+            tests.test_opensearch_credentials_auth tests.test_opensearch_mcp_registry_errors \
             tests.test_opensearch_document_sync_live tests.test_opensearch_audit_live \
             tests.test_sqlite_authority_import_live tests.test_opensearch_candidate_list_mcp \
             tests.test_opensearch_local_git_document_live tests.test_opensearch_retention_receipt \
