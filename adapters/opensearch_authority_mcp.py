@@ -28,7 +28,13 @@ from .http_admission import (
     validate_body_timeout,
     validate_worker_limit,
 )
-from .mcp_http_admission import McpBodyAdmissionMiddleware, McpHttpAdmissionMiddleware
+from .mcp_execution import validate_drain_timeout
+from .mcp_http_admission import (
+    McpBodyAdmissionMiddleware,
+    McpHttpAdmissionMiddleware,
+    ShutdownAdmissionFlag,
+    install_lifespan_drain,
+)
 
 _AUDIT = logging.getLogger('palimpsest.authority.audit')
 
@@ -78,6 +84,20 @@ class LoopbackOnly:
 
 
 class AuthorityToolServer(FastMCP):
+    def __init__(self, *args, shutdown_event=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._shutdown_event = shutdown_event
+        self._active_calls = 0
+
+    async def drain_execution(self, *, timeout_ms):
+        if self._shutdown_event is not None:
+            self._shutdown_event.set()
+        with anyio.move_on_after(timeout_ms / 1000, shield=True):
+            while self._active_calls:
+                await anyio.sleep(0.01)
+            return True
+        return False
+
     async def list_tools(self):
         tools = [tool.model_copy(deep=True) for tool in await super().list_tools()]
         for tool in tools:
@@ -88,23 +108,38 @@ class AuthorityToolServer(FastMCP):
         known = next((tool for tool in await self.list_tools() if tool.name == name), None)
         if known is None or not isinstance(arguments, dict) or set(arguments) - set(known.inputSchema.get('properties', {})):
             raise ToolError('unsupported memory operation or arguments in OpenSearch authority mode')
-        return await super().call_tool(name, arguments)
+        if self._shutdown_event is None:
+            return await super().call_tool(name, arguments)
+        if self._shutdown_event.is_set():
+            raise ToolError('server shutting down; no tool invocation')
+        self._active_calls += 1
+        try:
+            return await super().call_tool(name, arguments)
+        finally:
+            self._active_calls -= 1
 
 
 def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=1048576,
                          body_timeout=10., shutdown_event=None, candidate_service=None,
                          provenance_service=None, audit_chain=None,
                          audit_checkpoint_signer=None, audit_checkpoint_verifier=None,
-                         attribution_service=None, literal_bsc=None, document_runtime=None):
+                         attribution_service=None, literal_bsc=None, document_runtime=None,
+                         drain_on_exit=False, drain_timeout_ms=1000):
     from .palimpsest_mcp_http import RegistryAuthMiddleware, _request_authorization
 
     validate_worker_limit(max_requests, 'max_requests')
     validate_body_limit(max_body_bytes)
     validate_body_timeout(body_timeout)
+    if type(drain_on_exit) is not bool:
+        raise ValueError('invalid MCP drain option; require boolean')
+    validate_drain_timeout(drain_timeout_ms)
+    if drain_on_exit and shutdown_event is None:
+        shutdown_event = ShutdownAdmissionFlag()
     # The existing middleware expects the service to expose these two attributes.
     from types import SimpleNamespace
     service = SimpleNamespace(store=store, security=credentials)
-    server = AuthorityToolServer('palimpsest-opensearch', stateless_http=True, json_response=True)
+    server = AuthorityToolServer('palimpsest-opensearch', stateless_http=True, json_response=True,
+                                 shutdown_event=shutdown_event if drain_on_exit else None)
     limiter = anyio.CapacityLimiter(max_requests)
     usage = AuthorityUsage()
 
@@ -490,6 +525,9 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
                                      principal=attribution_principal()), attribution_id, feedback_id)
 
     app = server.streamable_http_app()
+    if drain_on_exit:
+        install_lifespan_drain(app, drain_timeout_ms=drain_timeout_ms, drain_execution=server.drain_execution,
+                               logger=logging.getLogger(__name__))
     # Expose the exact registered server for local schema inventory; this does
     # not start the server or alter request handling.
     app.state.authority_mcp_server = server

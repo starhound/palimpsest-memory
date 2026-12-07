@@ -136,7 +136,7 @@ def create_app(service, *, max_requests=32, max_body_bytes=1048576, body_timeout
 
 
 def create_uvicorn_server(app, *, host, port, shutdown_event=None,
-                          drain_timeout_ms=1000, max_requests=32):
+                          drain_timeout_ms=1000, max_requests=32, authority=False):
     """Build a bounded Uvicorn server with optional signal-entry draining."""
     import asyncio
 
@@ -158,6 +158,7 @@ def create_uvicorn_server(app, *, host, port, shutdown_event=None,
         port=port,
         http=_bounded_http_protocol(request_limit),
         limit_concurrency=concurrency_limit,
+        proxy_headers=not authority,
         timeout_graceful_shutdown=(
             drain_timeout_ms / 1000 if shutdown_event is not None else None
         ),
@@ -171,9 +172,10 @@ def create_uvicorn_server(app, *, host, port, shutdown_event=None,
         def handle_exit(self, sig, frame):
             if shutdown_event is not None:
                 shutdown_event.set()
-                loop = getattr(self, "_serve_loop", None)
-                if loop is not None and not loop.is_closed():
-                    loop.call_soon_threadsafe(palimpsest_mcp.mcp.begin_execution_drain)
+                if not authority:
+                    loop = getattr(self, "_serve_loop", None)
+                    if loop is not None and not loop.is_closed():
+                        loop.call_soon_threadsafe(palimpsest_mcp.mcp.begin_execution_drain)
             super().handle_exit(sig, frame)
 
     return DrainingUvicornServer(config)
@@ -548,8 +550,12 @@ def main():
     authority = args.storage_backend == 'opensearch'
     if authority and (args.db_explicit or args.host not in ('127.0.0.1', '::1')):
         ap.error('OpenSearch authority is loopback-only and does not use --db')
-    if authority and (args.drain_on_exit or args.shutdown_timeout_ms is not None):
-        ap.error('supervised drain is not supported by OpenSearch authority mode')
+    if authority and args.shutdown_timeout_ms is not None and not args.drain_on_exit:
+        ap.error('--shutdown-timeout-ms requires --drain-on-exit in OpenSearch authority mode')
+    if authority and args.drain_on_exit and (
+        args.initialize_authority or args.bootstrap_admin or args.sync_authority_source is not None
+    ):
+        ap.error('--drain-on-exit is only supported when serving MCP HTTP')
     if args.db == '':
         ap.error('--db must not be empty')
     if args.authority_candidate_index is not None and not authority:
@@ -750,7 +756,8 @@ def main():
                                         provenance_service=evidence, audit_chain=audit,
                                         audit_checkpoint_signer=signer,
                                         audit_checkpoint_verifier=verifier, literal_bsc=literal_bsc,
-                                        attribution_service=attribution, document_runtime=documents, **kwargs)
+                                        attribution_service=attribution, document_runtime=documents,
+                                        drain_on_exit=args.drain_on_exit, drain_timeout_ms=args.drain_timeout_ms, **kwargs)
     else:
         service = Service.open_database(args.db, namespace=args.namespace,
                                         workspace=args.workspace, require_principal=True)
@@ -779,6 +786,7 @@ def main():
                 shutdown_event=shutdown_event,
                 drain_timeout_ms=args.drain_timeout_ms,
                 max_requests=args.max_requests,
+                authority=authority,
             )
             server.run()
         else:

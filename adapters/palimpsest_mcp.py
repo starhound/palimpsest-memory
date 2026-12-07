@@ -72,54 +72,17 @@ class StrictFastMCP(FastMCP):
 
     def streamable_http_app(self, *, drain_on_exit=False, drain_timeout_ms=1000):
         """Opted-in exit fences admission and waits boundedly, never cancels tools."""
-        from contextlib import asynccontextmanager
-        import anyio
+        import logging
+
         from adapters.mcp_execution import validate_drain_timeout
+        from adapters.mcp_http_admission import install_lifespan_drain
+
         validate_drain_timeout(drain_timeout_ms)
         app = super().streamable_http_app()
-        if not drain_on_exit:
-            return app
-        original_lifespan = app.router.lifespan_context
-        active_requests = 0
-
-        class ResponseDrainMiddleware:
-            async def __call__(middleware, scope, receive, send):
-                nonlocal active_requests
-                if scope['type'] != 'http':
-                    await middleware.app(scope, receive, send)
-                    return
-                active_requests += 1
-                try:
-                    await middleware.app(scope, receive, send)
-                finally:
-                    active_requests -= 1
-
-            def __init__(middleware, app):
-                middleware.app = app
-
-        app.add_middleware(ResponseDrainMiddleware)
-
-        @asynccontextmanager
-        async def lifespan(application):
-            async with original_lifespan(application) as state:
-                try:
-                    yield state
-                finally:
-                    deadline = anyio.current_time() + drain_timeout_ms / 1000
-                    workers_idle = await self.drain_execution(timeout_ms=drain_timeout_ms)
-                    # Worker occupancy ends before MCP serializes/sends its result.
-                    # Keep its session task group alive until the HTTP continuation
-                    # completes too, but do not start a second shutdown allowance.
-                    if active_requests:
-                        with anyio.move_on_after(max(0, deadline - anyio.current_time())):
-                            while active_requests:
-                                await anyio.sleep(0.01)
-                    if not workers_idle or active_requests:
-                        import logging
-                        logging.getLogger(__name__).warning(
-                            "MCP drain deadline reached; active outcomes remain unknown")
-
-        app.router.lifespan_context = lifespan
+        if drain_on_exit:
+            install_lifespan_drain(app, drain_timeout_ms=drain_timeout_ms,
+                                   drain_execution=self.drain_execution,
+                                   logger=logging.getLogger(__name__))
         return app
 
     def add_tool(self, fn, *args, **kwargs):

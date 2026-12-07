@@ -39,7 +39,7 @@ explicit `--db`, and rejects a separate vector selector.
 | Retention preview/execute, audit checkpoints | Yes | Scoped expiry, preview, and confirmation-bound tombstones; no signed audit checkpoints |
 | Automatic Hermes memory capture | Yes, against the local SQLite service | Not shipped |
 | Backup tooling | [Identity-bound SQLite backup and restore drill](recovery.md), including required evidence key sidecars | No application-level backup; use OpenSearch snapshots |
-| Supervised drain (`--drain-on-exit`) | Supported | Rejected |
+| Supervised drain (`--drain-on-exit`) | Supported | Opt in on POSIX |
 | Status | Default, full feature set | Experimental, bounded core |
 
 Choose **SQLite mode** when one host is the trust boundary, when you need
@@ -237,9 +237,11 @@ incompatible, or built for another model, dimension or scope.
 
 Admission limits still apply: `--max-requests` (1–256, default 32),
 `--max-body-bytes` (default 1 MiB) and `--body-timeout` (default 10 seconds).
-`--db`, non-loopback `--host`, `--drain-on-exit` and `--shutdown-timeout-ms` are
-rejected in this mode. Stop the process with SIGINT/SIGTERM and verify any
-in-flight mutation by inspection; there is no supervised drain.
+`--db` and non-loopback `--host` are rejected. To fence new requests and let
+active calls finish within a deadline on SIGINT/SIGTERM, opt in with
+`--drain-on-exit`. `--drain-timeout-ms` bounds each drain window;
+`--shutdown-timeout-ms` sets the total supervisor deadline. If forced shutdown
+cuts off a response, inspect authoritative state before retrying the mutation.
 
 ## Verify: handshake, health, CRUD and readback
 
@@ -497,7 +499,7 @@ have verified what changed and why.
 | Write refused, index yellow | A configured replica is unassigned | Ignore it; restore shard health or adjust replicas deliberately |
 | Search is empty but browse has records | Query did not retrieve eligible candidates, or candidates changed before readback | Treat browse as proof of relevance or weaken admission |
 | `--db` rejected | Authority mode never uses a SQLite database | Add a database path; remove the flag |
-| `--drain-on-exit` rejected | Supervised drain is not implemented for this mode | Assume graceful drain; verify in-flight writes by inspection |
+| `--drain-on-exit` rejected | Not serving on POSIX, or combined with an offline operation | Assume graceful drain; verify in-flight writes by inspection |
 | Embedding timeout | Remote embedding host slow/unreachable/TLS failure | Treat the write as successful; it is aborted and unconfirmed |
 
 Error messages are intentionally fixed and content-free. They should not echo
@@ -526,7 +528,7 @@ a bug and rotate the exposed credential.
 | SQLite schema migrations | Yes | Not applicable; mapping is fixed |
 | Credential provisioning/rotation API | Yes | Opt-in native registry via `--credential-registry-index`; offline `--bootstrap-admin` requires `--admin-agent` and `--admin-deployment` and returns a credential once on stdout. Protect that output. Static tokens remain the default. |
 | JSON HTTP `/v1/dispatch` and full viewer backend | Yes | No; separate read-only MCP viewer bridge only |
-| Supervised drain | Yes | No |
+| Supervised drain | Yes | Opt in with `--drain-on-exit` on POSIX. New calls are refused and active calls get bounded time to finish. Forced exit can leave write outcomes unknown. |
 | Hermes built-in/background memory flows | Yes, against SQLite | In a configured primary Hermes CLI session, an explicit `Remember that …` statement can enter the candidate queue with active capture consent. Review is separate. Gateway and general background capture are not equivalent. |
 | Derived vector projections | Yes | Not used; the vector is authoritative |
 
@@ -648,8 +650,8 @@ reconciled explicitly.
 - [ ] Snapshot backup and an isolated restore have been tested; the tombstone
       and snapshot retention boundary is documented.
 - [ ] Capacity, tombstone growth and reindex ownership are assigned.
-- [ ] Operators know that token rotation needs a restart and that there is no
-      supervised drain.
+- [ ] Operators have tested their configured credential rotation and shutdown
+      procedure and know how to reconcile a missing write acknowledgment.
 - [ ] No dependent workflow requires candidate review, provenance, full SQLite temporal retrieval policies,
       retention, source sync or Hermes background memory.
 
