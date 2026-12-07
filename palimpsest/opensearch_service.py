@@ -136,6 +136,11 @@ class OpenSearchService:
             self._literal_bsc_binding = (literal_bsc.repo, literal_bsc.repo.backend, literal_bsc.repo.backend.index)
         self._verify()
 
+    @property
+    def scope(self) -> tuple[str, str]:
+        """The pinned namespace and workspace for transport bindings."""
+        return self._scope
+
     def _literal_bsc_matches(self, bsc):
         repo = bsc.repo
         index = self._authority.backend.index

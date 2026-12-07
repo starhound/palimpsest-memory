@@ -23,6 +23,30 @@ explicit `--db`, and rejects a separate vector selector.
     profile or remove an existing SQLite store until the missing integration
     and migration paths are proven. See [Limitations and migration](#limitations-and-migration).
 
+## Optional in-process JSON adapter
+
+Install `palimpsest-memory[opensearch-json]` from a wheel, or install
+`.[opensearch-json]` from the source checkout. Import
+`adapters.opensearch_json.create_app` explicitly and supply a native credential
+registry and an `OpenSearchService` for the same namespace and workspace, with
+`enable_exact_revision_metadata=True`. The base install does not load the
+adapter, the operation defaults to off, and the factory opens no listener.
+
+`POST /v1/dispatch` accepts only the exact retained-revision metadata operation
+(`select_retained_revision` or `memory_select_retained_revision`) with string
+`id` and positive integer `revision`. It requires exactly one valid bearer
+Authorization header of at most 4096 characters, not a general header limit.
+Authentication is fresh on every dispatch. `/v1/dispatch/` is not redirected.
+
+`max_requests` separately caps live HTTP requests and outstanding worker calls
+per app (503 when the applicable cap is full). HTTP slots cover body receipt
+through response; worker slots cover thread-pool wait, authentication and
+execution. If the host cancels an HTTP request, its worker keeps its slot until
+completion. The adapter does not cancel admitted worker calls. `max_body_bytes`
+bounds cumulative POST body bytes. `body_timeout` is a deadline for body
+receipt only. Body checks precede routing and authentication, so 408 or 413 can
+precede 401.
+
 ## At a glance: SQLite mode versus OpenSearch authority
 
 | Concern | SQLite mode (default) | OpenSearch authority mode |

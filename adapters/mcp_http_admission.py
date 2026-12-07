@@ -120,7 +120,7 @@ class McpBodyAdmissionMiddleware:
                 message = await asyncio.wait_for(receive(), deadline - loop.time())
                 if loop.time() >= deadline:
                     raise TimeoutError
-            except TimeoutError:
+            except (asyncio.TimeoutError, TimeoutError):
                 await JSONResponse(
                     {
                         "error": {
