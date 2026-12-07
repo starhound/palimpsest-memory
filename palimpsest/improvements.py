@@ -34,6 +34,12 @@ def _utc(value):
 
 def _iso(dt): return dt.astimezone(UTC).isoformat(timespec='seconds').replace('+00:00','Z')
 
+# Include one sentinel to distinguish complete discovery from overflow.
+_REVISION_REFERENCE_CAP = 100
+_REVISION_REFERENCE_CANDIDATES = '''SELECT evidence_id, relation
+    FROM evidence_revision_attestations INDEXED BY evidence_attestation_revision
+    WHERE memory_id=? AND content_sha256=? ORDER BY evidence_id,relation LIMIT ?'''
+
 class MemoryImprovements:
     def __init__(self, store):
         self.store=store
@@ -60,6 +66,8 @@ class MemoryImprovements:
             ecols={r[1] for r in db.execute('PRAGMA table_info(immutable_evidence)')}
             for c,t in [('prev_hash','TEXT'),('chain_hash','TEXT'),('provenance_json','TEXT')]:
                 if c not in ecols: db.execute(f'ALTER TABLE immutable_evidence ADD COLUMN {c} {t}')
+            if self._has_revision_attestations(db):
+                self._index_revision_attestations(db)
             previous=None
             rows=db.execute('SELECT * FROM immutable_evidence WHERE namespace=? AND workspace=? ORDER BY created_at,id',self._scope()).fetchall()
             for row in rows:
@@ -135,14 +143,62 @@ class MemoryImprovements:
                         evidence_id TEXT NOT NULL, memory_id TEXT NOT NULL, relation TEXT NOT NULL,
                         content_sha256 TEXT NOT NULL, PRIMARY KEY(evidence_id,memory_id,relation)
                     ) WITHOUT ROWID''')
+                    self._index_revision_attestations(db)
                     db.execute('INSERT INTO evidence_revision_attestations VALUES(?,?,?,?)',
                                (row['id'],mid,relation,hashlib.sha256(target['content'].encode('utf-8')).hexdigest()))
             links=[dict(x) for x in db.execute('SELECT memory_id,relation FROM evidence_memory_links WHERE evidence_id=?',(row['id'],))]
             return self._evidence_row(row,links)
+    @staticmethod
+    def _has_revision_attestations(db):
+        return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='evidence_revision_attestations'").fetchone() is not None
+
+    @staticmethod
+    def _index_revision_attestations(db):
+        db.execute('''CREATE INDEX IF NOT EXISTS evidence_attestation_revision
+            ON evidence_revision_attestations(memory_id,content_sha256,evidence_id,relation)''')
+
+    def _discover_revision_evidence(self, memory_id, *, content_sha256):
+        """Return internal (evidence ID, relation) refs for a known exact revision.
+
+        The caller must independently authorize historical access. Store scope
+        and a matching digest are consistency checks, not access grants.
+        Empty means unavailable, no matches, or over budget (never partial on
+        overflow). This does not resolve or disclose evidence payloads.
+        """
+        if (not isinstance(memory_id, str) or not memory_id
+                or not isinstance(content_sha256, str)
+                or not re.fullmatch(r'[0-9a-f]{64}', content_sha256)):
+            raise ValueError('exact memory ID and canonical SHA-256 required')
+        with self.store.read_session(), self.store._connection() as db:
+            if not self._has_revision_attestations(db):
+                return ()
+            revision = db.execute('''SELECT m.content FROM memories m
+                WHERE m.id=? AND m.namespace=? AND m.workspace=?
+                  AND m.status IN ('active','superseded')
+                  AND m.conflict_status IS NOT 'forgotten'
+                  AND m.conflict_status IS NOT 'retention_purged'
+                  AND NOT EXISTS (SELECT 1 FROM retention r WHERE r.fact_id=m.id
+                    AND r.expires_at IS NOT NULL AND (palimpsest_instant(r.expires_at) IS NULL
+                      OR palimpsest_instant(r.expires_at)<=palimpsest_instant(?)))''',
+                (memory_id, *self._scope(), self.store._now(db))).fetchone()
+            if (not revision or not isinstance(revision[0], str)
+                    or hashlib.sha256(revision[0].encode('utf-8')).hexdigest() != content_sha256):
+                return ()
+            candidates = db.execute(_REVISION_REFERENCE_CANDIDATES,
+                (memory_id, content_sha256, _REVISION_REFERENCE_CAP + 1)).fetchall()
+            if len(candidates) > _REVISION_REFERENCE_CAP:
+                return ()
+            return tuple((eid, relation) for eid, relation in candidates if db.execute('''
+                SELECT 1 FROM evidence_memory_links l
+                JOIN immutable_evidence e ON e.id=l.evidence_id
+                WHERE l.evidence_id=? AND l.memory_id=? AND l.relation=?
+                  AND e.namespace=? AND e.workspace=?''',
+                (eid, memory_id, relation, *self._scope())).fetchone())
+
     def _read_evidence_attestation(self, evidence_id, memory_id, relation='supports'):
         """Read an exact internal receipt, withholding expired and forgotten revisions."""
         with self.store._connection() as db:
-            if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='evidence_revision_attestations'").fetchone():
+            if not self._has_revision_attestations(db):
                 return None
             row = db.execute('''SELECT a.content_sha256 FROM evidence_revision_attestations a
                 JOIN evidence_memory_links l USING (evidence_id,memory_id,relation)
