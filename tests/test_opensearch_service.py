@@ -220,6 +220,17 @@ class OpenSearchServiceTests(unittest.TestCase):
 
             _exercise_retention(self, reopen(), reopen)
 
+    def test_explicit_hold_is_rejected_before_deadline_write(self):
+        ident = self.service.dispatch('remember', _CREATE, _WRITE)['id']
+        args = {'id': ident, 'expires_at': '2000-01-01T00:00:00Z', 'expected_revision': 1}
+        with patch.object(self.authority, 'set_retention', side_effect=AssertionError('must not write')):
+            for op in ('set_retention', 'memory_set_retention'):
+                with self.subTest(operation=op), self.assertRaises(UnsupportedArgument):
+                    self.service.dispatch(op, {**args, 'policy': 'hold'}, _WRITE)
+        preview = self.service.dispatch('retention_preview', {'now': '2027-01-01T00:00:00Z'}, _READ)
+        self.assertEqual(preview['items'], [])
+        self.assertEqual(self.service.dispatch('inspect', {'id': ident}, _READ)['revision'], 1)
+
     def test_literal_bsc_is_explicit_and_uses_the_transport_result_shape(self):
         with patch('sqlite3.connect', side_effect=AssertionError('must not open SQLite')):
             repo = OpenSearchAggregate(SearchFixture(), _NAMESPACE, _WORKSPACE)
