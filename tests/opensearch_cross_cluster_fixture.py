@@ -75,6 +75,10 @@ class CrossClusterFixture:
         # Keep the source snapshot until destination custody is verified absent.
         # A failure intentionally stops this callback before any later deletion.
         for node, path, error_type in reversed(self._cleanup_steps):
+            if node is self.source and path == self.snapshot_path and self.completed_snapshot is not None:
+                node.assert_cluster()
+                self.case.assertEqual(node.request('GET', path)['snapshots'], [self.completed_snapshot],
+                                      'source snapshot changed before cleanup')
             node.cleanup(path, error_type)
 
     def preflight(self):

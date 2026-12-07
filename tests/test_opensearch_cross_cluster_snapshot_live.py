@@ -6,6 +6,14 @@ PALIMPSEST_TEST_OPENSEARCH_). Set
 PALIMPSEST_TEST_OPENSEARCH_REPOSITORY to the exact private path.repo on
 both nodes. The launcher owns removal of that disposable filesystem root
 once both processes have stopped.
+
+Run CrossClusterSnapshotTests in this module to exercise real teardown:
+verify destination indices and the read-only repository absent, then read
+back the verified source snapshot before deleting it. A missing, changed,
+or unreadable verified snapshot must stop teardown before any source
+resource is deleted. Replacement is injected only in the offline fixture
+suite, not against the live nodes. This read-before-delete check is not
+atomic and does not establish product restore parity or multi-index atomicity.
 """
 import hashlib
 import json

@@ -52,7 +52,7 @@ class CrossClusterFixtureTests(unittest.TestCase):
             repo = {'type': 'fs', 'settings': {'location': fixture.location, 'readonly': readonly}}
             responses = [{'acknowledged': True}, {'unique': repo}]
             if node is fixture.source:
-                responses += [{'snapshot': snapshot}, {'snapshots': [snapshot]}]
+                responses += [{'snapshot': snapshot}, {'snapshots': [snapshot]}, {'snapshots': [snapshot]}]
             else:
                 responses += [{'snapshots': [snapshot]}, {'snapshot': {**snapshot, 'indices': ['target-index']}}]
             node.request.side_effect = responses
@@ -75,7 +75,7 @@ class CrossClusterFixtureTests(unittest.TestCase):
                 'PUT', fixture.repo_path + '?verify=true',
                 {'type': 'fs', 'settings': {'location': fixture.location, 'readonly': readonly}},
             ))
-            self.assertIs(node.request.call_args_list[-2 if node is fixture.source else -1]
+            self.assertIs(node.request.call_args_list[2 if node is fixture.source else -1]
                           .args[2]['include_global_state'], False)
 
     def test_auxiliary_transfer_uses_exact_indices_and_tracks_both_targets(self):
@@ -86,8 +86,10 @@ class CrossClusterFixtureTests(unittest.TestCase):
         snapshot = {'snapshot': 'point-in-time', 'uuid': 'fixture-uuid', 'state': 'SUCCESS',
                     'indices': ['source-index-evidence', 'source-index'], 'include_global_state': False,
                     'shards': {'failed': 0, 'successful': 2, 'total': 2}}
+        fixture.source.request.side_effect = [
+            {'snapshot': snapshot}, {'snapshots': [snapshot]}, {'snapshots': [snapshot]},
+        ]
         with patch.object(fixture, '_register'):
-            fixture.source.request.side_effect = [{'snapshot': snapshot}, {'snapshots': [snapshot]}]
             fixture.target.request.side_effect = [{'snapshots': [snapshot]}, {'snapshot': {
                 **snapshot, 'indices': ['target-index-evidence', 'target-index'],
             }}]
@@ -117,6 +119,33 @@ class CrossClusterFixtureTests(unittest.TestCase):
         fixture.target.cleanup.side_effect = [None, RuntimeError('target repository still present')]
         with self.assertRaisesRegex(RuntimeError, 'target repository still present'):
             fixture._cleanup()
+        fixture.source.cleanup.assert_not_called()
+
+    def test_cleanup_stops_if_source_snapshot_identity_changed(self):
+        fixture = self.fixture()
+        fixture.completed_snapshot = {'snapshot': 'point-in-time', 'uuid': 'original'}
+        fixture._cleanup_steps = [
+            (fixture.source, '/source-index', 'index_not_found_exception'),
+            (fixture.source, fixture.repo_path, 'repository_missing_exception'),
+            (fixture.source, fixture.snapshot_path, 'snapshot_missing_exception'),
+            (fixture.target, fixture.repo_path, 'repository_missing_exception'),
+            (fixture.target, '/target-index', 'index_not_found_exception'),
+        ]
+        fixture.source.request.return_value = {
+            'snapshots': [{'snapshot': 'point-in-time', 'uuid': 'replacement'}],
+        }
+        order = Mock()
+        order.attach_mock(fixture.target.cleanup, 'target_cleanup')
+        order.attach_mock(fixture.source.assert_cluster, 'source_identity')
+        order.attach_mock(fixture.source.request, 'source_request')
+        with self.assertRaisesRegex(AssertionError, 'source snapshot changed before cleanup'):
+            fixture._cleanup()
+        self.assertEqual(order.mock_calls, [
+            call.target_cleanup('/target-index', 'index_not_found_exception'),
+            call.target_cleanup(fixture.repo_path, 'repository_missing_exception'),
+            call.source_identity(),
+            call.source_request('GET', fixture.snapshot_path),
+        ])
         fixture.source.cleanup.assert_not_called()
 
     def test_preflight_requires_distinct_cluster_uuids(self):
