@@ -106,7 +106,8 @@ class OpenSearchAuthority:
             raise ValueError('authoritative OpenSearch requires an explicit embedding endpoint and model')
         env_keys = {'URL', 'INDEX', 'DIMENSION', 'API_KEY', 'USERNAME', 'PASSWORD', 'AUTH_MODE',
                     'CA_FILE', 'TIMEOUT', 'ALLOW_REMOTE'}
-        if any(k.startswith(PREFIX) and k[len(PREFIX):] not in env_keys | {'READ_TOKEN', 'WRITE_TOKEN', 'WRITER_LABEL'} for k in env):
+        cli_keys = {'READ_TOKEN', 'WRITE_TOKEN', 'WRITER_LABEL', 'CREDENTIAL_INDEX'}
+        if any(k.startswith(PREFIX) and k[len(PREFIX):] not in env_keys | cli_keys for k in env):
             raise ValueError('unknown OpenSearch authority environment setting')
         if any(not env.get(PREFIX + key) for key in ('URL', 'INDEX', 'DIMENSION')):
             raise ValueError('OpenSearch authority requires ' + PREFIX + 'URL, INDEX, and DIMENSION')

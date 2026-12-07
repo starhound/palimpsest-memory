@@ -36,7 +36,8 @@ class OpenSearchSnapshotRestoreTests(unittest.TestCase):
 
         original = source.remember('Copper Orchid charter', 'fixture:original', t_valid=_START)
         ident = original['id']
-        tip = source.correct(ident, 'Steel Otter charter', 'fixture:corrected', 1, t_valid=_EDIT)
+        correction = {'t_valid': _EDIT, 'actor': 'synthetic-owner', 'request_id': 'restore-correction'}
+        tip = source.correct(ident, 'Steel Otter charter', 'fixture:corrected', 1, **correction)
         forgotten = source.remember('Indigo Orchid forgotten', 'fixture:forgotten', t_valid=_START)['id']
         source.correct(forgotten, 'Indigo Orchid corrected', 'fixture:edit', 1, t_valid=_EDIT)
         source.forget(forgotten, 2)
@@ -76,6 +77,7 @@ class OpenSearchSnapshotRestoreTests(unittest.TestCase):
         self.assertEqual(restored.inspect(ident), {
             **tip, 'history': [{key: original[key] for key in history_keys}],
         })
+        self.assertEqual(restored.correct(ident, 'Steel Otter charter', 'fixture:corrected', 1, **correction), tip)
         self.assertEqual({key: actual[forgotten][key] for key in ('state', 'revision')},
                          {'state': 'forgotten', 'revision': 3})
         self.assertEqual({key: actual[expired][key] for key in ('state', 'revision')},
@@ -128,6 +130,11 @@ class OpenSearchSnapshotRestoreTests(unittest.TestCase):
             self.assertFalse(result.get('isError'))
             record = result.get('structuredContent') or json.loads(result['content'][0]['text'])
             self.assertEqual(record['id'], ident)
+            history = call('memory_correction_history', {'id': ident}, reader).json()['result']
+            self.assertFalse(history.get('isError'), history)
+            events = history['structuredContent']['events']
+            self.assertEqual(len(events), 1)
+            self.assertEqual((events[0]['actor'], events[0]['request_id']), ('synthetic-owner', 'restore-correction'))
             self.assertEqual(call('memory_inspect', {'id': ident}, unknown).status_code, 401)
             self.assertEqual(call('memory_inspect', {'id': ident}, reader,
                                   **{'x-palimpsest-workspace': 'other-workspace'}).status_code, 403)

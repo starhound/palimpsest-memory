@@ -17,7 +17,9 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from .sensitive_paths import SECRET_FRAGMENTS as SECRET_PARTS, is_sensitive_path
+from .git_inventory import isolated_git_environment
+from .sensitive_paths import SECRET_FRAGMENTS as SECRET_PARTS
+from .sensitive_paths import is_sensitive_path
 
 OID_RE = re.compile(r"^(?:[0-9a-f]{40}|[0-9a-f]{64})$")
 DEFAULT_EXCLUDES = (
@@ -406,15 +408,13 @@ def admitted_path(path: str, limits: GitLimits) -> bool:
 
 
 def _git_env():
-    env = os.environ.copy()
+    env = isolated_git_environment()
     env.update(
         {
-            "GIT_CONFIG_NOSYSTEM": "1",
-            "GIT_CONFIG_GLOBAL": os.devnull,
-            "GIT_OPTIONAL_LOCKS": "0",
-            "GIT_TERMINAL_PROMPT": "0",
             "GIT_NO_REPLACE_OBJECTS": "1",
             "GIT_ATTR_NOSYSTEM": "1",
+            "GIT_NO_LAZY_FETCH": "1",
+            "GIT_ALLOW_PROTOCOL": "",
         }
     )
     return env
