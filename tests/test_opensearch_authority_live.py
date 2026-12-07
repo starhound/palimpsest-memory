@@ -46,7 +46,74 @@ class LiveOpenSearchAuthorityTests(unittest.TestCase):
     def open_store(self):
         return OpenSearchAuthority(
             self.backend, Embeddings(), 'contract-test', 'synthetic-fixtures',
-            operational=self._testMethodName == 'test_operational_records_are_recalled_but_excluded_from_prefetch')
+            operational=self._testMethodName in {
+                'test_operational_records_are_recalled_but_excluded_from_prefetch',
+                'test_json_health_verifies_live_schema_with_fresh_credentials',
+            })
+
+    def test_json_health_verifies_live_schema_with_fresh_credentials(self):
+        import asyncio
+
+        import httpx
+
+        from adapters.opensearch_json import create_app
+        from palimpsest.opensearch_credentials import OpenSearchCredentialRegistry
+        from palimpsest.opensearch_service import OpenSearchService
+
+        cluster_id = self.backend._request('GET', '/', root=True)['cluster_uuid']
+        index = 'palimpsest-json-health-credentials-' + uuid.uuid4().hex
+        backend = NativeOpenSearchVectorStore(self.backend.base_url, index, 2)
+        registry = OpenSearchCredentialRegistry(backend, self.store.namespace, self.store.workspace)
+        self.assertEqual(backend._request('GET', '', allow_not_found=True)['status'], 404)
+        index_id = None
+
+        def cleanup():
+            self.assertEqual(backend._request('GET', '/', root=True)['cluster_uuid'], cluster_id)
+            result = backend._request('GET', '', allow_not_found=True)
+            if result.get('status') == 404:
+                return
+            # If setup stopped before pinning, require the exact scoped mapping
+            # on the randomly named fixture proven absent before creation.
+            actual_id = registry._check_index(result)
+            if index_id is not None:
+                self.assertEqual(actual_id, index_id)
+            self.assertIs(backend._request('DELETE', '')['acknowledged'], True)
+            self.assertEqual(backend._request('GET', '', allow_not_found=True)['status'], 404)
+
+        self.addCleanup(cleanup)
+        # Registry writes require all configured shard copies to be active.
+        self.assertIs(backend._request('PUT', '', {
+            'settings': {'index': {'knn': True, 'knn.derived_source.enabled': False, 'number_of_replicas': 0}},
+            'mappings': registry._mapping(),
+        })['acknowledged'], True)
+        registry.initialize()
+        index_id = registry._check_index(backend._request('GET', ''))
+        registry.provision('control', 'fixture', self.store.workspace, 'admin', token='fixture-admin')
+        admin = registry.authenticate('fixture-admin')
+        credential = registry.provision('json-reader', 'fixture', self.store.workspace,
+                                        'agent', token='fixture-json-reader')
+        service = OpenSearchService(self.store)
+        body = {'operation': 'health', 'args': {}}
+        headers = {'Authorization': 'Bearer fixture-json-reader'}
+        app = create_app(service, registry)
+
+        async def verify_dispatch():
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url='http://fixture') as client:
+                response = await client.post('/v1/dispatch', json=body, headers=headers)
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual(response.json(), {'result': {
+                    'status': 'ok', 'engine': 'Palimpsest', 'memory_backend': 'opensearch',
+                    'authoritative': True, 'schema': 'palimpsest-authority-v2',
+                    'namespace': self.store.namespace, 'workspace': self.store.workspace,
+                    'embedding_dimension': 2, 'credential_role': 'read',
+                }})
+                self.assertEqual((await client.post('/v1/dispatch', json=body)).status_code, 401)
+                registry.revoke(credential['credential_id'], actor=admin)
+                revoked = await client.post('/v1/dispatch', json=body, headers=headers)
+                self.assertEqual((revoked.status_code, revoked.headers['WWW-Authenticate']), (401, 'Bearer'))
+                self.assertNotIn('result', revoked.json())
+
+        asyncio.run(verify_dispatch())
 
     def test_write_readback_search_and_forget(self):
         content = 'Copper Orchid is a synthetic project.'

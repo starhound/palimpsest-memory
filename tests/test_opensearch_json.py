@@ -40,7 +40,7 @@ class NativeJsonTests(unittest.IsolatedAsyncioTestCase):
             registry.authenticate.assert_called_once_with('fixture-token', workspace=scope[1])
             with patch.object(service, 'dispatch', wraps=service.dispatch) as dispatch:
                 for changes, status, code in [
-                    ({'operation': 'health'}, 400, 'unknown_operation'),
+                    ({'operation': 'usage'}, 400, 'unknown_operation'),
                     ({'operation': 'remember'}, 400, 'unknown_operation'),
                     ({'args': {'id': ident, 'revision': True}}, 400, 'invalid_args'),
                     ({'workspace': 'other'}, 400, 'invalid_request'),
@@ -71,6 +71,107 @@ class NativeJsonTests(unittest.IsolatedAsyncioTestCase):
         registry.namespace = 'other'
         with self.assertRaisesRegex(ValueError, 'scopes must match'):
             create_app(service, registry)
+
+    async def test_health_is_scoped_read_only_and_fails_closed(self):
+        scope = ('synthetic', 'workspace')
+        authority = OpenSearchAuthority(OpenSearchFixture(), Embeddings(), *scope)
+        authority.initialize()
+        service = OpenSearchService(authority)  # independent of revision metadata opt-in
+        registry = OpenSearchCredentialRegistry(Mock(index='fixture-credentials'), *scope)
+        registry.authenticate = Mock()
+        app = create_app(service, registry)
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url='http://fixture') as client:
+            async def post(args, operation='health'):
+                return await client.post('/v1/dispatch', json={'operation': operation, 'args': args},
+                                         headers={'Authorization': 'Bearer fixture-token'})
+
+            with patch.object(service, 'dispatch', wraps=service.dispatch) as dispatch, \
+                    patch.object(authority.backend, '_request', wraps=authority.backend._request) as request:
+                for role in ('agent', 'read-write', 'admin'):
+                    registry.authenticate.return_value = Principal('reader', 'agent', 'fixture', scope[1], role, 'id')
+                    response = await post({})
+                    self.assertEqual(response.status_code, 200)
+                    self.assertEqual(response.json(), {'result': {
+                        'status': 'ok', 'engine': 'Palimpsest', 'memory_backend': 'opensearch',
+                        'authoritative': True, 'schema': authority._mapping()['_meta']['schema'],
+                        'namespace': scope[0], 'workspace': scope[1],
+                        'embedding_dimension': authority.backend.dimension, 'credential_role': 'read',
+                    }})
+                self.assertEqual(dispatch.call_args_list, [
+                    call('health', {}, principal=AuthorityPrincipal(*scope, 'read', 'reader')),
+                ] * 3)
+                self.assertEqual(request.call_args_list, [call('GET', ''), call('GET', '/', root=True)] * 3)
+                dispatch.reset_mock()
+                request.reset_mock()
+                for args, operation, code in [
+                    ({'workspace': 'other'}, 'health', 'unsupported_argument'),
+                    ([], 'health', 'invalid_args'),
+                    ({}, 'memory_health', 'unknown_operation'),
+                ]:
+                    response = await post(args, operation)
+                    self.assertEqual((response.status_code, response.json()['error']['code']), (400, code))
+                reader = registry.authenticate.return_value
+                registry.authenticate.return_value = Principal('reader', 'agent', 'fixture', 'other', 'agent', 'id')
+                self.assertEqual((await post({})).status_code, 403)
+                dispatch.assert_not_called()
+                request.assert_not_called()
+                registry.authenticate.return_value = reader
+                request.side_effect = RuntimeError('synthetic backend failure')
+                response = await post({})
+                self.assertEqual(response.status_code, 503)
+                self.assertEqual(response.json()['error']['code'], 'authority_unavailable')
+                self.assertNotIn('synthetic backend failure', response.text)
+                request.assert_called_once_with('GET', '')
+
+    async def test_health_rejects_malformed_verification_envelopes(self):
+        client, service, _, _ = self.boundary_fixture()
+        authority = service._authority
+        backend = authority.backend
+        index = backend._request('GET', '')
+        root = backend._request('GET', '/', root=True)
+        service.dispatch = OpenSearchService(authority).dispatch
+
+        async def post():
+            return await client.post('/v1/dispatch', json={'operation': 'health', 'args': {}},
+                                     headers={'Authorization': 'Bearer synthetic-token'})
+
+        baseline = await post()
+        self.assertEqual(baseline.status_code, 200)
+        info = index[backend.index]
+        index_settings = info['settings']['index']
+
+        def with_index_settings(**changes):
+            return {backend.index: {**info, 'settings': {
+                **info['settings'], 'index': {**index_settings, **changes},
+            }}}
+
+        def with_required_routing(required):
+            return {backend.index: {**info, 'mappings': {
+                **info['mappings'], '_routing': {'required': required},
+            }}}
+
+        for bad_index, bad_root in (
+            (index, None),
+            (index, {**root, 'version': None}),
+            (index, {**root, 'version': 'synthetic backend detail'}),
+            ({backend.index: None}, root),
+            ({backend.index: {**index[backend.index], 'settings': None}}, root),
+            ({backend.index: {**info, 'mappings': []}}, root),
+            (with_index_settings(knn=1), root),
+            (with_index_settings(**{'knn.derived_source.enabled': 0}), root),
+            (with_required_routing(0), root),
+            (with_required_routing(None), root),
+            (with_required_routing(''), root),
+        ):
+            with self.subTest(index_type=type(bad_index[backend.index]), root=bad_root), \
+                    patch.object(backend, '_request', side_effect=[bad_index, bad_root]) as request:
+                response = await post()
+                self.assertEqual(response.status_code, 503, response.text)
+                self.assertEqual(response.json()['error']['code'], 'authority_unavailable')
+                self.assertNotIn('synthetic backend detail', response.text)
+                self.assertEqual(request.call_args_list, [call('GET', '')] +
+                                 ([call('GET', '/', root=True)] if bad_index is index else []))
+        self.assertEqual((await post()).json(), baseline.json())
 
     def boundary_fixture(self, **limits):
         scope = ('synthetic', 'workspace')

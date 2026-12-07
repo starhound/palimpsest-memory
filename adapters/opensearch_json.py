@@ -1,7 +1,8 @@
-"""Opt-in ASGI JSON dispatch for one native OpenSearch metadata read.
+"""Opt-in ASGI JSON dispatch for native OpenSearch metadata reads.
 
 Hosts construct this app explicitly with a scoped native registry and an
-OpenSearchService with exact revision metadata enabled. No listener is created.
+OpenSearchService. Exact revision metadata requires a separate service opt-in.
+No listener is created.
 """
 import asyncio
 import json
@@ -40,7 +41,7 @@ from palimpsest.opensearch_service import (
 )
 from palimpsest.security import AuthenticationError, Principal
 
-_OPERATIONS = ('select_retained_revision', 'memory_select_retained_revision')
+_REVISION_OPERATIONS = ('select_retained_revision', 'memory_select_retained_revision')
 _ROLES = {'agent': 'read', 'read-write': 'write', 'admin': 'write'}
 _BEARER = re.compile(r'Bearer ([A-Za-z0-9._~+/-]+=*)', re.IGNORECASE | re.ASCII)
 
@@ -95,19 +96,26 @@ def create_app(service: OpenSearchService, registry: OpenSearchCredentialRegistr
             return _error(400, 'invalid_request', 'invalid JSON request')
         if type(body) is not dict or body.keys() != {'operation', 'args'} or type(body['operation']) is not str:
             return _error(400, 'invalid_request', 'expected operation and args')
-        if body['operation'] not in _OPERATIONS:
+        operation = body['operation']
+        if operation != 'health' and operation not in _REVISION_OPERATIONS:
             return _error(400, 'unknown_operation', 'unknown OpenSearch JSON operation')
         args = body['args']
         if type(args) is not dict:
             return _error(400, 'invalid_args', 'args must be an object')
-        if args.keys() - {'id', 'revision'}:
-            return _error(400, 'unsupported_argument', 'unsupported revision argument')
-        if args.keys() != {'id', 'revision'}:
-            return _error(400, 'missing_argument', 'id and revision are required')
-        if type(args['id']) is not str or type(args['revision']) is not int or args['revision'] < 1:
-            return _error(400, 'invalid_args', 'expected string id and positive integer revision')
-        trusted = AuthorityPrincipal(namespace, workspace, _ROLES[principal.role], principal.principal_id)
-        return JSONResponse({'result': service.dispatch(body['operation'], args, principal=trusted)})
+        if operation == 'health':
+            if args:
+                return _error(400, 'unsupported_argument', 'health accepts no arguments')
+            role = 'read'
+        else:
+            if args.keys() - {'id', 'revision'}:
+                return _error(400, 'unsupported_argument', 'unsupported revision argument')
+            if args.keys() != {'id', 'revision'}:
+                return _error(400, 'missing_argument', 'id and revision are required')
+            if type(args['id']) is not str or type(args['revision']) is not int or args['revision'] < 1:
+                return _error(400, 'invalid_args', 'expected string id and positive integer revision')
+            role = _ROLES[principal.role]
+        trusted = AuthorityPrincipal(namespace, workspace, role, principal.principal_id)
+        return JSONResponse({'result': service.dispatch(operation, args, principal=trusted)})
 
     max_requests = validate_worker_limit(max_requests, 'max_requests')
     workers = BoundedSemaphore(max_requests)

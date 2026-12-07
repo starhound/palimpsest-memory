@@ -28,14 +28,27 @@ explicit `--db`, and rejects a separate vector selector.
 Install `palimpsest-memory[opensearch-json]` from a wheel, or install
 `.[opensearch-json]` from the source checkout. Import
 `adapters.opensearch_json.create_app` explicitly and supply a native credential
-registry and an `OpenSearchService` for the same namespace and workspace, with
-`enable_exact_revision_metadata=True`. The base install does not load the
-adapter, the operation defaults to off, and the factory opens no listener.
+registry and an `OpenSearchService` for the same namespace and workspace.
+The base install does not load the adapter, and the factory opens no listener.
 
-`POST /v1/dispatch` accepts only the exact retained-revision metadata operation
-(`select_retained_revision` or `memory_select_retained_revision`) with string
-`id` and positive integer `revision`. It requires exactly one valid bearer
-Authorization header of at most 4096 characters, not a general header limit.
+`POST /v1/dispatch` accepts only:
+
+- `health` with `"args": {}`. It verifies the configured authority and returns
+  fixed-shape scope and backend metadata, not documents or raw cluster data.
+  JSON reports the effective `credential_role` (`read` for every accepted
+  credential) and the verified mapping `schema` (`palimpsest-authority-v1`, or
+  `palimpsest-authority-v2` for an operational authority). MCP `memory_health`
+  instead reports the authenticated credential's `read` or `write` role and
+  reports `palimpsest-authority-v1` as a fixed value. The payload fields match,
+  but these values need not.
+  Verification failures, including malformed backend metadata, return a
+  sanitized 503 `authority_unavailable` with no fallback.
+- `select_retained_revision` (or `memory_select_retained_revision`) with string
+  `id` and positive integer `revision`. This operation stays off unless the
+  service is configured with `enable_exact_revision_metadata=True`.
+
+Both require exactly one valid bearer Authorization header of at most 4096
+characters, not a general header limit.
 Authentication is fresh on every dispatch. `/v1/dispatch/` is not redirected.
 
 `max_requests` separately caps live HTTP requests and outstanding worker calls

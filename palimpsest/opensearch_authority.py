@@ -86,6 +86,12 @@ def _temporal_value(value, name):
     return parsed.isoformat().replace('+00:00', 'Z')
 
 
+def _verification_object(value):
+    if not isinstance(value, dict):
+        raise ValueError('malformed OpenSearch authority verification response')
+    return value
+
+
 class OpenSearchAuthority:
     def __init__(self, backend, embedder, namespace, workspace, *, operational=False):
         if type(operational) is not bool:
@@ -172,16 +178,17 @@ class OpenSearchAuthority:
     def _check_mapping(self, result, *, allow_legacy=False):
         if not isinstance(result, dict) or set(result) != {self.backend.index}:
             raise ValueError('authority requires one concrete OpenSearch index with the expected schema')
-        index = result[self.backend.index]
-        mapping = index.get('mappings', {})
-        settings = index.get('settings', {}).get('index', {})
+        index = _verification_object(result[self.backend.index])
+        mapping = _verification_object(index.get('mappings', {}))
+        settings = _verification_object(index.get('settings', {}))
+        settings = _verification_object(settings.get('index', {}))
         expected = self._mapping()
-        fields = dict(mapping.get('properties', {}))
+        fields = dict(_verification_object(mapping.get('properties', {})))
         if 'vector' in fields:
             fields['vector'] = _canonical_field_mapping(fields['vector'])
         if isinstance(fields.get('temporal_history'), dict):
             history_field = dict(fields['temporal_history'])
-            history_properties = dict(history_field.get('properties', {}))
+            history_properties = dict(_verification_object(history_field.get('properties', {})))
             if 'vector' in history_properties:
                 history_properties['vector'] = _canonical_field_mapping(history_properties['vector'])
             history_field['properties'] = history_properties
@@ -197,10 +204,13 @@ class OpenSearchAuthority:
         if (mapping.get('_meta') != expected['_meta'] or mapping.get('dynamic') != 'strict'
                 or not (fields == expected['properties'] or legacy)):
             raise ValueError('OpenSearch authority index schema, model or scope does not match')
-        derived = settings.get('knn.derived_source.enabled', settings.get('knn.derived_source', {}).get('enabled'))
-        if (index.get('aliases') != {} or mapping.get('_routing', {}).get('required')
-                or settings.get('knn') not in (True, 'true')
-                or derived not in (False, 'false')):
+        derived_source = _verification_object(settings.get('knn.derived_source', {}))
+        derived = settings.get('knn.derived_source.enabled', derived_source.get('enabled'))
+        routing = _verification_object(mapping.get('_routing', {}))
+        knn = settings.get('knn')
+        if (index.get('aliases') != {} or routing.get('required', False) is not False
+                or (knn is not True and knn != 'true')
+                or (derived is not False and derived != 'false')):
             raise ValueError('OpenSearch authority index settings do not match')
         if legacy and not allow_legacy:
             raise RuntimeError('OpenSearch authority mapping requires --initialize-authority history upgrade')
@@ -210,9 +220,10 @@ class OpenSearchAuthority:
         result = self.backend._request('GET', '')
         index_id, _ = self._check_mapping(result)
         verified_schema = result[self.backend.index]['mappings']['_meta']['schema']
-        root = self.backend._request('GET', '/', root=True)
+        root = _verification_object(self.backend._request('GET', '/', root=True))
+        version = _verification_object(root.get('version', {}))
         cluster_id = root.get('cluster_uuid')
-        if root.get('version', {}).get('distribution') != 'opensearch' or any(
+        if version.get('distribution') != 'opensearch' or any(
                 not isinstance(value, str) or not re.fullmatch(r'[\w-]{1,128}', value, re.ASCII)
                 or value == '_na_' for value in (index_id, cluster_id)):
             raise ValueError('unverified OpenSearch authority identity')
