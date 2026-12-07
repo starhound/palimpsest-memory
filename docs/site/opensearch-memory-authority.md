@@ -561,6 +561,11 @@ A retained revision that opened and closed at the same instant remains
 selectable here, but is excluded from temporal recall. The lookup does not
 expose historical evidence or attribution.
 
+The transport-independent `OpenSearchService` likewise requires explicit
+`enable_exact_revision_metadata=True` at construction. With the option off,
+both dispatch spellings return `unknown_operation` for an authorized principal.
+This service does not register a JSON HTTP listener.
+
 ### Strict policy for linked literal BSC projections
 
 Start the OpenSearch MCP authority with `--authority-literal-bsc-index`,

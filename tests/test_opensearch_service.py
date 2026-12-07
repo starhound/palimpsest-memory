@@ -172,6 +172,14 @@ class OpenSearchServiceTests(unittest.TestCase):
         with patch('sqlite3.connect', side_effect=AssertionError('must not open SQLite')):
             _exercise_correction(self, self.service, lambda: OpenSearchService(self.make_authority()))
 
+    def test_exact_revision_is_disabled_by_default(self):
+        args = {'id': 'fixture', 'revision': 1}
+        with (patch.object(self.backend, '_request', side_effect=AssertionError('must not read')),
+              patch('sqlite3.connect', side_effect=AssertionError('must not open SQLite'))):
+            for op in ('select_retained_revision', 'memory_select_retained_revision'):
+                with self.subTest(operation=op), self.assertRaises(UnknownOperation):
+                    self.service.dispatch(op, args, _READ)
+
     def test_exact_revision_metadata_is_independent_of_temporal_recall(self):
         ident = self.service.dispatch('remember', _CREATE, _WRITE)['id']
         boundary = '2024-02-01T00:00:00Z'
@@ -179,7 +187,7 @@ class OpenSearchServiceTests(unittest.TestCase):
             self.service.dispatch('correct', {'id': ident, 'expected_revision': revision,
                                               'content': f'Copper Orchid correction {revision}',
                                               'source': f'fixture:{revision}', 't_valid': boundary}, _WRITE)
-        service = OpenSearchService(self.make_authority())
+        service = OpenSearchService(self.make_authority(), enable_exact_revision_metadata=True)
         with patch('sqlite3.connect', side_effect=AssertionError('must not open SQLite')):
             result = service.dispatch('memory_select_retained_revision', {'id': ident, 'revision': 2}, _READ)
             self.assertEqual(set(result), {'id', 'revision', 'status', 'category', 'source',
@@ -198,6 +206,7 @@ class OpenSearchServiceTests(unittest.TestCase):
     def test_exact_revision_requires_trusted_scope_and_explicit_arguments(self):
         args = {'id': 'fixture', 'revision': 1}
         op = 'select_retained_revision'
+        self.service = OpenSearchService(self.authority, enable_exact_revision_metadata=True)
         with patch.object(self.authority, '_read', side_effect=AssertionError('must not read')):
             with self.assertRaises(ContractPermissionError):
                 self.service.dispatch(op, args)
@@ -445,7 +454,7 @@ class LiveOpenSearchServiceTests(unittest.TestCase):
             return OpenSearchAuthority(backend, Embeddings(), _NAMESPACE, _WORKSPACE)
 
         def reopen():
-            return OpenSearchService(authority())
+            return OpenSearchService(authority(), enable_exact_revision_metadata=True)
 
         with patch('sqlite3.connect', side_effect=AssertionError('must not open SQLite')):
             authority().initialize()

@@ -116,7 +116,11 @@ class OpenSearchService:
     Any other operation is refused without consulting a secondary backend.
     """
 
-    def __init__(self, authority: OpenSearchAuthority, *, literal_bsc: OpenSearchLiteralBSC | None = None):
+    def __init__(self, authority: OpenSearchAuthority, *, literal_bsc: OpenSearchLiteralBSC | None = None,
+                 enable_exact_revision_metadata: bool = False):
+        if type(enable_exact_revision_metadata) is not bool:
+            raise ValueError('invalid exact revision metadata option; require boolean')
+        self._enable_exact_revision_metadata = enable_exact_revision_metadata
         if not isinstance(authority, OpenSearchAuthority):
             raise TypeError('OpenSearchService requires an OpenSearchAuthority')
         self._authority = authority
@@ -159,6 +163,8 @@ class OpenSearchService:
         if not isinstance(operation, str):
             raise UnknownOperation('unknown OpenSearch authority operation')
         operation = operation.removeprefix('memory_')
+        if operation == 'select_retained_revision' and not self._enable_exact_revision_metadata:
+            raise UnknownOperation('unknown OpenSearch authority operation')
         schema = _ARGUMENTS.get(operation)
         bsc = self._literal_bsc
         if schema is None and bsc is not None:
