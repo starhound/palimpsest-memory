@@ -137,8 +137,8 @@ class OpenSearchBSC:
             return None
         return row, binding, value_vector
 
-    def _candidates(self, query):
-        return self.authority.search(query, MAX_CANDIDATES if MAX_CANDIDATES <= 20 else 20)
+    def _candidates(self, query, *, prefetch):
+        return self.authority.search(query, min(MAX_CANDIDATES, 20), prefetch=prefetch)
 
     def _still_current(self, rows):
         current = []
@@ -159,7 +159,7 @@ class OpenSearchBSC:
         if type(limit) is not int or not 1 <= limit <= 32 or type(prefetch) is not bool:
             raise ValueError("invalid association recall options")
         results = []
-        for source in self._candidates(subject + " " + relation):
+        for source in self._candidates(subject + " " + relation, prefetch=prefetch):
             parts = source["content"].split(" | ")
             if len(parts) != 3 or parts[:2] != [subject, relation]:
                 continue
@@ -198,7 +198,7 @@ class OpenSearchBSC:
         if type(limit) is not int or not 1 <= limit <= 32 or type(prefetch) is not bool or type(from_position) is not int or not 0 <= from_position <= 255:
             raise ValueError("invalid sequence recall options")
         results = []
-        for source in self._candidates(episode + " step"):
+        for source in self._candidates(episode + " step", prefetch=prefetch):
             parsed = parse_sequence(source["content"])
             if parsed is None or parsed[0] != episode or parsed[1] < from_position:
                 continue

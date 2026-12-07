@@ -43,6 +43,6 @@ class AssociationLiteralPolicyTests(unittest.TestCase):
         self.assertEqual([r["value"] for r in native["results"]], ["Mira"])
         self.assertEqual(native["observed_result_count"], 1)
         self.assertEqual(native["value_ambiguity"], "not_observed")
-        authority.search.assert_called_once_with("Cedar owner", 20)
+        authority.search.assert_called_once_with("Cedar owner", 20, prefetch=False)
         bsc._typed.assert_called_once_with(rows[-1])
         authority.inspect.assert_called_once_with(rows[-1]["id"])
