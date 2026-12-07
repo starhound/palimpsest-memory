@@ -78,6 +78,35 @@ class CrossClusterFixtureTests(unittest.TestCase):
             self.assertIs(node.request.call_args_list[-2 if node is fixture.source else -1]
                           .args[2]['include_global_state'], False)
 
+    def test_auxiliary_transfer_uses_exact_indices_and_tracks_both_targets(self):
+        fixture = self.fixture()
+        fixture.evidence_source, fixture.evidence_destination = Mock(), Mock()
+        fixture.evidence_source.index = 'source-index-evidence'
+        fixture.evidence_destination.index = 'target-index-evidence'
+        snapshot = {'snapshot': 'point-in-time', 'uuid': 'fixture-uuid', 'state': 'SUCCESS',
+                    'indices': ['source-index-evidence', 'source-index'], 'include_global_state': False,
+                    'shards': {'failed': 0, 'successful': 2, 'total': 2}}
+        with patch.object(fixture, '_register'):
+            fixture.source.request.side_effect = [{'snapshot': snapshot}, {'snapshots': [snapshot]}]
+            fixture.target.request.side_effect = [{'snapshots': [snapshot]}, {'snapshot': {
+                **snapshot, 'indices': ['target-index-evidence', 'target-index'],
+            }}]
+            fixture.snapshot()
+            fixture.restore()
+        self.assertEqual(fixture.source.request.call_args_list[0].args[2]['indices'],
+                         'source-index,source-index-evidence')
+        self.assertEqual(fixture.target.request.call_args.args[2], {
+            'indices': 'source-index,source-index-evidence', 'ignore_unavailable': False,
+            'include_global_state': False, 'include_aliases': False, 'partial': False,
+            'rename_pattern': '^source-index(-evidence)?$', 'rename_replacement': 'target-index$1',
+            'index_settings': {'index.number_of_replicas': 0},
+        })
+        fixture._cleanup()
+        self.assertEqual(fixture.target.cleanup.call_args_list, [
+            call('/target-index-evidence', 'index_not_found_exception'),
+            call('/target-index', 'index_not_found_exception'),
+        ])
+
     def test_target_cleanup_failure_preserves_source_snapshot(self):
         fixture = self.fixture()
         fixture._cleanup_steps = [

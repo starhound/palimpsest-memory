@@ -19,14 +19,18 @@ class _Node:
         self.case = case
         self.name = f'disposable-{role}-node'
         self.repository = repository
-        self.source = NativeOpenSearchVectorStore(f'http://{host}:{port}', index, 2,
-                                                  auth_mode='none', timeout=60)
-        # Never route fixture traffic through environment proxies or redirects.
-        self.source._tls_opener = build_opener(ProxyHandler({}), _NoRedirect()).open
+        self.url = f'http://{host}:{port}'
+        self.source = self.backend(index)
         self.cluster_uuid = self.request('GET', '/')['cluster_uuid']
         case.assertIsInstance(self.cluster_uuid, str)
         case.assertNotIn(self.cluster_uuid.strip(), ('', '_na_'))
         self.assert_cluster()
+
+    def backend(self, index):
+        backend = NativeOpenSearchVectorStore(self.url, index, 2, auth_mode='none', timeout=60)
+        # Never route fixture traffic through environment proxies or redirects.
+        backend._tls_opener = build_opener(ProxyHandler({}), _NoRedirect()).open
+        return backend
 
     def assert_cluster(self):
         root = self.request('GET', '/')
@@ -42,7 +46,9 @@ class _Node:
 
 
 class CrossClusterFixture:
-    def __init__(self, case, port, restore_host, repository):
+    evidence_source = evidence_destination = None
+
+    def __init__(self, case, port, restore_host, repository, *, with_evidence=False):
         self.case = case
         case.assertIn(port, ('19273', '19274'), 'use the CI port or the isolated local rehearsal port')
         case.assertEqual(restore_host, '127.0.0.2')
@@ -59,6 +65,9 @@ class CrossClusterFixture:
         self._cleanup_steps = []
         self.source = _Node(case, '127.0.0.1', port, 'contract', name + '-source', repository)
         self.target = _Node(case, restore_host, port, 'restore', name + '-restored', repository)
+        if with_evidence:
+            self.evidence_source = self.source.backend(name + '-source-evidence')
+            self.evidence_destination = self.target.backend(name + '-restored-evidence')
         self.preflight()
         case.addCleanup(self._cleanup)
 
@@ -74,18 +83,24 @@ class CrossClusterFixture:
         for node in (self.source, self.target):
             node.assert_cluster()
             node.assert_absent(self.repo_path, 'repository_missing_exception')
-            for endpoint in (self.source, self.target):
-                node.assert_absent('/' + endpoint.source.index, 'index_not_found_exception')
+            for index in self._indices(self.source) + self._indices(self.target):
+                node.assert_absent('/' + index, 'index_not_found_exception')
+
+    def _indices(self, node):
+        evidence = self.evidence_source if node is self.source else self.evidence_destination
+        return [node.source.index] + ([evidence.index] if evidence is not None else [])
 
     def initialize(self, service):
         node = self.source
         node.assert_cluster()
-        self.case.assertIs(service.backend, node.source)
-        path = '/' + node.source.index
+        backend = service.backend
+        self.case.assertTrue(backend is node.source or (
+            self.evidence_source is not None and backend is self.evidence_source))
+        path = '/' + backend.index
         node.assert_absent(path, 'index_not_found_exception')
         self._cleanup_steps.append((node, path, 'index_not_found_exception'))
         service.initialize()
-        settings = node.source._request('PUT', '/_settings', {'index': {'number_of_replicas': 0}})
+        settings = backend._request('PUT', '/_settings', {'index': {'number_of_replicas': 0}})
         self.case.assertIs(settings.get('acknowledged'), True)
 
     def _register(self, node, *, readonly):
@@ -101,8 +116,8 @@ class CrossClusterFixture:
             self.repo_path.rsplit('/', 1)[-1]: {'type': 'fs', 'settings': settings},
         })
 
-    def _check_shards(self, snapshot, index):
-        self.case.assertEqual(snapshot['indices'], [index])
+    def _check_shards(self, snapshot, indices):
+        self.case.assertCountEqual(snapshot['indices'], indices)
         shards = snapshot['shards']
         self.case.assertEqual(shards['failed'], 0)
         self.case.assertGreater(shards['successful'], 0)
@@ -115,7 +130,7 @@ class CrossClusterFixture:
         node.assert_absent(self.snapshot_path, 'snapshot_missing_exception')
         self._cleanup_steps.append((node, self.snapshot_path, 'snapshot_missing_exception'))
         reply = node.request('PUT', self.snapshot_path + '?wait_for_completion=true', {
-            'indices': node.source.index, 'ignore_unavailable': False,
+            'indices': ','.join(self._indices(node)), 'ignore_unavailable': False,
             'include_global_state': False, 'partial': False,
         })
         snapshot = reply['snapshot']
@@ -124,7 +139,7 @@ class CrossClusterFixture:
         self.case.assertTrue(snapshot['uuid'])
         self.case.assertEqual(snapshot['state'], 'SUCCESS')
         self.case.assertIs(snapshot['include_global_state'], False)
-        self._check_shards(snapshot, node.source.index)
+        self._check_shards(snapshot, self._indices(node))
         self.case.assertEqual(node.request('GET', self.snapshot_path)['snapshots'], [snapshot])
         self.completed_snapshot = snapshot
 
@@ -136,15 +151,21 @@ class CrossClusterFixture:
         node = self.target
         self._register(node, readonly=True)
         self.case.assertEqual(node.request('GET', self.snapshot_path)['snapshots'], [snapshot])
-        index = node.source.index
-        path = '/' + index
-        node.assert_absent(path, 'index_not_found_exception')
-        self._cleanup_steps.append((node, path, 'index_not_found_exception'))
+        indices = self._indices(node)
+        for index in indices:
+            path = '/' + index
+            node.assert_absent(path, 'index_not_found_exception')
+            self._cleanup_steps.append((node, path, 'index_not_found_exception'))
+        rename_pattern = '^' + self.source.source.index
+        replacement = node.source.index
+        if self.evidence_source is not None:
+            rename_pattern += '(-evidence)?'
+            replacement += '$1'
         reply = node.request('POST', self.snapshot_path + '/_restore?wait_for_completion=true', {
-            'indices': self.source.source.index, 'ignore_unavailable': False,
+            'indices': ','.join(self._indices(self.source)), 'ignore_unavailable': False,
             'include_global_state': False, 'include_aliases': False, 'partial': False,
-            'rename_pattern': '^' + self.source.source.index + '$', 'rename_replacement': index,
+            'rename_pattern': rename_pattern + '$', 'rename_replacement': replacement,
             'index_settings': {'index.number_of_replicas': 0},
         })
-        self.case.assertEqual(reply['snapshot']['snapshot'], self.completed_snapshot['snapshot'])
-        self._check_shards(reply['snapshot'], index)
+        self.case.assertEqual(reply['snapshot']['snapshot'], snapshot['snapshot'])
+        self._check_shards(reply['snapshot'], indices)

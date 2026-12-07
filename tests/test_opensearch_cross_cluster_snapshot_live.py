@@ -7,10 +7,17 @@ PALIMPSEST_TEST_OPENSEARCH_REPOSITORY to the exact private path.repo on
 both nodes. The launcher owns removal of that disposable filesystem root
 once both processes have stopped.
 """
+import hashlib
+import json
 import os
 import unittest
+from unittest.mock import patch
 
+from starlette.testclient import TestClient
+
+from adapters.opensearch_authority_mcp import AuthorityCredentials, create_authority_app
 from palimpsest.opensearch_authority import OpenSearchAuthority, WriteConflict
+from palimpsest.opensearch_provenance import OpenSearchProvenanceService
 from palimpsest.opensearch_revision import correction_history
 from tests.opensearch_cross_cluster_fixture import CrossClusterFixture
 from tests.test_opensearch_authority import Embeddings
@@ -106,3 +113,145 @@ class CrossClusterSnapshotTests(unittest.TestCase):
                     foreign.inspect(ident)
         self.assertEqual(fixture.target.documents(restored.backend), expected)
         self.assertEqual(fixture.source.documents(source.backend), divergent)
+
+    def test_restored_cross_cluster_evidence_preserves_current_reference(self):
+        fixture = CrossClusterFixture(self, os.environ.get('PALIMPSEST_TEST_OPENSEARCH_PORT'),
+                                      os.environ.get('PALIMPSEST_TEST_OPENSEARCH_RESTORE_HOST'),
+                                      os.environ.get('PALIMPSEST_TEST_OPENSEARCH_REPOSITORY', ''),
+                                      with_evidence=True)
+        guard = patch('sqlite3.connect', side_effect=AssertionError('no SQLite'))
+        guard.start()
+        self.addCleanup(guard.stop)
+        namespace, workspace = 'cross-cluster-evidence-test', 'synthetic'
+        source = OpenSearchAuthority(fixture.source.source, Embeddings(), namespace, workspace)
+        evidence = OpenSearchProvenanceService(fixture.evidence_source, namespace, workspace)
+        fixture.initialize(source)
+        fixture.initialize(evidence)
+
+        content = 'Copper Orchid recovery charter'
+        locator = 'fixture://cross-cluster-evidence'
+        digest = hashlib.sha256(content.encode()).hexdigest()
+        ident = source.remember(content, 'fixture:original', t_valid='2024-01-01T00:00:00Z')['id']
+
+        def append(evidence_id, version):
+            evidence.append(evidence_id, content='Synthetic evidence: ' + evidence_id,
+                            source=locator, source_id=ident, request_id=evidence_id,
+                            provenance={'source_hash': digest, 'source_version': version})
+
+        append('old-revision', '1')
+        # Keep the hash unchanged so a hash-only match would admit old evidence.
+        self.assertEqual(source.correct(ident, content, 'fixture:corrected', 1,
+                                       t_valid='2024-02-01T00:00:00Z')['revision'], 2)
+        append('current', '2')
+        append('marked-stale', '2')
+        self.assertIs(evidence.stale_revalidate('marked-stale', source_hash='0' * 64,
+                                               request_id='mark-stale')['eligible'], False)
+        source_backends = (source.backend, evidence.backend)
+        target_backends = (fixture.target.source, fixture.evidence_destination)
+
+        def documents(node, backends):
+            return tuple(node.documents(backend) for backend in backends)
+
+        def index_uuids(node, backends):
+            uuids = set()
+            for backend in backends:
+                settings = node.index_settings(backend)
+                self.assertEqual(settings['number_of_replicas'], '0')
+                self.assertIsInstance(settings['uuid'], str)
+                self.assertNotIn(settings['uuid'].strip(), ('', '_na_'))
+                uuids.add(settings['uuid'])
+            self.assertEqual(len(uuids), len(backends))
+            return uuids
+
+        source_uuids = index_uuids(fixture.source, source_backends)
+        expected = documents(fixture.source, source_backends)
+        self.assertEqual(set(expected[0]), {ident})
+        self.assertEqual(len(expected[1]), 3)
+        for index in expected:
+            for row in index.values():
+                self.assertEqual((row['namespace'], row['workspace']), (namespace, workspace))
+
+        # Both inputs are quiescent during the snapshot; no cross-index atomicity is assumed.
+        fixture.snapshot()
+        forgotten = source.forget(ident, 2)
+        self.assertEqual((forgotten['revision'], forgotten['status']), (3, 'deleted'))
+        closed = evidence.close('current', request_id='close-after-snapshot')
+        self.assertEqual((closed['revision'], closed['status']), (2, 'closed'))
+        divergent = documents(fixture.source, source_backends)
+        for before, after in zip(expected, divergent, strict=True):
+            self.assertNotEqual(before, after)
+
+        fixture.restore()
+        for node in (fixture.source, fixture.target):
+            node.assert_cluster()
+        self.assertNotEqual(fixture.source.cluster_uuid, fixture.target.cluster_uuid)
+        self.assertEqual(index_uuids(fixture.source, source_backends), source_uuids)
+        self.assertTrue(source_uuids.isdisjoint(index_uuids(fixture.target, target_backends)))
+        restored = OpenSearchAuthority(target_backends[0], Embeddings(), namespace, workspace)
+        restored_evidence = OpenSearchProvenanceService(target_backends[1], namespace, workspace)
+        restored.verify()  # Never initialize or repair either destination.
+        self.assertEqual(restored_evidence.verify(), {
+            'valid': True, 'count': 3, 'invalid_ids': [], 'content_included': False,
+        })
+        for authority_backend, evidence_backend in (source_backends, target_backends):
+            for scope in (('foreign', workspace), (namespace, 'foreign')):
+                with self.subTest(index=authority_backend.index, scope=scope):
+                    with self.assertRaisesRegex(ValueError, 'schema, model or scope does not match'):
+                        OpenSearchAuthority(authority_backend, Embeddings(), *scope).verify()
+                    with self.assertRaisesRegex(ValueError, 'schema, scope or settings do not match'):
+                        OpenSearchProvenanceService(evidence_backend, *scope).verify()
+        self.assertEqual(documents(fixture.target, target_backends), expected)
+
+        reader, writer = 'synthetic-reader-' * 3, 'synthetic-writer-' * 3
+        app = create_authority_app(restored, AuthorityCredentials(reader, writer, workspace),
+                                   provenance_service=restored_evidence)
+        current_ref = {'id': 'current', 'source_id': ident, 'source_hash': digest, 'source_version': '2'}
+        with TestClient(app, base_url='http://127.0.0.1:15301', client=('127.0.0.1', 12345)) as client:
+            def call(tool, arguments, token, *, include_evidence=False):
+                response = client.post('/mcp', headers={
+                    'Accept': 'application/json, text/event-stream', 'Authorization': 'Bearer ' + token,
+                }, json={'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call',
+                         'params': {'name': tool, 'arguments': arguments}})
+                self.assertEqual(response.status_code, 200)
+                if not include_evidence:
+                    self.assertNotIn('Synthetic evidence:', response.text)
+                    self.assertNotIn(locator, response.text)
+                return response.json()['result']
+
+            def graph(revision):
+                reply = call('memory_search_hybrid', {'query': 'Copper Orchid', 'limit': 1}, reader)
+                self.assertIs(reply['isError'], False)
+                recall = reply.get('structuredContent') or json.loads(reply['content'][0]['text'])
+                self.assertEqual([(row['id'], row['revision']) for row in recall['results']], [(ident, revision)])
+                graph = recall['source_provenance']
+                self.assertIs(graph['truncated'], False)
+                self.assertNotIn(content, json.dumps(graph))
+                return graph['edges']
+
+            self.assertEqual(graph(2), [{'relation': 'evidence_for',
+                'record': {'id': ident, 'revision': 2, 'content_sha256': digest},
+                'evidence': {'id': 'current', 'revision': 1, 'stale_status': 'current', 'review_status': 'unreviewed'},
+            }])
+            reply = call('memory_evidence_read', current_ref, writer, include_evidence=True)
+            self.assertIs(reply['isError'], False)
+            read = reply.get('structuredContent') or json.loads(reply['content'][0]['text'])
+            self.assertEqual((read['id'], read['source_id'], read['content'], read['source']),
+                             ('current', ident, 'Synthetic evidence: current', locator))
+            self.assertEqual((read['revision'], read['provenance']['source_hash'],
+                              read['provenance']['source_version']), (1, digest, '2'))
+            for ref in ({**current_ref, 'id': 'old-revision', 'source_version': '1'},
+                        {**current_ref, 'id': 'old-revision'}, {**current_ref, 'id': 'marked-stale'}):
+                with self.subTest(ref=ref):
+                    self.assertIs(call('memory_evidence_read', ref, writer)['isError'], True)
+            self.assertEqual(documents(fixture.target, target_backends), expected)
+
+            # Advance only the restored authority, again leaving the digest unchanged.
+            advanced = restored.correct(ident, content, 'fixture:restored-edit', 2,
+                                        t_valid='2024-03-01T00:00:00Z')
+            self.assertEqual(advanced['revision'], 3)
+            self.assertEqual(graph(3), [])
+            self.assertIs(call('memory_evidence_read', current_ref, writer)['isError'], True)
+            self.assertIs(call('memory_evidence_read', {**current_ref, 'source_version': '3'}, writer)['isError'], True)
+
+        self.assertEqual(fixture.target.documents(restored_evidence.backend), expected[1])
+        self.assertEqual(documents(fixture.source, source_backends), divergent)
