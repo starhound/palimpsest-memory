@@ -1,8 +1,8 @@
-"""Opt-in ASGI JSON dispatch for native OpenSearch metadata reads.
+"""Opt-in ASGI JSON dispatch for scoped native OpenSearch reads.
 
 Hosts construct this app explicitly with a scoped native registry and an
-OpenSearchService. Exact revision metadata requires a separate service opt-in.
-No listener is created.
+OpenSearchService. Browse requires a JSON adapter opt-in; exact revision
+metadata requires a separate service opt-in. No listener is created.
 """
 import asyncio
 import json
@@ -42,6 +42,9 @@ from palimpsest.opensearch_service import (
 from palimpsest.security import AuthenticationError, Principal
 
 _REVISION_OPERATIONS = ('select_retained_revision', 'memory_select_retained_revision')
+_BROWSE_OPERATIONS = ('browse', 'memory_browse')
+_BROWSE_DEFAULT_LIMIT = 20
+_BROWSE_MAX_OFFSET = 1000
 _ROLES = {'agent': 'read', 'read-write': 'write', 'admin': 'write'}
 _BEARER = re.compile(r'Bearer ([A-Za-z0-9._~+/-]+=*)', re.IGNORECASE | re.ASCII)
 
@@ -61,16 +64,24 @@ def _reject_constant(_):
     raise ValueError('non-JSON constant')
 
 
+def _valid_browse_window(limit, offset):
+    return type(limit) is int and 1 <= limit <= 25 and type(offset) is int and 0 <= offset <= _BROWSE_MAX_OFFSET
+
+
 def create_app(service: OpenSearchService, registry: OpenSearchCredentialRegistry, *,
-               max_requests=32, max_body_bytes=1048576, body_timeout=10.0):
+               enable_browse: bool = False, max_requests=32, max_body_bytes=1048576, body_timeout=10.0):
     """Build the in-process app; POST /v1/dispatch takes {operation, args}.
 
+    enable_browse exposes active record bodies via native browse (including
+    its memory_browse spelling); it does not enable any other operation.
     max_requests caps both live HTTP requests and outstanding worker calls
     per app, with no wait for admission. A worker slot survives cancellation
     of its HTTP request. body_timeout is one deadline for POST body receipt
     only, before routing or bearer validation. This app does not time out or
     cancel admitted worker calls.
     """
+    if type(enable_browse) is not bool:
+        raise ValueError('invalid JSON browse option; require boolean')
     if not isinstance(service, OpenSearchService) or not isinstance(registry, OpenSearchCredentialRegistry):
         raise TypeError('native OpenSearch service and credential registry required')
     namespace, workspace = service.scope
@@ -97,7 +108,8 @@ def create_app(service: OpenSearchService, registry: OpenSearchCredentialRegistr
         if type(body) is not dict or body.keys() != {'operation', 'args'} or type(body['operation']) is not str:
             return _error(400, 'invalid_request', 'expected operation and args')
         operation = body['operation']
-        if operation != 'health' and operation not in _REVISION_OPERATIONS:
+        browse = enable_browse and operation in _BROWSE_OPERATIONS
+        if operation != 'health' and operation not in _REVISION_OPERATIONS and not browse:
             return _error(400, 'unknown_operation', 'unknown OpenSearch JSON operation')
         args = body['args']
         if type(args) is not dict:
@@ -105,6 +117,12 @@ def create_app(service: OpenSearchService, registry: OpenSearchCredentialRegistr
         if operation == 'health':
             if args:
                 return _error(400, 'unsupported_argument', 'health accepts no arguments')
+            role = 'read'
+        elif browse:
+            if args.keys() - {'limit', 'offset'}:
+                return _error(400, 'unsupported_argument', 'unsupported browse argument')
+            if not _valid_browse_window(args.get('limit', _BROWSE_DEFAULT_LIMIT), args.get('offset', 0)):
+                return _error(400, 'invalid_args', 'expected integer limit 1-25 and offset 0-1000')
             role = 'read'
         else:
             if args.keys() - {'id', 'revision'}:

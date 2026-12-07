@@ -1,8 +1,11 @@
 """In-process native JSON contract; no listener or cluster."""
 import asyncio
 import hashlib
+import os
 import threading
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import Mock, call, patch
 
 import httpx
@@ -17,6 +20,241 @@ from tests.test_opensearch_authority import Embeddings, OpenSearchFixture
 
 
 class NativeJsonTests(unittest.IsolatedAsyncioTestCase):
+    async def test_browse_gate_scope_and_arguments(self):
+        disabled, service, registry, credential = self.boundary_fixture()
+        assert isinstance(service.dispatch, Mock)
+        bearer = {'Authorization': 'Bearer synthetic-token'}
+
+        async def post(client, operation='browse', args=None, *, headers=bearer):
+            return await client.post('/v1/dispatch', json={
+                'operation': operation, 'args': {} if args is None else args,
+            }, headers=headers)
+
+        for operation in ('browse', 'memory_browse'):
+            response = await post(disabled, operation)
+            self.assertEqual((response.status_code, response.json()['error']['code']), (400, 'unknown_operation'))
+        service.dispatch.assert_not_called()
+        for value in (1, 'true', None):
+            with self.assertRaises(ValueError):
+                create_app(service, registry, enable_browse=value)
+        service.dispatch.return_value = {'results': [], 'next_offset': None}
+        app = create_app(service, registry, enable_browse=True, max_body_bytes=192, body_timeout=0.05)
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url='http://fixture') as client:
+            for operation, args, code in (
+                ('inspect', {}, 'unknown_operation'), ('remember', {}, 'unknown_operation'),
+                ('memory_memory_browse', {}, 'unknown_operation'),
+                ('browse', {'namespace': 'other'}, 'unsupported_argument'),
+                ('browse', {'workspace': 'other'}, 'unsupported_argument'),
+                ('browse', {'role': 'write'}, 'unsupported_argument'),
+                ('browse', [], 'invalid_args'),
+                *[('browse', {key: value}, 'invalid_args') for key, value in (
+                    ('limit', True), ('limit', 1.0), ('limit', 0), ('limit', 26),
+                    ('offset', False), ('offset', -1), ('offset', 1001), ('offset', '1'),
+                )],
+            ):
+                with self.subTest(operation=operation, args=args):
+                    response = await post(client, operation, args)
+                    self.assertEqual((response.status_code, response.json()['error']['code']), (400, code))
+            self.assertEqual((await post(client, headers={})).status_code, 401)
+            credential['revoked_at'] = '2025-01-01T00:00:00Z'
+            self.assertEqual((await post(client)).status_code, 401)
+            credential['revoked_at'] = None
+            registry.workspace = 'other'
+            self.assertEqual((await post(client)).status_code, 403)
+            registry.workspace = service.scope[1]
+
+            async def stalled():
+                yield b'{"operation":"browse",'
+                await asyncio.Event().wait()
+
+            response = await asyncio.wait_for(client.post('/v1/dispatch', content=stalled(), headers=bearer), 2)
+            self.assertEqual((response.status_code, response.json()['error']['code']), (408, 'body_timeout'))
+            response = await post(client, args={'limit': 'x' * 192})
+            self.assertEqual((response.status_code, response.json()['error']['code']), (413, 'body_too_large'))
+            service.dispatch.assert_not_called()
+
+            with patch.object(registry, 'authenticate') as authenticate:
+                for role in ('agent', 'read-write', 'admin'):
+                    authenticate.return_value = Principal('reader', 'agent', 'fixture', service.scope[1], role, 'id')
+                    args = {'limit': 25, 'offset': 1000}
+                    self.assertEqual((await post(client, 'memory_browse', args)).json(), {
+                        'result': {'results': [], 'next_offset': None},
+                    })
+                self.assertEqual(service.dispatch.call_args_list, [
+                    call('memory_browse', args, principal=AuthorityPrincipal(*service.scope, 'read', 'reader')),
+                ] * 3)
+
+    async def test_typed_browse_matches_sqlite_current_inventory_subset(self):
+        from adapters.opensearch_json_client import OpenSearchJsonClient
+        from palimpsest.store import Store
+
+        _, fixture_service, registry, credential = self.boundary_fixture()
+        authority = fixture_service._authority
+        service = OpenSearchService(authority)  # independent of exact-revision opt-in
+        backend = authority.backend
+        writer = AuthorityPrincipal(*service.scope, 'write', 'writer')
+        fields = ('content', 'category', 'status', 'workspace')
+        with (TemporaryDirectory(dir=Path(__file__).resolve().parents[1]) as tmp,
+              patch.dict(os.environ, {'PALIMPSEST_MEMORY_BACKEND': 'deterministic',
+                                      'PALIMPSEST_EMBEDDING_ENABLED': '0', 'LANGFUSE_ENABLED': '0'})):
+            sqlite = Store(Path(tmp) / 'browse.sqlite3', namespace=service.scope[0], workspace=service.scope[1])
+            ids = {}
+            for day, label in enumerate(('Amber', 'Birch', 'Cedar', 'Dogwood'), 1):
+                content = f'{label} is a synthetic inventory record.'
+                timestamp = f'2026-01-{day:02d}T00:00:00Z'
+                with (patch.object(sqlite, '_now', return_value=timestamp),
+                      patch('palimpsest.opensearch_authority._now', return_value=timestamp)):
+                    local = sqlite.remember(content, 'fixture')
+                    remote = service.dispatch('remember', {'content': content, 'source': 'fixture'}, writer)
+                    ids[remote['id']] = local['id']
+                    if label == 'Dogwood':
+                        sqlite.forget(local['id'])
+                        service.dispatch('forget', {'id': remote['id'], 'expected_revision': 1}, writer)
+            foreign = Store(Path(tmp) / 'browse.sqlite3', namespace=service.scope[0], workspace='foreign')
+            foreign.remember('Synthetic foreign inventory record.', 'fixture')
+            ordered = sorted(sqlite.list_facts(), key=lambda row: row['created_at'], reverse=True)
+            self.assertEqual([row['content'].split()[0] for row in ordered], ['Cedar', 'Birch', 'Amber'])
+            expected = [{key: row[key] for key in ('id', *fields)} for row in ordered]
+
+        exemplar = backend.documents[next(iter(ids))]
+        for foreign_id, changes in (('e' * 32, {'namespace': 'foreign'}), ('f' * 32, {'workspace': 'foreign'})):
+            backend.documents[foreign_id] = {**exemplar, '_id': foreign_id, '_source': {
+                **exemplar['_source'], **changes, 'updated_at': '2026-02-01T00:00:00Z',
+            }}
+        with (patch('sqlite3.connect', side_effect=AssertionError('unexpected SQLite access')),
+              patch.object(backend, '_request', wraps=backend._request) as request):
+            async with OpenSearchJsonClient(service, registry, 'synthetic-token') as disabled:
+                with self.assertRaises(AuthorityClientError):
+                    await disabled.browse()
+            request.assert_not_called()
+            async with OpenSearchJsonClient(service, registry, 'synthetic-token', enable_browse=True) as client:
+                for offset, next_offset in ((0, 2), (2, None), (4, None)):
+                    with self.subTest(offset=offset):
+                        request.reset_mock()
+                        page = await client.browse(limit=2, offset=offset)
+                        self.assertEqual(page['next_offset'], next_offset)
+                        rows = [{'id': ids[row['id']], **{key: row[key] for key in fields}}
+                                for row in page['results']]
+                        self.assertEqual(rows, expected[offset:offset + 2])
+                        self.assertEqual([row['namespace'] for row in page['results']], [service.scope[0]] * len(rows))
+                        searches = [item.args[2] for item in request.call_args_list
+                                    if item.args[1].startswith('/_search?')]
+                        self.assertEqual([(body['from'], body['size']) for body in searches], [(offset, 3)])
+                        readbacks = [item for item in request.call_args_list if item.args[1].startswith('/_mget?')]
+                        self.assertEqual(len(readbacks), int(bool(rows)))
+                        if rows:
+                            self.assertIn('realtime=true', readbacks[0].args[1])
+                            self.assertEqual(readbacks[0].args[2]['ids'], [row['id'] for row in page['results']])
+                self.assertEqual(len((await client.browse())['results']), 3)
+                with self.assertRaises(AuthorityClientError):
+                    await client.select_retained_revision(next(iter(ids)), revision=1)
+                credential['revoked_at'] = '2025-01-01T00:00:00Z'
+                request.reset_mock()
+                with self.assertRaises(AuthorityClientError):
+                    await client.browse()
+                request.assert_not_called()
+
+    async def test_browse_backend_failure_is_sanitized_without_fallback(self):
+        _, fixture_service, registry, _ = self.boundary_fixture()
+        service = OpenSearchService(fixture_service._authority)
+        backend = service._authority.backend
+        original = backend._request
+
+        def failed_search(method, path, *args, **kwargs):
+            if path.startswith('/_search?'):
+                raise RuntimeError('synthetic private backend detail')
+            return original(method, path, *args, **kwargs)
+
+        app = create_app(service, registry, enable_browse=True)
+        with (patch('sqlite3.connect', side_effect=AssertionError('unexpected SQLite access')),
+              patch.object(backend, '_request', side_effect=failed_search) as request):
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url='http://fixture') as client:
+                response = await client.post('/v1/dispatch', json={'operation': 'browse', 'args': {}},
+                                             headers={'Authorization': 'Bearer synthetic-token'})
+            self.assertEqual((response.status_code, response.json()), (503, {'error': {
+                'code': 'authority_unavailable', 'message': 'OpenSearch authority unavailable',
+            }}))
+            self.assertEqual([item.args[:2] for item in request.call_args_list], [
+                ('GET', ''), ('GET', '/'), ('POST', '/_search?allow_partial_search_results=false'),
+            ])
+
+    async def test_typed_browse_rejects_unconfirmed_pages(self):
+        from starlette.responses import JSONResponse
+
+        from adapters.opensearch_json_client import OpenSearchJsonClient
+
+        _, service, registry, _ = self.boundary_fixture()
+        row = service._authority.remember('Synthetic inventory row.', 'fixture')
+        page = {'results': [row], 'next_offset': 2}  # underfilled when realtime readback drops a hit
+        malformed = [
+            {**page, 'next_offset': value} for value in (True, '2', 1, 3, 1001)
+        ] + [
+            {**page, 'results': rows} for rows in (
+                {}, [row, row], [row] * 3,
+                *[[{**row, key: value}] for key, value in (
+                    ('namespace', 'foreign'), ('workspace', 'foreign'), ('revision', True),
+                    ('content', None), ('entities', [1]), ('status', 'superseded'), ('history', []),
+                )],
+                [{key: value for key, value in row.items() if key != 'source'}],
+            )
+        ] + [{**page, 'extra': None}]
+        pending = iter([{'result': value} for value in malformed] + [
+            {'result': page, 'error': {}}, {'result': page},
+        ])
+
+        async def app(scope, receive, send):
+            await JSONResponse(next(pending))(scope, receive, send)
+
+        with patch('adapters.opensearch_json_client.create_app', return_value=app):
+            async with OpenSearchJsonClient(service, registry, 'synthetic-token', enable_browse=True) as client:
+                for value in [*malformed, 'mixed envelope']:
+                    with self.subTest(value=value), self.assertRaisesRegex(AuthorityClientError, 'refused or unconfirmed'):
+                        await client.browse(limit=2)
+                self.assertEqual(await client.browse(limit=2), page)
+
+    async def test_typed_browse_enforces_native_row_bounds(self):
+        from starlette.responses import JSONResponse
+
+        from adapters.opensearch_json_client import OpenSearchJsonClient
+
+        _, service, registry, _ = self.boundary_fixture()
+        row = service._authority.remember('Synthetic inventory row.', 'fixture')
+        boundary = {**row, 'id': 'a' * 64, 'content': 'é' * 4096, 'source': 'é' * 256,
+                    'updated_at': '2026-01-01T00:00:00.' + '0' * 43 + 'Z',
+                    'entities': [f'entity-{i}' for i in range(16)], 'revision': 2**31 - 1}
+        malformed = (
+            ('id', 'not-a-native-id'), ('id', 'a' * 31), ('id', 'a' * 65), ('id', 'A' * 32),
+            ('id', 'a' * 32 + '\n'), ('content', boundary['content'] + 'é'),
+            ('source', boundary['source'] + 'é'), ('updated_at', boundary['updated_at'] + 'Z'),
+            ('entities', [*boundary['entities'], 'extra']), ('revision', 2**31),
+            ('category', 'invented'), ('category', 'operational'),
+        )
+        response_page = {'results': [boundary], 'next_offset': None}
+
+        async def app(scope, receive, send):
+            await JSONResponse({'result': response_page})(scope, receive, send)
+
+        with patch('adapters.opensearch_json_client.create_app', return_value=app):
+            async with OpenSearchJsonClient(service, registry, 'synthetic-token', enable_browse=True) as client:
+                self.assertEqual(await client.browse(), response_page)
+                for case, (key, value) in enumerate(malformed):
+                    response_page['results'] = [{**boundary, key: value}]
+                    with self.subTest(case=case, field=key), self.assertRaisesRegex(
+                        AuthorityClientError, 'refused or unconfirmed',
+                    ):
+                        await client.browse()
+                response_page['results'] = [{**row, 'id': 'a' * 32}]
+                self.assertEqual(await client.browse(), response_page)
+
+            operational = OpenSearchAuthority(OpenSearchFixture(), Embeddings(), *service.scope, operational=True)
+            operational.initialize()
+            operational_service = OpenSearchService(operational)
+            response_page['results'] = [operational.remember('Synthetic operational row.', 'fixture', 'operational')]
+            async with OpenSearchJsonClient(
+                operational_service, registry, 'synthetic-token', enable_browse=True,
+            ) as client:
+                self.assertEqual(await client.browse(), response_page)
+
     async def test_typed_exact_revision_uses_native_json_and_never_falls_back(self):
         from adapters.opensearch_json_client import OpenSearchJsonClient
 
@@ -404,8 +642,8 @@ class NativeJsonTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await asyncio.wait_for(readmit(), 2)).status_code, 200)
         self.assertEqual(service.dispatch.call_count, 2)
 
-    async def test_saturation_holds_through_worker_completion(self):
-        client, service, registry, _ = self.boundary_fixture(max_requests=1, body_timeout=0.05)
+    async def test_browse_saturation_holds_through_worker_completion(self):
+        client, service, registry, _ = self.boundary_fixture(max_requests=1, body_timeout=0.05, enable_browse=True)
         assert isinstance(service.dispatch, Mock) and isinstance(registry._enumerate, Mock)
         entered = asyncio.Event()
         release = threading.Event()
@@ -415,14 +653,13 @@ class NativeJsonTests(unittest.IsolatedAsyncioTestCase):
             loop.call_soon_threadsafe(entered.set)
             if not release.wait(5):
                 raise RuntimeError('test did not release worker')
-            return {'revision': 1}
+            return {'results': [], 'next_offset': None}
 
         service.dispatch.side_effect = blocking_dispatch
 
         async def post():
             return await client.post('/v1/dispatch', headers={'Authorization': 'Bearer synthetic-token'},
-                                     json={'operation': 'select_retained_revision',
-                                           'args': {'id': 'fixture', 'revision': 1}})
+                                     json={'operation': 'browse', 'args': {}})
 
         first = asyncio.create_task(post())
         try:
