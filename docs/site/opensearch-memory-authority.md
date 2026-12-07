@@ -543,8 +543,10 @@ operator-only Python entry point, `palimpsest.sqlite_authority_import.import_cur
 imports a supported subset of scoped current facts into a pre-initialized,
 dedicated authority index. Fence source and destination writers, use a separate
 checkpoint path, and dry-run first. The import refuses unsupported state rather
-than copying history, evidence, candidates or credentials. It re-embeds facts;
-a resumed import fails closed if regenerated embeddings differ at readback.
+than copying history, evidence, candidates or credentials. It embeds each new
+batch before writing and saves it in the private checkpoint. Resume reuses that
+batch without re-embedding, and refuses records that differ from the saved digest.
+The checkpoint can hold pending fact text and vectors; restrict access to it.
 There is no automatic migration, dual-write, or fallback. A SQLite derived
 vector index is not an authority corpus and will fail the mapping checks.
 

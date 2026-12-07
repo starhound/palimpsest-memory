@@ -9,10 +9,13 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from functools import partial
-from typing import Any
+from typing import Annotated, Any
 
 from mcp.server.fastmcp.exceptions import ToolError
 from mcp.types import ToolAnnotations
+from pydantic import Field, StrictInt
+
+from palimpsest.opensearch_candidates import CandidateState
 
 
 def _summary(row: dict[str, Any]) -> dict[str, Any]:
@@ -48,7 +51,7 @@ def register_candidate_tools(server: Any, candidate_service: Any = None, *,
     if invoke is None or not callable(invoke):
         raise ValueError("candidate tools require the authenticated authority runner")
 
-    async def call(method: Callable[..., Any], *args: Any, operation: str) -> Any:
+    async def call(method: Callable[..., Any], *args: Any, operation: str | None) -> Any:
         try:
             return await invoke(method, *args, write=True, operation=operation)
         except ToolError:
@@ -99,4 +102,18 @@ def register_candidate_tools(server: Any, candidate_service: Any = None, *,
                             operation="candidate_reject")
         return _summary(result)
 
+    @server.tool(annotations=ToolAnnotations.model_validate({"readOnlyHint": False}))
+    async def candidate_list(state: CandidateState = "pending",
+                             limit: Annotated[StrictInt, Field(ge=1, le=50)] = 20,
+                             after: str | None = None) -> dict:
+        """List candidate metadata without plaintext; requires the write credential.
+
+        Pass next_after back as after with the same state, even if the page is empty.
+        Use candidate_inspect to read the content of a single proposal.
+        """
+        # The host's fixed usage registry has no candidate_list dimension.
+        return await call(candidate_service.list, state, limit, after, operation=None)
+
+    # Preserve the existing review workflow tuple; MCP tools/list exposes the
+    # full tool inventory, including the queue listing.
     return ("candidate_capture", "candidate_inspect", "candidate_approve", "candidate_recover", "candidate_reject")

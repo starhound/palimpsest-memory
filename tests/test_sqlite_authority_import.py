@@ -2,14 +2,28 @@ import json
 import sqlite3
 import tempfile
 import unittest
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
+from palimpsest.embedding_provider import EmbeddingBatch
 from palimpsest.opensearch_authority import OpenSearchAuthority
 from palimpsest.sqlite_authority_import import import_current_records
 from palimpsest.sqlite_opensearch_migration import MigrationRefused, deterministic_id
 from tests.test_opensearch_authority import Embeddings, OpenSearchFixture
 from tests.test_sqlite_opensearch_migration import source_db
+
+
+class ChangingEmbeddings(Embeddings):
+    def __init__(self):
+        self.calls = 0
+
+    def embed(self, texts):
+        self.calls += 1
+        if self.failed:
+            raise RuntimeError('embedding offline')
+        vector = (.6, .8) if self.calls % 2 else (.8, .6)
+        return EmbeddingBatch(self.model_id, 2, tuple(vector for _ in texts))
 
 
 class ImportBackend(OpenSearchFixture):
@@ -67,6 +81,49 @@ class ImportTests(unittest.TestCase):
         self.assertEqual(self.run_import(batch_size=1)['verified_count'], 2)
         self.assertEqual(self.backend.next_sequence, 2)
 
+    def test_lost_ack_replays_with_a_fresh_nondeterministic_embedder(self):
+        self.authority.embedder = ChangingEmbeddings()
+        write = self.authority._write
+
+        def interrupt(*args):
+            write(*args)
+            raise OSError('lost acknowledgment')
+
+        with patch.object(self.authority, '_write', side_effect=interrupt):
+            with self.assertRaisesRegex(OSError, 'lost acknowledgment'):
+                self.run_import()
+        ident = deterministic_id('source-fixture-1', 'n', 'w', 'm1')
+        vector = self.backend.documents[ident]['_source']['vector'][:]
+        provider = ChangingEmbeddings()
+        provider.calls = 1  # The next embedding would differ from the stored one.
+        self.authority = OpenSearchAuthority(self.backend, provider, 'n', 'w')
+        self.assertEqual(self.run_import(batch_size=1)['verified_count'], 2)
+        self.assertEqual(provider.calls, 1)
+        self.assertEqual(self.backend.documents[ident]['_source']['vector'], vector)
+        self.assertEqual(self.backend.next_sequence, 2)
+        self.assertEqual(json.loads(self.checkpoint.read_text())['pending'], [])
+        provider.failed = True
+        self.assertEqual(self.run_import()['verified_count'], 2)
+
+    def test_modified_vector_in_unacknowledged_batch_refuses_readback(self):
+        self.authority.embedder = ChangingEmbeddings()
+        write = self.authority._write
+
+        def interrupt(*args):
+            write(*args)
+            raise OSError('lost acknowledgment')
+
+        with patch.object(self.authority, '_write', side_effect=interrupt):
+            with self.assertRaises(OSError):
+                self.run_import()
+        ident = deterministic_id('source-fixture-1', 'n', 'w', 'm1')
+        self.backend.documents[ident]['_source']['vector'] = [.8, .6]
+        self.authority.embedder.failed = True
+        with self.assertRaisesRegex(MigrationRefused, 'readback mismatch'):
+            self.run_import()
+        self.assertEqual(self.backend.next_sequence, 1)
+        self.assertEqual(json.loads(self.checkpoint.read_text())['cursor'], 0)
+
     def test_modified_destination_refuses_exact_readback(self):
         self.run_import()
         ident = deterministic_id('source-fixture-1', 'n', 'w', 'm1')
@@ -74,8 +131,43 @@ class ImportTests(unittest.TestCase):
         with self.assertRaisesRegex(MigrationRefused, 'readback mismatch'):
             self.run_import()
 
+    def test_missing_checkpoint_cannot_adopt_existing_destination(self):
+        self.run_import()
+        self.checkpoint.unlink()
+        self.authority.embedder.failed = True
+        with self.assertRaisesRegex(MigrationRefused, 'no prepared import row'):
+            self.run_import()
+        self.assertEqual(self.backend.next_sequence, 2)
+
+    def test_legacy_checkpoint_fails_closed(self):
+        self.run_import()
+        state = json.loads(self.checkpoint.read_text())
+        state['format'] = 'palimpsest-sqlite-opensearch-current-v1'
+        state['destination']['contract'] = 'authority-current-fact-v1'
+        del state['digests'], state['pending']
+        self.checkpoint.write_text(json.dumps(state))
+        with self.assertRaisesRegex(MigrationRefused, 'migration checkpoint'):
+            self.run_import()
+        self.assertEqual(self.backend.next_sequence, 2)
+
+    def test_source_readback_refuses_change_during_import(self):
+        with closing(sqlite3.connect(self.source, isolation_level=None)) as db:
+            db.execute('PRAGMA journal_mode=WAL').fetchone()
+        write = self.authority._write
+
+        def change_source(*args):
+            write(*args)
+            with closing(sqlite3.connect(self.source, isolation_level=None)) as db:
+                db.execute("UPDATE memories SET content = 'new fact' WHERE id = 'm1'")
+
+        with patch.object(self.authority, '_write', side_effect=change_source):
+            with self.assertRaisesRegex(MigrationRefused, 'SQLite source changed'):
+                self.run_import()
+        with self.assertRaisesRegex(MigrationRefused, 'migration checkpoint'):
+            self.run_import()
+
     def test_unsupported_history_refused_before_writes(self):
-        with sqlite3.connect(self.source) as db:
+        with closing(sqlite3.connect(self.source, isolation_level=None)) as db:
             db.execute('CREATE TABLE correction_events(id TEXT)')
             db.execute("INSERT INTO correction_events VALUES ('1')")
         with self.assertRaises(MigrationRefused):

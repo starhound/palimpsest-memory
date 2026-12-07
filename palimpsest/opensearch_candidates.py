@@ -9,9 +9,14 @@ from __future__ import annotations
 
 import hashlib
 import json
-from typing import Any
+import re
+from typing import Any, Literal
 
 from .opensearch_aggregate import AggregateConflict, OpenSearchAggregate
+
+CandidateState = Literal["pending", "approved", "rejected", "all"]
+_CANDIDATE_ID = re.compile(r"candidate-[0-9a-f]{64}")
+_LIST_SCAN_LIMIT = 100
 
 
 def _sha(text: str) -> str:
@@ -68,6 +73,77 @@ class OpenSearchCandidateService:
 
     def inspect(self, candidate_id: str) -> dict[str, Any]:
         return self._candidate(self.aggregates.get(candidate_id))
+
+    def list(self, state: CandidateState = "pending", limit: int = 20, after: str | None = None) -> dict[str, Any]:
+        """List metadata in ID order, scanning at most one bounded search window.
+
+        Reuse next_after with the same state even if a page is empty. It marks
+        the last checked ID, not a guarantee of another matching candidate.
+        """
+        if state not in ("pending", "approved", "rejected", "all"):
+            raise ValueError("invalid candidate state")
+        if type(limit) is not int or not 1 <= limit <= 50:
+            raise ValueError("candidate list limit must be 1 through 50")
+        if after is not None and (not isinstance(after, str) or not _CANDIDATE_ID.fullmatch(after)):
+            raise ValueError("invalid candidate cursor")
+
+        repo = self.aggregates
+        filters = [{"term": {field: value}} for field, value in repo.scope.items()]
+        filters.append({"prefix": {"resource_id": "candidate-"}})
+        # A rejection is stored as a decision on a pending aggregate. The
+        # indexed status narrows the search, but only readback selects a state.
+        if state != "all":
+            filters.append({"term": {"status": "reviewed" if state == "approved" else "pending"}})
+        query: dict[str, Any] = {
+            "size": _LIST_SCAN_LIMIT + 1, "track_total_hits": False,
+            "query": {"bool": {"filter": filters}}, "sort": [{"resource_id": "asc"}],
+            "_source": ["resource_id", "namespace", "workspace"],
+        }
+        if after is not None:
+            query["search_after"] = [after]
+        repo.verify()
+        result = repo.backend._request("POST", "/_search?allow_partial_search_results=false", query)
+        hit_group = result.get("hits") if isinstance(result, dict) else None
+        hits = hit_group.get("hits") if isinstance(hit_group, dict) else None
+        if (not isinstance(hits, list) or len(hits) > query["size"]
+                or result.get("timed_out") is not False):
+            raise RuntimeError("invalid candidate search response")
+
+        candidates = []
+        cursor = after
+        checked = 0
+        for hit in hits[:_LIST_SCAN_LIMIT]:
+            source = hit.get("_source") if isinstance(hit, dict) else None
+            ident = source.get("resource_id") if isinstance(source, dict) else None
+            if (not isinstance(source, dict) or not isinstance(ident, str) or not _CANDIDATE_ID.fullmatch(ident)
+                    or (cursor is not None and ident <= cursor)
+                    or hit.get("sort") != [ident] or hit.get("_index") != repo.backend.index
+                    or hit.get("_id") != repo._doc_id(ident)
+                    or any(source.get(key) != value for key, value in repo.scope.items())):
+                raise RuntimeError("candidate search scope or identity mismatch")
+            # Use the aggregate's validated real-time GET, with the same index
+            # identity check bracketing the batch rather than every read.
+            doc = repo._read(ident)
+            if doc is None:
+                raise RuntimeError("candidate readback unavailable")
+            row = doc["_source"]
+            payload = row["payload"]
+            decision = payload.get("decision", "pending")
+            confirmation = payload.get("confirmation_sha256")
+            content = payload.get("content")
+            if (not isinstance(content, str) or _sha(content) != confirmation
+                    or (row["status"], decision) not in (("pending", "pending"), ("pending", "rejected"),
+                                                         ("reviewed", "approved"))):
+                raise RuntimeError("invalid candidate readback")
+            checked += 1
+            cursor = ident
+            if state in ("all", decision):
+                candidates.append({"id": ident, "status": decision, "revision": row["revision"],
+                                   "confirmation_sha256": confirmation})
+                if len(candidates) == limit:
+                    break
+        repo.verify()
+        return {"candidates": candidates, "next_after": cursor if checked < len(hits) else None}
 
     def reject(self, candidate_id: str, *, actor: str, request_id: str) -> dict[str, Any]:
         row = self.aggregates.get(candidate_id)
