@@ -11,11 +11,14 @@ from __future__ import annotations
 import base64
 import copy
 import hashlib
-import json
 
 from . import holographic
-from .bsc_association import MAX_CANDIDATES, VERSION as ASSOCIATION_VERSION, _atom as association_atom, _field
-from .bsc_sequence import VERSION as SEQUENCE_VERSION, encode as encode_sequence, parse as parse_sequence
+from .bsc_association import MAX_CANDIDATES, _field
+from .bsc_association import VERSION as ASSOCIATION_VERSION
+from .bsc_association import _atom as association_atom
+from .bsc_sequence import VERSION as SEQUENCE_VERSION
+from .bsc_sequence import encode as encode_sequence
+from .bsc_sequence import parse as parse_sequence
 from .native_search_backends import _index_name
 
 
@@ -160,6 +163,10 @@ class OpenSearchBSC:
             parts = source["content"].split(" | ")
             if len(parts) != 3 or parts[:2] != [subject, relation]:
                 continue
+            try:
+                value = _field(parts[2])
+            except ValueError:
+                continue
             typed = self._typed(source)
             if typed is None:
                 continue
@@ -169,9 +176,9 @@ class OpenSearchBSC:
             key = holographic.bind(association_atom("subject", subject), association_atom("relation", relation))
             recovered = holographic.bind(binding, key)
             if (recovered != value_vector
-                    or value_vector != association_atom("value", parts[2])):
+                    or value_vector != association_atom("value", value)):
                 continue
-            results.append(dict(source, subject=subject, relation=relation, value=parts[2],
+            results.append(dict(source, subject=subject, relation=relation, value=value,
                                 bsc_association_version=ASSOCIATION_VERSION,
                                 bsc_value_similarity=holographic.similarity(recovered, value_vector),
                                 source_content_sha256=row["source_sha256"]))
