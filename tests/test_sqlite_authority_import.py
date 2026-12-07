@@ -213,6 +213,40 @@ class ImportTests(unittest.TestCase):
                 self.assertFalse(self.checkpoint.exists())
                 self.assertEqual(self.source.read_bytes(), before)
 
+    def test_sqlite_owned_global_fact_cannot_be_imported_as_workspace_fact(self):
+        self.source.unlink()
+        def seed(path, **ownership):
+            store = Store(path, namespace='n', workspace='w')
+            root = remember_verified(store, 'Copper Orchid draft', 'test', category='fact',
+                                     t_valid='2026-01-01T00:00:00Z', **ownership)
+            return store.correct(root['id'], 'Copper Orchid', 'test', t_valid='2026-02-01T00:00:00Z',
+                                 event_request_id='fixture-correction')
+
+        seed(self.source)
+        self.assertEqual(self.run_import(dry_run=True, allow_source_vector_cleanup=True)['planned_count'], 1)
+        with tempfile.TemporaryDirectory() as owned:
+            self.source = Path(owned) / 'source.db'
+            self.assert_owned_fact_import_refused(seed(self.source, owner_agent='fixture-agent',
+                                                        owner_deployment='fixture-deployment'))
+
+    def assert_owned_fact_import_refused(self, row):
+        self.assertEqual((row['visibility'], row['owner_agent'], row['owner_deployment']),
+                         ('global', 'fixture-agent', 'fixture-deployment'))
+        before = self.source.read_bytes()
+        backend_before = dict(self.backend.documents)
+        sequence = self.backend.next_sequence
+        for dry_run in (True, False):
+            with self.subTest(dry_run=dry_run), patch.object(
+                self.authority.embedder, 'embed', side_effect=AssertionError('unexpected embedding')
+            ), patch.object(self.backend, '_request', wraps=self.backend._request) as request:
+                with self.assertRaisesRegex(MigrationRefused, 'outside.*migration scope'):
+                    self.run_import(dry_run=dry_run, allow_source_vector_cleanup=True)
+                request.assert_not_called()
+                self.assertEqual(self.backend.documents, backend_before)
+                self.assertEqual(self.backend.next_sequence, sequence)
+                self.assertFalse(self.checkpoint.exists())
+                self.assertEqual(self.source.read_bytes(), before)
+
     def assert_deadline_only_mismatch(self, store, fact, ident, revision, policy, reason):
         deadline = '2099-01-02T01:00:00+01:00'
         before_due = '2099-01-01T23:59:59Z'

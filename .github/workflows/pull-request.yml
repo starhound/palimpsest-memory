@@ -121,6 +121,7 @@ jobs:
             tests.test_opensearch_audit_cli tests.test_opensearch_audit_cli_live \
             tests.test_opensearch_document_mcp tests.test_hermes_turn_capture \
             tests.test_opensearch_restore_fixture tests.test_opensearch_snapshot_restore_live tests.test_shared_backend_contract \
+            tests.test_native_browse_parity tests.test_retention_suppression_parity \
             tests.test_opensearch_cross_cluster_fixture tests.test_opensearch_cross_cluster_snapshot_live \
             tests.test_authority_retrieval_bench tests.test_authority_retrieval_heldout \
             tests.test_opensearch_query_support_gate tests.test_opensearch_retrieval_controls \
