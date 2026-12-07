@@ -21,7 +21,11 @@ from .authority_usage import AuthorityUsage
 from .opensearch_authority import SCHEMA, OpenSearchAuthority, WriteConflict
 from .opensearch_literal_bsc import OpenSearchLiteralBSC
 from .opensearch_retention_receipt import retention_receipt
-from .opensearch_revision import correction_history, inspect_retained
+from .opensearch_revision import (
+    correction_history,
+    inspect_retained,
+    select_retained_revision,
+)
 
 
 @dataclass(frozen=True)
@@ -55,6 +59,7 @@ _ARGUMENTS = {
                                       'overlap_start': _NULLABLE_TEXT, 'overlap_end': _NULLABLE_TEXT}),
     'browse': ({}, {'limit': int, 'offset': int}),
     'inspect': ({'id': str}, {}),
+    'select_retained_revision': ({'id': str, 'revision': int}, {}),
     'remember': ({'content': str, 'source': str}, {'category': str, 'request_id': _NULLABLE_TEXT,
                                                   't_valid': _NULLABLE_TEXT}),
     'correct': ({'id': str, 'content': str, 'source': str, 'expected_revision': int},
@@ -79,7 +84,8 @@ _LITERAL_BSC_ARGUMENTS = {
 }
 _WRITES = frozenset({'remember', 'correct', 'forget', 'set_retention', 'retention_execute',
                      'bsc_put_association', 'bsc_put_sequence'})
-_UNMETERED = frozenset({'correction_history', 'bsc_query_association', 'bsc_query_sequence'})
+_UNMETERED = frozenset({'correction_history', 'select_retained_revision',
+                        'bsc_query_association', 'bsc_query_sequence'})
 
 
 def _arguments(schema, args):
@@ -194,6 +200,8 @@ class OpenSearchService:
                 result = correction_history(self._authority, **call_args)
             elif operation == 'inspect':
                 result = inspect_retained(self._authority, **call_args)
+            elif operation == 'select_retained_revision':
+                result = select_retained_revision(self._authority, **call_args)
             elif operation == 'retention_receipt':
                 result = retention_receipt(self._authority, **call_args)
             elif bsc is not None and operation in _LITERAL_BSC_ARGUMENTS:

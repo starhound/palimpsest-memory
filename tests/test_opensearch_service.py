@@ -161,6 +161,49 @@ class OpenSearchServiceTests(unittest.TestCase):
         with patch('sqlite3.connect', side_effect=AssertionError('must not open SQLite')):
             _exercise_correction(self, self.service, lambda: OpenSearchService(self.make_authority()))
 
+    def test_exact_revision_metadata_is_independent_of_temporal_recall(self):
+        ident = self.service.dispatch('remember', _CREATE, _WRITE)['id']
+        boundary = '2024-02-01T00:00:00Z'
+        for revision in (1, 2):
+            self.service.dispatch('correct', {'id': ident, 'expected_revision': revision,
+                                              'content': f'Copper Orchid correction {revision}',
+                                              'source': f'fixture:{revision}', 't_valid': boundary}, _WRITE)
+        service = OpenSearchService(self.make_authority())
+        with patch('sqlite3.connect', side_effect=AssertionError('must not open SQLite')):
+            result = service.dispatch('memory_select_retained_revision', {'id': ident, 'revision': 2}, _READ)
+            self.assertEqual(set(result), {'id', 'revision', 'status', 'category', 'source',
+                                           'updated_at', 't_valid', 't_invalid', 'content_sha256'})
+            self.assertEqual((result['id'], result['revision'], result['status'], result['source']),
+                             (ident, 2, 'superseded', 'fixture:1'))
+            self.assertEqual(result['t_valid'], result['t_invalid'])
+            with self.assertRaises(ContractError):
+                service.dispatch('select_retained_revision', {'id': ident, 'revision': 4}, _READ)
+        for instant, revision in (('2024-01-15T00:00:00Z', 1), (boundary, 3)):
+            recalled = service.dispatch('search_hybrid', {'query': 'Copper Orchid', 'as_of': instant}, _READ)
+            self.assertEqual([row['revision'] for row in recalled['results']], [revision])
+        with self.assertRaises(UnsupportedArgument):
+            service.dispatch('inspect', {'id': ident, 'revision': 2}, _READ)
+
+    def test_exact_revision_requires_trusted_scope_and_explicit_arguments(self):
+        args = {'id': 'fixture', 'revision': 1}
+        op = 'select_retained_revision'
+        with patch.object(self.authority, '_read', side_effect=AssertionError('must not read')):
+            with self.assertRaises(ContractPermissionError):
+                self.service.dispatch(op, args)
+            for principal in (AuthorityPrincipal(_NAMESPACE, 'other', 'read'),
+                              AuthorityPrincipal('other', _WORKSPACE, 'write'),
+                              AuthorityPrincipal(_NAMESPACE, _WORKSPACE, 'admin')):
+                with self.subTest(principal=principal), self.assertRaises(AuthorizationError):
+                    self.service.dispatch(op, args, principal)
+            for field in ('workspace', 'namespace', 'actor', 'as_of'):
+                with self.subTest(field=field), self.assertRaises(UnsupportedArgument):
+                    self.service.dispatch(op, {**args, field: 'fixture'}, _READ)
+            with self.assertRaises(MissingArgument):
+                self.service.dispatch(op, {'id': args['id']}, _READ)
+            for revision in (True, 0, -1, '1'):
+                with self.subTest(revision=revision), self.assertRaises(ContractError):
+                    self.service.dispatch(op, {**args, 'revision': revision}, _READ)
+
     def test_correction_history_does_not_require_mcp_adapter(self):
         record = self.service.dispatch('remember', _CREATE, _WRITE)
         with patch.dict('sys.modules', {'adapters.opensearch_revision_mcp': None}):
@@ -390,6 +433,24 @@ class LiveOpenSearchServiceTests(unittest.TestCase):
             persisted = backend._request('GET', '/_doc/' + ident)['_source']
             self.assertEqual(set(persisted), {'namespace', 'workspace', 'state', 'revision', 'updated_at'})
             self.assertEqual((persisted['state'], persisted['revision']), ('forgotten', 3))
+            boundary = '2024-03-01T00:00:00Z'
+            text = 'Copper Orchid exact audit fixture.'
+            audit_id = service.dispatch('remember', {**_CREATE, 'content': text, 't_valid': boundary,
+                                                      'request_id': 'exact-audit-live'}, _WRITE)['id']
+            service.dispatch('correct', {'id': audit_id, 'expected_revision': 1, 'content': text,
+                                         'source': 'exact-audit-successor', 't_valid': boundary}, _WRITE)
+            params = {'id': audit_id, 'revision': 1}
+            metadata = reopen().dispatch('select_retained_revision', params, _READ)
+            self.assertEqual((metadata['id'], metadata['revision'], metadata['status']),
+                             (audit_id, 1, 'superseded'))
+            self.assertEqual((metadata['t_valid'], metadata['t_invalid']), (boundary, boundary))
+            self.assertNotIn('content', metadata)
+            with self.assertRaises(AuthorizationError):
+                reopen().dispatch('select_retained_revision', params,
+                                  AuthorityPrincipal(_NAMESPACE, 'other', 'read'))
+            service.dispatch('forget', {'id': audit_id, 'expected_revision': 2}, _WRITE)
+            with self.assertRaises(ContractError):
+                reopen().dispatch('select_retained_revision', params, _READ)
             source = authority()
             repo = OpenSearchAggregate(disposable_backend(index + '-literal'), _NAMESPACE, _WORKSPACE)
             repo.initialize()

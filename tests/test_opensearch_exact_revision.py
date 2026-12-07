@@ -1,5 +1,6 @@
 """Synthetic contract for exact audit selection, independent of temporal recall."""
 import unittest
+from unittest.mock import patch
 
 from palimpsest import opensearch_revision
 from palimpsest.opensearch_authority import OpenSearchAuthority
@@ -60,3 +61,21 @@ class ExactRevisionTests(unittest.TestCase):
         self.authority.forget(self.ident, 3)
         with self.assertRaisesRegex(ValueError, 'memory not available'):
             self.select(2)
+
+    def test_exact_selection_withholds_snapshot_when_readback_cas_changes(self):
+        original_request = self.backend._request
+        reads = 0
+
+        def request(method, path, *args, **kwargs):
+            nonlocal reads
+            if method == 'GET' and path.partition('?')[0] == '/_doc/' + self.ident:
+                reads += 1
+                if reads == 2:
+                    self.backend.documents[self.ident]['_seq_no'] += 1
+            return original_request(method, path, *args, **kwargs)
+
+        with patch.object(self.backend, '_request', side_effect=request):
+            with self.assertRaisesRegex(RuntimeError, 'revision changed during readback'):
+                self.select(2)
+        self.assertEqual(reads, 2)
+        self.assertEqual(self.select(2)['revision'], 2)
