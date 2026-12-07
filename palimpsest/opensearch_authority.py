@@ -535,7 +535,7 @@ class OpenSearchAuthority:
         self.verify()
         current = self._read(ident)
         self.verify()
-        if not self._current(current, ident):
+        if current is None or not self._current(current, ident) or not self._not_expired(current['_source']):
             raise ValueError('memory not available')
         row = self._public(ident, current['_source'])
         row['history'] = list(current['_source'].get('history', []))

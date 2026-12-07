@@ -15,7 +15,8 @@ class AuthorityClientError(RuntimeError):
 
 
 _READ_TOOLS = frozenset({'memory_health', 'memory_usage', 'memory_search_hybrid',
-                         'memory_browse', 'memory_inspect'})
+                         'memory_browse', 'memory_inspect', 'memory_retention_preview',
+                         'memory_retention_receipt'})
 _WRITE_TOOLS = frozenset({'memory_remember', 'memory_correct', 'memory_forget'})
 _MAX_RESPONSE_BYTES = 1_048_576
 
@@ -92,6 +93,32 @@ class AuthorityClient:
         if tool in _READ_TOOLS and tool != 'memory_health':
             return self._rpc(tool, arguments, self._read_token)
         raise AuthorityClientError('Unsupported authority memory operation.')
+
+    def search_hybrid(self, query: str, *, limit: int = 5, prefetch: bool = False,
+                      as_of: str | None = None, overlap_start: str | None = None,
+                      overlap_end: str | None = None) -> dict:
+        """Search current, point-in-time, or half-open interval authority evidence."""
+        return self.call('memory_search_hybrid', {
+            'query': query, 'limit': limit, 'prefetch': prefetch, 'as_of': as_of,
+            'overlap_start': overlap_start, 'overlap_end': overlap_end,
+        })
+
+    def browse(self, *, limit: int = 20, offset: int = 0) -> dict:
+        """List active memories in the configured authority scope."""
+        return self.call('memory_browse', {'limit': limit, 'offset': offset})
+
+    def inspect(self, ident: str) -> dict:
+        """Read one active memory and its current revision."""
+        return self.call('memory_inspect', {'id': ident})
+
+    def retention_preview(self, *, now: str | None = None,
+                          policy_version: str = 'opensearch-retention-v1') -> dict:
+        """Preview bounded expiry candidates without returning their contents."""
+        return self.call('memory_retention_preview', {'now': now, 'policy_version': policy_version})
+
+    def retention_receipt(self, request_id: str) -> dict:
+        """Read scoped, content-free tombstone receipts for a request."""
+        return self.call('memory_retention_receipt', {'request_id': request_id})
 
     def _rpc(self, tool: str, arguments: dict, token: str) -> dict:
         request_id = secrets.token_hex(16)

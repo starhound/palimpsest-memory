@@ -82,8 +82,36 @@ class ProvenanceTests(unittest.TestCase):
         valid = self.repo.stale_revalidate("ev", source_hash="good", source_version="v1", request_id="check-2")
         self.assertEqual(valid["outcome"], "revalidated")
         conflicting_version = self.repo.stale_revalidate("ev", source_hash="good", source_version="v2", request_id="check-3")
-        self.assertEqual(conflicting_version["outcome"], "superseded")
-        self.assertFalse(conflicting_version["eligible"])
+        self.assertEqual(conflicting_version["outcome"], "revalidated")
+        self.assertTrue(conflicting_version["eligible"])
+
+    def test_stale_revalidation_uses_sqlite_hash_precedence(self):
+        self.repo.append("precedence", content="evidence", source="ref",
+                         provenance={"source_hash": "same-hash", "source_version": "v1"},
+                         request_id="append-precedence")
+        result = self.repo.stale_revalidate("precedence", source_hash="same-hash",
+                                            source_version="new-version", request_id="hash-wins")
+        self.assertEqual(result["outcome"], "revalidated")
+        self.assertTrue(result["eligible"])
+
+    def test_stale_evidence_body_is_suppressed_until_current_source_revalidated(self):
+        self.repo.append("stale-body", content="private old body", source="private://old",
+                         provenance={"source_hash": "old-hash", "source_version": "v1"},
+                         request_id="append-stale-body")
+        stale = self.repo.stale_revalidate("stale-body", source_hash="new-hash",
+                                           request_id="mark-stale")
+        self.assertFalse(stale["eligible"])
+        with self.assertRaises(AggregateConflict):
+            self.repo.read("stale-body")
+        # Ineligible enumeration may expose metadata, never body, source locator,
+        # or a stale eligibility assertion.
+        enumerated = self.repo.list(include_ineligible=True)
+        self.assertNotIn("private old body", repr(enumerated))
+        self.assertNotIn("private://old", repr(enumerated))
+        self.assertNotIn("eligible", repr(enumerated))
+        self.repo.stale_revalidate("stale-body", source_hash="old-hash",
+                                   request_id="restore-current")
+        self.assertEqual(self.repo.read("stale-body")["content"], "private old body")
 
     def test_list_does_not_expose_an_invalid_or_stale_search_hit(self):
         self.repo.append('ev', content='original', source='ref', provenance={'source_hash': 'good'}, request_id='append')

@@ -1,14 +1,14 @@
-from contextlib import redirect_stderr, redirect_stdout
 import hashlib
 import io
 import json
 import unittest
+from contextlib import redirect_stderr, redirect_stdout
 from unittest.mock import patch
 
 from starlette.testclient import TestClient
 
-from adapters.opensearch_authority_mcp import AuthorityCredentials, create_authority_app
 from adapters import palimpsest_mcp_http
+from adapters.opensearch_authority_mcp import AuthorityCredentials, create_authority_app
 from palimpsest.opensearch_authority import OpenSearchAuthority
 from palimpsest.opensearch_provenance import OpenSearchProvenanceService
 from tests.test_opensearch_authority import Embeddings, OpenSearchFixture
@@ -111,6 +111,39 @@ class ProvenanceMcpTests(unittest.TestCase):
                 'source_version':str(self.memory['revision']),'request_id':'append-corrupt'})
             self.assertTrue(result['isError'])
             self.assertEqual(self.evidence.list()['results'], [])
+
+    def test_stale_evidence_can_be_revalidated_but_soft_expired_source_cannot_be_read(self):
+        app, reader, writer = self.app()
+        source = self.memory
+        binding = {'source_id': source['id'], 'source_hash': source['source_hash'],
+                   'source_version': str(source['revision'])}
+        evidence_id = 'evidence-revalidation-fixture'
+        with TestClient(app, base_url='http://127.0.0.1:15303', client=('127.0.0.1', 12345)) as client:
+            def call(name, args, token=writer):
+                return client.post('/mcp', headers={'Accept': 'application/json, text/event-stream',
+                                   'Authorization': 'Bearer ' + token}, json={'jsonrpc': '2.0', 'id': 1,
+                                   'method': 'tools/call', 'params': {'name': name, 'arguments': args}}).json()['result']
+
+            self.assertFalse(call('memory_evidence_append', {
+                'id': evidence_id, 'content': 'Private synthetic evidence body', 'source': 'fixture://source',
+                'request_id': 'fixture-append', **binding})['isError'])
+            self.evidence.stale_revalidate(evidence_id, source_hash='0' * 64, request_id='stale-fixture')
+            self.assertTrue(call('memory_evidence_read', {'id': evidence_id, **binding})['isError'])
+            self.assertFalse(call('memory_evidence_revalidate', {
+                'id': evidence_id, 'request_id': 'restore-fixture', **binding})['isError'])
+            expiry = '2026-02-01T00:00:00Z'
+            with patch('palimpsest.opensearch_authority._now', return_value='2026-01-01T00:00:00Z'):
+                retained = self.authority.set_retention(source['id'], expiry, expected_revision=1)
+                changed = {**binding, 'source_version': str(retained['revision'])}
+                self.assertFalse(call('memory_evidence_append', {
+                    'id': 'expiry-evidence', 'content': 'Private synthetic evidence body', 'source': 'fixture://source',
+                    'request_id': 'fixture-expiry-append', **changed})['isError'])
+            with patch('palimpsest.opensearch_authority._now', return_value=expiry):
+                self.assertTrue(call('memory_evidence_read', {'id': 'expiry-evidence', **changed})['isError'])
+                result = call('memory_evidence_list', {}, reader)
+                self.assertFalse(result['isError'], result)
+                page = result.get('structuredContent') or json.loads(result['content'][0]['text'])
+                self.assertFalse(page['results'])
 
     def test_source_mutation_and_replacement_fail_closed(self):
         app, _reader, writer = self.app()

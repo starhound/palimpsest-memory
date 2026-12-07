@@ -6,6 +6,7 @@ import time
 import unittest
 from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from unittest.mock import patch
 
 from palimpsest.authority_client import AuthorityClient, AuthorityClientError
 
@@ -92,7 +93,11 @@ class AuthorityClientTests(unittest.TestCase):
     def test_native_mcp_http_lifecycle_through_the_client(self):
         try:
             import uvicorn
-            from adapters.opensearch_authority_mcp import AuthorityCredentials, create_authority_app
+
+            from adapters.opensearch_authority_mcp import (
+                AuthorityCredentials,
+                create_authority_app,
+            )
         except ModuleNotFoundError as error:
             if error.name in {'mcp', 'uvicorn'}:
                 self.skipTest('install the MCP extra to exercise the real HTTP envelope')
@@ -110,18 +115,31 @@ class AuthorityClientTests(unittest.TestCase):
             server = uvicorn.Server(uvicorn.Config(app, host=host, port=port, log_level='critical'))
             task = threading.Thread(target=server.run, kwargs={'sockets': [listener]}, daemon=True)
             task.start()
+            sqlite_guard = None
             try:
                 deadline = time.monotonic() + 5
                 while not server.started and task.is_alive() and time.monotonic() < deadline:
                     time.sleep(.01)
                 self.assertTrue(server.started, 'disposable native MCP listener did not start')
+                sqlite_guard = patch('sqlite3.connect', side_effect=AssertionError('native authority used SQLite'))
+                sqlite_guard.start()
                 client = self.client(f'http://{host}:{port}/mcp')
                 self.assertEqual(client.health()['credential_role'], 'read')
                 self.assertEqual(client.health(write=True)['credential_role'], 'write')
+                self.assertEqual(client.retention_receipt('missing-fixture-request')['status'], 'not_found')
                 created = client.call('memory_remember', {'content': 'Tin Petal is a fixture project.',
-                                      'source': 'host-integration-test', 'request_id': 'native-http-fixture'})
+                                      'source': 'host-integration-test', 'request_id': 'native-http-fixture',
+                                      't_valid': '2026-01-01T00:00:00Z'})
                 record = created['id']
                 self.assertEqual(created['revision'], 1)
+                browsed = client.browse(limit=7, offset=0)
+                self.assertEqual(browsed['results'][0]['id'], record)
+                self.assertEqual(client.inspect(record)['revision'], 1)
+                interval = client.search_hybrid('Tin Petal', limit=4, overlap_start='2025-01-01T00:00:00Z',
+                                                overlap_end='2027-01-01T00:00:00Z')
+                self.assertEqual([row['id'] for row in interval['results']], [record])
+                point_in_time = client.search_hybrid('Tin Petal', limit=4, as_of='2027-01-01T00:00:00Z')
+                self.assertEqual([row['id'] for row in point_in_time['results']], [record])
                 self.assertIn(record, [row['id'] for row in client.call('memory_search_hybrid', {
                     'query': 'Tin Petal', 'prefetch': True})['results']])
                 correction = {'id': record, 'expected_revision': 1, 'content': 'Tin Petal is an isolated fixture.',
@@ -132,6 +150,8 @@ class AuthorityClientTests(unittest.TestCase):
                 self.assertEqual(client.call('memory_forget', {'id': record, 'expected_revision': 2})['status'], 'deleted')
                 self.assertFalse(client.call('memory_search_hybrid', {'query': 'Tin Petal'})['results'])
             finally:
+                if sqlite_guard:
+                    sqlite_guard.stop()
                 server.should_exit = True
                 task.join(5)
                 self.assertFalse(task.is_alive(), 'disposable listener did not stop')

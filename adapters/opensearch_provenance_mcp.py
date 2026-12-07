@@ -11,6 +11,7 @@ from pydantic import StrictInt
 def _binding(authority, source_id: str) -> dict:
     """Resolve an active source from authority; never trust caller-supplied state."""
     row = authority.inspect(source_id)
+
     content = row.get("content")
     revision = row.get("revision")
     if (not isinstance(content, str) or type(revision) is not int or revision < 1
@@ -101,7 +102,7 @@ def register_provenance_tools(server, provenance, authority, *, invoke):
         """Revalidate only against the exact active authority ID/hash/revision tuple."""
         def revalidate():
             binding = _require_current(authority, source_id, source_hash, source_version)
-            if provenance.read(id).get("source_id") != source_id:
+            if provenance._verified_row(id)["payload"].get("source_id") != source_id:
                 raise ValueError("evidence source id does not match authoritative source")
             result = provenance.stale_revalidate(id, source_ref=source_ref,
                 source_hash=binding["source_hash"], source_version=binding["source_version"],

@@ -73,6 +73,8 @@ class OpenSearchProvenanceService:
     def read(self, evidence_id: str, *, authoritative_source: dict[str, Any] | None = None) -> dict[str, Any]:
         row = self._verified_row(evidence_id)
         payload = row["payload"]
+        if payload["status"] != "active" or payload.get("stale_status") not in ("current", "revalidated"):
+            raise AggregateConflict("evidence is stale or unavailable")
         if authoritative_source is not None:
             if not isinstance(authoritative_source, dict):
                 raise ValueError("authoritative source must be an object")
@@ -135,7 +137,7 @@ class OpenSearchProvenanceService:
             ids = [r["id"] for r in page["results"]]
             for ident in ids:
                 try:
-                    self.read(ident)
+                    self._verified_row(ident)
                 except (RuntimeError, ValueError):
                     invalid.append(ident)
                 checked += 1
@@ -150,21 +152,35 @@ class OpenSearchProvenanceService:
                          request_id: str) -> dict[str, Any]:
         if not (source_ref or source_hash or source_version):
             raise ValueError("source reference, hash, or version is required")
-        prior = self.read(evidence_id)
+        row = self._verified_row(evidence_id)
+        payload = row["payload"]
+        if payload["status"] != "active":
+            raise AggregateConflict("evidence is not active")
+        prior = {"source": payload["source"], "provenance": payload["provenance"]}
         p = prior["provenance"]
         binding_hash = p.get("source_hash")
         binding_version = p.get("source_version")
         ref_conflict = bool(source_ref and prior["source"] and source_ref != prior["source"])
-        mismatch = bool((source_hash and binding_hash and source_hash != binding_hash)
-                       or (source_version and binding_version and source_version != binding_version))
-        unavailable = bool((source_hash and not binding_hash) or (source_version and not binding_version))
-        comparable = bool((source_hash and binding_hash) or (source_version and binding_version))
-        if mismatch:
-            outcome = "superseded"
-        elif ref_conflict or unavailable or not comparable:
-            outcome = "unverifiable"
+        if source_hash:
+            if not binding_hash:
+                outcome = "unverifiable"
+            elif source_hash != binding_hash:
+                outcome = "superseded"
+            elif ref_conflict:
+                outcome = "unverifiable"
+            else:
+                outcome = "revalidated"
+        elif source_version:
+            if not binding_version:
+                outcome = "unverifiable"
+            elif source_version != binding_version:
+                outcome = "superseded"
+            elif ref_conflict:
+                outcome = "unverifiable"
+            else:
+                outcome = "revalidated"
         else:
-            outcome = "revalidated"
+            outcome = "unverifiable"
         result = {"id": evidence_id, "outcome": outcome, "eligible": outcome == "revalidated",
                   "stale_suppressed": outcome != "revalidated", "policy_version": "stale-revalidation-v2"}
         digest = _sha([source_ref, source_hash, source_version, result])
