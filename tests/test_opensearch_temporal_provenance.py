@@ -1,0 +1,124 @@
+"""Internal historical evidence join against synthetic and disposable OpenSearch."""
+from unittest.mock import patch
+
+from tests.test_opensearch_retrieval_provenance import (
+    LiveRetrievalContract,
+    OpenSearchFixture,
+    RetrievalContract,
+    RetrievalEvidenceFixture,
+)
+
+
+class TemporalJoinChecks(RetrievalContract):
+    first = '2026-01-01T00:00:00Z'
+    boundary = '2026-02-01T00:00:00Z'
+
+    def remember(self):
+        return self.authority.remember('Silver Orchid is a synthetic project.', 'fixture', t_valid=self.first)
+
+    def correct(self, row):
+        return self.authority.correct(row['id'], row['content'], 'corrected', 1, t_valid=self.boundary)
+
+    def join(self, rows, **selectors):
+        return self.provenance._recall_temporal_graph(self.authority, rows, **selectors)
+
+    def check_same_content_revisions_and_body_reads(self):
+        old = self.remember()
+        self.append('old', row=old)
+        new = self.correct(old)
+        self.append('new', row=new)
+        self.append('wrong-hash', row=old, source_hash='0' * 64)
+        self.append('closed', row=old)
+        self.provenance.close('closed', request_id='close')
+        self.append('stale', row=old)
+        self.provenance.stale_revalidate('stale', source_hash='0' * 64, request_id='drift')
+        for selectors, expected in (
+            ({'overlap_end': self.boundary}, {'old': 1}),
+            ({'as_of': self.boundary}, {'new': 2}),
+            ({'overlap_start': self.first, 'overlap_end': '2026-03-01T00:00:00Z'}, {'old': 1, 'new': 2}),
+        ):
+            with self.subTest(selectors=selectors):
+                graph = self.join([new, old], **selectors)
+                self.assertFalse(graph['truncated'])
+                self.assertEqual({edge['evidence']['id']: edge['record']['revision'] for edge in graph['edges']},
+                                 expected)
+                for edge in graph['edges']:
+                    self.assertEqual(edge['record']['content_sha256'], self.source_hash(old))
+                    self.assertEqual(edge['evidence']['review_status'], 'unreviewed')
+                for private in ('private evidence body', 'private://locator', "'approved'"):
+                    self.assertNotIn(private, repr(graph))
+
+        for source_version in ('1', '2'):
+            result = self.call('memory_evidence_read', {'id': 'old', 'source_id': old['id'],
+                'source_hash': self.source_hash(old), 'source_version': source_version}, writer=True)
+            self.assertTrue(result['isError'])
+            self.assertNotIn('private evidence body', repr(result))
+        self.assertFalse(self.call('memory_evidence_read', {'id': 'new', 'source_id': new['id'],
+            'source_hash': self.source_hash(new), 'source_version': '2'}, writer=True)['isError'])
+
+    def check_rechecks_validity_after_realtime_evidence_read(self):
+        old = self.remember()
+        self.append('old', row=old)
+        backend = self.provenance.backend
+        request = backend._request
+
+        def correct_during_read(method, path, *args, **kwargs):
+            response = request(method, path, *args, **kwargs)
+            if path == '/_mget?realtime=true':
+                self.correct(old)
+            return response
+
+        with patch.object(backend, '_request', side_effect=correct_during_read):
+            self.assertEqual(self.join([old], as_of=self.boundary)['edges'], [])
+        self.assertEqual(len(self.join([old], as_of=self.first)['edges']), 1)
+
+    def check_parent_retention_and_forget_override_historical_validity(self):
+        old = self.remember()
+        self.append('old', row=old)
+        new = self.correct(old)
+        self.assertEqual(len(self.join([old], as_of=self.first)['edges']), 1)
+        retained = self.authority.set_retention(old['id'], '2030-01-01T00:00:00Z', expected_revision=new['revision'])
+        with patch('palimpsest.opensearch_authority._now', return_value='2030-01-01T00:00:00Z'):
+            self.assertEqual(self.join([old], as_of=self.first)['edges'], [])
+        self.authority.forget(old['id'], retained['revision'])
+        self.assertEqual(self.join([old], as_of=self.first)['edges'], [])
+
+
+class SyntheticTemporalJoinTests(TemporalJoinChecks):
+    test_same_content_revisions_and_body_reads = TemporalJoinChecks.check_same_content_revisions_and_body_reads
+    test_rechecks_validity = TemporalJoinChecks.check_rechecks_validity_after_realtime_evidence_read
+    test_retention_and_forget = TemporalJoinChecks.check_parent_retention_and_forget_override_historical_validity
+    def setUp(self):
+        self.initialize(OpenSearchFixture(), RetrievalEvidenceFixture())
+
+    def test_scope_selectors_and_row_budget_checked_before_lookup(self):
+        old = self.remember()
+        with patch.object(self.provenance, '_recall_candidates') as lookup:
+            for field in ('namespace', 'workspace'):
+                with self.subTest(field=field), self.assertRaises(ValueError):
+                    self.join([{**old, field: 'other'}], as_of=self.first)
+                with patch.object(self.authority, field, 'other'), self.assertRaises(ValueError):
+                    self.join([old], as_of=self.first)
+            with self.assertRaises(ValueError):
+                self.join([])
+            with self.assertRaises(ValueError):
+                self.join([old], as_of=self.first, overlap_end=self.boundary)
+            with self.assertRaises(ValueError):
+                self.join([old] * 101, as_of=self.first)
+            lookup.assert_not_called()
+
+    def test_candidate_overflow_is_reported_without_scanning_past_cap(self):
+        old = self.remember()
+        for index in range(3):
+            self.append(f'a-wrong-{index}', row=old, source_version='2')
+        self.append('z-match', row=old)
+        with patch('palimpsest.opensearch_provenance._RECALL_CANDIDATE_LIMIT', 2):
+            graph = self.join([old], as_of=self.first)
+        self.assertTrue(graph['truncated'])
+        self.assertEqual(graph['edges'], [])
+
+
+class LiveTemporalJoinTests(TemporalJoinChecks, LiveRetrievalContract):
+    test_same_content_revisions_and_body_reads = TemporalJoinChecks.check_same_content_revisions_and_body_reads
+    test_rechecks_validity = TemporalJoinChecks.check_rechecks_validity_after_realtime_evidence_read
+    test_retention_and_forget = TemporalJoinChecks.check_parent_retention_and_forget_override_historical_validity

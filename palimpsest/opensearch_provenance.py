@@ -6,6 +6,7 @@ import json
 from typing import Any
 
 from .opensearch_aggregate import AggregateConflict, OpenSearchAggregate
+from .temporal import aware_timestamp, overlap_bounds
 
 _RECALL_CANDIDATE_LIMIT = 100
 _SOURCE_ID_FIELD = "evidence_source_id"
@@ -246,6 +247,63 @@ class OpenSearchProvenanceService:
                                        "stale_status": payload["stale_status"], "review_status": "unreviewed"}})
         self.aggregates.verify()
         return {**graph, "edges": edges}
+
+    def _recall_temporal_graph(self, authority, rows: list[dict[str, Any]], *,
+                               as_of=None, overlap_start=None, overlap_end=None) -> dict[str, Any]:
+        """Join selected temporal rows to reference-only evidence; not a body-read grant.
+
+        Time selectors apply to memory validity, not the evidence creation time.
+        Evidence must be eligible now, and the memory history still retained now.
+        The existing source-ID index bounds discovery, so other revisions of the
+        same ID can consume the candidate budget; report that as truncation.
+        """
+        if (authority.namespace, authority.workspace) != (self.namespace, self.workspace):
+            raise ValueError("provenance and authority scopes must match")
+        bounds = overlap_bounds(overlap_start, overlap_end, as_of)
+        if as_of is not None:
+            aware_timestamp(as_of, 'as_of')
+        elif bounds is None:
+            raise ValueError("explicit temporal selector required")
+        if len(rows) > _RECALL_CANDIDATE_LIMIT:
+            raise ValueError("too many temporal rows")
+
+        bindings: dict[str, dict[str, str]] = {}
+        for row in rows:
+            binding = source_binding(row, row["id"], self.namespace, self.workspace)
+            revisions = bindings.setdefault(binding["source_id"], {})
+            version, digest = binding["source_version"], binding["source_hash"]
+            if revisions.setdefault(version, digest) != digest:
+                raise ValueError("conflicting temporal revision bindings")
+
+        graph = {"version": "opensearch-temporal-source-provenance-v1", "edges": [], "truncated": False}
+        if not bindings:
+            return graph
+        self.aggregates.verify()
+        candidates, graph["truncated"] = self._recall_candidates(bindings)
+        # Complete scoped, realtime evidence readback before checking authority.
+        evidence_rows = list(self._recall_evidence(candidates))
+        self.aggregates.verify()
+        eligible = {}
+        for evidence, source_id in evidence_rows:
+            payload = evidence["payload"]
+            if payload["status"] != "active" or payload["stale_status"] not in ("current", "revalidated"):
+                continue
+            saved = _saved_binding(payload)
+            version, digest = saved["source_version"], saved["source_hash"]
+            if not isinstance(version, str) or version not in bindings[source_id] or bindings[source_id][version] != digest:
+                continue
+            revision = int(version)
+            key = (source_id, revision, digest)
+            if key not in eligible:
+                eligible[key] = authority._revalidate_temporal_revision(
+                    source_id, revision, digest, as_of=as_of,
+                    overlap_start=overlap_start, overlap_end=overlap_end)
+            if eligible[key]:
+                graph["edges"].append({"relation": "evidence_for",
+                    "record": {"id": source_id, "revision": revision, "content_sha256": digest},
+                    "evidence": {"id": evidence["resource_id"], "revision": evidence["revision"],
+                                 "stale_status": payload["stale_status"], "review_status": "unreviewed"}})
+        return graph
 
     def list(self, *, limit: int = 50, after: str | None = None,
              include_ineligible: bool = False) -> dict[str, Any]:

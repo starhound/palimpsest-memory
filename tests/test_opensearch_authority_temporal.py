@@ -1,4 +1,5 @@
 """Temporal recall contract and SQLite interval parity for OpenSearch authority."""
+import hashlib
 import os
 import sqlite3
 import unittest
@@ -42,6 +43,74 @@ class OpenSearchAuthorityTemporalTests(unittest.TestCase):
         self.assertEqual([r['content'] for r in self.store.search(
             'Silver Orchid project charter', overlap_start='2026-02-01T00:00:00Z')],
             ['Silver Orchid project charter'])
+
+    def selected_revision(self):
+        row = self.store.remember('Copper Orchid project charter', 'test',
+                                  t_valid='2026-01-01T00:00:00Z')
+        return row['id'], hashlib.sha256(row['content'].encode('utf-8')).hexdigest()
+
+    def test_revalidation_binds_exact_same_content_revision_and_half_open_query(self):
+        ident, digest = self.selected_revision()
+        boundary = '2026-02-01T00:00:00Z'
+        self.store.correct(ident, 'Copper Orchid project charter', 'reviewed', 1,
+                           t_valid=boundary)
+        check = self.store._revalidate_temporal_revision
+        self.assertFalse(check(ident, 1, digest, as_of=boundary))
+        self.assertTrue(check(ident, 2, digest, as_of=boundary))
+        self.assertTrue(check(ident, 1, digest, overlap_end=boundary))
+        self.assertFalse(check(ident, 2, digest, overlap_end=boundary))
+        self.assertFalse(check(ident, 1, digest, overlap_start=boundary))
+        for revision in (1, 2):
+            self.assertTrue(check(ident, revision, digest, overlap_start='2026-01-15T00:00:00Z',
+                                  overlap_end='2026-02-15T00:00:00Z'))
+        self.assertFalse(check(ident, 3, digest, as_of=boundary))
+        self.assertFalse(check(ident, 2, '0' * 64, as_of=boundary))
+        self.assertFalse(check(ident, 2, digest))
+
+    def test_malformed_open_historical_revision_is_not_recalled_or_revalidated(self):
+        ident, digest = self.selected_revision()
+        boundary = '2026-02-01T00:00:00Z'
+        self.store.correct(ident, 'Silver Orchid project charter', 'reviewed', 1, t_valid=boundary)
+        selected = self.backend.documents[ident]['_source']['temporal_history'][0]
+        self.assertEqual(selected['valid_to'], boundary)
+        selected['valid_to'] = None
+        self.assertFalse(self.store._revalidate_temporal_revision(ident, 1, digest, as_of=boundary))
+        self.assertEqual(self.store.search('Copper Orchid project charter', as_of=boundary), [])
+        self.assertEqual(self.store.search('Copper Orchid project charter', overlap_end=boundary), [])
+        self.assertEqual([r['revision'] for r in self.store.search('Silver Orchid project charter')], [2])
+
+    def test_revalidation_rejects_stale_selection_after_correction(self):
+        ident, digest = self.selected_revision()
+        point = '2026-03-01T00:00:00Z'
+        self.assertEqual([r['revision'] for r in self.store.search('Copper Orchid', as_of=point)], [1])
+        self.backend.stale = [self.backend.documents[ident].copy()]
+        self.store.correct(ident, 'Silver Orchid project charter', 'reviewed', 1,
+                           t_valid='2026-02-01T00:00:00Z')
+        self.assertFalse(self.store._revalidate_temporal_revision(ident, 1, digest, as_of=point))
+
+    def test_revalidation_rejects_forgotten_and_expired_parent(self):
+        ident, digest = self.selected_revision()
+        point = '2026-01-15T00:00:00Z'
+        self.store.correct(ident, 'Silver Orchid project charter', 'reviewed', 1,
+                           t_valid='2026-02-01T00:00:00Z')
+        check = self.store._revalidate_temporal_revision
+        self.assertTrue(check(ident, 1, digest, as_of=point))
+        self.store.set_retention(ident, '2030-01-01T00:00:00Z', expected_revision=2)
+        with patch('palimpsest.opensearch_authority._now', return_value='2030-01-01T00:00:00Z'):
+            self.assertFalse(check(ident, 1, digest, as_of=point))
+        self.store.forget(ident, self.backend.documents[ident]['_source']['revision'])
+        self.assertFalse(check(ident, 1, digest, as_of=point))
+
+    def test_revalidation_rejects_wrong_scope(self):
+        ident, digest = self.selected_revision()
+        for namespace, workspace in (('other', 'default'), ('vm', 'other')):
+            with self.subTest(namespace=namespace, workspace=workspace):
+                backend = OpenSearchFixture()
+                other = OpenSearchAuthority(backend, self.provider, namespace, workspace)
+                other.initialize()
+                backend.documents[ident] = self.backend.documents[ident]
+                self.assertFalse(other._revalidate_temporal_revision(
+                    ident, 1, digest, as_of='2026-01-15T00:00:00Z'))
 
     def test_creation_retry_binds_explicit_validity(self):
         kwargs = dict(request_id='create-temporal', t_valid='2026-01-01T00:00:00Z')
@@ -137,6 +206,19 @@ class LiveOpenSearchAuthorityTemporalTests(unittest.TestCase):
                                     as_of='2026-02-01T00:00:00Z')
         self.assertEqual([(r['revision'], r['content']) for r in current],
                          [(2, 'Silver Orchid project charter')])
+
+        ident = record['id']
+        check = self.store._revalidate_temporal_revision
+        old_digest = hashlib.sha256(prior[0]['content'].encode()).hexdigest()
+        new_digest = hashlib.sha256(current[0]['content'].encode()).hexdigest()
+        boundary = '2026-02-01T00:00:00Z'
+        self.assertTrue(check(ident, 1, old_digest, overlap_end=boundary))
+        self.assertFalse(check(ident, 1, old_digest, as_of=boundary))
+        self.assertTrue(check(ident, 2, new_digest, as_of=boundary))
+        self.assertFalse(check(ident, 2, old_digest, as_of=boundary))
+        self.store.forget(ident, 2)
+        self.assertFalse(check(ident, 1, old_digest, overlap_end=boundary))
+        self.assertFalse(check(ident, 2, new_digest, as_of=boundary))
 
 
 if __name__ == '__main__':

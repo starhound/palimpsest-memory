@@ -685,6 +685,51 @@ class OpenSearchAuthority:
         self.verify()
         return sorted(rows, key=lambda row: (-row['score'], row['id']))[:limit]
 
+    @staticmethod
+    def _temporal_revisions(row):
+        temporal = {item['revision']: item for item in row.get('temporal_history', [])}
+        for item in row.get('history', []):
+            validity = temporal.get(item['revision'])
+            # Only a current revision can be unbounded. Correction closes the
+            # prior interval, so a missing end is not evidence of validity.
+            if validity is not None and validity.get('valid_to') is not None:
+                yield {**item, **validity}
+        yield row
+
+    @staticmethod
+    def _temporal_eligible(revision, point, start, end):
+        first = instant_value(revision.get('valid_from'))
+        last = instant_value(revision.get('valid_to'))
+        if first is None or (revision.get('valid_to') is not None and last is None):
+            return False
+        if last is not None and first >= last:
+            return False  # Empty validity intervals are never recallable.
+        if point is not None:
+            return first <= point and (last is None or point < last)
+        return (end is None or first < end) and (start is None or last is None or last > start)
+
+    def _revalidate_temporal_revision(self, ident, revision, content_sha256, *,
+                                      as_of=None, overlap_start=None, overlap_end=None):
+        """Check a selected temporal revision against fresh scoped, retained state."""
+        bounds = overlap_bounds(overlap_start, overlap_end, as_of)
+        point = aware_timestamp(as_of, 'as_of') if as_of is not None else None
+        if ((point is None and bounds is None) or not isinstance(ident, str)
+                or not _ID.fullmatch(ident) or type(revision) is not int or revision < 1
+                or not isinstance(content_sha256, str) or not _ID.fullmatch(content_sha256)):
+            return False
+        self.verify()
+        doc, = self._recall_docs([ident], include_history=True)
+        self.verify()
+        if not self._current(doc, ident) or not self._not_expired(doc['_source']):
+            return False
+        start = instant_value(bounds[0]) if bounds and bounds[0] else None
+        end = instant_value(bounds[1]) if bounds and bounds[1] else None
+        at = instant_value(point.isoformat()) if point is not None else None
+        matches = [item for item in self._temporal_revisions(doc['_source'])
+                   if item['revision'] == revision]
+        return (len(matches) == 1 and self._temporal_eligible(matches[0], at, start, end)
+                and hashlib.sha256(matches[0]['content'].encode('utf-8')).hexdigest() == content_sha256)
+
     def _search_temporal(self, query, limit, point, bounds):
         """Search indexed vectors for retained revisions; current CAS state is authoritative."""
         self.verify()
@@ -713,25 +758,8 @@ class OpenSearchAuthority:
                 continue
             if candidates[ident][1:] != (doc['_seq_no'], doc['_primary_term']):
                 continue
-            temporal_by_revision = {item['revision']: item for item in row.get('temporal_history', [])}
-            revisions = [{**item, **temporal_by_revision[item['revision']]}
-                         for item in row.get('history', []) if item['revision'] in temporal_by_revision] + [{
-                'revision': row['revision'], 'updated_at': row['updated_at'], 'content': row['content'],
-                'source': row['source'], 'category': row['category'], 'vector': row['vector'],
-                'valid_from': row.get('valid_from'), 'valid_to': row.get('valid_to')}]
-            for revision in revisions:
-                first = instant_value(revision.get('valid_from'))
-                last = instant_value(revision.get('valid_to')) if revision.get('valid_to') is not None else None
-                if first is None or (revision.get('valid_to') is not None and last is None):
-                    continue
-                if last is not None and first >= last:
-                    continue  # Empty validity intervals remain inspectable but are never recallable.
-                if point_bound is not None:
-                    eligible = first <= point_bound and (last is None or point_bound < last)
-                else:
-                    eligible = ((end_bound is None or first < end_bound)
-                                and (start_bound is None or last is None or last > start_bound))
-                if not eligible:
+            for revision in self._temporal_revisions(row):
+                if not self._temporal_eligible(revision, point_bound, start_bound, end_bound):
                     continue
                 if not query_support_decision(query, [revision['content']]).supported:
                     continue
