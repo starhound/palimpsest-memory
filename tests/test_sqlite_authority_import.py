@@ -183,6 +183,28 @@ class ImportTests(unittest.TestCase):
                 self.assertEqual(self.backend.next_sequence, sequence)
                 self.assertFalse(self.checkpoint.exists())
 
+    def test_sqlite_delete_deadline_cannot_be_imported_as_native_soft_expiry(self):
+        self.source.unlink()
+        store, _, _, fact = corrected_store(self.source)
+        self.assertEqual(self.run_import(dry_run=True, allow_source_vector_cleanup=True)['planned_count'], 1)
+
+        deadline = '2099-01-01T00:00:00Z'
+        policy = {'fact_id': fact['id'], 'expires_at': deadline, 'policy': 'delete'}
+        self.assertEqual(ResearchLayer(store).set_retention(**policy), policy)
+        with closing(sqlite3.connect(self.source.as_uri() + '?mode=ro', uri=True)) as db:
+            self.assertEqual(db.execute('SELECT fact_id, expires_at, policy FROM retention').fetchall(),
+                             [(fact['id'], deadline, 'delete')])
+        before = self.source.read_bytes()
+        sequence = self.backend.next_sequence
+        for dry_run in (True, False):
+            with self.subTest(dry_run=dry_run):
+                with self.assertRaisesRegex(MigrationRefused, 'outside.*migration scope'):
+                    self.run_import(dry_run=dry_run, allow_source_vector_cleanup=True)
+                self.assertEqual(self.backend.documents, {})
+                self.assertEqual(self.backend.next_sequence, sequence)
+                self.assertFalse(self.checkpoint.exists())
+                self.assertEqual(self.source.read_bytes(), before)
+
     def test_operational_category_does_not_widen_sqlite_import_scope(self):
         with closing(sqlite3.connect(self.source)) as db, db:
             db.execute("UPDATE memories SET category='operational' WHERE id='m1'")
