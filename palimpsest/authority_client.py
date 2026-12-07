@@ -93,8 +93,8 @@ class AuthorityClient:
                 raise AuthorityClientError('This client has no authority write credential.')
             self.health(write=True)  # No mutation is sent until this credential sees the exact authority.
             return self._rpc(tool, arguments, self._write_token)
-        if tool == 'memory_bsc_sequence_recall':
-            self.health()  # Confirm the configured authority before requesting sequence evidence.
+        if tool in ('memory_bsc_sequence_recall', 'memory_select_retained_revision'):
+            self.health()  # Confirm the configured authority before requesting evidence.
             return self._rpc(tool, arguments, self._read_token)
         if tool in _READ_TOOLS and tool != 'memory_health':
             return self._rpc(tool, arguments, self._read_token)
@@ -123,6 +123,10 @@ class AuthorityClient:
     def inspect(self, ident: str) -> dict:
         """Read one active memory and its current revision."""
         return self.call('memory_inspect', {'id': ident})
+
+    def select_retained_revision(self, ident: str, *, revision: int) -> dict:
+        """Read body-free metadata for one exact revision when enabled by the authority."""
+        return self.call('memory_select_retained_revision', {'id': ident, 'revision': revision})
 
     def correction_history(self, ident: str, *, limit: int = 50) -> dict:
         """Read committed correction events for a retained memory."""

@@ -14,6 +14,48 @@ from tests.test_opensearch_authority import Embeddings, OpenSearchFixture
 
 
 class NativeMcpTests(unittest.TestCase):
+    def test_authority_client_selects_exact_retained_revision_in_scope(self):
+        from palimpsest.authority_client import AuthorityClient, AuthorityClientError
+
+        url = 'http://127.0.0.1:15301/mcp'
+        read, write = 'r' * 32, 'w' * 32
+        store = OpenSearchAuthority(OpenSearchFixture(), Embeddings(), 'vm', 'default')
+        store.initialize()
+        instant = '2026-01-01T00:00:00Z'
+        ident = store.remember('Copper Orchid', 'initial', t_valid=instant)['id']
+        store.correct(ident, 'Silver Orchid', 'corrected', 1, t_valid=instant)
+        tool = 'memory_select_retained_revision'
+        health = ('Bearer ' + read, {'name': 'memory_health', 'arguments': {}})
+        select = ('Bearer ' + read, {'name': tool, 'arguments': {'id': ident, 'revision': 1}})
+
+        for enabled, workspace in ((True, 'default'), (False, 'default'), (True, 'other')):
+            with self.subTest(enabled=enabled, workspace=workspace):
+                app = create_authority_app(store, AuthorityCredentials(read, write, 'default'),
+                                           enable_exact_revision_metadata=enabled)
+                client = AuthorityClient(url, 'vm', workspace, read, write)
+                calls = []
+                with TestClient(app, base_url=url, client=('127.0.0.1', 12345)) as transport:
+                    def open_in_process(request, *, timeout, calls=calls):
+                        headers = dict(request.header_items())
+                        calls.append((headers['Authorization'], json.loads(request.data)['params']))
+                        response = transport.post(request.full_url, headers=headers, content=request.data)
+                        response_headers = Message()
+                        response_headers['Content-Type'] = response.headers['content-type']
+                        return addinfourl(BytesIO(response.content), response_headers, url, response.status_code)
+
+                    with patch.object(client._opener, 'open', side_effect=open_in_process):
+                        if enabled and workspace == 'default':
+                            snapshot = client.select_retained_revision(ident, revision=1)
+                            self.assertEqual(snapshot['id'], ident)
+                            self.assertEqual(snapshot['revision'], 1)
+                            self.assertEqual(snapshot['status'], 'superseded')
+                            self.assertEqual(snapshot['source'], 'initial')
+                            self.assertNotIn('content', snapshot)
+                        else:
+                            with self.assertRaises(AuthorityClientError):
+                                client.select_retained_revision(ident, revision=1)
+                    self.assertEqual(calls, [health, select] if workspace == 'default' else [health])
+
     def test_authority_client_sequence_recall_uses_native_schema_and_scope(self):
         from palimpsest.authority_client import AuthorityClient, AuthorityClientError
 
