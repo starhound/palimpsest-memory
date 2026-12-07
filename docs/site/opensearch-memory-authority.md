@@ -516,7 +516,7 @@ a bug and rotate the exposed credential.
 | Request-ID replay for creation | Yes | Yes, for creation only |
 | Capture turns and review candidates | Yes | Explicit candidate tools with a separate index; reviewed items promote into ordinary hybrid recall; no automatic capture, consent workflow, or principal ownership |
 | Evidence records, provenance graph, stale revalidation | Yes | Scoped evidence storage and bound revalidation are available; no provenance graph in ordinary recall |
-| Revision history | Yes | `memory_correction_history` derives correction edges from retained revisions. It does not persist actor/request IDs or a separate ledger, and withholds history after expiry or forget. No backfill for overwritten values. |
+| Revision history | Yes | New corrections record lineage, actor and optional request ID in the same conditional write. Exact per-record replay works while the corrected revision remains current. History is withheld after expiry or forget; older snapshots are not reconstructed as ledger events. |
 | Temporal recall | SQLite eligibility and ranking policies | Bounded vector-candidate recall via `as_of`, `overlap_start`, or `overlap_end` for revisions with stored validity and embeddings |
 | Retrieval attribution | Yes | Custom apps can opt into scoped receipts and feedback for current evidence with native credentials. Receipt reads are owner-scoped and never return historical content. No stock CLI configuration or historical attribution. |
 | Retention preview/execute and expiry | Yes | Bounded preview and per-record conditional writes; partial batches are reported, not rolled back |
@@ -541,7 +541,8 @@ unimplemented work.
 The current-record export writes to a dedicated export index. A separate
 operator-only Python entry point, `palimpsest.sqlite_authority_import.import_current_records`,
 imports a supported subset of scoped current facts into a pre-initialized,
-dedicated authority index. Fence source and destination writers, use a separate
+dedicated authority index. It preserves valid, unlinked fact intervals, but
+refuses records with correction links. Fence source and destination writers, use a separate
 checkpoint path, and dry-run first. The import refuses unsupported state rather
 than copying history, evidence, candidates or credentials. It embeds each new
 batch before writing and saves it in the private checkpoint. Resume reuses that

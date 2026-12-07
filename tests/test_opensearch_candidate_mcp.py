@@ -42,7 +42,7 @@ class CandidateToolTests(unittest.TestCase):
 
         names = register_candidate_tools(self.server, self.service, aggregate_store=self.aggregate,
                                          authority_store=self.authority, invoke=self.invoke, actor="reviewer")
-        self.assertEqual(set(names), {"candidate_capture", "candidate_inspect", "candidate_approve", "candidate_recover", "candidate_reject"})
+        self.assertEqual(set(names), {"candidate_capture", "candidate_inspect", "candidate_approve", "candidate_recover", "candidate_reject", "capture_consent_inspect", "capture_consent_history", "capture_consent_set"})
         tools = {tool.name: tool for tool in asyncio.run(self.server.list_tools())}
         self.assertTrue(all(tool.annotations.readOnlyHint is False for tool in tools.values()))
         self.assertIn("facts", tools["candidate_capture"].inputSchema["properties"])
@@ -80,6 +80,26 @@ class CandidateToolTests(unittest.TestCase):
             self.assertIn('A proposal', [row['content'] for row in recalled['structuredContent']['results']])
             absent = call('w', 'memory_search_hybrid', {'query': 'Rejected proposal', 'limit': 5})
             self.assertNotIn('Rejected proposal', [row['content'] for row in absent['structuredContent']['results']])
+
+    def test_consent_controls_are_authenticated_and_versioned(self):
+        register_candidate_tools(self.server, self.service, aggregate_store=self.aggregate,
+                                 authority_store=self.authority, invoke=self.invoke, actor="reviewer")
+        tools = {tool.name for tool in asyncio.run(self.server.list_tools())}
+        self.assertTrue({"capture_consent_inspect", "capture_consent_set", "capture_consent_history"} <= tools)
+        async def run():
+            initial = await self.server.call_tool("capture_consent_inspect", {})
+            changed = await self.server.call_tool("capture_consent_set", {
+                "state": "paused", "denied_categories": ["preference"], "retention": "durable",
+                "existing_history": "retain", "source": "user:synthetic", "expected_version": 0})
+            replay = await self.server.call_tool("capture_consent_history", {"limit": 10})
+            return initial[1], changed[1], replay[1]
+        initial, changed, history = asyncio.run(run())
+        self.assertEqual(initial["version"], 0)
+        self.assertFalse(initial["explicit"])
+        self.assertEqual(changed["state"], "paused")
+        self.assertEqual(changed["version"], 1)
+        self.assertEqual([item["version"] for item in history["results"]], [1])
+        self.assertTrue(all(write for write, _ in self.calls))
 
     def test_candidate_tools_require_a_distinct_explicit_aggregate_store(self):
         with self.assertRaisesRegex(ValueError, "explicitly configured aggregate store"):

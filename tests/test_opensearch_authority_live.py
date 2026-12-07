@@ -124,7 +124,11 @@ class LiveOpenSearchAuthorityTests(unittest.TestCase):
         reader, writer = 'r' * 32, 'w' * 32
         app = create_authority_app(self.store, AuthorityCredentials(reader, writer, self.store.workspace))
         ident = self.store.remember('Copper Orchid before correction.', 'synthetic')['id']
-        self.store.correct(ident, 'Copper Orchid after correction.', 'synthetic-update', 1)
+        correction = (ident, 'Copper Orchid after correction.', 'synthetic-update', 1)
+        changed = self.store.correct(*correction, actor='fixture-writer', request_id='fixture-retry')
+        self.assertEqual(self.open_store().correct(*correction, actor='fixture-writer', request_id='fixture-retry'), changed)
+        with self.assertRaises(WriteConflict):
+            self.open_store().correct(*correction, actor='different-writer', request_id='fixture-retry')
 
         with TestClient(app, base_url='http://127.0.0.1:15301', client=('127.0.0.1', 45100)) as client:
             def call(name, token):
@@ -138,6 +142,8 @@ class LiveOpenSearchAuthorityTests(unittest.TestCase):
             response = call('memory_correction_history', reader).json()['result']['structuredContent']
             self.assertEqual(response['event_count'], 1)
             self.assertEqual(response['events'][0]['source_ref'], 'synthetic-update')
+            self.assertEqual(response['events'][0]['actor'], 'fixture-writer')
+            self.assertEqual(response['events'][0]['request_id'], 'fixture-retry')
             self.store.set_retention(ident, '2020-01-01T00:00:00Z', expected_revision=2)
             self.assertEqual(self.backend._request('GET', '/_doc/' + ident)['_source']['state'], 'active')
             for name in ('memory_correction_history', 'memory_inspect'):
@@ -160,4 +166,5 @@ class LiveOpenSearchAuthorityTests(unittest.TestCase):
         reopened.forget(ident, 2)
         stored = self.backend._request('GET', '/_doc/' + ident)['_source']
         self.assertNotIn('history', stored)
+        self.assertNotIn('correction_events', stored)
         self.assertNotIn('content', stored)

@@ -59,6 +59,38 @@ class ImportTests(unittest.TestCase):
         self.assertEqual(self.backend.next_sequence, 2)
         self.assertEqual(self.source.read_bytes(), before)
 
+    def test_isolated_root_interval_is_preserved_in_destination_readback(self):
+        with closing(sqlite3.connect(self.source)) as db:
+            db.execute("UPDATE memories SET t_valid=?, t_invalid=? WHERE id='m1'",
+                       ('2026-01-02T00:00:00Z', '2026-02-01T00:00:00Z'))
+            db.commit()
+        ident = deterministic_id('source-fixture-1', 'n', 'w', 'm1')
+        report = self.run_import()
+        saved = self.backend.documents[ident]['_source']
+        self.assertEqual(report['verified_count'], 2)
+        self.assertEqual(saved['valid_from'], '2026-01-02T00:00:00Z')
+        self.assertEqual(saved['valid_to'], '2026-02-01T00:00:00Z')
+        self.assertEqual(self.run_import()['verified_count'], 2)
+
+    def test_invalid_or_linked_lineage_is_refused_without_writes(self):
+        with closing(sqlite3.connect(self.source)) as db:
+            db.execute("UPDATE memories SET t_valid=?, t_invalid=? WHERE id='m1'",
+                       ('2026-02-01T00:00:00Z', '2026-01-02T00:00:00Z'))
+            db.commit()
+        with self.assertRaisesRegex(MigrationRefused, 'interval'):
+            self.run_import()
+        self.assertEqual(self.backend.documents, {})
+        self.assertFalse(self.checkpoint.exists())
+
+    def test_linked_correction_lineage_is_explicitly_refused(self):
+        with closing(sqlite3.connect(self.source)) as db:
+            db.execute("UPDATE memories SET parent_id='m1', chain_root='m1' WHERE id='m2'")
+            db.commit()
+        with self.assertRaises(MigrationRefused):
+            self.run_import()
+        self.assertEqual(self.backend.documents, {})
+        self.assertFalse(self.checkpoint.exists())
+
     def test_dry_run_does_not_write_or_change_checkpoint(self):
         self.checkpoint.write_text('sentinel')
         with self.assertRaises(MigrationRefused):

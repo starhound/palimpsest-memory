@@ -97,6 +97,16 @@ class RevisionMcpTests(unittest.TestCase):
         self.assertFalse(empty['truncated'])
         self.assertEqual(self.payload(self.call(TOOL, {'id': ident}, WRITER)), empty)
 
+    def test_correction_records_authenticated_actor_and_request(self):
+        ident = self.remember()
+        args = {'id': ident, 'content': 'Orchid silver', 'source': 'fixture:corrected',
+                'expected_revision': 1, 'request_id': 'request-1', 't_valid': EDIT}
+        self.assertTrue(self.call('memory_correct', args, READER)['isError'])
+        result = self.payload(self.call('memory_correct', args, WRITER))
+        self.assertEqual(self.payload(self.call('memory_correct', args, WRITER)), result)
+        event = self.history(ident)['events'][0]
+        self.assertEqual((event['actor'], event['request_id']), ('authority-writer', 'request-1'))
+
     def test_exact_public_keys_and_diff_parity_with_sqlite(self):
         with patch.dict(os.environ, {'PALIMPSEST_MEMORY_BACKEND': 'deterministic',
                                      'PALIMPSEST_EMBEDDING_ENABLED': '0', 'LANGFUSE_ENABLED': '0'}):
@@ -129,7 +139,7 @@ class RevisionMcpTests(unittest.TestCase):
             self.assertEqual({k: edge[k] for k in equal_keys}, {k: sql_edge[k] for k in equal_keys})
             self.assertEqual((edge['old_fact_id'], edge['new_fact_id']), (ident, ident))
             self.assertNotEqual(sql_edge['old_fact_id'], sql_edge['new_fact_id'])
-            self.assertEqual(edge['policy_version'], 'opensearch-correction-readback-v1')
+            self.assertEqual(edge['policy_version'], 'opensearch-correction-event-v1')
             self.assertIsNone(edge['actor'])
             self.assertIsNone(edge['request_id'])
             revisions = [*saved['_source']['history'], saved['_source']]
@@ -177,7 +187,7 @@ class RevisionMcpTests(unittest.TestCase):
             self.store.set_retention(ident, EXPIRY, expected_revision=3)
             after = self.history(ident)
             self.assertEqual(after['event_count'], 1)
-            self.assertEqual(after['events'][0], {**before, 'created_at': None})
+            self.assertEqual(after['events'][0], before)
             self.assertEqual(inspect_retained(self.store, ident), self.store.inspect(ident))
         with patch(clock, return_value=EXPIRY):
             self.assert_unavailable(ident)

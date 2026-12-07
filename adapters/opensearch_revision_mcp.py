@@ -1,14 +1,4 @@
-"""Read-only MCP correction history for the OpenSearch authority.
-
-The response has SQLite's public correction-history keys, not its event-ledger
-semantics. Both fact IDs name the same authority document; event IDs identify
-derived edges, and actor and request ID are not recorded by this store. Content
-hashes describe the verified readback, not independent historical attestations.
-Effective times use stored OpenSearch spellings. Legacy snapshots with missing
-validity cannot yield a complete field diff, and a successor's commit time may
-be lost to a retention edit. There is no event ledger to consult after a
-payload is forgotten or expired.
-"""
+"""Read correction events committed atomically with retained revisions."""
 from __future__ import annotations
 
 import hashlib
@@ -19,10 +9,9 @@ from mcp.types import ToolAnnotations
 from pydantic import Field
 
 from palimpsest.correction_diff import field_diff
-from palimpsest.opensearch_authority import _digest
 from palimpsest.temporal import instant_value
 
-_POLICY = 'opensearch-correction-readback-v1'
+_POLICY = 'opensearch-correction-event-v1'
 
 
 def _read_retained(authority, ident):
@@ -89,36 +78,44 @@ def _revisions(row):
 
 
 def correction_history(authority, ident, limit=50):
-    """Project retained snapshots in causal order; CAS version gaps are not edges."""
+    """Return committed events only; legacy snapshots do not invent events."""
     if type(limit) is not int or not 1 <= limit <= 500:
         raise ValueError('limit must be between 1 and 500')
     authority.verify()
     doc = _read_retained(authority, ident)
     scope = dict(authority.scope)
     revisions = _revisions(doc['_source'])
+    if len(doc['_source'].get('correction_events', [])) != len(revisions) - 1:
+        raise RuntimeError('legacy correction history has no durable event evidence')
     events = []
-    for i, (before, after) in enumerate(pairwise(revisions)):
+    stored = {event['old_revision']: event for event in doc['_source'].get('correction_events', [])}
+    for before, after in pairwise(revisions):
+        event = stored.pop(before['revision'], None)
+        if event is None:
+            continue
         closed, opened = before['t_invalid'], after['t_valid']
         if closed is not None and opened is not None and instant_value(closed) != instant_value(opened):
             raise RuntimeError('inconsistent OpenSearch correction boundary')
-        if i >= limit:
+        if opened is not None and instant_value(opened) != instant_value(event['effective_at']):
+            raise RuntimeError('inconsistent OpenSearch correction event')
+        if (event['old_source'] != before['source'] or event['source_ref'] != after['source']
+                or event['old_content_sha256'] != hashlib.sha256(before['content'].encode('utf-8')).hexdigest()
+                or event['new_content_sha256'] != hashlib.sha256(after['content'].encode('utf-8')).hexdigest()):
+            raise RuntimeError('OpenSearch correction event does not match revisions')
+        if len(events) >= limit:
             continue
-        # Retention edits replace the successor's revision/updated_at without
-        # adding an edge. Don't report that timestamp as the correction time.
-        created_at = after['updated_at'] if after['revision'] == before['revision'] + 1 else None
-        if instant_value(created_at) is None:
-            created_at = None
         events.append({
-            'event_id': _digest(_POLICY, scope['namespace'], scope['workspace'], ident, before['revision']),
+            'event_id': event['event_id'],
             **scope, 'old_fact_id': ident, 'new_fact_id': ident,
-            'old_source': before['source'], 'source_ref': after['source'],
-            'old_content_sha256': hashlib.sha256(before['content'].encode('utf-8')).hexdigest(),
-            'new_content_sha256': hashlib.sha256(after['content'].encode('utf-8')).hexdigest(),
-            'actor': None, 'request_id': None, 'policy_version': _POLICY,
-            'effective_at': opened or closed, 'created_at': created_at,
+            'old_source': event['old_source'], 'source_ref': event['source_ref'],
+            'old_content_sha256': event['old_content_sha256'], 'new_content_sha256': event['new_content_sha256'],
+            'actor': event['actor'], 'request_id': event['request_id'], 'policy_version': _POLICY,
+            'effective_at': event['effective_at'], 'created_at': event['created_at'],
             'field_diff': field_diff(before, after, retained=closed is not None and opened is not None),
         })
-    event_count = len(revisions) - 1
+    if stored:
+        raise RuntimeError('orphan OpenSearch correction event')
+    event_count = len(doc['_source'].get('correction_events', []))
     _confirm_retained(authority, ident, doc)
     return {'contract_version': 'correction-lineage-v1', 'fact_id': ident, 'chain_root': ident,
             'scope': scope, 'events': events, 'event_count': event_count, 'truncated': event_count > limit}

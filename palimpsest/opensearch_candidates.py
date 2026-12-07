@@ -27,6 +27,93 @@ class OpenSearchCandidateService:
     def __init__(self, aggregates: OpenSearchAggregate):
         self.aggregates = aggregates
 
+    @staticmethod
+    def _consent_id(actor: str, version: int) -> str:
+        return "consent-" + hashlib.sha256(actor.encode("utf-8")).hexdigest() + f"-v{version:08d}"
+
+    def _require_capture_allowed(self, actor: str) -> dict[str, Any]:
+        policy = self.capture_consent_inspect(actor=actor)
+        if policy["state"] == "revoked":
+            raise PermissionError("consent_revoked")
+        if policy["state"] == "paused":
+            raise PermissionError("capture_paused")
+        if policy["retention"] == "no_capture":
+            raise PermissionError("retention_no_capture")
+        # This queue does not classify text into trustworthy categories yet.
+        if policy["denied_categories"]:
+            raise PermissionError("capture_category_unverified")
+        return policy
+
+    def _require_review_allowed(self, candidate: dict[str, Any]) -> None:
+        owner = candidate["payload"].get("owner_actor", "anonymous")
+        self._require_capture_allowed(owner)
+
+    @staticmethod
+    def _consent_default(actor: str, namespace: str, workspace: str) -> dict[str, Any]:
+        return {"policy_version": "capture-consent-v1", "version": 0, "explicit": False,
+                "namespace": namespace, "workspace": workspace, "actor": actor,
+                "source": "legacy-explicit-capture-v1", "state": "active", "denied_categories": [],
+                "retention": "durable", "existing_history": "retain", "history_action": "none",
+                "recorded_at": None}
+
+    def capture_consent_inspect(self, *, actor: str) -> dict[str, Any]:
+        history = self.capture_consent_history(limit=1, actor=actor)["results"]
+        return history[0] if history else self._consent_default(
+            actor, self.aggregates.namespace, self.aggregates.workspace)
+
+    def capture_consent_history(self, *, actor: str, limit: int = 50) -> dict[str, Any]:
+        if not isinstance(actor, str) or not actor.strip() or len(actor) > 200:
+            raise ValueError("invalid consent actor")
+        if type(limit) is not int or not 1 <= limit <= 500:
+            raise ValueError("consent history limit must be 1 through 500")
+        results = []
+        # Consent receipts are append-only aggregates. Stop at the first absent
+        # version; never infer a grant from a missing receipt.
+        for version in range(1, 501):
+            try:
+                row = self.aggregates.get(self._consent_id(actor, version))
+            except ValueError:
+                break
+            payload = row["payload"]
+            if payload.get("actor") != actor or payload.get("version") != version:
+                raise RuntimeError("invalid consent receipt binding")
+            results.append(payload)
+        return {"results": list(reversed(results[-limit:]))}
+
+    def capture_consent_set(self, *, actor: str, state: str, denied_categories: list[str],
+                            retention: str, existing_history: str, source: str,
+                            expected_version: int) -> dict[str, Any]:
+        import re
+        from datetime import datetime, timezone
+        if state not in ("active", "paused", "revoked"):
+            raise ValueError("invalid capture state")
+        if retention not in ("durable", "no_capture"):
+            raise ValueError("invalid capture retention")
+        if existing_history not in ("retain", "separate_erasure"):
+            raise ValueError("invalid existing-history policy")
+        if (not isinstance(denied_categories, list) or len(denied_categories) > 64
+                or any(not isinstance(item, str) or not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", item)
+                       for item in denied_categories)):
+            raise ValueError("invalid denied categories")
+        if type(expected_version) is not int or not 0 <= expected_version < 500:
+            raise ValueError("expected_version must be between 0 and 499")
+        if not isinstance(source, str) or not source.strip() or len(source) > 200 or "\x00" in source:
+            raise ValueError("invalid consent source")
+        current = self.capture_consent_inspect(actor=actor)
+        if current["version"] != expected_version:
+            raise AggregateConflict("capture consent version conflict; inspect current policy")
+        version = expected_version + 1
+        policy = {"policy_version": "capture-consent-v1", "version": version, "explicit": True,
+                  "namespace": self.aggregates.namespace, "workspace": self.aggregates.workspace,
+                  "actor": actor, "source": source, "state": state,
+                  "denied_categories": sorted(set(denied_categories)), "retention": retention,
+                  "existing_history": existing_history,
+                  "history_action": "none" if existing_history == "retain" else "none_separate_authorization_required",
+                  "recorded_at": datetime.now(timezone.utc).isoformat()}
+        self.aggregates.create(self._consent_id(actor, version), policy,
+                               request_id=f"capture-consent:{actor}:{version}")
+        return policy
+
     def _candidate_id(self, turn_id: str, ordinal: int, content: str) -> str:
         key = json.dumps([turn_id, ordinal, _sha(content)], separators=(",", ":"))
         return "candidate-" + hashlib.sha256(key.encode()).hexdigest()
@@ -35,7 +122,11 @@ class OpenSearchCandidateService:
     def _memory_id(candidate_id: str) -> str:
         return "memory-" + hashlib.sha256(candidate_id.encode()).hexdigest()
 
-    def capture(self, turn_id: str, content: str, facts: list[str] | tuple[str, ...], *, request_id: str) -> dict[str, Any]:
+    def capture(self, turn_id: str, content: str, facts: list[str] | tuple[str, ...], *, request_id: str,
+                owner_actor: str = "anonymous") -> dict[str, Any]:
+        if not isinstance(owner_actor, str) or not owner_actor.strip() or len(owner_actor) > 200:
+            raise ValueError("invalid candidate owner")
+        self._require_capture_allowed(owner_actor)
         if not isinstance(turn_id, str) or not turn_id.strip() or len(turn_id) > 200:
             raise ValueError("invalid turn_id")
         if not isinstance(content, str) or not content.strip() or len(content) > 32768:
@@ -58,6 +149,7 @@ class OpenSearchCandidateService:
                 "content": fact,
                 "confirmation_sha256": _sha(fact),
                 "memory_id": self._memory_id(ident),
+                "owner_actor": owner_actor,
                 "review_actor": None,
             }, request_id="enqueue-" + hashlib.sha256((request_id + ":" + ident).encode()).hexdigest())
             result.append(self._candidate(row))
@@ -162,6 +254,7 @@ class OpenSearchCandidateService:
         if not isinstance(confirmed_content_sha256, str) or len(confirmed_content_sha256) != 64 or any(c not in "0123456789abcdef" for c in confirmed_content_sha256):
             raise ValueError("confirmation must be lowercase SHA-256")
         row = self.aggregates.get(candidate_id)
+        self._require_review_allowed(row)
         payload = row["payload"]
         if (confirmed_content_sha256 != payload["confirmation_sha256"]
                 or _sha(payload["content"]) != confirmed_content_sha256):

@@ -79,7 +79,8 @@ jobs:
             tests.test_opensearch_document_mcp tests.test_hermes_turn_capture \
             tests.test_opensearch_snapshot_restore_live tests.test_shared_backend_contract \
             tests.test_authority_retrieval_bench tests.test_opensearch_query_support_gate \
-            tests.test_opensearch_retrieval_controls tests.test_opensearch_service <<'PY'
+            tests.test_opensearch_retrieval_controls tests.test_opensearch_service \
+            tests.test_opensearch_durable_correction tests.test_opensearch_candidate_mcp <<'PY'
           import sys
           import unittest
 

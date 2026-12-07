@@ -32,9 +32,9 @@ def _row_digest(ident, row):
 
 def _new_row(authority, item):
     digest = _digest(['sqlite-authority-import-v1', {'source_record_id': item['id'], **item}])
-    row = authority._active(item['content'], item['source'], item['category'], 1, digest)
+    row = authority._active(item['content'], item['source'], item['category'], 1, digest,
+                            valid_from=item['t_valid'], valid_to=item['t_invalid'])
     row['updated_at'] = item['created_at']
-    row['valid_from'] = None
     return row
 
 
@@ -160,10 +160,12 @@ def _import(authority, identity, rows, source_digest, checkpoint, dry_run, batch
 
 
 def import_current_records(source_path, authority, *, checkpoint_path, dry_run=False, batch_size=100):
-    """Import into a dedicated, pre-initialized authority; no history or cutover.
+    """Import active, unlinked fact roots and their validity intervals only.
 
-    The private checkpoint is required for replay. Older checkpoints lack
-    independent vector evidence and are refused, not upgraded in place.
+    Correction edges and all other unrepresented state are refused; this is
+    not a history migration or cutover. The private checkpoint is required for
+    replay. Older checkpoints lack independent vector evidence and are refused,
+    not upgraded in place.
     """
     if not isinstance(authority, OpenSearchAuthority):
         raise MigrationRefused('an OpenSearch authority is required')

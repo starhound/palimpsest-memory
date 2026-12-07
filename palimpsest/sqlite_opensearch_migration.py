@@ -1,18 +1,18 @@
 """Explicit SQLite-to-OpenSearch migration of a narrow current-record subset.
 
-This module is operator-invoked and does not participate in normal backend
-startup. It uses only Python's standard library. It does not migrate history,
-provenance, candidates, audit, retention, or vectors; a destination adapter is
-responsible for constructing destination-specific documents and embeddings.
+Only active fact roots with valid, unlinked validity intervals are representable;
+correction edges, historical states, provenance, candidates, audit, retention,
+and vectors are refused. A destination adapter constructs destination-specific
+records and embeddings.
 """
 from __future__ import annotations
 
 import hashlib
 import json
 import os
-from pathlib import Path
 import sqlite3
 import tempfile
+from pathlib import Path
 
 
 class MigrationRefused(ValueError):
@@ -86,18 +86,23 @@ def _source(path, namespace, workspace):
         query = ("SELECT id,namespace,workspace,content,source,category,status,created_at,"
                  "parent_id,superseded_by,t_valid,t_invalid,chain_root,memory_type,preference_state "
                  "FROM memories WHERE namespace=? AND workspace=? ORDER BY id")
+        from .temporal import instant_value
         for row in db.execute(query, (namespace, workspace)):
             item = dict(row)
+            start = instant_value(item["t_valid"]) if item["t_valid"] is not None else None
+            end = instant_value(item["t_invalid"]) if item["t_invalid"] is not None else None
             if (item["namespace"] == "" or item["workspace"] == "" or
                     not isinstance(item["id"], str) or not item["id"] or
                     not isinstance(item["content"], str) or not item["content"] or
                     not isinstance(item["source"], str) or not item["source"] or
                     item["category"] not in _CATEGORIES or item["status"] != "active" or
                     not isinstance(item["created_at"], str) or not item["created_at"] or
-                    any(item[k] is not None for k in ("parent_id", "superseded_by", "t_invalid", "chain_root")) or
-                    item["t_valid"] is not None or item["memory_type"] != "fact" or
-                    item["preference_state"] is not None):
-                raise MigrationRefused("source contains an unrepresentable current record")
+                    item["parent_id"] is not None or item["superseded_by"] is not None or
+                    item["chain_root"] is not None or item["memory_type"] != "fact" or
+                    item["preference_state"] is not None or
+                    (item["t_valid"] is not None and start is None) or
+                    (item["t_invalid"] is not None and (end is None or start is None or end <= start))):
+                raise MigrationRefused("source contains an unrepresentable current record or interval")
             rows.append(item)
         digest = hashlib.sha256(_canonical(rows).encode()).hexdigest()
         identity = {"database_id": database_id, "schema_version": meta["schema_version"],

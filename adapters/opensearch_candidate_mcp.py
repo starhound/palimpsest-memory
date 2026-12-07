@@ -31,7 +31,7 @@ def _inspection(row: dict[str, Any]) -> dict[str, Any]:
 def register_candidate_tools(server: Any, candidate_service: Any = None, *,
                              aggregate_store: Any = None, authority_store: Any = None,
                              invoke: Callable[..., Any] | None = None,
-                             actor: str = "authority-writer") -> tuple[str, ...]:
+                             actor: str | Callable[[], str] = "authority-writer") -> tuple[str, ...]:
     """Register candidate tools only when a dedicated aggregate is explicitly injected.
 
     ``invoke`` must be the host authority's authenticated operation runner. It
@@ -56,11 +56,14 @@ def register_candidate_tools(server: Any, candidate_service: Any = None, *,
             return await invoke(method, *args, write=True, operation=operation)
         except ToolError:
             raise
-        except (ValueError, RuntimeError) as exc:
+        except (PermissionError, ValueError, RuntimeError) as exc:
             raise ToolError("candidate unavailable or invalid arguments") from exc
 
-    def capture_for_audit(turn_id: str, content: str, facts: list[str], request_id: str) -> dict[str, Any]:
-        result = candidate_service.capture(turn_id, content, facts, request_id=request_id)
+    def current_actor():
+        return actor() if callable(actor) else actor
+
+    def capture_for_audit(turn_id: str, content: str, facts: list[str], request_id: str, owner: str) -> dict[str, Any]:
+        result = candidate_service.capture(turn_id, content, facts, request_id=request_id, owner_actor=owner)
         # The existing authority runner's confirmed-write audit expects one
         # resource id/revision. The outward handler still returns all candidate IDs.
         first = result["candidates"][0]
@@ -69,7 +72,7 @@ def register_candidate_tools(server: Any, candidate_service: Any = None, *,
     @server.tool(annotations=ToolAnnotations(readOnlyHint=False))
     async def candidate_capture(turn_id: str, content: str, facts: list[str], request_id: str) -> dict:
         """Capture proposed facts in the separately configured review queue."""
-        result = await call(partial(capture_for_audit, turn_id, content, facts, request_id),
+        result = await call(partial(capture_for_audit, turn_id, content, facts, request_id, current_actor()),
                             operation="candidate_capture")
         return {"turn_id": result["turn_id"], "source_sha256": result["source_sha256"],
                 "candidates": [_summary(row) for row in result["candidates"]]}
@@ -83,7 +86,7 @@ def register_candidate_tools(server: Any, candidate_service: Any = None, *,
     async def candidate_approve(candidate_id: str, confirmed_content_sha256: str, request_id: str) -> dict:
         """Approve only the exact content confirmed by its SHA-256 digest."""
         result = await call(partial(candidate_service.approve_authoritative, candidate_id, confirmed_content_sha256,
-                                    authority_store, actor=actor, request_id=request_id),
+                                    authority_store, actor=current_actor(), request_id=request_id),
                            operation="candidate_approve")
         return _summary(result)
 
@@ -91,14 +94,14 @@ def register_candidate_tools(server: Any, candidate_service: Any = None, *,
     async def candidate_recover(candidate_id: str, confirmed_content_sha256: str, request_id: str) -> dict:
         """Resume an uncertain promotion using its original review request ID."""
         result = await call(partial(candidate_service.recover_authoritative, candidate_id, confirmed_content_sha256,
-                                    authority_store, actor=actor, request_id=request_id),
+                                    authority_store, actor=current_actor(), request_id=request_id),
                            operation="candidate_recover")
         return _summary(result)
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=False))
     async def candidate_reject(candidate_id: str, request_id: str) -> dict:
         """Reject a pending proposal without promoting it into recall."""
-        result = await call(partial(candidate_service.reject, candidate_id, actor=actor, request_id=request_id),
+        result = await call(partial(candidate_service.reject, candidate_id, actor=current_actor(), request_id=request_id),
                             operation="candidate_reject")
         return _summary(result)
 
@@ -114,6 +117,28 @@ def register_candidate_tools(server: Any, candidate_service: Any = None, *,
         # The host's fixed usage registry has no candidate_list dimension.
         return await call(candidate_service.list, state, limit, after, operation=None)
 
+    @server.tool(annotations=ToolAnnotations.model_validate({"readOnlyHint": False}))
+    async def capture_consent_inspect() -> dict[str, Any]:
+        """Inspect consent policy for this configured reviewer identity."""
+        return await call(partial(candidate_service.capture_consent_inspect, actor=current_actor()),
+                          operation=None)
+
+    @server.tool(annotations=ToolAnnotations.model_validate({"readOnlyHint": False}))
+    async def capture_consent_history(limit: Annotated[StrictInt, Field(ge=1, le=500)] = 50) -> dict[str, Any]:
+        """Read append-only consent receipts without source content."""
+        return await call(partial(candidate_service.capture_consent_history, actor=current_actor(), limit=limit),
+                          operation=None)
+
+    @server.tool(annotations=ToolAnnotations.model_validate({"readOnlyHint": False}))
+    async def capture_consent_set(state: str, denied_categories: list[str], retention: str,
+                                  existing_history: str, source: str, expected_version: StrictInt) -> dict[str, Any]:
+        """Record a version-checked capture policy; never erases existing history."""
+        return await call(partial(candidate_service.capture_consent_set, actor=current_actor(), state=state,
+                                  denied_categories=denied_categories, retention=retention,
+                                  existing_history=existing_history, source=source,
+                                  expected_version=expected_version), operation="capture_consent_set")
+
     # Preserve the existing review workflow tuple; MCP tools/list exposes the
-    # full tool inventory, including the queue listing.
-    return ("candidate_capture", "candidate_inspect", "candidate_approve", "candidate_recover", "candidate_reject")
+    # full tool inventory, including the queue listing and consent controls.
+    return ("candidate_capture", "candidate_inspect", "candidate_approve", "candidate_recover",
+            "candidate_reject", "capture_consent_inspect", "capture_consent_history", "capture_consent_set")

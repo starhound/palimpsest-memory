@@ -117,13 +117,13 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
     if any(callback is not None and not callable(callback) for callback in (audit_checkpoint_signer, audit_checkpoint_verifier)):
         raise ValueError('audit callbacks must be callable')
 
-    async def run(method, *args, write=False, operation=None, report_role=False):
+    async def run(method, *args, write=False, operation=None, report_role=False, correction_actor=False):
         context = _request_authorization.get()
         if context is None or context[0] is not service:
             raise ToolError('unauthorized')
         audit_write = write and operation not in (None, 'candidate_inspect', 'evidence_read', 'evidence_verify')
         principal = credentials.writer_label
-        if audit_write and audit_chain is not None and hasattr(credentials, 'authenticate_principal'):
+        if (correction_actor or (audit_write and audit_chain is not None)) and hasattr(credentials, 'authenticate_principal'):
             actor = credentials.authenticate_principal(context[1], store.workspace)
             principal = actor.principal_id
             role = 'write' if actor.role in ('admin', 'read-write') else 'read'
@@ -131,6 +131,8 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
             role = credentials.authenticate(context[1], workspace=store.workspace)
         if write and role != 'write':
             raise ToolError('write credential required')
+        if correction_actor:
+            method = partial(method, actor=principal)
         start = time.monotonic()
         outcome = 'error'
         audit = None
@@ -233,10 +235,10 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=False))
     async def memory_correct(id: str, content: str, source: str, expected_revision: StrictInt,
-                             t_valid: str | None = None) -> dict:
+                             t_valid: str | None = None, request_id: str | None = None) -> dict:
         """Replace the current content and vector only if the inspected revision still matches."""
-        return await run(partial(store.correct, t_valid=t_valid), id, content, source, expected_revision,
-                         write=True, operation='correct')
+        return await run(partial(store.correct, t_valid=t_valid, request_id=request_id), id, content, source, expected_revision,
+                         write=True, operation='correct', correction_actor=True)
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=False))
     async def memory_forget(id: str, expected_revision: StrictInt) -> dict:
@@ -328,8 +330,22 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
     register_revision_tools(server, store, invoke=run)
     if candidate_service is not None:
         from .opensearch_candidate_mcp import register_candidate_tools
+
+        def candidate_actor():
+            context = _request_authorization.get()
+            if context is None or context[0] is not service:
+                raise ToolError('unauthorized')
+            if hasattr(credentials, 'authenticate_principal'):
+                principal = credentials.authenticate_principal(context[1], store.workspace)
+                if principal.role not in ('admin', 'read-write'):
+                    raise ToolError('write credential required')
+                return principal.principal_id
+            if credentials.authenticate(context[1], workspace=store.workspace) != 'write':
+                raise ToolError('write credential required')
+            return credentials.writer_label
+
         register_candidate_tools(server, candidate_service, aggregate_store=candidate_service.aggregates,
-                                 authority_store=store, invoke=run, actor=credentials.writer_label)
+                                 authority_store=store, invoke=run, actor=candidate_actor)
     if provenance_service is not None:
         from .opensearch_provenance_mcp import register_provenance_tools
         register_provenance_tools(server, provenance_service, store, invoke=run)

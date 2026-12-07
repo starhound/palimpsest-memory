@@ -11,6 +11,7 @@ import json
 import re
 import uuid
 from datetime import datetime, timezone
+from itertools import pairwise
 from threading import Lock
 from urllib.parse import urlsplit
 
@@ -138,6 +139,7 @@ class OpenSearchAuthority:
                       updated_at={'type': 'date'},
                       valid_from={'type': 'date'}, valid_to={'type': 'date'},
                       history={'type': 'object', 'enabled': False},
+                      correction_events={'type': 'object', 'enabled': False},
                       temporal_history={'type': 'nested', 'properties': {
                           'revision': {'type': 'integer'}, 'valid_from': {'type': 'date'},
                           'valid_to': {'type': 'date'}, 'vector': {
@@ -166,7 +168,7 @@ class OpenSearchAuthority:
             history_field['properties'] = history_properties
             fields['temporal_history'] = history_field
         upgradeable = ('history', 'temporal_history', 'valid_from', 'valid_to', 'expires_at',
-                       'retention_request_id', 'retention_receipt')
+                       'retention_request_id', 'retention_receipt', 'correction_events')
         legacy = False
         for mask in range(1, 1 << len(upgradeable)):
             removed = {key for index, key in enumerate(upgradeable) if mask & (1 << index)}
@@ -220,7 +222,7 @@ class OpenSearchAuthority:
                 reply = self.backend._request('PUT', '/_mapping',
                     {'properties': {key: self._mapping()['properties'][key]
                                     for key in ('history', 'temporal_history', 'valid_from', 'valid_to', 'expires_at',
-                                                'retention_request_id', 'retention_receipt')
+                                                'retention_request_id', 'retention_receipt', 'correction_events')
                                     if key not in existing_fields}})
                 if not isinstance(reply, dict) or reply.get('acknowledged') is not True:
                     raise RuntimeError('OpenSearch did not acknowledge authority history mapping upgrade')
@@ -296,6 +298,37 @@ class OpenSearchAuthority:
                        or item.get('category') not in _CATEGORIES for item in history)):
             return False
         temporal_history = row.get('temporal_history', [])
+        events = row.get('correction_events', [])
+        if (not isinstance(events, list) or len(events) > len(history)
+                or any(not isinstance(e, dict) or set(e) != {'event_id', 'old_revision', 'new_revision',
+                       'actor', 'request_id', 'request_digest', 'effective_at', 'created_at',
+                       'old_source', 'source_ref', 'old_content_sha256', 'new_content_sha256'}
+                       or not isinstance(e['event_id'], str) or not _ID.fullmatch(e['event_id'])
+                       or type(e['old_revision']) is not int or type(e['new_revision']) is not int
+                       or e['new_revision'] != e['old_revision'] + 1
+                       or e['old_revision'] not in {h['revision'] for h in history}
+                       or (e['actor'] is not None and (not isinstance(e['actor'], str) or not e['actor'].strip() or len(e['actor']) > 256))
+                       or (e['request_id'] is not None and (not isinstance(e['request_id'], str) or not e['request_id'].strip() or len(e['request_id']) > 256))
+                       or not isinstance(e['request_digest'], str) or not _ID.fullmatch(e['request_digest'])
+                       or any(not isinstance(e[k], str) or not _ID.fullmatch(e[k]) for k in ('old_content_sha256', 'new_content_sha256'))
+                       or any(not isinstance(e[k], str) or not e[k].strip() or len(e[k]) > 256 for k in ('old_source', 'source_ref'))
+                       or instant_value(e['effective_at']) is None or instant_value(e['created_at']) is None
+                       for e in events)
+                or len({e['old_revision'] for e in events}) != len(events)
+                or len([e['request_id'] for e in events if e['request_id'] is not None]) != len({e['request_id'] for e in events if e['request_id'] is not None})):
+            return False
+        snapshots = [*history, row]
+        pairs = {before['revision']: (before, after) for before, after in pairwise(snapshots)}
+        for event in events:
+            pair = pairs.get(event['old_revision'])
+            if pair is None:
+                return False
+            before, after = pair
+            if (event['new_revision'] > after['revision'] or event['old_source'] != before['source']
+                    or event['source_ref'] != after['source']
+                    or event['old_content_sha256'] != hashlib.sha256(before['content'].encode('utf-8')).hexdigest()
+                    or event['new_content_sha256'] != hashlib.sha256(after['content'].encode('utf-8')).hexdigest()):
+                return False
         history_revisions = {item['revision'] for item in history}
         temporal_revisions = [item.get('revision') for item in temporal_history if isinstance(item, dict)] if isinstance(temporal_history, list) else []
         if (not isinstance(temporal_history, list) or len(temporal_history) > len(history)
@@ -386,11 +419,32 @@ class OpenSearchAuthority:
             raise WriteConflict('memory revision changed; inspect before retrying')
         return current
 
-    def correct(self, ident, content, source, expected_revision, *, t_valid=None):
-        """Correct with optional explicit effective instant; default is current UTC."""
+    def correct(self, ident, content, source, expected_revision, *, t_valid=None, actor=None, request_id=None):
+        """CAS correction and event; exact per-record retries work only while its revision remains current."""
+        if actor is not None:
+            _string(actor, 'actor', 256)
+        if request_id is not None:
+            _string(request_id, 'request id', 256)
+        _string(content, 'content', _MAX_TEXT)
+        _string(source, 'source', 256)
+        explicit = _temporal_value(t_valid, 't_valid') if t_valid is not None else None
+        request_digest = _digest(ident, content, source, expected_revision, explicit, actor)
+        self.verify()
+        prior = self._read(ident)
+        if prior is not None and prior['_source']['state'] == 'active' and request_id is not None:
+            for event in prior['_source'].get('correction_events', []):
+                if event['request_id'] == request_id:
+                    if (event['request_digest'] != request_digest or prior['_source']['revision'] != event['new_revision']
+                            or not self._not_expired(prior['_source']) or prior['_source']['content'] != content
+                            or prior['_source']['source'] != source
+                            or prior['_source']['updated_at'] != event['created_at']
+                            or prior['_source']['valid_from'] != event['effective_at']
+                            or prior['_source']['entity_keys'] != [e.casefold() for e in extract_entities(content)]):
+                        raise WriteConflict('correction request already bound; inspect before retrying')
+                    return self._public(ident, prior['_source'])
         current = self._at_revision(ident, expected_revision)
         old = current['_source']
-        effective = _temporal_value(t_valid, 't_valid') if t_valid is not None else _now()
+        effective = explicit or _now()
         effective_value, old_start = instant_value(effective), instant_value(old.get('valid_from'))
         old_end = instant_value(old['valid_to']) if old.get('valid_to') is not None else None
         if effective_value is None or (old.get('valid_from') is not None and
@@ -405,11 +459,18 @@ class OpenSearchAuthority:
         if old_start is not None:
             temporal_history.append({'revision': old['revision'], 'valid_from': old['valid_from'],
                                      'valid_to': effective, 'vector': old['vector']})
-        if len(json.dumps([history, temporal_history], ensure_ascii=False).encode('utf-8')) > _MAX_HISTORY_BYTES:
-            raise ValueError('memory history capacity exceeded')
         row = self._active(content, source, old['category'], expected_revision + 1,
                            old['creation_digest'], history, effective, old.get('valid_to'), old.get('expires_at'))
         row['temporal_history'] = temporal_history
+        row['correction_events'] = [*old.get('correction_events', []), {
+            'event_id': uuid.uuid4().hex, 'old_revision': expected_revision,
+            'new_revision': expected_revision + 1, 'actor': actor, 'request_id': request_id,
+            'request_digest': request_digest, 'effective_at': effective, 'created_at': row['updated_at'],
+            'old_source': old['source'], 'source_ref': source,
+            'old_content_sha256': hashlib.sha256(old['content'].encode('utf-8')).hexdigest(),
+            'new_content_sha256': hashlib.sha256(content.encode('utf-8')).hexdigest()}]
+        if len(json.dumps([history, temporal_history, row['correction_events']], ensure_ascii=False).encode('utf-8')) > _MAX_HISTORY_BYTES:
+            raise ValueError('memory history capacity exceeded')
         self._write(ident, row, current)
         return self._public(ident, row)
 
@@ -553,7 +614,7 @@ class OpenSearchAuthority:
         ids = list(ranks)[:limit]
         rows = []
         if ids:
-            response = self.backend._request('POST', '/_mget?realtime=true&_source_excludes=history,temporal_history', {'ids': ids})
+            response = self.backend._request('POST', '/_mget?realtime=true&_source_excludes=history,temporal_history,correction_events', {'ids': ids})
             docs = response.get('docs') if isinstance(response, dict) else None
             if not isinstance(docs, list) or [d.get('_id') for d in docs] != ids or any('error' in d for d in docs):
                 raise RuntimeError('OpenSearch library readback was incomplete')
@@ -692,7 +753,7 @@ class OpenSearchAuthority:
     def _recall_docs(self, ids, *, include_history=False):
         if not ids:
             return []
-        excludes = '' if include_history else '&_source_excludes=history,temporal_history'
+        excludes = '' if include_history else '&_source_excludes=history,temporal_history,correction_events'
         response = self.backend._request('POST', '/_mget?realtime=true' + excludes, {'ids': ids})
         docs = response.get('docs') if isinstance(response, dict) else None
         if (not isinstance(docs, list) or any(not isinstance(d, dict) or 'error' in d for d in docs)
