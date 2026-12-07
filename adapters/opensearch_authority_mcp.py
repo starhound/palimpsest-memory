@@ -350,24 +350,60 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
 
         register_credential_management_tools(server, registry, current_principal, workspace=store.workspace)
 
+        from palimpsest.opensearch_retrieval_controls import OpenSearchRetrievalControls
+
+        controls = OpenSearchRetrievalControls(store)
+
+        @server.tool(annotations=ToolAnnotations.model_validate({'readOnlyHint': True}))
+        async def memory_search_hybrid_page(query: str, limit: StrictInt = 20, cursor: str | None = None,
+                                            negative: list[str] | None = None) -> dict[str, Any]:
+            """Read a bounded current-result page; refuse stale or mismatched continuations."""
+            return await run(partial(controls.search_page, principal=current_principal(), negative=negative),
+                             query, limit, cursor)
+
     if attribution_service is not None:
         from palimpsest.identity import Identity
 
         if not isinstance(credentials, OpenSearchAuthorityCredentialAdapter) or attribution_service.authority is not store:
             raise ValueError('attribution requires matching authority and native credentials')
 
+        def attribution_principal(*, write=False):
+            actor = current_principal()
+            if write and actor.role not in ('admin', 'read-write'):
+                raise ToolError('write credential required')
+            return Identity(actor.agent, actor.deployment, actor.workspace)
+
         @server.tool(annotations=ToolAnnotations.model_validate({'readOnlyHint': False}))
         async def memory_retrieve_with_attribution(query: str, limit: StrictInt = 5,
                                                    negative: list[str] | None = None,
                                                    event: str = 'supplied') -> dict[str, Any]:
             """Retrieve current evidence and record scoped, content-free attribution receipts."""
-            actor = current_principal()
-            if actor.role not in ('admin', 'read-write'):
-                raise ToolError('write credential required')
-            principal = Identity(actor.agent, actor.deployment, actor.workspace)
+            principal = attribution_principal(write=True)
             return await run(partial(attribution_service.retrieve, principal=principal,
                                      negative=negative, event=event), query, limit,
                              write=True, operation='retrieve_attribution')
+
+        @server.tool(annotations=ToolAnnotations.model_validate({'readOnlyHint': True}))
+        async def memory_attribution_receipt(attribution_id: str) -> dict[str, Any]:
+            """Read an owned attribution receipt without exposing query or evidence contents."""
+            return await run(partial(attribution_service.attribution_receipt,
+                                     principal=attribution_principal()), attribution_id)
+
+        @server.tool(annotations=ToolAnnotations.model_validate({'readOnlyHint': False}))
+        async def memory_attribution_feedback(attribution_id: str, usefulness: float | None = None,
+                                              factuality: float | None = None, note: str = '',
+                                              request_id: str | None = None) -> dict[str, Any]:
+            """Record feedback for an owned event; an exact request replay returns the same receipt."""
+            return await run(partial(attribution_service.attribution_feedback,
+                                     principal=attribution_principal(write=True)),
+                             attribution_id, usefulness, factuality, note, request_id,
+                             write=True, operation='attribution_feedback')
+
+        @server.tool(annotations=ToolAnnotations.model_validate({'readOnlyHint': True}))
+        async def memory_attribution_feedback_receipt(attribution_id: str, feedback_id: str) -> dict[str, Any]:
+            """Read metadata for an owned feedback receipt."""
+            return await run(partial(attribution_service.feedback_receipt,
+                                     principal=attribution_principal()), attribution_id, feedback_id)
 
     app = server.streamable_http_app()
     # Expose the exact registered server for local schema inventory; this does

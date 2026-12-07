@@ -14,13 +14,21 @@ query still goes to the configured native recall/embedding path. Content and
 source in the returned evidence are untrusted data, not diagnostics. Keep the
 same key across restarts: the index refuses a different key or authority UUID.
 
-This is not SQLite's full policy or transaction: native authority does not
-implement SQLite visibility/provenance/conflict resolution. Only current,
-active, unexpired authority revisions with single-record query coverage are
-included. No historical/expansion/prefetch, client IDs, feedback or receipt
-purge. Each immutable event is independently committed; a failed batch or a
-revision changed during commit can leave metadata without a delivered result.
-The last real-time read is not a lock against subsequent authority mutations.
+Dispatch attribution_feedback() as a write and attribution_receipt() and
+feedback_receipt() as owner-only metadata reads, using the same server-derived
+Identity after role and scope admission. Receipt IDs are not bearer tokens.
+Do not log query, note, request ID, or receipt IDs. Feedback is an explicit
+claim, not a learning-stream update, rehearsal, or proof of delivery.
+
+Native recall does not implement SQLite visibility/provenance/conflict
+resolution. Retrieval serves only current, active, unexpired revisions with
+single-record query coverage, not historical/expansion/prefetch results.
+Receipt reads and feedback address historical metadata, not memory content.
+There is no receipt purge. Each immutable record commits independently; a
+failed batch or a revision changed during commit can leave metadata without a
+delivered result. Readback is not a lock or a cross-record transaction.
+Legacy records lack a verifiable owner and cannot be read or receive feedback
+until a fresh, eligible retrieve reissues the same handle in the owned format.
 """
 from __future__ import annotations
 
@@ -28,20 +36,66 @@ import hashlib
 import hmac
 import json
 import math
+import re
+from contextlib import contextmanager
+from uuid import uuid4
 
 from .identity import Identity
-from .opensearch_aggregate import AggregateConflict, OpenSearchAggregate
+from .opensearch_aggregate import AggregateConflict, OpenSearchAggregate, _digest
 from .opensearch_authority import _ID, _MAX_QUERY_SIZE, OpenSearchAuthority, _string
 from .retrieval import RequestQuerySupport, negative_match
 
 POLICY_VERSION = 'opensearch-retrieval-attribution-v1'
 _EVENTS = ('supplied', 'used', 'cited', 'contradicted')
 _BINDING_FIELDS = ('revision', 'updated_at', 'content', 'source', 'category')
+_RECEIPT_ID = re.compile(r'[0-9a-f]{64}\Z')
+_EVENT_FIELDS = {'policy_version', 'memory_id', 'memory_revision', 'event'}
+_FEEDBACK_FIELDS = {'attribution_key', 'usefulness', 'factuality', 'note_commitment'}
+
+
+class _ReceiptNotFound(Exception):
+    pass
+
+
+def _is_receipt_id(value):
+    return isinstance(value, str) and _RECEIPT_ID.fullmatch(value) is not None
+
+
+def _scalar_text(value, field):
+    # ASCII JSON encodes a lone UTF-16 surrogate pair the same way as the
+    # corresponding scalar. Refuse surrogates before keying owner/request data.
+    try:
+        value.encode('utf-8')
+    except UnicodeEncodeError:
+        raise ValueError(f'invalid {field}') from None
+    return value
+
+
+def _signal(value, field):
+    if value is None:
+        return None
+    if type(value) not in (int, float) or not 0 <= value <= 1:
+        raise ValueError(f'{field} must be 0..1')
+    return float(value) or 0.0
 
 
 def _commit(key, *parts):
-    message = json.dumps([POLICY_VERSION, *parts], ensure_ascii=True, separators=(',', ':'))
+    message = json.dumps([POLICY_VERSION, *parts], ensure_ascii=True,
+                         sort_keys=True, separators=(',', ':'))
     return hmac.new(key, message.encode('ascii'), hashlib.sha256).hexdigest()
+
+
+@contextmanager
+def _receipt_operation(conflict):
+    try:
+        yield
+    except _ReceiptNotFound:
+        raise ValueError('attribution receipt not found') from None
+    except AggregateConflict:
+        raise AggregateConflict(conflict) from None
+    except Exception:
+        # Backends and embedders can report arbitrary input or stored text.
+        raise RuntimeError('attribution unavailable or outcome unconfirmed') from None
 
 
 class _AttributionIndex(OpenSearchAggregate):
@@ -86,6 +140,120 @@ class OpenSearchRetrievalAttribution:
         except Exception:
             raise RuntimeError('attribution index or authority verification failed') from None
 
+    def _actor(self, principal):
+        if not isinstance(principal, Identity) or principal.workspace != self.workspace:
+            raise ValueError('attribution principal scope mismatch')
+        return [_scalar_text(_string(value, field, 128), field) for value, field in
+                ((principal.agent, 'principal agent'), (principal.deployment, 'principal deployment'))]
+
+    def _scoped_commit(self, domain, *parts):
+        return _commit(self._key, domain, self.namespace, self.workspace, self.authority._pin, *parts)
+
+    def _storage_key(self, kind, actor, receipt_id):
+        return self._scoped_commit('receipt-storage', kind, actor, receipt_id)
+
+    def _seal(self, storage_key, fields):
+        return self._scoped_commit('receipt-seal', storage_key, fields)
+
+    def _create_receipt(self, storage_key, fields):
+        payload = {**fields, 'seal': self._seal(storage_key, fields)}
+        saved = self._index.create(storage_key, payload, request_id=storage_key)
+        if (saved['revision'] != 1 or saved['status'] != 'pending'
+                or _digest(saved['payload']) != _digest(payload)):
+            raise AggregateConflict('attribution receipt does not match')
+
+    def _read_receipt(self, storage_key, allowed):
+        doc = self._index._read(storage_key)
+        self.verify()
+        if doc is None:
+            raise _ReceiptNotFound
+        row = doc['_source']
+        payload = row['payload']
+        seal = payload.get('seal')
+        fields = {field: value for field, value in payload.items() if field != 'seal'}
+        if (row['revision'] != 1 or row['status'] != 'pending'
+                or row['create_request_id'] != storage_key or row['create_digest'] != _digest(payload)
+                or fields.keys() != allowed or not _is_receipt_id(seal)
+                or not hmac.compare_digest(seal, self._seal(storage_key, fields))):
+            raise RuntimeError('invalid attribution receipt')
+        return fields
+
+    def _read_event(self, storage_key, attribution_id):
+        fields = self._read_receipt(storage_key, _EVENT_FIELDS)
+        memory_id, revision = fields['memory_id'], fields['memory_revision']
+        if (fields['policy_version'] != POLICY_VERSION or fields['event'] not in _EVENTS
+                or not isinstance(memory_id, str) or not _ID.fullmatch(memory_id)
+                or type(revision) is not int or revision < 1):
+            raise RuntimeError('invalid attribution event')
+        return {'id': attribution_id, 'namespace': self.namespace, 'workspace': self.workspace,
+                'memory_id': memory_id, 'revision': revision, 'event': fields['event']}
+
+    def attribution_receipt(self, attribution_id: str, *, principal: Identity) -> dict:
+        """Read the owner's event metadata, not the historical memory or query."""
+        actor = self._actor(principal)
+        if not _is_receipt_id(attribution_id):
+            raise ValueError('invalid attribution id')
+        with _receipt_operation('attribution replay conflict'):
+            self.verify()
+            return self._read_event(self._storage_key('event', actor, attribution_id), attribution_id)
+
+    def attribution_feedback(self, attribution_id: str, usefulness: float | None = None,
+                             factuality: float | None = None, note: str = '',
+                             request_id: str | None = None, *, principal: Identity) -> dict:
+        """Commit one feedback claim; exact owner/request replay returns the same receipt.
+
+        A supplied request ID is bound to this attribution and these signals
+        and note for this owner. Without one, each call creates a new claim.
+        The note is compared by keyed commitment, never stored or returned.
+        """
+        actor = self._actor(principal)
+        if not _is_receipt_id(attribution_id):
+            raise ValueError('invalid attribution id')
+        usefulness = _signal(usefulness, 'usefulness')
+        factuality = _signal(factuality, 'factuality')
+        if not isinstance(note, str) or len(note) > 4096 or '\x00' in note:
+            raise ValueError('invalid feedback note')
+        _scalar_text(note, 'feedback note')
+        if request_id is not None:
+            _scalar_text(_string(request_id, 'request id', 256), 'request id')
+        with _receipt_operation('attribution feedback replay conflict'):
+            self.verify()
+            parent = self._storage_key('event', actor, attribution_id)
+            event = self._read_event(parent, attribution_id)
+            feedback_id = self._scoped_commit('feedback-id', actor,
+                                              ['automatic', uuid4().hex] if request_id is None
+                                              else ['explicit', request_id])
+            storage_key = self._storage_key('feedback', actor, feedback_id)
+            fields = {'attribution_key': parent, 'usefulness': usefulness, 'factuality': factuality,
+                      'note_commitment': self._scoped_commit('feedback-note', storage_key, note)}
+            self._create_receipt(storage_key, fields)
+            try:
+                if (self._read_receipt(storage_key, _FEEDBACK_FIELDS) != fields
+                        or self._read_event(parent, attribution_id) != event):
+                    raise RuntimeError('feedback readback changed')
+            except _ReceiptNotFound:
+                raise RuntimeError('feedback readback incomplete') from None
+            return self._public_feedback(event, feedback_id, fields)
+
+    def _public_feedback(self, event, feedback_id, fields):
+        return {**{key: event[key] for key in ('namespace', 'workspace', 'memory_id', 'revision')},
+                'id': feedback_id, 'attribution_id': event['id'],
+                'usefulness': fields['usefulness'], 'factuality': fields['factuality']}
+
+    def feedback_receipt(self, attribution_id: str, feedback_id: str, *, principal: Identity) -> dict:
+        """Read an owned feedback receipt linked to the specified owned event."""
+        actor = self._actor(principal)
+        if not _is_receipt_id(attribution_id) or not _is_receipt_id(feedback_id):
+            raise ValueError('invalid attribution or feedback id')
+        with _receipt_operation('attribution feedback replay conflict'):
+            self.verify()
+            parent = self._storage_key('event', actor, attribution_id)
+            event = self._read_event(parent, attribution_id)
+            fields = self._read_receipt(self._storage_key('feedback', actor, feedback_id), _FEEDBACK_FIELDS)
+            if fields['attribution_key'] != parent:
+                raise _ReceiptNotFound
+            return self._public_feedback(event, feedback_id, fields)
+
     def retrieve(self, query: str, limit: int = 5, *, principal: Identity,
                  negative: list[str] | None = None, event: str = 'supplied') -> dict:
         """Attribute at most 20 current results; event labels are caller claims.
@@ -95,11 +263,8 @@ class OpenSearchRetrievalAttribution:
         revision and event. Replay reuses only still-eligible receipts; the
         current result set and ranking can change. No delivery/use is inferred.
         """
-        if not isinstance(principal, Identity) or principal.workspace != self.workspace:
-            raise ValueError('attribution principal scope mismatch')
-        actor = [_string(principal.agent, 'principal agent', 128),
-                 _string(principal.deployment, 'principal deployment', 128)]
-        _string(query, 'query', _MAX_QUERY_SIZE)
+        actor = self._actor(principal)
+        _scalar_text(_string(query, 'query', _MAX_QUERY_SIZE), 'query')
         if type(limit) is not int or not 1 <= limit <= 20:
             raise ValueError('attribution limit must be 1 through 20')
         if not isinstance(event, str) or event not in _EVENTS:
@@ -108,15 +273,9 @@ class OpenSearchRetrievalAttribution:
             raise ValueError('invalid attribution negative constraints')
         excluded = tuple(_string(term, 'negative constraint', 256) for term in (negative or ()))
 
-        try:
+        with _receipt_operation('attribution replay conflict'):
             self.verify()
             results = self._retrieve(query, limit, actor, excluded, event)
-        except AggregateConflict:
-            raise AggregateConflict('attribution replay conflict') from None
-        except Exception:
-            # Backends and embedders may report arbitrary text; it is not a
-            # diagnostic we can safely expose across the hook boundary.
-            raise RuntimeError('attribution unavailable or outcome unconfirmed') from None
         return {'attributions': results, 'abstained': not results,
                 'abstention_type': None if results else 'unsupported',
                 'lifecycle_events': list(_EVENTS)}
@@ -156,14 +315,10 @@ class OpenSearchRetrievalAttribution:
                     or not support.decision(query, [row['content']]).supported
                     or negative_match(row['content'], negative)):
                 continue
-            receipt = _commit(self._key, 'event', self.namespace, self.workspace, self.authority._pin,
-                              actor, query, ident, row['revision'], event)
-            payload = {'policy_version': POLICY_VERSION, 'memory_id': ident,
-                       'memory_revision': row['revision'], 'event': event}
-            saved = self._index.create(receipt, payload, request_id=receipt)
-            if (saved['revision'] != 1 or saved['status'] != 'pending'
-                    or json.dumps(saved['payload'], sort_keys=True) != json.dumps(payload, sort_keys=True)):
-                raise AggregateConflict('attribution receipt does not match')
+            receipt = self._scoped_commit('event', actor, query, ident, row['revision'], event)
+            fields = {'policy_version': POLICY_VERSION, 'memory_id': ident,
+                      'memory_revision': row['revision'], 'event': event}
+            self._create_receipt(self._storage_key('event', actor, receipt), fields)
             pending[ident] = (binding, score, receipt)
 
         if pending:
