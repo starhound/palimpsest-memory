@@ -129,6 +129,29 @@ class SyntheticTemporalJoinTests(TemporalJoinChecks):
                 self.join([old] * 101, as_of=self.first)
             lookup.assert_not_called()
 
+    def test_realtime_evidence_readback_rejects_scope_mismatch(self):
+        old = self.remember()
+        self.append('old', row=old)
+        self.correct(old)
+        self.assertEqual([edge['evidence']['id'] for edge in
+                          self.join([old], as_of=self.first)['edges']], ['old'])
+        backend = self.provenance.backend
+        request = backend._request
+
+        for field in ('namespace', 'workspace'):
+            def wrong_scope(method, path, *args, field=field, **kwargs):
+                response = request(method, path, *args, **kwargs)
+                if path == '/_mget?realtime=true':
+                    doc, = response['docs']
+                    response = {**response, 'docs': [{
+                        **doc, '_source': {**doc['_source'], field: 'other'},
+                    }]}
+                return response
+
+            with self.subTest(field=field), patch.object(backend, '_request', side_effect=wrong_scope):
+                with self.assertRaisesRegex(RuntimeError, '^invalid scoped evidence readback$'):
+                    self.join([old], as_of=self.first)
+
     def test_candidate_overflow_is_reported_without_scanning_past_cap(self):
         old = self.remember()
         for index in range(3):
