@@ -4,7 +4,7 @@ from datetime import datetime, timezone
 from threading import Lock
 import time
 
-_OPERATIONS = frozenset({'prefetch', 'search', 'browse', 'inspect', 'remember', 'correct', 'forget'})
+_OPERATIONS = frozenset({'prefetch', 'search', 'browse', 'inspect', 'remember', 'correct', 'forget', 'bsc_project_source'})
 _BUCKET_SECONDS = 300
 _BUCKETS = 288
 

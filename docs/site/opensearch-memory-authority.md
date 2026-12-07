@@ -302,7 +302,7 @@ Expected results:
 
 - `memory_health` reports `memory_backend: opensearch`, `authoritative: true`,
   the schema, scope and embedding dimension.
-- The tool list contains exactly eight tools: `memory_health`, `memory_usage`,
+- The core tools are `memory_health`, `memory_usage`,
   `memory_search_hybrid`, `memory_browse`, `memory_inspect`, `memory_remember`,
   `memory_correct` and `memory_forget`.
 - `memory_remember` returns the new ID and revision 1; `memory_inspect` returns
@@ -493,7 +493,7 @@ have verified what changed and why.
 | Tool error: write credential required | Used the read token for a mutation | Provision the write token for that client role |
 | Tool error: revision conflict | Another writer changed the record | Retry with a guessed revision; inspect first |
 | Tool error: write could not be confirmed | Ambiguous network or acknowledgment outcome | Retry with a new `request_id`; inspect the original ID first |
-| Tool error: unsupported operation or arguments | Tool not in the eight-tool surface, or extra arguments | Expect SQLite operations here |
+| Tool error: unsupported operation or arguments | Tool not in the authority surface, or extra arguments | Expect SQLite-only operations here |
 | Write refused, index yellow | A configured replica is unassigned | Ignore it; restore shard health or adjust replicas deliberately |
 | Search is empty but browse has records | Query did not retrieve eligible candidates, or candidates changed before readback | Treat browse as proof of relevance or weaken admission |
 | `--db` rejected | Authority mode never uses a SQLite database | Add a database path; remove the flag |
@@ -531,7 +531,7 @@ a bug and rotate the exposed credential.
 
 Hermes's built-in and background memory capture is implemented against the
 local SQLite service. No equivalent integration is shipped for authority mode.
-Attaching a compatible MCP client gives it the eight tools above; it does
+Attaching a compatible MCP client gives it the tools above; it does
 not enable automatic background capture, transcript ingestion or context
 injection through the built-in memory path. Treat those as separate,
 unimplemented work.
@@ -591,6 +591,17 @@ reconciled explicitly.
       retention, source sync or Hermes background memory.
 
 ## Related
+
+### Structured BSC recall
+
+A writer can call `memory_bsc_project_source` with the ID of a current,
+explicitly structured memory to materialize its BSC projection. Readers can
+call `memory_bsc_association_recall` and `memory_bsc_sequence_recall`; both
+revalidate the source revision before returning it. Project a corrected source
+again before expecting its new revision in structured recall. The separate
+`-bsc` index stores derived bindings and digests, not literal role fields.
+Its credentials and index settings must allow explicit creation and writes.
+Suppression of stale or forgotten sources does not erase derived vectors.
 
 - [Authority core fixture tests](https://github.com/starhound/palimpsest-memory/blob/14668237d17816b075e2706474c03493dffbe968/tests/test_opensearch_authority.py) and [authenticated MCP fixture tests](https://github.com/starhound/palimpsest-memory/blob/14668237d17816b075e2706474c03493dffbe968/tests/test_opensearch_authority_mcp.py) exercise revision conflicts, stale-hit suppression and SQLite-free dispatch. They do not certify live OpenSearch compatibility, restore or ranking quality.
 - [Storage backends and derived projections](backends.md)

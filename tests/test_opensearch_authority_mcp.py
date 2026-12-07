@@ -68,7 +68,8 @@ class NativeMcpTests(unittest.TestCase):
             self.assertEqual(request('tools/list', {}, **{'x-palimpsest-workspace': 'other'}).status_code, 403)
             tools = request('tools/list', {}).json()['result']['tools']
             self.assertEqual({t['name'] for t in tools}, {'memory_health', 'memory_usage', 'memory_search_hybrid', 'memory_inspect', 'memory_browse',
-                             'memory_remember', 'memory_correct', 'memory_forget'})
+                             'memory_remember', 'memory_correct', 'memory_forget', 'memory_bsc_project_source',
+                             'memory_bsc_association_recall', 'memory_bsc_sequence_recall'})
             self.assertTrue(call('memory_health')['structuredContent']['authoritative'])
             self.assertEqual(call('memory_health')['structuredContent']['credential_role'], 'read')
             self.assertEqual(call('memory_health', token=write)['structuredContent']['credential_role'], 'write')
@@ -78,6 +79,11 @@ class NativeMcpTests(unittest.TestCase):
             with self.assertLogs('palimpsest.authority.audit', level='INFO') as audit:
                 created = call('memory_remember', payload, write)['structuredContent']
             ident = created['id']
+            self.assertTrue(call('memory_bsc_project_source', {'id': ident})['isError'])
+            self.assertTrue(call('memory_bsc_project_source', {'id': ident}, write)['isError'])
+            with patch('palimpsest.opensearch_hms.OpenSearchBSC._verify', return_value=False):
+                association = call('memory_bsc_association_recall', {'subject': 'Copper Orchid', 'relation': 'owner'})
+            self.assertEqual(association['structuredContent']['results'], [])
             events = [json.loads(event.getMessage()) for event in audit.records]
             self.assertEqual([e['phase'] for e in events], ['started', 'confirmed'])
             self.assertEqual(events[0]['event_id'], events[1]['event_id'])

@@ -191,6 +191,36 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
         """Tombstone the current version and remove its searchable content and vector."""
         return await run(store.forget, id, expected_revision, write=True, operation='forget')
 
+    def bsc():
+        from palimpsest.opensearch_hms import OpenSearchBSC
+        return OpenSearchBSC(store)
+
+    def project_source(ident):
+        return bsc().write(ident)
+
+    def association(subject, relation, limit, prefetch):
+        return bsc().recall_association(subject, relation, limit, prefetch=prefetch)
+
+    def sequence(episode, limit, prefetch, from_position):
+        return bsc().recall_sequence(episode, limit, prefetch=prefetch, from_position=from_position)
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=False))
+    async def memory_bsc_project_source(id: str) -> dict:
+        """Materialize the BSC projection of an existing authoritative revision."""
+        return await run(project_source, id, write=True, operation='bsc_project_source')
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
+    async def memory_bsc_association_recall(subject: str, relation: str, limit: StrictInt = 5,
+                                            prefetch: bool = False) -> dict:
+        """Recall an explicit, current association with a materialized BSC projection."""
+        return await run(association, subject, relation, limit, prefetch)
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
+    async def memory_bsc_sequence_recall(episode: str, limit: StrictInt = 32, prefetch: bool = False,
+                                         from_position: StrictInt = 0) -> dict:
+        """Recall explicit, current sequence steps with materialized BSC projections."""
+        return await run(sequence, episode, limit, prefetch, from_position)
+
     app = server.streamable_http_app()
     # Expose the exact registered server for local schema inventory; this does
     # not start the server or alter request handling.

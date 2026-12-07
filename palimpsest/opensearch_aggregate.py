@@ -9,10 +9,12 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import hashlib
 import json
+import re
 from threading import Lock
 from typing import Any
 
 from .native_search_backends import WriteConflict
+from .temporal import instant_value
 
 
 class AggregateConflict(WriteConflict):
@@ -20,6 +22,7 @@ class AggregateConflict(WriteConflict):
 
 
 _SCHEMA = "palimpsest-scoped-aggregate-v1"
+_SHA = re.compile(r"[a-f0-9]{64}\Z")
 
 
 def _digest(value: Any) -> str:
@@ -27,7 +30,7 @@ def _digest(value: Any) -> str:
                                     separators=(",", ":")).encode("utf-8")).hexdigest()
 
 
-def _text(value: str, field: str) -> str:
+def _text(value: object, field: str) -> str:
     if not isinstance(value, str) or not value.strip() or len(value) > 256 or "\x00" in value:
         raise ValueError(f"invalid {field}")
     return value
@@ -125,14 +128,48 @@ class OpenSearchAggregate:
     def _valid(self, doc: Any, resource_id: str) -> bool:
         if (not isinstance(doc, dict) or doc.get("_index") != self.backend.index
                 or doc.get("_id") != self._doc_id(resource_id) or doc.get("found") is not True
-                or type(doc.get("_seq_no")) is not int or type(doc.get("_primary_term")) is not int):
+                or type(doc.get("_seq_no")) is not int or doc["_seq_no"] < 0
+                or type(doc.get("_primary_term")) is not int or doc["_primary_term"] < 1):
             return False
         row = doc.get("_source")
-        return (isinstance(row, dict) and row.get("schema") == _SCHEMA
+        if not (isinstance(row, dict) and row.get("schema") == _SCHEMA
                 and all(row.get(k) == v for k, v in self.scope.items())
                 and row.get("resource_id") == resource_id
                 and type(row.get("revision")) is int and row["revision"] >= 1
-                and isinstance(row.get("payload"), dict) and isinstance(row.get("audit"), list))
+                and row.get("status") in ("pending", "reviewed")
+                and isinstance(row.get("payload"), dict) and isinstance(row.get("audit"), list)
+                and len(row["audit"]) == row["revision"] - 1
+                and isinstance(row.get("create_digest"), str) and _SHA.fullmatch(row["create_digest"])):
+            return False
+        start = instant_value(row.get("created_at"))
+        end = instant_value(row.get("updated_at"))
+        if start is None or end is None or start > end:
+            return False
+        last = start
+        seen = set()
+        try:
+            _text(row.get("create_request_id"), "create request id")
+            for revision, event in enumerate(row["audit"], 2):
+                if not (isinstance(event, dict) and type(event.get("revision")) is int
+                        and event["revision"] == revision and isinstance(event.get("digest"), str)
+                        and _SHA.fullmatch(event["digest"]) and event.get("operation") in ("update", "review")):
+                    return False
+                event_id = _text(event.get("request_id"), "audit request id")
+                instant = instant_value(event.get("created_at"))
+                if event_id in seen or instant is None or not last <= instant <= end:
+                    return False
+                seen.add(event_id)
+                last = instant
+                if event["operation"] == "review":
+                    _text(event.get("actor"), "actor")
+                    if revision != row["revision"] or row["status"] != "reviewed":
+                        return False
+                elif event.get("actor") is not None:
+                    return False
+        except ValueError:
+            return False
+        reviewed = bool(row["audit"] and row["audit"][-1]["operation"] == "review")
+        return last == end and reviewed == (row["status"] == "reviewed")
 
     def _public(self, row: dict[str, Any]) -> dict[str, Any]:
         return {key: row[key] for key in ("resource_id", "namespace", "workspace", "revision", "status", "created_at", "updated_at", "payload", "audit")}
@@ -198,9 +235,11 @@ class OpenSearchAggregate:
     def update(self, resource_id: str, *, expected_revision: int, changes: dict[str, Any], request_id: str) -> dict[str, Any]:
         return self._mutate(resource_id, expected_revision, changes, request_id, "update", None)
 
-    def review(self, resource_id: str, *, expected_revision: int, actor: str, request_id: str) -> dict[str, Any]:
+    def review(self, resource_id: str, *, expected_revision: int, actor: str, request_id: str,
+               changes: dict[str, Any] | None = None) -> dict[str, Any]:
         actor = _text(actor, "actor")
-        return self._mutate(resource_id, expected_revision, {}, request_id, "review", actor)
+        return self._mutate(resource_id, expected_revision, {} if changes is None else changes,
+                            request_id, "review", actor)
 
     def _mutate(self, resource_id: str, expected_revision: int, changes: dict[str, Any], request_id: str,
                 operation: str, actor: str | None) -> dict[str, Any]:
@@ -216,7 +255,7 @@ class OpenSearchAggregate:
         old = current["_source"]
         for event in old["audit"]:
             if event.get("request_id") == request_id:
-                if event.get("digest") != digest:
+                if event.get("digest") != digest or event["revision"] != expected_revision + 1:
                     raise AggregateConflict("request id is already bound")
                 return self._public(old)
         if old["revision"] != expected_revision:

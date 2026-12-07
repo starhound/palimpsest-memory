@@ -72,6 +72,30 @@ class AggregateTests(unittest.TestCase):
             self.repo.review('candidate-1', expected_revision=1, actor='reviewer-b', request_id='review-2')
         self.assertEqual(len(self.repo.get('candidate-1')['audit']), 1)
 
+    def test_malformed_remote_state_cannot_be_read_replayed_or_mutated(self):
+        self.repo.create('candidate-1', {'content': 'synthetic claim'}, request_id='capture-1')
+        saved = next(iter(self.backend.docs.values()))['_source']
+        original = copy.deepcopy(saved)
+        for changes in ({'status': {'unexpected': True}}, {'created_at': None},
+                        {'audit': [{'request_id': 'incomplete'}]}, {'create_digest': 'malformed'}):
+            saved.clear()
+            saved.update(original, **changes)
+            with self.subTest(changes=changes):
+                for operation in (
+                    lambda: self.repo.get('candidate-1'),
+                    lambda: self.repo.create('candidate-1', {'content': 'synthetic claim'}, request_id='capture-1'),
+                    lambda: self.repo.review('candidate-1', expected_revision=1, actor='reviewer', request_id='r'),
+                ):
+                    with self.assertRaisesRegex(RuntimeError, 'invalid scoped aggregate readback'):
+                        operation()
+
+    def test_review_receipt_binds_original_revision(self):
+        self.repo.create('candidate-1', {'content': 'synthetic claim'}, request_id='capture-1')
+        result = self.repo.review('candidate-1', expected_revision=1, actor='reviewer', request_id='r')
+        self.assertEqual(self.repo.review('candidate-1', expected_revision=1, actor='reviewer', request_id='r'), result)
+        with self.assertRaises(AggregateConflict):
+            self.repo.review('candidate-1', expected_revision=77, actor='reviewer', request_id='r')
+
     def test_competing_reviews_have_one_winner_and_one_audit_event(self):
         self.repo.create('candidate-1', {'content': 'synthetic claim'}, request_id='capture-1')
         barrier = threading.Barrier(2)
