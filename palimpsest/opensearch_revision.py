@@ -5,6 +5,7 @@ import hashlib
 from itertools import pairwise
 
 from .correction_diff import field_diff
+from .opensearch_authority import _ID
 from .temporal import instant_value
 
 _POLICY = 'opensearch-correction-event-v1'
@@ -87,6 +88,47 @@ def select_retained_revision(authority, ident, revision):
     return {'id': ident, **selected, 'content_sha256': digest}
 
 
+def _validate_correction_event(event, before, after):
+    closed, opened = before['t_invalid'], after['t_valid']
+    if closed is not None and opened is not None and instant_value(closed) != instant_value(opened):
+        raise RuntimeError('inconsistent OpenSearch correction boundary')
+    if opened is not None and instant_value(opened) != instant_value(event['effective_at']):
+        raise RuntimeError('inconsistent OpenSearch correction event')
+    if (event['old_source'] != before['source'] or event['source_ref'] != after['source']
+            or event['old_content_sha256'] != hashlib.sha256(before['content'].encode('utf-8')).hexdigest()
+            or event['new_content_sha256'] != hashlib.sha256(after['content'].encode('utf-8')).hexdigest()):
+        raise RuntimeError('OpenSearch correction event does not match revisions')
+    return closed is not None and opened is not None
+
+
+def select_correction_edge(authority, ident, event_id):
+    """Resolve one committed correction to its exact retained revision selectors."""
+    if not isinstance(ident, str) or not _ID.fullmatch(ident):
+        raise ValueError('invalid memory id')
+    if not isinstance(event_id, str) or not _ID.fullmatch(event_id):
+        raise ValueError('invalid event id')
+    authority.verify()
+    doc = _read_retained(authority, ident)
+    row = doc['_source']
+    matches = [event for event in row.get('correction_events', []) if event['event_id'] == event_id]
+    if not matches:
+        raise ValueError('memory not available')
+    if len(matches) != 1:
+        raise RuntimeError('ambiguous OpenSearch correction event')
+    event = matches[0]
+    revisions = {item['revision']: item for item in _revisions(row)}
+    # A retention write can advance the tip without retaining the event's endpoint.
+    before, after = revisions.get(event['old_revision']), revisions.get(event['new_revision'])
+    if before is None or after is None:
+        raise ValueError('memory not available')
+    if not _validate_correction_event(event, before, after):
+        raise RuntimeError('incomplete OpenSearch correction boundary')
+    _confirm_retained(authority, ident, doc)
+    return {'contract_version': 'correction-edge-v1', 'event_id': event_id,
+            'before': {'id': ident, 'revision': before['revision']},
+            'after': {'id': ident, 'revision': after['revision']}}
+
+
 def correction_history(authority, ident, limit=50):
     """Return committed events only; legacy snapshots do not invent events."""
     if type(limit) is not int or not 1 <= limit <= 500:
@@ -103,15 +145,7 @@ def correction_history(authority, ident, limit=50):
         event = stored.pop(before['revision'], None)
         if event is None:
             continue
-        closed, opened = before['t_invalid'], after['t_valid']
-        if closed is not None and opened is not None and instant_value(closed) != instant_value(opened):
-            raise RuntimeError('inconsistent OpenSearch correction boundary')
-        if opened is not None and instant_value(opened) != instant_value(event['effective_at']):
-            raise RuntimeError('inconsistent OpenSearch correction event')
-        if (event['old_source'] != before['source'] or event['source_ref'] != after['source']
-                or event['old_content_sha256'] != hashlib.sha256(before['content'].encode('utf-8')).hexdigest()
-                or event['new_content_sha256'] != hashlib.sha256(after['content'].encode('utf-8')).hexdigest()):
-            raise RuntimeError('OpenSearch correction event does not match revisions')
+        retained = _validate_correction_event(event, before, after)
         if len(events) >= limit:
             continue
         events.append({
@@ -121,7 +155,7 @@ def correction_history(authority, ident, limit=50):
             'old_content_sha256': event['old_content_sha256'], 'new_content_sha256': event['new_content_sha256'],
             'actor': event['actor'], 'request_id': event['request_id'], 'policy_version': _POLICY,
             'effective_at': event['effective_at'], 'created_at': event['created_at'],
-            'field_diff': field_diff(before, after, retained=closed is not None and opened is not None),
+            'field_diff': field_diff(before, after, retained=retained),
         })
     if stored:
         raise RuntimeError('orphan OpenSearch correction event')
