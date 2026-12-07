@@ -24,6 +24,13 @@ SOURCE = "fixture-source"
 REF = "refs/heads/operator-tracked"
 CLUSTER = "palimpsest-authority-contract-test"
 PORT = os.environ.get("PALIMPSEST_TEST_OPENSEARCH_PORT")
+EXACT_SEARCH = '/_search?allow_partial_search_results=false&search_pipeline=_none&preference=_primary'
+EXACT_BODY = {'size': 0, 'track_total_hits': True, '_source': False, 'query': {'match_all': {}}}
+
+
+def exact_search_response(value=0):
+    return {'timed_out': False, '_shards': {'total': 2, 'successful': 2, 'failed': 0, 'skipped': 0},
+            'hits': {'total': {'value': value, 'relation': 'eq'}, 'hits': []}}
 
 
 class SyntheticBackend(NativeOpenSearchVectorStore):
@@ -43,6 +50,17 @@ class SyntheticBackend(NativeOpenSearchVectorStore):
             fixture.index = self.index
         if fixture is None:
             raise AssertionError("no synthetic index for request")
+        if path == "/_refresh" and method == "POST":
+            return {"_shards": {"total": 1, "successful": 1, "failed": 0}}
+        if path == "/_count" and method == "GET":
+            return {"count": len(self.search_override.get(self.index, fixture.docs)),
+                    "_shards": {"total": 1, "successful": 1, "failed": 0, "skipped": 0}}
+        if path == EXACT_SEARCH:
+            assert method == 'POST' and not kwargs
+            assert body == EXACT_BODY and body['track_total_hits'] is True and type(body['size']) is int
+            return exact_search_response(len(self.search_override.get(self.index, fixture.docs)))
+        if isinstance(body, dict) and body.get('query') == {'match_all': {}}:
+            raise AssertionError('initial-sync search must target primary shards')
         if path.startswith("/_search?"):
             # The native search transport in the runtime must ask for IDs only.
             assert isinstance(body, dict) and body["_source"] is False
@@ -113,7 +131,9 @@ class DocumentRuntimeTests(GitFixture):
         import uvicorn
 
         from adapters.opensearch_authority_mcp import create_authority_app
-        from adapters.opensearch_credential_integration import OpenSearchAuthorityCredentialAdapter
+        from adapters.opensearch_credential_integration import (
+            OpenSearchAuthorityCredentialAdapter,
+        )
         from palimpsest.authority_client import AuthorityClient, AuthorityClientError
         from palimpsest.opensearch_authority import OpenSearchAuthority
         from palimpsest.security import AuthenticationError
@@ -463,6 +483,124 @@ class DocumentRuntimeTests(GitFixture):
             runtime.initialize()
         self.assertNotIn(self.index, self.backend.indexes)
 
+    def test_initial_sync_refreshes_before_refusing_unseen_destination_rows(self):
+        runtime = self.runtime()
+        runtime.initialize()
+        (self.repo / "a.txt").write_text("Synthetic new document", encoding="utf-8")
+        self.snapshot()
+        fixture = self.backend.indexes[self.index]
+        fixture.docs['f' * 64] = {'_source': {'external_id': 'unrelated'}}
+        self.backend.search_override[self.index] = []
+        client = runtime._sources[SOURCE].authority.backend
+        request = client._request
+
+        def refresh(method, path, body=None, **kwargs):
+            if path == '/_refresh':
+                self.backend.search_override.pop(self.index)
+            return request(method, path, body, **kwargs)
+
+        self.backend.calls.clear()
+        with patch.object(client, '_request', side_effect=refresh), \
+                patch.object(runtime._repositories, 'refresh', side_effect=AssertionError('Git plan was built')):
+            with self.assertRaisesRegex(ValueError, 'populated document index'):
+                runtime.sync_source(ACTOR, SOURCE, checkpoint_history=True)
+        self.assertEqual(list(self.sync_state.glob('*.json')), [])
+        self.assertFalse(any(method == 'PUT' for _, method, _, _ in self.backend.calls))
+        self.assertEqual(list(fixture.docs), ['f' * 64])
+        self.assertEqual([(index, method, path) for index, method, path, _ in self.backend.calls
+                          if path in ('/_refresh', '/_count', EXACT_SEARCH)],
+                         [(self.index, 'POST', '/_refresh'), (self.index, 'POST', EXACT_SEARCH)])
+
+    def test_initial_sync_refuses_incomplete_refresh_without_checkpoint(self):
+        runtime = self.runtime()
+        runtime.initialize()
+        (self.repo / 'a.txt').write_text('Synthetic document', encoding='utf-8')
+        self.snapshot()
+        client = runtime._sources[SOURCE].authority.backend
+        request = client._request
+        for response in (None, {}, {'_shards': {'total': 1, 'successful': 0, 'failed': 1}},
+                         {'_shards': {'total': True, 'successful': 1, 'failed': 0}}):
+            def interrupted(method, path, body=None, *, fixture_response=response, **kwargs):
+                if path == '/_refresh':
+                    return fixture_response
+                return request(method, path, body, **kwargs)
+
+            self.backend.calls.clear()
+            with self.subTest(response=response), patch.object(client, '_request', side_effect=interrupted):
+                with self.assertRaisesRegex(RuntimeError, 'incomplete document index refresh'):
+                    runtime.sync_source(ACTOR, SOURCE, checkpoint_history=True)
+                self.assertEqual(list(self.sync_state.glob('*.json')), [])
+                self.assertFalse(any(method == 'PUT' or path in ('/_count', EXACT_SEARCH)
+                                     for _, method, path, _ in self.backend.calls))
+        self.assertEqual(runtime.sync_source(ACTOR, SOURCE, checkpoint_history=True)['created'], 1)
+
+    def test_initial_sync_requires_complete_exact_search_without_checkpoint(self):
+        runtime = self.runtime()
+        runtime.initialize()
+        (self.repo / 'a.txt').write_text('Synthetic document', encoding='utf-8')
+        self.snapshot()
+        client = runtime._sources[SOURCE].authority.backend
+        request = client._request
+        complete = exact_search_response()
+        shards = complete['_shards']
+        responses = [
+            {'count': 0},
+            {**complete, 'timed_out': True},
+            {**complete, 'timed_out': 0},
+            {**complete, 'terminated_early': True},
+            {**complete, 'terminated_early': None},
+            {**complete, '_shards': {**shards, 'skipped': 1}},
+            {**complete, '_shards': {**shards, 'failed': 1}},
+            {**complete, '_shards': {**shards, 'successful': 0}},
+            {**complete, 'hits': {'total': {'value': 0, 'relation': 'gte'}, 'hits': []}},
+            {**complete, 'hits': {'total': {'value': False, 'relation': 'eq'}, 'hits': []}},
+            {**complete, 'hits': {'total': {'value': -1, 'relation': 'eq'}, 'hits': []}},
+            {**complete, 'hits': {'total': {'value': 0, 'relation': 'eq'}, 'hits': [{}]}},
+        ]
+        for response in responses:
+            def incomplete(method, path, body=None, *, fixture_response=response, **kwargs):
+                if path == EXACT_SEARCH:
+                    request(method, path, body, **kwargs)
+                    return fixture_response
+                return request(method, path, body, **kwargs)
+
+            self.backend.calls.clear()
+            with self.subTest(response=response), patch.object(client, '_request', side_effect=incomplete), \
+                    patch.object(runtime._repositories, 'refresh', side_effect=AssertionError('Git plan was built')):
+                with self.assertRaisesRegex(RuntimeError, 'incomplete document index search'):
+                    runtime.sync_source(ACTOR, SOURCE, checkpoint_history=True)
+                self.assertEqual(list(self.sync_state.glob('*.json')), [])
+                self.assertFalse(any(method in ('PUT', 'DELETE', 'PATCH')
+                                     for _, method, _, _ in self.backend.calls))
+        self.assertEqual(runtime.sync_source(ACTOR, SOURCE, checkpoint_history=True)['created'], 1)
+
+    def test_initial_sync_refuses_index_replacement_during_search(self):
+        runtime = self.runtime()
+        runtime.initialize()
+        (self.repo / 'a.txt').write_text('Synthetic document', encoding='utf-8')
+        self.snapshot()
+        client = runtime._sources[SOURCE].authority.backend
+        request = client._request
+        replaced = False
+
+        def replace_after_search(method, path, body=None, **kwargs):
+            nonlocal replaced
+            response = request(method, path, body, **kwargs)
+            if path == EXACT_SEARCH:
+                replaced = True
+            if replaced and path == '':
+                response[self.index]['settings']['index']['uuid'] = 'replacement-index'
+            return response
+
+        self.backend.calls.clear()
+        with patch.object(client, '_request', side_effect=replace_after_search), \
+                patch.object(runtime._repositories, 'refresh', side_effect=AssertionError('Git plan was built')):
+            with self.assertRaisesRegex(RuntimeError, 'document authority identity changed'):
+                runtime.sync_source(ACTOR, SOURCE, checkpoint_history=True)
+        self.assertTrue(replaced)
+        self.assertEqual(list(self.sync_state.glob('*.json')), [])
+        self.assertFalse(any(method == 'PUT' for _, method, _, _ in self.backend.calls))
+
     def test_interrupted_sync_replays_exact_target_before_config_can_advance(self):
         (self.repo / "a.txt").write_text("Original synthetic text", encoding="utf-8")
         first = self.snapshot()
@@ -643,7 +781,8 @@ class DocumentRuntimeTests(GitFixture):
         recovered = self.runtime().sync_source(ACTOR, SOURCE, checkpoint_history=True)
         self.assertEqual((recovered["target_commit"], recovered["unchanged"]), (target, 1))
         self.assertEqual([receipt.target for receipt in self.runtime().read_sync_history(ACTOR, SOURCE)], [target])
-        self.assertFalse(any(method == "PUT" for _, method, _, _ in self.backend.calls))
+        self.assertFalse(any(method == "PUT" or path in ("/_refresh", "/_count", EXACT_SEARCH)
+                             for _, method, path, _ in self.backend.calls))
 
     def test_pending_replay_rejects_async_translog_durability(self):
         runtime = self.runtime()
@@ -859,9 +998,20 @@ class DocumentRuntimeTests(GitFixture):
             factory.assert_not_called()
             env = {'PALIMPSEST_DOCUMENT_SYNC_TOKEN': token, 'PATH': os.environ['PATH']}
             registry.authenticate.return_value = replace(ACTOR, role='read-only')
+            self.backend.calls.clear()
             self.assertIn('source sync failed', cli(*sync, history, env=env, status=2))
             self.assertEqual(list(self.sync_state.iterdir()), [])
+            self.assertEqual(self.backend.calls, [])
             registry.authenticate.return_value = ACTOR
+            fixture = self.backend.indexes[self.index]
+            fixture.docs['f' * 64] = {'_source': {'external_id': 'synthetic-private-row'}}
+            error = cli(*sync, history, env=env, status=2)
+            self.assertIn('source sync failed', error)
+            self.assertNotIn('synthetic-private-row', error)
+            self.assertEqual(list(self.sync_state.glob('*.json')), [])
+            self.assertEqual(list(fixture.docs), ['f' * 64])
+            self.assertFalse(any(method == 'PUT' for _, method, _, _ in self.backend.calls))
+            fixture.docs.clear()
             legacy = cli(*sync, env=env)
             assert isinstance(legacy, dict)
             self.assertEqual((legacy['target_commit'], legacy['created']), (target, 1))
@@ -1144,6 +1294,21 @@ class LiveDocumentRuntimeTests(GitFixture):
         self.assertEqual(denied.returncode, 2)
         self.assertIn('source sync failed', denied.stderr)
         self.assertEqual(document._request('GET', '/_count')['count'], 0)
+        # A prior accepted write may not yet be searchable. The first sync
+        # must refuse it without creating a checkpoint or writing a Git row.
+        document._request('PUT', '/_settings', {'index': {'refresh_interval': '-1'}})
+        unrelated = 'f' * 64
+        document._request('PUT', f'/_doc/{unrelated}?refresh=false', {'external_id': 'fixture_unrelated'})
+        self.assertIs(document._request('GET', f'/_doc/{unrelated}')['found'], True)
+        self.assertEqual(document._request('POST', EXACT_SEARCH, EXACT_BODY)['hits']['total'],
+                         {'relation': 'eq', 'value': 0})
+        refused = cli('--sync-authority-source', SOURCE, token=owned['token'])
+        self.assertEqual(refused.returncode, 2)
+        self.assertIn('source sync failed', refused.stderr)
+        self.assertEqual(list(self.sync_state.glob('*.json')), [])
+        self.assertEqual(document._request('GET', '/_count')['count'], 1)
+        document._request('DELETE', f'/_doc/{unrelated}?refresh=true')
+        document._request('PUT', '/_settings', {'index': {'refresh_interval': '1s'}})
         synced = cli('--sync-authority-source', SOURCE, token=owned['token'])
         self.assertEqual(synced.returncode, 0, synced.stderr)
         self.assertEqual(json.loads(synced.stdout)['target_commit'], target)

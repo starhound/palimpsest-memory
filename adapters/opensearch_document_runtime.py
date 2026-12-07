@@ -122,6 +122,47 @@ class _DocumentAuthority(OpenSearchDocumentSync):
         self._identity = identity
         return cluster, True
 
+    @staticmethod
+    def _require_complete_shards(response, operation):
+        shards = response.get("_shards") if isinstance(response, dict) else None
+        if not isinstance(shards, dict):
+            raise RuntimeError(f"incomplete document index {operation}")
+        total, successful, failed = (shards.get(key) for key in ("total", "successful", "failed"))
+        # Broadcast refresh can omit skipped; search must report it explicitly.
+        skipped = shards.get("skipped", 0 if operation == "refresh" else None)
+        if (type(total) is not int or total <= 0
+                or type(successful) is not int or successful != total
+                or type(failed) is not int or failed != 0
+                or type(skipped) is not int or skipped != 0
+                or "failures" in shards or "error" in response):
+            raise RuntimeError(f"incomplete document index {operation}")
+
+    def require_empty_for_initial_sync(self):
+        # Prior accepted writes need a refresh to become search-visible. The
+        # credential must see every document; this is not a writer fence.
+        self.verify(require_durable_writes=True)
+        self._require_complete_shards(self.backend._request("POST", "/_refresh"), "refresh")
+        self.verify(require_durable_writes=True)
+        # A segment replica can still lag after refresh. Only search primaries.
+        response = self.backend._request(
+            "POST", "/_search?allow_partial_search_results=false&search_pipeline=_none&preference=_primary",
+            {"size": 0, "track_total_hits": True, "_source": False, "query": {"match_all": {}}},
+        )
+        self._require_complete_shards(response, "search")
+        hits = response.get("hits")
+        total = hits.get("total") if isinstance(hits, dict) else None
+        if not isinstance(hits, dict) or not isinstance(total, dict):
+            raise RuntimeError("incomplete document index search")
+        count = total.get("value")
+        if (response.get("timed_out") is not False
+                or response.get("terminated_early", False) is not False
+                or type(count) is not int or count < 0 or total.get("relation") != "eq"
+                or hits.get("hits") != []):
+            raise RuntimeError("incomplete document index search")
+        self.verify(require_durable_writes=True)
+        if count:
+            raise ValueError("populated document index requires an operator Git checkpoint")
+
     def initialize(self):
         # The inherited per-document writer calls initialize; never auto-create.
         self.verify(require_durable_writes=True)
@@ -416,8 +457,8 @@ class OpenSearchDocumentRuntime:
         saved = journal.read(durable_confirmation=True)
         replay = None
         if saved is None:
-            if base is None and self._hits(source, 1, []):
-                raise ValueError("populated document index requires an operator Git checkpoint")
+            if base is None:
+                source.authority.require_empty_for_initial_sync()
         elif saved.phase == "pending":
             if base != saved.base:
                 raise ValueError("pending Git sync requires its original configured checkpoint")

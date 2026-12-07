@@ -745,6 +745,16 @@ outside the repository, on a persistent local POSIX filesystem with locking,
 atomic rename, and file and directory `fsync`. Use the same directory and user
 for every invocation. Preserve the journal and lock files across restarts.
 
+Without a configured Git checkpoint or a saved journal, initial sync requires
+an empty dedicated index. The runtime refreshes the exact index, then requires
+a complete, exact search total of zero from its primary shards before planning
+or writing documents. It does not use replicas to establish emptiness.
+The OpenSearch service credential needs refresh permission and unrestricted
+visibility of documents in that index; a filtered view is not proof of
+emptiness. Keep other writers out during initial sync. The check is not a
+writer lock. If the index is populated and the checkpoint is missing, stop and
+reconcile the state before choosing a checkpoint; do not guess one.
+
 The journal records the exact base, target, and plan before the first document
 write. Sync requires `index.translog.durability=request` (the OpenSearch default).
 Do not change index settings during sync or while a checkpoint is pending. The
