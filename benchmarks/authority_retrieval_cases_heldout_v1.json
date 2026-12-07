@@ -1,5 +1,5 @@
 {
-  "version": "authority-retrieval-cases-heldout-v1",
+  "version": "authority-retrieval-cases-heldout-v1-expanded",
   "description": "Hand-labelled fictional instrument records, separate from frozen v1. A record is relevant only if it supplies the requested claim; a neighboring fact, replacement value in a named-value lookup, or retired revision is not an answer.",
   "documents": {
     "tide-east": "Juniper Auk east tide sensor threshold is 18 kPa.",
@@ -25,6 +25,14 @@
     {"id": "missing-measurement", "phase": "after", "kind": "no_answer", "query": "Juniper Auk east tide sensor calibration date", "relevant": [], "forbidden": []},
     {"id": "crossed-value", "phase": "after", "kind": "no_answer", "query": "Juniper Auk east tide sensor threshold 24 kPa", "relevant": [], "forbidden": []},
     {"id": "correct-value", "phase": "after", "kind": "positive", "query": "Juniper Auk west tide sensor threshold 24 kPa", "relevant": ["tide-west"], "forbidden": []},
-    {"id": "either-threshold", "phase": "after", "kind": "positive", "query": "Juniper Auk tide sensor threshold", "relevant": ["tide-east", "tide-west"], "forbidden": []}
+    {"id": "either-threshold", "phase": "after", "kind": "positive", "query": "Juniper Auk tide sensor threshold", "relevant": ["tide-east", "tide-west"], "forbidden": []},
+    {"id": "missing-west-cable", "phase": "after", "kind": "no_answer", "query": "What is the Juniper Auk west tide sensor cable length?", "relevant": [], "forbidden": []},
+    {"id": "mandrel-material", "phase": "after", "kind": "no_answer", "query": "Quartz Tern winding mandrel material composition", "relevant": [], "forbidden": []},
+    {"id": "oven-temperature-live", "phase": "before", "kind": "positive", "query": "Is the Sable Moth oven set to 142 Celsius for curing?", "relevant": ["oven-old"], "forbidden": []},
+    {"id": "oven-temperature-superseded", "phase": "after", "kind": "stale_negative", "query": "Is the Sable Moth oven set to 142 Celsius for curing?", "relevant": [], "forbidden": ["oven-old"]},
+    {"id": "mandrel-width-live", "phase": "before", "kind": "positive", "query": "Is the winding mandrel on the Quartz Tern 39 millimeters in diameter?", "relevant": ["mandrel-withdrawn"], "forbidden": []},
+    {"id": "mandrel-width-withdrawn", "phase": "after", "kind": "stale_negative", "query": "Is the winding mandrel on the Quartz Tern 39 millimeters in diameter?", "relevant": [], "forbidden": ["mandrel-withdrawn"]},
+    {"id": "oven-current-setpoint", "phase": "after", "kind": "positive", "query": "What is the current setpoint of the Sable Moth curing oven?", "relevant": ["oven-current"], "forbidden": []},
+    {"id": "east-cable-length", "phase": "after", "kind": "positive", "query": "What is the Juniper Auk east tide sensor cable length?", "relevant": ["tide-cable"], "forbidden": []}
   ]
 }

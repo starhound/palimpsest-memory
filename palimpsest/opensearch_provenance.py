@@ -260,7 +260,12 @@ class OpenSearchProvenanceService:
         authority.verify()
         doc, = authority._recall_docs([ident], include_history=True)
         authority.verify()
-        if not authority._current(doc, ident) or not authority._not_expired(doc['_source']):
+        if (doc.get('found') is False and doc.get('_index') == authority.backend.index
+                and '_source' not in doc):
+            return set()  # _recall_docs already checked the requested document ID.
+        if not authority._current(doc, ident, active_only=False):
+            raise RuntimeError('invalid temporal authority readback')
+        if doc['_source']['state'] != 'active' or not authority._not_expired(doc['_source']):
             return set()
         selected = {}
         for item in authority._temporal_revisions(doc['_source']):
@@ -329,6 +334,20 @@ class OpenSearchProvenanceService:
                     "evidence": {"id": evidence["resource_id"], "revision": evidence["revision"],
                                  "stale_status": payload["stale_status"], "review_status": "unreviewed"}})
         return graph
+
+    def _recall_temporal_references(self, authority, rows: list[dict[str, Any]], *,
+                                    as_of=None, overlap_start=None, overlap_end=None) -> dict[str, Any]:
+        """Project the completed private join without changing the selected rows.
+
+        Neither a match nor its discovery truncation is safe for caller-facing
+        use without a separate trusted reference-visibility policy.
+        """
+        graph = self._recall_temporal_graph(authority, rows, as_of=as_of,
+                                            overlap_start=overlap_start, overlap_end=overlap_end)
+        edges = [{"record": {key: edge["record"][key] for key in ("id", "revision", "content_sha256")},
+                  "evidence": {key: edge["evidence"][key] for key in ("id", "revision")}}
+                 for edge in graph["edges"]]
+        return {"edges": edges, "truncated": graph["truncated"]}
 
     def _scoped_id_pages(self, after: str | None = None, *, exact: bool = False):
         self.aggregates.verify()

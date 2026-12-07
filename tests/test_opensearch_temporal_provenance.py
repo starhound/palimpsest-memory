@@ -1,4 +1,5 @@
 """Internal historical evidence join against synthetic and disposable OpenSearch."""
+from copy import deepcopy
 from unittest.mock import patch
 
 from tests.test_opensearch_retrieval_provenance import (
@@ -91,6 +92,93 @@ class SyntheticTemporalJoinTests(TemporalJoinChecks):
     def setUp(self):
         self.initialize(OpenSearchFixture(), RetrievalEvidenceFixture())
 
+    def test_private_projection_contains_only_exact_references_for_selected_rows(self):
+        query = 'Silver Orchid'
+        old = self.remember()
+        new = self.correct(old)
+        other = self.remember()
+        for row in (old, new, other):
+            evidence_id = f"{row['id']}-{row['revision']}"
+            self.provenance.append(evidence_id, content='synthetic evidence', source='fixture:locator',
+                request_id=evidence_id, source_id=row['id'],
+                provenance={'source_hash': self.source_hash(row), 'source_version': str(row['revision']),
+                            'visibility': 'public', 'owner_agent': 'claimed', 'review_status': 'approved'})
+            self.provenance.stale_revalidate(evidence_id, source_hash=self.source_hash(row), request_id='revalidate')
+        for point, start, limit in ((self.first, None, 1), (None, self.first, 3), (self.boundary, None, 2)):
+            with self.subTest(point=point, start=start):
+                rows = self.authority.search(query, limit=limit, as_of=point, overlap_start=start)
+                before = deepcopy(rows)
+                self.assertEqual(len(rows), limit)
+                expected = [{'record': {'id': row['id'], 'revision': row['revision'],
+                                        'content_sha256': self.source_hash(row)},
+                             'evidence': {'id': f"{row['id']}-{row['revision']}", 'revision': 2}} for row in rows]
+                projection = self.provenance._recall_temporal_references(self.authority, rows,
+                                                                        as_of=point, overlap_start=start)
+                self.assertEqual(projection, {'edges': sorted(expected, key=lambda edge: edge['evidence']['id']),
+                                              'truncated': False})
+                self.assertEqual(rows, before)
+                self.assertEqual(self.authority.search(query, limit=limit, as_of=point, overlap_start=start), before)
+
+    def test_private_projection_propagates_incomplete_readbacks_without_partial_references(self):
+        old = self.remember()
+        self.append('first', row=old)
+        self.append('second', row=old)
+        self.correct(old)
+        rows = self.authority.search('Silver Orchid', as_of=self.first)
+        before = deepcopy(rows)
+        project = self.provenance._recall_temporal_references
+        self.assertEqual([edge['evidence']['id'] for edge in project(self.authority, rows, as_of=self.first)['edges']],
+                         ['first', 'second'])
+        for backend, damage, message in (
+            (self.provenance.backend, lambda docs: docs.pop(), 'OpenSearch evidence readback was incomplete'),
+            (self.authority.backend, lambda docs: docs.clear(), 'OpenSearch recall readback was incomplete'),
+            (self.authority.backend, lambda docs: docs[0]['_source'].pop('workspace'),
+             'invalid temporal authority readback'),
+        ):
+            request = backend._request
+
+            def incomplete(method, path, *args, request=request, damage=damage, **kwargs):
+                response = request(method, path, *args, **kwargs)
+                if path == '/_mget?realtime=true':
+                    damage(response['docs'])
+                return response
+
+            with self.subTest(message=message), patch.object(backend, '_request', side_effect=incomplete):
+                with self.assertRaisesRegex(RuntimeError, f'^{message}$'):
+                    project(self.authority, rows, as_of=self.first)
+            self.assertEqual(rows, before)
+
+    def test_private_projection_distinguishes_missing_parent_from_malformed_readback(self):
+        first, second = self.remember(), self.remember()
+        self.append('first', row=first)
+        self.append('second', row=second)
+        rows = self.authority.search('Silver Orchid', as_of=self.first)
+        before = deepcopy(rows)
+        backend = self.authority.backend
+        request = backend._request
+
+        def project():
+            result = self.provenance._recall_temporal_references(self.authority, rows, as_of=self.first)
+            return [edge['evidence']['id'] for edge in result['edges']]
+
+        def replace_second(fields):
+            def respond(method, path, *args, **kwargs):
+                response = request(method, path, *args, **kwargs)
+                if path == '/_mget?realtime=true' and response['docs'][0]['_id'] == second['id']:
+                    response['docs'][0] = {'_id': second['id'], '_index': backend.index, **fields}
+                return response
+            return respond
+
+        self.assertEqual(project(), ['first', 'second'])
+        with patch.object(backend, '_request', side_effect=replace_second({'found': False})):
+            self.assertEqual(project(), ['first'])
+        for fields in ({'found': False, '_source': []}, {'found': False, '_source': None},
+                       {'found': False, '_source': {}}, {'found': False, '_index': 'other'}):
+            with self.subTest(fields=fields), patch.object(backend, '_request', side_effect=replace_second(fields)):
+                with self.assertRaisesRegex(RuntimeError, '^invalid temporal authority readback$'):
+                    project()
+        self.assertEqual(rows, before)
+
     def test_historical_references_omit_owner_claims_and_stale_binding_cannot_read_body(self):
         old = self.remember()
         claims = {'visibility': 'private', 'owner_agent': 'claimed-agent',
@@ -171,7 +259,9 @@ class SyntheticTemporalJoinTests(TemporalJoinChecks):
                          [(evidence_id, 1, self.source_hash(old))])
 
         with (patch.object(self.provenance, 'recall_graph', wraps=self.provenance.recall_graph) as current,
-              patch.object(self.provenance, '_recall_temporal_graph', wraps=self.provenance._recall_temporal_graph) as history):
+              patch.object(self.provenance, '_recall_temporal_graph', wraps=self.provenance._recall_temporal_graph) as history,
+              patch.object(self.provenance, '_recall_temporal_references',
+                           wraps=self.provenance._recall_temporal_references) as projection):
             for selectors in ({'as_of': self.first}, {'overlap_end': self.boundary}):
                 with self.subTest(selectors=selectors):
                     response = self.search(**selectors)
@@ -182,6 +272,7 @@ class SyntheticTemporalJoinTests(TemporalJoinChecks):
                         self.assertNotIn(private, repr(response))
             current.assert_not_called()
             history.assert_not_called()
+            projection.assert_not_called()
 
     def test_scope_selectors_and_row_budget_checked_before_lookup(self):
         old = self.remember()
@@ -227,10 +318,14 @@ class SyntheticTemporalJoinTests(TemporalJoinChecks):
         for index in range(3):
             self.append(f'a-wrong-{index}', row=old, source_version='2')
         self.append('z-match', row=old)
-        with patch('palimpsest.opensearch_provenance._RECALL_CANDIDATE_LIMIT', 2):
-            graph = self.join([old], as_of=self.first)
-        self.assertTrue(graph['truncated'])
-        self.assertEqual(graph['edges'], [])
+        backend = self.provenance.backend
+        with (patch('palimpsest.opensearch_provenance._RECALL_CANDIDATE_LIMIT', 2),
+              patch.object(backend, '_request', wraps=backend._request) as requests):
+            projection = self.provenance._recall_temporal_references(self.authority, [old], as_of=self.first)
+        self.assertEqual(projection, {'edges': [], 'truncated': True})
+        search, readback = [call.args[2] for call in requests.call_args_list if call.args[0] == 'POST']
+        self.assertEqual(search['size'], 3)
+        self.assertEqual(readback, {'ids': [self.provenance.aggregates._doc_id(f'a-wrong-{i}') for i in range(2)]})
 
 
 class LiveTemporalJoinTests(TemporalJoinChecks, LiveRetrievalContract):

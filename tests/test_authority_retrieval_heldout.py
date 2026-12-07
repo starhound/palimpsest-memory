@@ -40,14 +40,30 @@ class HeldoutRetrievalTests(unittest.TestCase):
         self.by_content = {text: key for key, text in self.fixture['documents'].items()}
         self.assertEqual(len(self.by_content), len(self.fixture['documents']))
 
+    def test_distinct_queries_and_stale_controls(self):
+        cases = self.fixture['cases']
+        self.assertEqual(len({case['id'] for case in cases}), len(cases))
+        by_phase_query = {(case['phase'], case['query']): case for case in cases}
+        self.assertEqual(len(by_phase_query), len(cases))
+        for case in cases:
+            if case['kind'] == 'stale_negative':
+                with self.subTest(case=case['id']):
+                    control = by_phase_query[('before', case['query'])]
+                    self.assertEqual(control['kind'], 'positive')
+                    self.assertEqual(control['relevant'], case['forbidden'])
+
     def assert_quality(self, report):
+        # Observed fixture results, not parity targets. Keep misses visible without changing labels.
         self.assertEqual(report['metrics'], {
-            'recall_at_k': {'value': 1.0, 'cases': 6},
-            'top1': {'value': 1.0, 'cases': 6},
-            'no_answer_abstention': {'value': 1.0, 'cases': 3},
-            'stale_negative_abstention': {'value': 1.0, 'cases': 2},
-            'stale_leak_at_k': {'value': 0.0, 'cases': 9},
+            'recall_at_k': {'value': 0.8, 'cases': 10},
+            'top1': {'value': 0.8, 'cases': 10},
+            'no_answer_abstention': {'value': 1.0, 'cases': 5},
+            'stale_negative_abstention': {'value': 1.0, 'cases': 4},
+            'stale_leak_at_k': {'value': 0.0, 'cases': 15},
         })
+        self.assertEqual({row['id'] for row in report['cases'] if row['relevant'] and not row['ranked']},
+                         {'oven-temperature-live', 'oven-current-setpoint'})
+        self.assertEqual(report['latency_ms']['samples'], 38)
         self.assertEqual(report['cases_with_repeat_rank_changes'], 0)
 
     def test_sqlite_hybrid(self):
@@ -106,15 +122,27 @@ class HeldoutRetrievalTests(unittest.TestCase):
         withdrawn = self.fixture['withdrawal']
         store.correct(seeded[old]['id'], documents[new], bench.SOURCE, seeded[old]['revision'])
         store.forget(seeded[withdrawn]['id'], seeded[withdrawn]['revision'])
-        cases = [case for case in self.fixture['cases'] if case['kind'] == 'stale_negative'
-                 or case['id'] in ('neighbor-live', 'correct-value')]
-        rows = bench.measure(store.search, cases, self.by_content, K, REPEATS)
-        self.assertEqual({row['id']: row['rankings'] for row in rows}, {
-            'old-setpoint-retired': [[], []], 'diameter-retired': [[], []],
-            'neighbor-live': [['mandrel-active'], ['mandrel-active']],
-            'correct-value': [['tide-west'], ['tide-west']],
-        })
-        for hit in backend.stale:
-            if hit['_id'] in (seeded[old]['id'], seeded[withdrawn]['id']):
-                self.assertTrue(any((hit['_id'], hit['_seq_no']) in batch for batch in backend.delivered))
-                self.assertNotEqual(hit['_seq_no'], backend.documents[hit['_id']]['_seq_no'])
+        controls = {'neighbor-live': ['mandrel-active'], 'correct-value': ['tide-west']}
+        for case in self.fixture['cases']:
+            case_id = case['id']
+            if case['kind'] != 'stale_negative' and case_id not in controls:
+                continue
+            with self.subTest(case=case_id):
+                backend.delivered.clear()
+                backend.readbacks.clear()
+                [row] = bench.measure(store.search, [case], self.by_content, K, REPEATS)
+                self.assertEqual(row['rankings'], [controls.get(case_id, [])] * REPEATS)
+                if case['kind'] == 'stale_negative':
+                    [key] = case['forbidden']
+                    ident = seeded[key]['id']
+                    pre_write = next(hit for hit in backend.stale if hit['_id'] == ident)
+                    current = backend.documents[ident]
+                    self.assertLess(pre_write['_seq_no'], current['_seq_no'])
+                    self.assertEqual(current['_source']['state'], 'active' if key == old else 'forgotten')
+                    self.assertTrue(backend.delivered)
+                    self.assertTrue(all((ident, pre_write['_seq_no']) in batch for batch in backend.delivered))
+                    self.assertEqual(len(backend.readbacks), REPEATS)
+                    for path, ids, docs in backend.readbacks:
+                        self.assertIn('realtime=true', path.partition('?')[2].split('&'))
+                        self.assertIn(ident, ids)
+                        self.assertIn(current, docs)
