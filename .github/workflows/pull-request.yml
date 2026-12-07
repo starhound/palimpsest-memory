@@ -58,7 +58,8 @@ jobs:
           start_node() {
             local role=$1 host=$2 transport=$3
             shift 3
-            "$runtime/opensearch-3.9.0/bin/opensearch" \
+            cp -a "$runtime/opensearch-3.9.0/config" "$runtime/$role-config"
+            OPENSEARCH_PATH_CONF="$runtime/$role-config" "$runtime/opensearch-3.9.0/bin/opensearch" \
               -Ecluster.name=palimpsest-authority-contract-test -Enode.name="disposable-$role-node" \
               -Enetwork.host="$host" -Ehttp.port="$PALIMPSEST_TEST_OPENSEARCH_PORT" \
               -Etransport.port="$transport" -Ediscovery.type=single-node \
@@ -67,7 +68,7 @@ jobs:
             pids+=("$!")
           }
           wait_node() {
-            local role=$1 host=$2 pid=$3 attempt root
+            local role=$1 host=$2 pid=$3 attempt root identity
             for attempt in {1..60}; do
               if root=$(curl --noproxy '*' --fail --silent --max-time 2 "http://$host:$PALIMPSEST_TEST_OPENSEARCH_PORT/") &&
                 jq -e --arg node "disposable-$role-node" \
@@ -76,16 +77,35 @@ jobs:
                    (.cluster_uuid | type == "string" and length > 0 and . != "_na_")' <<< "$root" > /dev/null; then
                 return 0
               fi
-              if ! kill -0 "$pid" 2>/dev/null; then break; fi
+              if ! kill -0 "$pid" 2>/dev/null; then
+                local status=0
+                wait "$pid" || status=$?
+                echo "OpenSearch $role node exited before readiness (status $status)" >&2
+                break
+              fi
               sleep 2
             done
+            echo "OpenSearch $role node not ready at $host:$PALIMPSEST_TEST_OPENSEARCH_PORT" >&2
+            if identity=$(jq -c '{name,cluster_name,cluster_uuid,distribution:.version.distribution,version:.version.number}' \
+                <<< "${root:-}" 2>/dev/null) && [[ -n "$identity" ]]; then
+              printf 'Last root identity: %.500s\n' "$identity" >&2
+            fi
             tail -n 80 "$runtime/$role-startup.log"
+            local log
+            for log in "$runtime/$role-logs"/*.log; do
+              if [[ -f "$log" ]]; then tail -n 80 "$log"; fi
+            done
+            if [[ -r /sys/fs/cgroup/memory.events ]]; then
+              echo 'Runner cgroup memory events:'
+              cat /sys/fs/cgroup/memory.events
+            fi
             return 1
           }
           start_node contract 127.0.0.1 19373
-          start_node restore "$PALIMPSEST_TEST_OPENSEARCH_RESTORE_HOST" 19374 -Epath.repo="$runtime/repository"
           wait_node contract 127.0.0.1 "${pids[0]}"
+          start_node restore "$PALIMPSEST_TEST_OPENSEARCH_RESTORE_HOST" 19374 -Epath.repo="$runtime/repository"
           wait_node restore "$PALIMPSEST_TEST_OPENSEARCH_RESTORE_HOST" "${pids[1]}"
+          wait_node contract 127.0.0.1 "${pids[0]}"
           python - tests.test_opensearch_authority_live \
             tests.test_opensearch_authority_temporal tests.test_opensearch_aggregate_live \
             tests.test_opensearch_candidates tests.test_opensearch_hms_live \
