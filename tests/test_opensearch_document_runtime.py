@@ -357,7 +357,8 @@ class DocumentRuntimeTests(GitFixture):
         def run(commit, mode="sync"):
             config = self.config(self.index, indexed_commit=commit)
             config_file.write_text(json.dumps(config))
-            return subprocess.run([sys.executable, '-m', __name__, str(config_file), str(remote), mode],
+            return subprocess.run([sys.executable, '-m', 'tests.test_opensearch_document_runtime',
+                                   str(config_file), str(remote), mode],
                                   cwd=ROOT, capture_output=True, text=True, timeout=15,
                                   env={"PATH": os.environ["PATH"], "PYTHONDONTWRITEBYTECODE": "1"})
 
