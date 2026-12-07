@@ -620,14 +620,19 @@ the journal or required commits are lost, stop and reconcile the index or
 rebuild into a new dedicated index. Writes are conditional per document, not a
 batch transaction; a read may see partial progress.
 
-Trusted Python operators can opt into a versioned journal with
-`OpenSearchDocumentRuntime.sync_source(..., checkpoint_history=True)`. It keeps
-up to four distinct confirmed plan receipts, including while a new plan is
-pending. These identify verified plans, not invocation counts or current index
-state. The CLI and configuration defaults still use the legacy format. Once a
-slot is upgraded, legacy writers refuse it; do not upgrade a state directory
-that must still be written by the legacy CLI or an older maintainer. There is
-no remote history tool or automatic downgrade.
+To opt into a versioned local journal, add `--sync-authority-checkpoint-history`
+to `--sync-authority-source engineering-notes`. The flag is only valid with
+that offline sync action and uses the same credential and JSON receipt. Trusted
+Python operators can use `OpenSearchDocumentRuntime.sync_source(..., checkpoint_history=True)`.
+The versioned journal keeps up to four distinct confirmed plan receipts, including
+while a new plan is pending. These identify verified plans, not invocation counts
+or current index state.
+
+Without opt-in, the CLI still uses the legacy format. Once a slot is versioned,
+writers without history enabled (including older maintainers) refuse it. Keep
+passing the flag on retries and future CLI syncs for that slot, and do not upgrade
+slots that must remain writable by legacy maintainers. Preserve the same state
+directory and lock. There is no remote history tool or automatic downgrade.
 
 When serving, the granted principal can call `source_documents` and
 `source_document`. Neither tool accepts filesystem paths or Git refs. Reads

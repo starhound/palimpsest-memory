@@ -544,6 +544,8 @@ def main():
                     help='enable native document reads for an operator-owned JSON source configuration')
     ap.add_argument('--sync-authority-source',
                     help='offline: refresh a configured Git source using PALIMPSEST_DOCUMENT_SYNC_TOKEN')
+    ap.add_argument('--sync-authority-checkpoint-history', action='store_true',
+                    help='opt in to versioned local checkpoints with --sync-authority-source')
     ap.add_argument('--authority-attribution-index',
                     help='enable retrieval attribution using a dedicated scoped OpenSearch receipt index')
     ap.add_argument('--authority-attribution-key-file',
@@ -557,6 +559,8 @@ def main():
     ap.add_argument('--admin-deployment', help='deployment identity for --bootstrap-admin')
     args = ap.parse_args()
     authority = args.storage_backend == 'opensearch'
+    if args.sync_authority_checkpoint_history and args.sync_authority_source is None:
+        ap.error('--sync-authority-checkpoint-history requires --sync-authority-source')
     if args.authority_exact_revision_metadata and (
         not authority or args.initialize_authority or args.bootstrap_admin or args.sync_authority_source is not None
     ):
@@ -715,7 +719,8 @@ def main():
                 raise ValueError('source sync requires the native registry and document configuration')
             principal = registry.authenticate(token, workspace=store.workspace)
             store.verify()
-            receipt = documents.sync_source(principal, args.sync_authority_source)
+            receipt = documents.sync_source(principal, args.sync_authority_source,
+                                            checkpoint_history=args.sync_authority_checkpoint_history)
         except (AuthenticationError, PermissionError, RuntimeError, ValueError, OSError):
             ap.error('source sync failed or incomplete; verify the configured grant and checkpoint before retrying')
         print(json.dumps(receipt, sort_keys=True))

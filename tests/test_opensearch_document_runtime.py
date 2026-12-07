@@ -501,6 +501,75 @@ class DocumentRuntimeTests(GitFixture):
                              tuple(confirmed[key] for key in ("binding", "base", "target", "plan")))
             self.assertEqual(json.loads(slot.read_text()), confirmed)
 
+    def test_cli_checkpoint_history_is_offline_and_opt_in(self):
+        from contextlib import redirect_stderr, redirect_stdout
+        from io import StringIO
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+
+        from adapters.palimpsest_mcp_http import main
+
+        config_path = self.repo.parent / 'documents.json'
+        config_path.write_text(json.dumps(self.config(self.index)), encoding='utf-8')
+        config_path.chmod(0o600)
+        runtime = self.runtime()
+        runtime.initialize()
+        (self.repo / 'cli.txt').write_text('Synthetic CLI document', encoding='utf-8')
+        target = self.snapshot()
+        store = SimpleNamespace(backend=self.backend, namespace=SCOPE[0], workspace=SCOPE[1], verify=Mock())
+        registry = Mock(index='fixture-credentials')
+        registry.authenticate.return_value = ACTOR
+        command = ['fixture-cli', '--storage-backend', 'opensearch', '--authority-document-config',
+                   str(config_path), '--credential-registry-index', registry.index]
+        sync = ('--sync-authority-source', SOURCE)
+        history = '--sync-authority-checkpoint-history'
+        token = 'synthetic-sync-token'
+
+        def cli(*args, env=None, status=0):
+            out, err = StringIO(), StringIO()
+            with patch.object(sys, 'argv', [*command, *args]), \
+                    patch.dict(os.environ, env or {}, clear=True), redirect_stdout(out), redirect_stderr(err):
+                if status:
+                    with self.assertRaises(SystemExit) as raised:
+                        main()
+                    self.assertEqual(raised.exception.code, status)
+                    self.assertEqual(out.getvalue(), '')
+                    return err.getvalue()
+                self.assertEqual(main(), 0)
+            return json.loads(out.getvalue())
+
+        with patch('palimpsest.opensearch_authority.OpenSearchAuthority.from_environment', return_value=store) as factory, \
+                patch('adapters.palimpsest_mcp_http._credential_registry', return_value=registry):
+            self.assertIn(f'{history} requires --sync-authority-source', cli(history, status=2))
+            for action in ('--initialize-authority', '--bootstrap-admin'):
+                self.assertIn('cannot initialize or bootstrap', cli(*sync, history, action, status=2))
+            self.assertIn('requires PALIMPSEST_DOCUMENT_SYNC_TOKEN', cli(*sync, history, status=2))
+            factory.assert_not_called()
+            env = {'PALIMPSEST_DOCUMENT_SYNC_TOKEN': token, 'PATH': os.environ['PATH']}
+            registry.authenticate.return_value = replace(ACTOR, role='read-only')
+            self.assertIn('source sync failed', cli(*sync, history, env=env, status=2))
+            self.assertEqual(list(self.sync_state.iterdir()), [])
+            registry.authenticate.return_value = ACTOR
+            legacy = cli(*sync, env=env)
+            assert isinstance(legacy, dict)
+            self.assertEqual((legacy['target_commit'], legacy['created']), (target, 1))
+            (slot,) = self.sync_state.glob('*.json')
+            (lock,) = self.sync_state.glob('*.lock')
+            inode = lock.stat().st_ino
+            self.assertEqual(json.loads(slot.read_text())['phase'], 'confirmed')
+
+            self.assertEqual(cli(*sync, history, env=env), {**legacy, 'created': 0, 'unchanged': 1})
+            envelope = json.loads(slot.read_text())
+            self.assertEqual(envelope['active']['phase'], 'confirmed')
+            self.assertEqual(len(envelope['completed']), 1)
+            self.assertIn('source sync failed', cli(*sync, env=env, status=2))
+            self.assertEqual(json.loads(slot.read_text()), envelope)
+            self.assertEqual(list(self.sync_state.glob('*.json')), [slot])
+            self.assertEqual(list(self.sync_state.glob('*.lock')), [lock])
+            self.assertEqual(lock.stat().st_ino, inode)
+            self.assertEqual(json.loads(config_path.read_text()), self.config(self.index))
+            registry.authenticate.assert_called_with(token, workspace=SCOPE[1])
+
     def test_opt_in_history_only_confirms_after_verified_sync(self):
         runtime = self.runtime()
         runtime.initialize()
