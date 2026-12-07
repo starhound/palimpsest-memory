@@ -116,13 +116,13 @@ class OpenSearchAuthority:
         fields = {key: {'type': 'keyword'} for key in ('namespace', 'workspace', 'entity_keys',
                   'state', 'category', 'model', 'source', 'creation_digest')}
         fields.update(content={'type': 'text'}, revision={'type': 'integer'},
-                      updated_at={'type': 'date'},
+                      updated_at={'type': 'date'}, history={'type': 'object', 'enabled': False},
                       vector={'type': 'knn_vector', 'dimension': self.backend.dimension,
                               'method': {'name': 'hnsw', 'engine': 'lucene', 'space_type': 'cosinesimil'}})
         return {'dynamic': 'strict', '_meta': {'schema': SCHEMA, 'model': self.model, **self.scope},
                 'properties': fields}
 
-    def _check_mapping(self, result):
+    def _check_mapping(self, result, *, allow_legacy=False):
         if not isinstance(result, dict) or set(result) != {self.backend.index}:
             raise ValueError('authority requires one concrete OpenSearch index with the expected schema')
         index = result[self.backend.index]
@@ -132,17 +132,22 @@ class OpenSearchAuthority:
         fields = dict(mapping.get('properties', {}))
         if 'vector' in fields:
             fields['vector'] = _canonical_field_mapping(fields['vector'])
-        if mapping.get('_meta') != expected['_meta'] or mapping.get('dynamic') != 'strict' or fields != expected['properties']:
+        legacy_fields = {key: value for key, value in expected['properties'].items() if key != 'history'}
+        legacy = fields == legacy_fields
+        if (mapping.get('_meta') != expected['_meta'] or mapping.get('dynamic') != 'strict'
+                or not (fields == expected['properties'] or (allow_legacy and legacy))):
             raise ValueError('OpenSearch authority index schema, model or scope does not match')
         derived = settings.get('knn.derived_source.enabled', settings.get('knn.derived_source', {}).get('enabled'))
         if (index.get('aliases') != {} or mapping.get('_routing', {}).get('required')
                 or settings.get('knn') not in (True, 'true')
                 or derived not in (False, 'false')):
             raise ValueError('OpenSearch authority index settings do not match')
-        return settings.get('uuid')
+        return settings.get('uuid'), legacy
 
     def verify(self):
-        index_id = self._check_mapping(self.backend._request('GET', ''))
+        index_id, legacy = self._check_mapping(self.backend._request('GET', ''))
+        if legacy:
+            raise RuntimeError('OpenSearch authority mapping requires initialize() history upgrade')
         root = self.backend._request('GET', '/', root=True)
         cluster_id = root.get('cluster_uuid')
         if root.get('version', {}).get('distribution') != 'opensearch' or any(
@@ -170,19 +175,26 @@ class OpenSearchAuthority:
                 raise RuntimeError('OpenSearch did not acknowledge authority index creation')
             self.verify()
         else:
+            _, legacy = self._check_mapping(result, allow_legacy=True)
+            if legacy:
+                reply = self.backend._request('PUT', '/_mapping',
+                                              {'properties': {'history': self._mapping()['properties']['history']}})
+                if not isinstance(reply, dict) or reply.get('acknowledged') is not True:
+                    raise RuntimeError('OpenSearch did not acknowledge authority history mapping upgrade')
             self.verify()
 
     def _vector(self, text):
         return list(batch_vectors(self.embedder.embed([text]), 1, self.model, self.backend.dimension)[0])
 
-    def _active(self, content, source, category, revision, creation_digest):
+    def _active(self, content, source, category, revision, creation_digest, history=None):
         _string(content, 'content', _MAX_TEXT)
         _string(source, 'source', 256)
         if category not in _CATEGORIES:
             raise ValueError('unsupported authoritative memory category')
         return {**self.scope, 'state': 'active', 'revision': revision, 'updated_at': _now(),
                 'creation_digest': creation_digest, 'content': content, 'source': source,
-                'category': category, 'entity_keys': [e.casefold() for e in extract_entities(content)],
+                'category': category, 'history': list(history or []),
+                'entity_keys': [e.casefold() for e in extract_entities(content)],
                 'model': self.model, 'vector': self._vector(content)}
 
     def _read(self, ident):
@@ -213,6 +225,17 @@ class OpenSearchAuthority:
                 and isinstance(row.get('source'), str) and 0 < len(row['source']) <= 256
                 and isinstance(row.get('updated_at'), str) and 0 < len(row['updated_at']) <= 64
                 and isinstance(row.get('creation_digest'), str) and _ID.fullmatch(row['creation_digest'])):
+            return False
+        history = row.get('history', [])
+        if (not isinstance(history, list) or len(history) > row['revision'] - 1
+                or any(not isinstance(item, dict)
+                       or set(item) != {'revision', 'updated_at', 'content', 'source', 'category'}
+                       or type(item.get('revision')) is not int or item['revision'] < 1
+                       or item['revision'] >= row['revision']
+                       or not isinstance(item.get('updated_at'), str) or not 0 < len(item['updated_at']) <= 64
+                       or not isinstance(item.get('content'), str) or not 0 < len(item['content']) <= _MAX_TEXT
+                       or not isinstance(item.get('source'), str) or not 0 < len(item['source']) <= 256
+                       or item.get('category') not in _CATEGORIES for item in history)):
             return False
         try:
             unit_vector(row.get('vector'), self.backend.dimension)
@@ -283,7 +306,12 @@ class OpenSearchAuthority:
     def correct(self, ident, content, source, expected_revision):
         current = self._at_revision(ident, expected_revision)
         old = current['_source']
-        row = self._active(content, source, old['category'], expected_revision + 1, old['creation_digest'])
+        history = [*old.get('history', []), {
+            'revision': old['revision'], 'updated_at': old['updated_at'], 'content': old['content'],
+            'source': old['source'], 'category': old['category'],
+        }]
+        row = self._active(content, source, old['category'], expected_revision + 1,
+                           old['creation_digest'], history)
         self._write(ident, row, current)
         return self._public(ident, row)
 
@@ -299,7 +327,9 @@ class OpenSearchAuthority:
         self.verify()
         if not self._current(current, ident):
             raise ValueError('memory not available')
-        return self._public(ident, current['_source'])
+        row = self._public(ident, current['_source'])
+        row['history'] = list(current['_source'].get('history', []))
+        return row
 
     def browse(self, limit=20, offset=0):
         """Bounded, newest-first active library, with authoritative readback."""

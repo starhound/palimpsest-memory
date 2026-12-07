@@ -43,6 +43,9 @@ class OpenSearchFixture:
                     'settings': {'index': {'uuid': self.index_uuid, 'knn': 'true',
                                            'knn.derived_source.enabled': 'false'}}}} if self.mapping else {
                 'status': 404, 'error': {'type': 'index_not_found_exception'}}
+        if route == '/_mapping' and method == 'PUT':
+            self.mapping['properties'].update(copy.deepcopy(body['properties']))
+            return {'acknowledged': True}
         if route == '/_search':
             hits = self.stale if self.stale is not None else list(self.documents.values())
             if body and 'sort' in body:
@@ -205,6 +208,55 @@ class AuthorityTests(unittest.TestCase):
         self.backend.mapping = {'properties': {'vector': {'type': 'knn_vector'}}}
         with self.assertRaises(ValueError):
             self.store.initialize()
+
+    def test_initialize_upgrades_legacy_mapping_for_history(self):
+        legacy = copy.deepcopy(self.backend.mapping)
+        legacy['properties'].pop('history', None)
+        self.backend.mapping = legacy
+
+        self.store.initialize()
+
+        self.assertEqual(self.backend.mapping['properties']['history'],
+                         {'type': 'object', 'enabled': False})
+
+    def test_correction_retains_readable_prior_revisions(self):
+        original = self.remember()
+        self.store.correct(original['id'], 'Silver Orchid is the new project.', 'reviewed', 1)
+
+        inspected = self.store.inspect(original['id'])
+
+        self.assertEqual(inspected['content'], 'Silver Orchid is the new project.')
+        self.assertEqual(inspected['revision'], 2)
+        self.assertEqual(inspected['history'], [
+            {'revision': 1, 'content': 'Copper Orchid is a test project.', 'source': 'test',
+             'category': 'general', 'updated_at': original['updated_at']}
+        ])
+
+    def test_forget_erases_current_and_retained_revision_content(self):
+        original = self.remember()
+        self.store.correct(original['id'], 'Silver Orchid is the new project.', 'reviewed', 1)
+
+        self.store.forget(original['id'], 2)
+
+        stored = self.backend.documents[original['id']]['_source']
+        self.assertEqual(stored['state'], 'forgotten')
+        self.assertNotIn('content', stored)
+        self.assertNotIn('history', stored)
+        self.assertNotIn('Copper Orchid is a test project.', repr(stored))
+        self.assertNotIn('Silver Orchid is the new project.', repr(stored))
+
+    def test_correction_and_forget_racing_on_same_revision_cannot_both_commit(self):
+        original = self.remember()
+        current = self.store._at_revision(original['id'], 1)
+        corrected = self.store._active('Silver Orchid is the new project.', 'reviewed',
+                                       'general', 2, current['_source']['creation_digest'])
+        forgotten = {**self.store.scope, 'state': 'forgotten', 'revision': 2,
+                     'updated_at': '2026-01-01T00:00:00+00:00'}
+
+        self.store._write(original['id'], corrected, current)
+        with self.assertRaises(WriteConflict):
+            self.store._write(original['id'], forgotten, current)
+        self.assertEqual(self.store.inspect(original['id'])['content'], corrected['content'])
 
     def test_separate_vector_backend_refused(self):
         with self.assertRaisesRegex(ValueError, 'separate vector backend'):
