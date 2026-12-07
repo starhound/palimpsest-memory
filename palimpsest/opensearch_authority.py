@@ -686,6 +686,11 @@ class OpenSearchAuthority:
         row = doc['_source']
         return row['source'] != 'canary' and (not prefetch or row['category'] in _PREFETCH_CATEGORIES)
 
+    @staticmethod
+    def _full_query_supported(query, content):
+        """Require the original query to be supported by one CAS-matched row after fusion."""
+        return query_support_decision(query, [content]).supported
+
     def search(self, query, limit=5, *, prefetch=False, as_of=None, overlap_start=None, overlap_end=None):
         """Search current revisions normally, or retained revisions at a point/interval.
 
@@ -720,8 +725,7 @@ class OpenSearchAuthority:
         for ident, doc in zip(ids, self._recall_docs(ids), strict=True):
             if self._current_recall_eligible(doc, ident, prefetch=prefetch):
                 row = best.get((ident, (doc['_seq_no'], doc['_primary_term'])))
-                if (row is not None
-                        and query_support_decision(query, [doc['_source']['content']]).supported):
+                if row is not None and self._full_query_supported(query, doc['_source']['content']):
                     rows.append(row)
         self.verify()
         return sorted(rows, key=lambda row: (-row['score'], row['id']))[:limit]

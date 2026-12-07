@@ -151,8 +151,17 @@ class OpenSearchRetrievalControls:
                 ranked = [(row, key[1]) for key, row in best.items()]
                 ranked.sort(key=lambda pair: (-pair[0]['score'], pair[0]['id']))
             live = self._read_current(list(dict.fromkeys(row['id'] for row, _ in ranked)), prefetch)
-            admitted = [(row['id'], version, row) for row, version in ranked if row['id'] in live
-                        and live[row['id']][1] == version][:window]
+            admitted = []
+            for row, version in ranked:
+                ident = row['id']
+                current = live.get(ident)
+                if current is None or current[1] != version:
+                    continue
+                if len(chunks) > 1 and not self.authority._full_query_supported(query, current[0]['content']):
+                    continue
+                admitted.append((ident, version, row))
+                if len(admitted) == window:
+                    break
             return tuple(_Item(ident, version, {key: rank[key] for key in _RANK_FIELDS})
                          for ident, version, rank in admitted if not negative_match(live[ident][0]['content'], negative))
         except Exception:

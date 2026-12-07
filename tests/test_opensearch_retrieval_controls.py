@@ -1,5 +1,6 @@
 """Synthetic contract tests; no OpenSearch or embedding endpoint is used."""
 import copy
+import json
 import os
 import tempfile
 import unittest
@@ -150,6 +151,69 @@ class RetrievalControlsTests(unittest.TestCase):
         first = self.page(query=query)
         self.assertTrue(expected)
         self.assertEqual(self.collect(first, query=query), expected)
+
+    def test_chunked_paging_on_wire_requires_full_query_support(self):
+        from starlette.testclient import TestClient
+
+        from adapters.opensearch_authority_mcp import create_authority_app
+        from adapters.opensearch_credential_integration import (
+            OpenSearchAuthorityCredentialAdapter,
+        )
+        from palimpsest.opensearch_authority import _query_chunks
+        from palimpsest.security import AuthenticationError
+
+        first_chunk = ('Orchid ledger ' * 70).strip()
+        second_chunk = ('Copper cabinet ' * 12).strip()
+        query = f'{first_chunk}\n{second_chunk}'
+        self.assertEqual(_query_chunks(query), [first_chunk, second_chunk])
+        chunk_only = self.authority.remember('Orchid ledger has a cedar shelf', 'synthetic')['id']
+        full_query = {self.authority.remember(text, 'synthetic')['id'] for text in (
+            'Orchid ledger is in the copper cabinet with a maple drawer',
+            'Orchid ledger is in the copper cabinet with a brass handle',
+        )}
+        window, prefetch = controls.NATIVE_WINDOW, False
+        self.assertIn(chunk_only, {row['id'] for row in self.authority.search(first_chunk, window, prefetch=prefetch)})
+        self.assertNotIn(chunk_only, {row['id'] for row in self.authority.search(second_chunk, window, prefetch=prefetch)})
+
+        token = 'r' * 32
+        principal = self.principal
+
+        class Registry:
+            namespace, workspace = 'test-ns', 'test-ws'
+
+            def authenticate(self, value, workspace=None):
+                if value != token or workspace != self.workspace:
+                    raise AuthenticationError('unauthorized')
+                return principal
+
+        app = create_authority_app(self.authority, OpenSearchAuthorityCredentialAdapter(Registry()))
+        with TestClient(app, base_url='http://127.0.0.1:15301', client=('127.0.0.1', 12345)) as transport:
+            def call(name, limit, **options):
+                response = transport.post('/mcp', headers={'Accept': 'application/json, text/event-stream',
+                                          'Authorization': 'Bearer ' + token}, json={
+                    'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {
+                        'name': name, 'arguments': {'query': query, 'limit': limit, 'prefetch': prefetch, **options},
+                    }})
+                self.assertEqual(response.status_code, 200, response.text)
+                result = response.json()['result']
+                self.assertFalse(result.get('isError'), result)
+                return result
+
+            ordinary = call('memory_search_hybrid', window)
+            expected = json.loads(ordinary['content'][0]['text'])['results']
+            self.assertCountEqual([row['id'] for row in expected], full_query)
+            tool = 'memory_search_hybrid_page'
+            page = call(tool, 1)['structuredContent']
+            rows = page['results'][:]
+            self.assertIsNotNone(page['next_cursor'])
+            with patch.object(self.authority, '_search_chunk', side_effect=AssertionError('search rerun')) as search:
+                while page['next_cursor'] is not None:
+                    page = call(tool, 1, cursor=page['next_cursor'])['structuredContent']
+                    rows.extend(page['results'])
+                search.assert_not_called()
+            self.assertEqual([row['id'] for row in rows], [row['id'] for row in expected])
+            self.assertEqual(rows, expected)
+            self.assertEqual(page['snapshot_result_count'], len(expected))
 
     def test_cursor_authentication_binding_and_invalid_inputs(self):
         cursor = self.page(negative=['maple'])['next_cursor']
