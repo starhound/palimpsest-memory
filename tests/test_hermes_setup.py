@@ -94,6 +94,7 @@ class HermesSetupTests(unittest.TestCase):
         self.assertEqual(receipt['schema'], 1)
         self.assertIn('plugin.yaml', receipt['files'])
         self.assertIn('authority.json', receipt['files'])
+        self.assertIn('capture_redaction.py', receipt['files'])
         for name, digest in receipt['files'].items():
             self.assertEqual(digest, sha256((self.target / name).read_bytes()).hexdigest())
 
@@ -230,7 +231,8 @@ class HermesSetupTests(unittest.TestCase):
             self.install(url, version='1.0.0')
             cache = self.target / '__pycache__'
             cache.mkdir()
-            (cache / 'hermes_authority_store.cpython-314.pyc').write_bytes(b'cache')
+            for name in ('hermes_authority_store', 'capture_redaction'):
+                (cache / f'{name}.cpython-314.pyc').write_bytes(b'cache')
             (self.files / 'hermes_authority.py').write_text('# upgraded authority\n')
             self.install(url, version='2.0.0')
             self.assertEqual(self.receipt()['version'], '2.0.0')
