@@ -12,7 +12,7 @@ from starlette.testclient import TestClient
 
 from adapters.opensearch_authority_mcp import AuthorityCredentials, create_authority_app
 from palimpsest.native_search_backends import NativeOpenSearchVectorStore
-from palimpsest.opensearch_aggregate import OpenSearchAggregate
+from palimpsest.opensearch_aggregate import AggregateConflict, OpenSearchAggregate
 from palimpsest.opensearch_authority import OpenSearchAuthority
 from palimpsest.opensearch_provenance import OpenSearchProvenanceService
 from tests.test_opensearch_authority import Embeddings, OpenSearchFixture
@@ -350,6 +350,32 @@ class LiveRetrievalContract(RetrievalContract):
 
 
 class LiveRetrievalTests(LiveRetrievalContract):
+    def test_temporal_recall_does_not_reuse_current_provenance(self):
+        original = self.authority.remember('Silver Orchid is a synthetic project.', 'fixture',
+                                           t_valid='2026-01-01T00:00:00Z')
+        revised = self.authority.correct(original['id'], original['content'], 'corrected', 1,
+                                         t_valid='2026-02-01T00:00:00Z')
+        self.append('historical', row=original)
+        self.append('current', row=revised)
+        with patch.object(self.provenance, 'recall_graph', wraps=self.provenance.recall_graph) as graph:
+            for selectors, revisions in (
+                ({'as_of': '2026-01-31T23:59:59Z'}, [1]),
+                ({'as_of': '2026-02-01T00:00:00Z'}, [2]),
+                ({'overlap_start': '2026-01-01T00:00:00Z',
+                  'overlap_end': '2026-03-01T00:00:00Z'}, [1, 2]),
+            ):
+                with self.subTest(selectors=selectors):
+                    response = self.search(query='Silver Orchid', **selectors)
+                    self.assertEqual(sorted(row['revision'] for row in response['results']
+                                            if row['id'] == original['id']), revisions)
+                    self.assertNotIn('source_provenance', response)
+            graph.assert_not_called()
+        self.assertEqual(self.edge_ids(self.search(query='Silver Orchid')), ['current'])
+        self.provenance.stale_revalidate('current', source_hash='0' * 64, request_id='silver-drift')
+        self.assertEqual(self.edge_ids(self.search(query='Silver Orchid')), [])
+        with self.assertRaises(AggregateConflict):
+            self.provenance.read('current')
+
     test_current_exact_lifecycle_and_no_auto_trust = RetrievalContract.check_current_exact_lifecycle_and_no_auto_trust
     test_same_content_correction = RetrievalContract.check_same_content_correction_and_forgotten_record_do_not_inherit_evidence
     test_returned_records_filter_before_candidate_limit = RetrievalContract.check_returned_records_filter_before_candidate_limit
