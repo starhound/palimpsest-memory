@@ -159,6 +159,13 @@ def _import(authority, identity, snapshot, source_digest, checkpoint, dry_run, b
     # The readback proof lives in the local checkpoint, never in OpenSearch.
     # Persist a batch's exact rows before any create; discard those rows only
     # after verification, retaining just the hashes for subsequent replays.
+    # Reconcile the whole saved batch before filling any holes. A later
+    # divergent row must not cause a partial extension of the import.
+    for i in range(cursor, cursor + len(pending)):
+        ident = ids[i]
+        current = _read(authority, ident)
+        if current is not None and _row_digest(ident, current) != digests[i]:
+            raise MigrationRefused('destination pending readback mismatch')
     while cursor < count:
         if not pending:
             end = min(cursor + batch_size, count)

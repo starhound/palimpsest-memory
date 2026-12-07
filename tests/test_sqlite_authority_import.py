@@ -338,6 +338,32 @@ class ImportTests(unittest.TestCase):
         self.assertEqual(self.backend.next_sequence, 1)
         self.assertEqual(json.loads(self.checkpoint.read_text())['cursor'], 0)
 
+    def test_resume_checks_entire_pending_batch_before_filling_holes(self):
+        with patch.object(self.authority, '_write', side_effect=OSError('create interrupted')):
+            with self.assertRaisesRegex(OSError, 'create interrupted'):
+                self.run_import()
+        checkpoint = self.checkpoint.read_bytes()
+        pending = json.loads(checkpoint)['pending']
+        first, second = (deterministic_id('source-fixture-1', 'n', 'w', key) for key in ('m1', 'm2'))
+        self.authority._write(second, pending[1])
+        stored = self.backend.documents[second]['_source']
+        original = stored['content']
+        stored['content'] = 'divergent pending record'
+        with patch.object(self.authority, '_write', wraps=self.authority._write) as resumed_write:
+            with self.assertRaisesRegex(MigrationRefused, 'readback mismatch'):
+                self.run_import()
+            resumed_write.assert_not_called()
+        self.assertEqual(self.checkpoint.read_bytes(), checkpoint)
+        self.assertNotIn(first, self.backend.documents)
+
+        stored['content'] = original
+        self.authority.embedder.failed = True
+        with patch.object(self.authority, '_write', wraps=self.authority._write) as resumed_write:
+            self.assertEqual(self.run_import()['verified_count'], 2)
+            resumed_write.assert_called_once_with(first, pending[0])
+        self.assertEqual(self.backend.documents[first]['_source'], pending[0])
+        self.assertEqual(stored, pending[1])
+
     def test_resume_checks_committed_prefix_before_writing_pending_rows(self):
         write = self.authority._write
 
