@@ -440,6 +440,48 @@ class ImportTests(unittest.TestCase):
                     self.assertNotIn(first, self.backend.documents)
                     self.assertEqual(self.checkpoint.read_bytes(), checkpoint)
 
+    def test_resume_apply_refuses_hidden_unrelated_record_before_filling_pending_hole(self):
+        write = self.authority._write
+
+        def lose_ack(ident, row):
+            write(ident, row)
+            raise OSError('lost acknowledgment')
+
+        with patch.object(self.authority, '_write', side_effect=lose_ack):
+            with self.assertRaisesRegex(OSError, 'lost acknowledgment'):
+                self.run_import()
+        first, second = (deterministic_id('source-fixture-1', 'n', 'w', key) for key in ('m1', 'm2'))
+        checkpoint = self.checkpoint.read_bytes()
+        state = json.loads(checkpoint)
+        self.assertEqual((state['cursor'], len(state['pending'])), (0, 2))
+        self.assertEqual(set(self.backend.documents), {first})
+        self.assertEqual(self.backend.documents[first]['_source'], state['pending'][0])
+
+        unrelated = self.authority.remember('Unrelated native fact', 'native', category='fact')['id']
+        self.backend.hidden = frozenset({unrelated})
+        source = self.source.read_bytes()
+        sequence = self.backend.next_sequence
+        self.authority = OpenSearchAuthority(self.backend, Embeddings(), 'n', 'w')
+        with (patch.object(self.authority, '_write', wraps=self.authority._write) as resumed_write,
+              patch.object(self.authority.embedder, 'embed', side_effect=AssertionError('no re-embedding'))):
+            with self.assertRaisesRegex(MigrationRefused, 'destination count does not match reconciled import rows'):
+                self.run_import()
+            resumed_write.assert_not_called()
+            self.assertFalse(self.backend.hidden)  # Apply checked inventory after refresh.
+            self.assertEqual(self.backend.next_sequence, sequence)
+            self.assertEqual(set(self.backend.documents), {first, unrelated})
+            self.assertEqual(self.checkpoint.read_bytes(), checkpoint)
+            self.assertEqual(self.source.read_bytes(), source)
+
+            # Positive control: model removal of only the unrelated fixture row.
+            del self.backend.documents[unrelated]
+            report = self.run_import()
+            self.assertEqual((report['status'], report['verified_count'], report['remote_count']), ('verified', 2, 2))
+            resumed_write.assert_called_once_with(second, state['pending'][1])
+        self.assertEqual(self.backend.documents[second]['_source'], state['pending'][1])
+        self.assertEqual(self.source.read_bytes(), source)
+        self.assertEqual(json.loads(self.checkpoint.read_bytes())['cursor'], 2)
+
     def test_resume_dry_run_reconciles_exact_pending_rows_and_holes(self):
         write = self.authority._write
 

@@ -193,12 +193,16 @@ def _import(authority, identity, snapshot, source_digest, checkpoint, dry_run, b
     report = {'planned_count': count, 'planned_revision_count': revision_count, 'source_digest': source_digest,
               'destination': destination, 'scope': scope, 'source_only_cleanup_count': snapshot.cleanup_count}
     cursor, digests, pending = state['cursor'], state['digests'], state['pending']
-    # Completed applies already do exact final readback. On an incomplete
-    # resume check beyond the pending batch before filling any holes.
+    # Completed applies already do exact final readback. Before filling holes,
+    # reconcile planned IDs and account for every document in the fenced index.
     preflight = {'destination_preflight': 'search_visible_empty_only'}
     if not fresh and (dry_run or cursor < count):
         present = _reconcile_range(authority, ids, cursor, digests)
         preflight = {'destination_preflight': 'planned_range_reconciled', 'reconciled_present_count': present}
+        if not dry_run:
+            _refresh(authority)
+            if _count(authority) != present:
+                raise MigrationRefused('destination count does not match reconciled import rows')
     if dry_run:
         return {**report, **preflight, 'status': 'dry_run', 'verified_count': 0, 'verified_revision_count': 0}
     if fresh:

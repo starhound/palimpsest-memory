@@ -822,19 +822,21 @@ request receipts do not become native retries. Stop and drain both sets of
 writers, prevent new writes until verification finishes, run only one importer,
 and use a separate checkpoint path. Dry-run first: it does not write or refresh,
 so `search_visible_empty_only` means no documents were visible to search, not
-that the destination is empty. A fresh apply requires an operator identity with
-count/search access to all documents and `indices:admin/refresh` on the exact
-dedicated index, in addition to the usual metadata and document permissions.
-It refreshes that index and requires a complete zero count before saving a
-checkpoint or importing. Refresh and count are not a substitute for the writer
-fence. Resumes skip the fresh-destination check. Before extending an incomplete
-import, the importer reads every planned ID: committed rows must match, pending
-rows may be missing but must match if present, and unprepared IDs must be absent.
-A resumed dry run makes the same check (also for complete checkpoints) and
-reports `planned_range_reconciled` and `reconciled_present_count`. This read-only
-check does not cover unrelated destination IDs or replace final verification or
-operator control of writers. The import refuses unsupported state, including
-retention holds and delete policies, evidence, candidates and credentials. If an operator enables
+that the destination is empty. A fresh or incomplete resumed apply requires an
+operator identity with count/search access to all documents and
+`indices:admin/refresh` on the exact dedicated index, in addition to the usual
+metadata and document permissions. A fresh apply refreshes the index and
+requires a complete zero count before saving a checkpoint or importing.
+Before extending an incomplete import, the importer reads every planned ID:
+committed rows must match, pending rows may be missing but must match if
+present, and unprepared IDs must be absent. It then refreshes the index and
+requires the complete count to match the reconciled rows before writing.
+A resumed dry run only reconciles planned IDs (also for complete checkpoints)
+and reports `planned_range_reconciled` and `reconciled_present_count`. This
+read-only check does not cover unrelated destination IDs. Neither refresh nor
+count replaces final verification or the operator's writer fence. The import
+refuses unsupported state, including retention holds and delete policies,
+evidence, candidates and credentials. If an operator enables
 `allow_source_vector_cleanup=True`, eligible pending vector-cleanup jobs are
 counted and remain on SQLite; the import does not complete them. It embeds each new
 batch before writing and saves it in the private checkpoint. Resume reuses that
