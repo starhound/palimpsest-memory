@@ -12,7 +12,7 @@ from tests import test_query_support
 from tests.test_query_expansion import POLICY, QUERY
 
 
-def assert_v2_attribution_event(case, event, query, memory_id, name, principal, result_count=1):
+def assert_v2_attribution_event(case, event, query, memory_id, name, principal, result_count=1, *, as_of=None):
     """The retrieval-attribution-v2 contract for one persisted attribution row.
 
     The legacy ``query`` column carries finite versioned metadata only: no raw
@@ -26,8 +26,11 @@ def assert_v2_attribution_event(case, event, query, memory_id, name, principal, 
     case.assertNotIn(query, payload)
     case.assertNotIn(QUERY, payload)
     metadata = json.loads(payload)
-    case.assertEqual(set(metadata), {'policy_version', 'query_hash', 'result_count',
-                                     'retention_policy', 'threshold_version'})
+    fields = {'policy_version', 'query_hash', 'result_count', 'retention_policy', 'threshold_version'}
+    if as_of is not None:
+        fields.add('as_of')
+        case.assertEqual(metadata.get('as_of'), as_of)
+    case.assertEqual(set(metadata), fields)
     case.assertEqual(metadata['policy_version'], 'retrieval-attribution-v2')
     case.assertEqual(metadata['retention_policy'], 'explicit-scoped-purge-v1')
     case.assertEqual(metadata['result_count'], result_count)
@@ -36,7 +39,10 @@ def assert_v2_attribution_event(case, event, query, memory_id, name, principal, 
     case.assertEqual(metadata['query_hash'], commitment)
     # Exact-query binding: any drift in the committed text changes the hash.
     case.assertNotEqual(metadata['query_hash'], query_commitment(case.store, query + ' ', principal))
-    expected = str(uuid.uuid5(uuid.NAMESPACE_URL, commitment + '/' + memory_id + '/' + name))
+    identity = f'{commitment}/{memory_id}/{name}'
+    if as_of is not None:
+        identity += f'/as_of/{as_of}'
+    expected = str(uuid.uuid5(uuid.NAMESPACE_URL, identity))
     case.assertEqual((event['id'], event['namespace'], event['workspace'], event['memory_id'],
                       event['event'], event['request_key']),
                      (expected, case.store.namespace, case.store.workspace, memory_id, name,
