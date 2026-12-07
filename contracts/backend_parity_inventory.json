@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "scope_note": "Local registration/contract inventory only. It does not prove behavioral parity, live OpenSearch compatibility, migration, recovery, ranking quality, or production readiness.",
+  "unverified_capabilities": [
+    "automatic_migration_and_backfill",
+    "background_capture_and_context_injection",
+    "candidate_review_and_capture_turns",
+    "credential_provisioning_and_rotation_api",
+    "derived_vector_projection_workflow",
+    "evidence_provenance_and_stale_revalidation",
+    "full_json_http_and_viewer_backend",
+    "history_and_retrieval_attribution",
+    "retention_preview_execution_and_expiry",
+    "scoped_audit_chain_and_checkpoints",
+    "source_connectors_and_document_sync",
+    "sqlite_schema_migrations",
+    "supervised_drain",
+    "tested_snapshot_restore_and_rollback"
+  ]
+}
