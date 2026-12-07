@@ -17,7 +17,7 @@ class AuthorityClientError(RuntimeError):
 _READ_TOOLS = frozenset({'memory_health', 'memory_usage', 'memory_search_hybrid',
                          'memory_browse', 'memory_inspect', 'memory_correction_history',
                          'memory_retention_preview', 'memory_retention_receipt',
-                         'memory_bsc_query_association', 'memory_bsc_query_sequence'})
+                         'memory_bsc_query_sequence'})
 _WRITE_TOOLS = frozenset({'memory_remember', 'memory_correct', 'memory_forget',
                           'memory_set_retention', 'memory_retention_execute',
                           'memory_bsc_put_association', 'memory_bsc_put_sequence'})
@@ -107,7 +107,7 @@ class AuthorityClient:
             if prefetch and page.get('prefetch_applied') is not True:
                 raise AuthorityClientError('Authority did not confirm prefetch paging on this result.')
             return page
-        if tool in ('memory_bsc_sequence_recall', 'memory_select_retained_revision'):
+        if tool in ('memory_bsc_query_association', 'memory_bsc_sequence_recall', 'memory_select_retained_revision'):
             self.health()  # Confirm the configured authority before requesting evidence.
             return self._rpc(tool, arguments, self._read_token)
         if tool in _READ_TOOLS and tool != 'memory_health':
@@ -135,6 +135,22 @@ class AuthorityClient:
         """Recall projected sequence evidence from an inclusive native position (0-255)."""
         return self.call('memory_bsc_sequence_recall', {
             'episode': episode, 'limit': limit, 'prefetch': prefetch, 'from_position': from_position,
+        })
+
+    def bsc_put_association(self, subject: str, relation: str, value: str, *, role: str | None = None,
+                            memory_id: str | None = None, dimensions: int = 8192,
+                            expires_at: str | None = None, request_id: str | None = None) -> dict:
+        """Store a literal association when enabled on the configured authority."""
+        return self.call('memory_bsc_put_association', {
+            'subject': subject, 'relation': relation, 'value': value, 'role': role,
+            'memory_id': memory_id, 'dimensions': dimensions, 'expires_at': expires_at, 'request_id': request_id,
+        })
+
+    def bsc_query_association(self, subject: str, relation: str, candidates: list[str], *,
+                              role: str | None = None, dimensions: int = 8192) -> dict:
+        """Query enabled literal associations, returning the native result envelope."""
+        return self.call('memory_bsc_query_association', {
+            'subject': subject, 'relation': relation, 'candidates': candidates, 'role': role, 'dimensions': dimensions,
         })
 
     def bsc_put_sequence(self, items: list[str], *, memory_id: str | None = None,

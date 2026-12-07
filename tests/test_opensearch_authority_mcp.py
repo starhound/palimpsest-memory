@@ -321,6 +321,74 @@ class NativeMcpTests(unittest.TestCase):
                                         else ['memory_health', tool])
                     self.assertEqual(calls, [('Bearer ' + write, name) for name in expected])
 
+    def test_authority_client_literal_association_uses_exact_scope_and_dedicated_roles(self):
+        from palimpsest.authority_client import AuthorityClient, AuthorityClientError
+        from palimpsest.opensearch_aggregate import OpenSearchAggregate
+        from palimpsest.opensearch_literal_bsc import OpenSearchLiteralBSC
+        from tests.test_opensearch_literal_bsc import SearchFixture
+
+        url = 'http://127.0.0.1:15301/mcp'
+        read, write = 'r' * 32, 'w' * 32
+        scope = ('vm', 'default')
+        store = OpenSearchAuthority(OpenSearchFixture(), Embeddings(), *scope)
+        store.initialize()
+        repo = OpenSearchAggregate(SearchFixture(), *scope)
+        repo.initialize()
+        bsc = OpenSearchLiteralBSC(repo, store)
+        memory_id = store.remember('Copper has a synthetic color.', 'fixture')['id']
+        options = {'role': 'fixture-role', 'dimensions': 256}
+        expires_at = '2099-01-01T00:00:00Z'
+        put = ('copper', 'color', 'red')
+        query = ('copper', 'color', ['red'])
+        health, put_tool, query_tool = ('memory_health', 'memory_bsc_put_association',
+                                       'memory_bsc_query_association')
+        cases = (
+            ('disabled', False, scope, read, write,
+             [(write, health), (write, put_tool), (read, health), (read, query_tool)]),
+            ('wrong namespace', True, ('other', scope[1]), read, write, [(write, health), (read, health)]),
+            ('wrong workspace', True, (scope[0], 'other'), read, write, [(write, health), (read, health)]),
+            ('swapped roles', True, scope, write, read, [(read, health), (write, health)]),
+            ('read only', True, scope, read, None, [(read, health), (read, query_tool)]),
+            ('enabled', True, scope, read, write, [(write, health), (write, put_tool)] * 2
+             + [(read, health), (read, query_tool)]),
+        )
+        for name, enabled, client_scope, read_token, write_token, expected in cases:
+            with self.subTest(case=name):
+                app = create_authority_app(store, AuthorityCredentials(read, write, scope[1]),
+                                           literal_bsc=bsc if enabled else None)
+                client = AuthorityClient(url, *client_scope, read_token, write_token)
+                calls = []
+                with TestClient(app, base_url=url, client=('127.0.0.1', 12345)) as transport:
+                    def open_in_process(request, *, timeout, calls=calls):
+                        headers = dict(request.header_items())
+                        calls.append((headers['Authorization'], json.loads(request.data)['params']['name']))
+                        response = transport.post(request.full_url, headers=headers, content=request.data)
+                        response_headers = Message()
+                        response_headers['Content-Type'] = response.headers['content-type']
+                        return addinfourl(BytesIO(response.content), response_headers, url, response.status_code)
+
+                    with patch.object(client._opener, 'open', side_effect=open_in_process):
+                        put_options = dict(options, memory_id=memory_id, expires_at=expires_at,
+                                           request_id='typed-association-fixture')
+                        if name == 'enabled':
+                            projection = client.bsc_put_association(*put, **put_options)
+                            self.assertEqual(client.bsc_put_association(*put, **put_options), projection)
+                            self.assertEqual({key: projection[key] for key in ('role', 'dimensions', 'memory_id', 'expires_at')},
+                                             dict(options, memory_id=memory_id, expires_at=expires_at))
+                            self.assertEqual(len(repo.backend.docs), 1)
+                            self.assertEqual(client.bsc_query_association(*query, **options),
+                                             {'result': [['red', 1.0]]})
+                        else:
+                            with self.assertRaises(AuthorityClientError):
+                                client.bsc_put_association(*put, **put_options)
+                            if name == 'read only':
+                                self.assertEqual(client.bsc_query_association(*query, **options), {'result': []})
+                            else:
+                                with self.assertRaises(AuthorityClientError):
+                                    client.bsc_query_association(*query, **options)
+                            self.assertEqual(repo.backend.docs, {})
+                self.assertEqual(calls, [('Bearer ' + token, tool) for token, tool in expected])
+
     def test_literal_bsc_dimension_schema_reports_native_bounds(self):
         from contracts.operations import argument_schema
         from palimpsest.opensearch_aggregate import OpenSearchAggregate
