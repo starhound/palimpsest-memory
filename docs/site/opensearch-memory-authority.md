@@ -36,7 +36,7 @@ explicit `--db`, and rejects a separate vector selector.
 | Source evidence and retrieval attribution | Yes | Opt-in evidence tools bind to current source revisions; ordinary recall does not return SQLite's provenance graph or retrieval attribution |
 | Correction history | Full correction lineage | Prior revisions since the history mapping upgrade; active-record inspection only |
 | Source connectors and document sync | Yes | No |
-| Retention preview/execute, audit checkpoints | Yes | No |
+| Retention preview/execute, audit checkpoints | Yes | Scoped expiry, preview, and confirmation-bound tombstones; no signed audit checkpoints |
 | Automatic Hermes memory capture | Yes, against the local SQLite service | Not shipped |
 | Backup tooling | [Identity-bound SQLite backup and restore drill](recovery.md), including required evidence key sidecars | No application-level backup; use OpenSearch snapshots |
 | Supervised drain (`--drain-on-exit`) | Supported | Rejected |
@@ -519,7 +519,7 @@ a bug and rotate the exposed credential.
 | Revision history | Yes | Retained for new corrections; no backfill for previously overwritten values |
 | Temporal recall | SQLite eligibility and ranking policies | Bounded vector-candidate recall via `as_of`, `overlap_start`, or `overlap_end` for revisions with stored validity and embeddings |
 | Retrieval attribution | Yes | No |
-| Retention preview/execute and expiry | Yes | No |
+| Retention preview/execute and expiry | Yes | Bounded preview and per-record conditional writes; partial batches are reported, not rolled back |
 | Source connectors and `memory_doc_sync` | Yes | No |
 | Scoped audit chain and checkpoints | Yes | No |
 | SQLite schema migrations | Yes | Not applicable; mapping is fixed |
@@ -637,6 +637,17 @@ metadata bound to current source revisions. Evidence bodies, append,
 revalidation, verification, and closure require the write credential.
 Evidence bindings include the current source ID, content hash, and revision.
 These tools do not add SQLite's retrieval attribution or a signed audit chain.
+
+### Retention
+
+`memory_set_retention` sets an expiry on a specific revision. Expired records
+stop appearing in ordinary and historical recall. Use `memory_retention_preview`
+to obtain a bounded candidate set and its digest. `memory_retention_execute`
+requires the same preview timestamp, policy version, digest, an explicit
+`confirmed: true`, and a request ID. The write credential is required to set
+expiry or execute. If a retry reports `partial`, inspect the result and preview
+the remainder under a new request ID. Tombstones remove the current payload;
+they do not erase older segments, snapshots, or backups.
 
 - [Authority core fixture tests](https://github.com/starhound/palimpsest-memory/blob/14668237d17816b075e2706474c03493dffbe968/tests/test_opensearch_authority.py) and [authenticated MCP fixture tests](https://github.com/starhound/palimpsest-memory/blob/14668237d17816b075e2706474c03493dffbe968/tests/test_opensearch_authority_mcp.py) exercise revision conflicts, stale-hit suppression and SQLite-free dispatch. They do not certify live OpenSearch compatibility, restore or ranking quality.
 - [Storage backends and derived projections](backends.md)

@@ -128,6 +128,7 @@ class OpenSearchAuthority:
                   'state', 'category', 'model', 'source', 'creation_digest')}
         fields.update(content={'type': 'text'}, revision={'type': 'integer'},
                       expires_at={'type': 'date'}, retention_request_id={'type': 'keyword'},
+                      retention_receipt={'type': 'object', 'enabled': False},
                       updated_at={'type': 'date'},
                       valid_from={'type': 'date'}, valid_to={'type': 'date'},
                       history={'type': 'object', 'enabled': False},
@@ -158,7 +159,8 @@ class OpenSearchAuthority:
                 history_properties['vector'] = _canonical_field_mapping(history_properties['vector'])
             history_field['properties'] = history_properties
             fields['temporal_history'] = history_field
-        upgradeable = ('history', 'temporal_history', 'valid_from', 'valid_to', 'expires_at', 'retention_request_id')
+        upgradeable = ('history', 'temporal_history', 'valid_from', 'valid_to', 'expires_at',
+                       'retention_request_id', 'retention_receipt')
         legacy = False
         for mask in range(1, 1 << len(upgradeable)):
             removed = {key for index, key in enumerate(upgradeable) if mask & (1 << index)}
@@ -211,7 +213,8 @@ class OpenSearchAuthority:
                 existing_fields = result[self.backend.index].get('mappings', {}).get('properties', {})
                 reply = self.backend._request('PUT', '/_mapping',
                     {'properties': {key: self._mapping()['properties'][key]
-                                    for key in ('history', 'temporal_history', 'valid_from', 'valid_to', 'expires_at', 'retention_request_id')
+                                    for key in ('history', 'temporal_history', 'valid_from', 'valid_to', 'expires_at',
+                                                'retention_request_id', 'retention_receipt')
                                     if key not in existing_fields}})
                 if not isinstance(reply, dict) or reply.get('acknowledged') is not True:
                     raise RuntimeError('OpenSearch did not acknowledge authority history mapping upgrade')
@@ -254,9 +257,14 @@ class OpenSearchAuthority:
         if row.get('state') == 'forgotten':
             return not active_only
         if row.get('state') == 'expired':
+            receipt = row.get('retention_receipt')
             return (not active_only and isinstance(row.get('expires_at'), str)
                     and instant_value(row['expires_at']) is not None
-                    and _ID.fullmatch(row.get('retention_request_id', '')) is not None)
+                    and isinstance(row.get('retention_request_id'), str)
+                    and _ID.fullmatch(row['retention_request_id']) is not None
+                    and isinstance(receipt, dict) and isinstance(receipt.get('digest'), str)
+                    and _ID.fullmatch(receipt['digest']) is not None and type(receipt.get('count')) is int
+                    and 1 <= receipt['count'] <= _RETENTION_BATCH_MAX)
         if not (row.get('state') == 'active' and row.get('model') == self.model
                 and isinstance(row.get('content'), str) and 0 < len(row['content']) <= _MAX_TEXT
                 and row.get('category') in _CATEGORIES and isinstance(row.get('entity_keys'), list)
@@ -456,6 +464,9 @@ class OpenSearchAuthority:
         timestamp = _temporal_value(now, 'now') if now is not None else _now()
         self.verify()
         selected = self._retention_candidates(timestamp)
+        return self._preview_selected(timestamp, policy_version, selected)
+
+    def _preview_selected(self, timestamp, policy_version, selected):
         fingerprint = [[ident, doc['_source']['revision'], doc['_source']['expires_at'],
                         doc['_seq_no'], doc['_primary_term']] for ident, doc in selected]
         digest = hashlib.sha256(json.dumps([self.scope, timestamp, policy_version, fingerprint],
@@ -470,13 +481,16 @@ class OpenSearchAuthority:
     def retention_execute(self, now, policy_version, preview_hash, confirmed, request_id):
         """Apply a preview using per-document CAS and payload-free tombstones."""
         _string(request_id, 'request id', 256)
-        _string(preview_hash, 'preview hash', 64)
+        if not isinstance(preview_hash, str) or len(preview_hash) != 64 or not _ID.fullmatch(preview_hash):
+            raise ValueError('invalid preview hash')
         if confirmed is not True:
             raise ValueError('retention execution requires confirmed=true')
         timestamp = _temporal_value(now, 'now')
         if policy_version != _RETENTION_VERSION:
             raise ValueError('unsupported retention policy version')
+        self.verify()
         request_token = _digest(self.namespace, self.workspace, request_id)
+        digest = _digest(timestamp, policy_version, preview_hash)
         applied_filters = [{'term': {key: value}} for key, value in
                            {**self.scope, 'state': 'expired', 'retention_request_id': request_token}.items()]
         applied_ranks = self._hits({'bool': {'filter': applied_filters}}, _RETENTION_BATCH_MAX)
@@ -487,17 +501,24 @@ class OpenSearchAuthority:
                    and doc['_source'].get('state') == 'expired'
                    and doc['_source'].get('retention_request_id') == request_token]
         if already:
-            return {'request_id': request_id, 'status': 'applied',
+            receipts = [doc['_source']['retention_receipt'] for doc in already]
+            if any(r['digest'] != digest or r != receipts[0] for r in receipts):
+                raise ValueError('retention request id is already bound to another preview')
+            expected = receipts[0]['count']
+            if len(already) > expected:
+                raise RuntimeError('invalid retention receipt count')
+            return {'request_id': request_id, 'status': 'applied' if len(already) == expected else 'partial',
                     'counts': {'tombstoned': len(already)}}
-        preview = self.retention_preview(timestamp, policy_version)
+        selected = self._retention_candidates(timestamp)
+        preview = self._preview_selected(timestamp, policy_version, selected)
         if preview['preview_hash'] != preview_hash:
             raise ValueError('retention preview changed; preview again before confirming')
-        selected = self._retention_candidates(timestamp)
         for ident, current in selected:
             old = current['_source']
             tombstone = {**self.scope, 'state': 'expired', 'revision': old['revision'] + 1,
                          'updated_at': _now(), 'expires_at': old['expires_at'],
-                         'retention_request_id': request_token}
+                         'retention_request_id': request_token,
+                         'retention_receipt': {'digest': digest, 'count': len(selected)}}
             try:
                 self._write(ident, tombstone, current)
             except WriteConflict:

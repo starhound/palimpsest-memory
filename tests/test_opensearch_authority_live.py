@@ -82,7 +82,7 @@ class LiveOpenSearchAuthorityTests(unittest.TestCase):
         tombstone = self.backend._request('GET', '/_doc/' + record['id'])['_source']
         self.assertEqual(tombstone['state'], 'expired')
         self.assertEqual(set(tombstone), {'namespace', 'workspace', 'state', 'revision',
-                                         'updated_at', 'expires_at', 'retention_request_id'})
+                                         'updated_at', 'expires_at', 'retention_request_id', 'retention_receipt'})
         self.assertEqual(self.store.retention_execute(
             preview['now'], preview['policy_version'], preview['preview_hash'], True,
             'retention-live-apply'), result)

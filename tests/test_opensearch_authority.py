@@ -239,6 +239,29 @@ class AuthorityTests(unittest.TestCase):
         self.assertEqual(self.store.retention_execute(
             preview['now'], preview['policy_version'], preview['preview_hash'], True, 'expire-batch'), result)
 
+    def test_retention_retry_refuses_different_preview_and_reports_partial_apply(self):
+        for n in range(2):
+            ident = self.store.remember(f'Copper Orchid retention {n}', 'test')['id']
+            self.store.set_retention(ident, '2026-01-01T00:00:00Z', expected_revision=1)
+        preview = self.store.retention_preview('2026-01-02T00:00:00Z')
+        args = (preview['now'], preview['policy_version'], preview['preview_hash'], True, 'partial-apply')
+        actual_write = self.store._write
+        writes = 0
+
+        def fail_after_first(*args, **kwargs):
+            nonlocal writes
+            writes += 1
+            if writes == 2:
+                raise RuntimeError('transport interrupted')
+            return actual_write(*args, **kwargs)
+
+        with patch.object(self.store, '_write', side_effect=fail_after_first):
+            with self.assertRaisesRegex(RuntimeError, 'transport interrupted'):
+                self.store.retention_execute(*args)
+        self.assertEqual(self.store.retention_execute(*args)['status'], 'partial')
+        with self.assertRaisesRegex(ValueError, 'already bound'):
+            self.store.retention_execute(args[0], args[1], '0' * 64, True, args[4])
+
     def test_retention_apply_detects_concurrent_revision_change(self):
         ident = self.store.remember('Copper Orchid record', 'test')['id']
         self.store.set_retention(ident, '2026-01-01T00:00:00Z', expected_revision=1)

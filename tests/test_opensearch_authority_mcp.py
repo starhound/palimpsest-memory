@@ -69,7 +69,8 @@ class NativeMcpTests(unittest.TestCase):
             tools = request('tools/list', {}).json()['result']['tools']
             self.assertEqual({t['name'] for t in tools}, {'memory_health', 'memory_usage', 'memory_search_hybrid', 'memory_inspect', 'memory_browse',
                              'memory_remember', 'memory_correct', 'memory_forget', 'memory_bsc_project_source',
-                             'memory_bsc_association_recall', 'memory_bsc_sequence_recall'})
+                             'memory_bsc_association_recall', 'memory_bsc_sequence_recall',
+                             'memory_set_retention', 'memory_retention_preview', 'memory_retention_execute'})
             self.assertTrue(call('memory_health')['structuredContent']['authoritative'])
             self.assertEqual(call('memory_health')['structuredContent']['credential_role'], 'read')
             self.assertEqual(call('memory_health', token=write)['structuredContent']['credential_role'], 'write')
@@ -79,6 +80,10 @@ class NativeMcpTests(unittest.TestCase):
             with self.assertLogs('palimpsest.authority.audit', level='INFO') as audit:
                 created = call('memory_remember', payload, write)['structuredContent']
             ident = created['id']
+            self.assertTrue(call('memory_set_retention', {'id': ident, 'expires_at': '2026-01-01T00:00:00Z',
+                                'expected_revision': 1})['isError'])
+            preview = call('memory_retention_preview', {'now': '2026-01-01T00:00:00Z'})['structuredContent']
+            self.assertEqual(preview['counts']['eligible'], 0)
             self.assertTrue(call('memory_bsc_project_source', {'id': ident})['isError'])
             self.assertTrue(call('memory_bsc_project_source', {'id': ident}, write)['isError'])
             with patch('palimpsest.opensearch_hms.OpenSearchBSC._verify', return_value=False):

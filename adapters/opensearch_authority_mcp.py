@@ -202,6 +202,24 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
         """Tombstone the current version and remove its searchable content and vector."""
         return await run(store.forget, id, expected_revision, write=True, operation='forget')
 
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=False))
+    async def memory_set_retention(id: str, expires_at: str, expected_revision: StrictInt) -> dict:
+        """Set expiry only on the exact current revision."""
+        return await run(partial(store.set_retention, expected_revision=expected_revision), id, expires_at,
+                         write=True, operation='set_retention')
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
+    async def memory_retention_preview(now: str | None = None, policy_version: str = 'opensearch-retention-v1') -> dict:
+        """Preview a bounded scoped expiry batch without returning record contents."""
+        return await run(store.retention_preview, now, policy_version, operation='retention_preview')
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=False))
+    async def memory_retention_execute(now: str, policy_version: str, preview_hash: str,
+                                       confirmed: bool, request_id: str) -> dict:
+        """Apply the exact reviewed preview and report confirmed tombstones."""
+        return await run(store.retention_execute, now, policy_version, preview_hash, confirmed, request_id,
+                         write=True, operation='retention_execute')
+
     def bsc():
         from palimpsest.opensearch_hms import OpenSearchBSC
         return OpenSearchBSC(store)
