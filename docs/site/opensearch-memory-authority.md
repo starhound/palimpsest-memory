@@ -709,8 +709,16 @@ imports a supported subset of scoped facts into a pre-initialized, dedicated
 authority index. It preserves valid intervals and verified linear correction
 chains, including historical vectors and correction event metadata. The
 private checkpoint records the original SQLite fact and event IDs; SQLite
-request receipts do not become native retries. Fence both sets of writers, use
-a separate checkpoint path, and dry-run first. The import refuses unsupported
+request receipts do not become native retries. Stop and drain both sets of
+writers, prevent new writes until verification finishes, run only one importer,
+and use a separate checkpoint path. Dry-run first: it does not write or refresh,
+so `search_visible_empty_only` means no documents were visible to search, not
+that the destination is empty. A fresh apply requires an operator identity with
+count/search access to all documents and `indices:admin/refresh` on the exact
+dedicated index, in addition to the usual metadata and document permissions.
+It refreshes that index and requires a complete zero count before saving a
+checkpoint or importing. Refresh and count are not a substitute for the writer
+fence. Resumes skip the fresh-destination check. The import refuses unsupported
 state, including evidence, candidates and credentials. If an operator enables
 `allow_source_vector_cleanup=True`, eligible pending vector-cleanup jobs are
 counted and remain on SQLite; the import does not complete them. It embeds each new

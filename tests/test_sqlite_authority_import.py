@@ -30,9 +30,17 @@ class ChangingEmbeddings(Embeddings):
 
 
 class ImportBackend(OpenSearchFixture):
+    hidden = frozenset()
+
     def _request(self, method, path, body=None, **kwargs):
+        shards = {'total': 1, 'successful': 1, 'failed': 0}
         if path == '/_count':
-            return {'count': len(self.documents), '_shards': {'failed': 0}}
+            assert method == 'GET'
+            return {'count': len(self.documents.keys() - self.hidden), '_shards': {**shards, 'skipped': 0}}
+        if path == '/_refresh':
+            assert method == 'POST' and body is None and not kwargs
+            self.hidden = frozenset()
+            return {'_shards': shards}
         return super()._request(method, path, body, **kwargs)
 
 
@@ -404,13 +412,75 @@ class ImportTests(unittest.TestCase):
         with self.assertRaisesRegex(MigrationRefused, 'readback mismatch'):
             self.run_import()
 
+    def test_fresh_import_refuses_unrelated_native_record_before_side_effects(self):
+        native = self.authority.remember('Unrelated native fact', 'native', category='fact')
+        before = self.source.read_bytes()
+        sequence = self.backend.next_sequence
+        with patch.object(self.authority.embedder, 'embed', wraps=self.authority.embedder.embed) as embed:
+            for dry_run in (True, False):
+                with self.subTest(dry_run=dry_run):
+                    with self.assertRaisesRegex(MigrationRefused, 'destination must be empty'):
+                        self.run_import(dry_run=dry_run, batch_size=1)
+                    self.assertEqual(set(self.backend.documents), {native['id']})
+                    self.assertEqual(self.backend.next_sequence, sequence)
+                    self.assertFalse(self.checkpoint.exists())
+                    self.assertEqual(self.source.read_bytes(), before)
+            embed.assert_not_called()
+
+    def test_fresh_import_handles_count_visibility_lag(self):
+        native = self.authority.remember('Unrelated native fact', 'native', category='fact')
+        self.backend.hidden = frozenset({native['id']})
+        before = self.source.read_bytes()
+        with (patch.object(self.backend, '_request', wraps=self.backend._request) as request,
+              patch.object(self.authority.embedder, 'embed', wraps=self.authority.embedder.embed) as embed):
+            dry = self.run_import(dry_run=True)
+            self.assertEqual(dry['destination_preflight'], 'search_visible_empty_only')
+            self.assertTrue(all(call.args[0] == 'GET' for call in request.call_args_list))
+            self.assertEqual(self.backend.hidden, {native['id']})
+            with self.assertRaisesRegex(MigrationRefused, 'destination must be empty'):
+                self.run_import()
+            refreshes = [call.args for call in request.call_args_list if call.args[1] == '/_refresh']
+            self.assertEqual(refreshes, [('POST', '/_refresh')])
+            embed.assert_not_called()
+        self.assertEqual(set(self.backend.documents), {native['id']})
+        self.assertEqual(self.backend.next_sequence, 1)
+        self.assertFalse(self.checkpoint.exists())
+        self.assertEqual(self.source.read_bytes(), before)
+
+    def test_malformed_preflight_envelopes_fail_closed(self):
+        request = self.backend._request
+        for route, dry_run in (('/_count', True), ('/_refresh', False)):
+            valid = request('GET' if dry_run else 'POST', route)
+            shards = valid['_shards']
+            assert isinstance(shards, dict)
+            cases = [None, {}, {**valid, '_shards': []}, {**valid, 'error': {}},
+                     {**valid, '_shards': {**shards, 'failures': [{}]}}]
+            for key, values in [('total', (True, 1.0, 0, -1)), ('successful', (True, 1.0, 0, 2)),
+                                ('failed', (False, 0.0, 1)), ('skipped', (False, 0.0, 1))]:
+                cases.extend({**valid, '_shards': {**shards, key: value}} for value in values)
+                if key != 'skipped' or dry_run:
+                    cases.append({**valid, '_shards': {k: v for k, v in shards.items() if k != key}})
+            if dry_run:
+                cases.extend({**valid, 'count': value} for value in (None, False, 0.0, -1))
+            for envelope in cases:
+                with self.subTest(route=route, envelope=envelope):
+                    def respond(method, path, *args, envelope=envelope, route=route, **kwargs):
+                        return envelope if path == route else request(method, path, *args, **kwargs)
+
+                    with patch.object(self.backend, '_request', side_effect=respond):
+                        with self.assertRaisesRegex(MigrationRefused, 'authority (count|refresh) was incomplete'):
+                            self.run_import(dry_run=dry_run)
+                    self.assertFalse(self.checkpoint.exists())
+                    self.assertEqual(self.backend.documents, {})
+
     def test_missing_checkpoint_cannot_adopt_existing_destination(self):
         self.run_import()
         self.checkpoint.unlink()
         self.authority.embedder.failed = True
-        with self.assertRaisesRegex(MigrationRefused, 'no prepared import row'):
+        with self.assertRaisesRegex(MigrationRefused, 'destination must be empty'):
             self.run_import()
         self.assertEqual(self.backend.next_sequence, 2)
+        self.assertFalse(self.checkpoint.exists())
 
     def test_legacy_checkpoint_fails_closed(self):
         self.run_import()

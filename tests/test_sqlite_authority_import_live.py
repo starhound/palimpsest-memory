@@ -18,6 +18,56 @@ PORT = os.environ.get('PALIMPSEST_TEST_OPENSEARCH_PORT', '')
 
 @unittest.skipUnless(PORT, 'disposable OpenSearch opt-in required')
 class LiveImportTests(unittest.TestCase):
+    def test_fresh_apply_refuses_a_committed_but_unrefreshed_destination_row(self):
+        self.assertTrue(PORT.isascii() and PORT.isdecimal() and 1 <= int(PORT) <= 65535)
+        index = 'palimpsest-import-unrefreshed-' + uuid.uuid4().hex
+        backend = NativeOpenSearchVectorStore(f'http://127.0.0.1:{int(PORT)}', index, 2)
+        root = backend._request('GET', '/', root=True)
+        self.assertEqual((root['cluster_name'], root['name'], root['version']['distribution']),
+                         ('palimpsest-authority-contract-test', 'disposable-contract-node', 'opensearch'))
+        provider = ChangingEmbeddings()
+        authority = OpenSearchAuthority(backend, provider, 'synthetic-n', 'synthetic-w')
+        self.assertEqual(backend._request('GET', '', allow_not_found=True)['status'], 404)
+        self.assertIs(backend._request('PUT', '', {'settings': {'index': {'knn': True,
+            'knn.derived_source.enabled': False, 'number_of_replicas': 0, 'refresh_interval': '-1'}},
+            'mappings': authority._mapping()})['acknowledged'], True)
+        identity = backend._request('GET', '')[index]['settings']['index']['uuid']
+
+        def cleanup():
+            self.assertEqual(backend._request('GET', '/', root=True)['cluster_uuid'], root['cluster_uuid'])
+            self.assertEqual(backend._request('GET', '')[index]['settings']['index']['uuid'], identity)
+            self.assertIs(backend._request('DELETE', '')['acknowledged'], True)
+            self.assertEqual(backend._request('GET', '', allow_not_found=True)['status'], 404)
+
+        self.addCleanup(cleanup)
+        with tempfile.TemporaryDirectory() as tmp:
+            source, checkpoint = Path(tmp) / 'source.db', Path(tmp) / 'checkpoint.json'
+            source_db(source, [('m1', 'synthetic-n', 'synthetic-w', 'Copper Orchid', 'fixture',
+                                'fact', 'active', '2026-01-01T00:00:00Z')])
+            source_bytes = source.read_bytes()
+            row = authority._active('Synthetic pre-existing record', 'fixture', 'fact', 1, 'b' * 64)
+            provider.calls = 0
+            path = '/_doc/' + 'a' * 64
+            self.assertEqual(backend._request('PUT', path + '?refresh=false', row)['result'], 'created')
+            existing = backend._request('GET', path)
+            self.assertEqual(existing['_source'], row)
+            self.assertEqual(backend._request('GET', '/_count')['count'], 0)
+            with patch.object(backend, '_request', wraps=backend._request) as request:
+                dry = import_current_records(source, authority, checkpoint_path=checkpoint, dry_run=True)
+            self.assertEqual(dry['destination_preflight'], 'search_visible_empty_only')
+            self.assertTrue(all(c.args[0] == 'GET' for c in request.call_args_list))
+            self.assertEqual(backend._request('GET', '/_count')['count'], 0)
+            with patch.object(backend, '_request', wraps=backend._request) as request:
+                with self.assertRaisesRegex(MigrationRefused, 'destination must be empty'):
+                    import_current_records(source, authority, checkpoint_path=checkpoint)
+            self.assertEqual([c.args[:2] for c in request.call_args_list if c.args[0] != 'GET'],
+                             [('POST', '/_refresh')])
+            self.assertEqual(backend._request('GET', '/_count')['count'], 1)
+            self.assertEqual(backend._request('GET', path), existing)
+            self.assertEqual(source.read_bytes(), source_bytes)
+            self.assertFalse(checkpoint.exists())
+            self.assertEqual(provider.calls, 0)
+
     def test_import_preserves_correction_events_and_interval_queries(self):
         from adapters.opensearch_revision_mcp import correction_history
         from tests.test_opensearch_authority import Embeddings

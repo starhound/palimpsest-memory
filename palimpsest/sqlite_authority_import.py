@@ -62,15 +62,37 @@ def _read(authority, ident):
     return None if doc is None else doc['_source']
 
 
+def _require_complete_shards(response, operation):
+    shards = response.get('_shards') if isinstance(response, dict) else None
+    if not isinstance(shards, dict):
+        raise MigrationRefused(f'authority {operation} was incomplete')
+    total, successful, failed = (shards.get(key) for key in ('total', 'successful', 'failed'))
+    # Broadcast refresh responses can omit skipped; search-based counts cannot.
+    skipped = shards.get('skipped', 0 if operation == 'refresh' else None)
+    if (type(total) is not int or total <= 0
+            or type(successful) is not int or successful != total
+            or type(failed) is not int or failed != 0
+            or type(skipped) is not int or skipped != 0
+            or 'failures' in shards or 'error' in response):
+        raise MigrationRefused(f'authority {operation} was incomplete')
+
+
+def _refresh(authority):
+    authority.verify()
+    response = authority.backend._request('POST', '/_refresh')
+    _require_complete_shards(response, 'refresh')
+    authority.verify()
+
+
 def _count(authority):
     authority.verify()
     response = authority.backend._request('GET', '/_count')
-    shards = response.get('_shards') if isinstance(response, dict) else None
-    if (not isinstance(shards, dict) or shards.get('failed') != 0
-            or type(response.get('count')) is not int):
+    _require_complete_shards(response, 'count')
+    count = response.get('count')
+    if type(count) is not int or count < 0:
         raise MigrationRefused('authority count was incomplete')
     authority.verify()
-    return response['count']
+    return count
 
 
 def _save(checkpoint, state):
@@ -141,11 +163,21 @@ def _import(authority, identity, snapshot, source_digest, checkpoint, dry_run, b
                'source': identity, 'source_digest': source_digest, **scope, 'destination': destination, 'planned_count': count}
     if lineage:
         binding['lineage'] = lineage
+    fresh = not checkpoint.exists()
     state = _load(checkpoint, binding, ids)
+    # The operator must stop and drain writers. Refresh makes earlier writes visible;
+    # neither refresh nor count prevents subsequent writes.
+    if fresh:
+        if not dry_run:
+            _refresh(authority)
+        if _count(authority) != 0:
+            qualification = ' (search-visible documents found)' if dry_run else ''
+            raise MigrationRefused(f'destination must be empty before starting a fresh import{qualification}')
     report = {'planned_count': count, 'planned_revision_count': revision_count, 'source_digest': source_digest,
               'destination': destination, 'scope': scope, 'source_only_cleanup_count': snapshot.cleanup_count}
     if dry_run:
-        return {**report, 'status': 'dry_run', 'verified_count': 0, 'verified_revision_count': 0}
+        return {**report, 'status': 'dry_run', 'verified_count': 0, 'verified_revision_count': 0,
+                'destination_preflight': 'search_visible_empty_only' if fresh else 'not_checked_resume'}
     if not checkpoint.exists():
         _save(checkpoint, state)
 
