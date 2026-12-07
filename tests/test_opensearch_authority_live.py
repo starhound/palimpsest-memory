@@ -96,3 +96,20 @@ class LiveOpenSearchAuthorityTests(unittest.TestCase):
         self.assertEqual(persisted['revision'], 2)
         self.assertEqual(persisted['content'], winners[0]['content'])
         self.assertIn(persisted['content'], competing)
+
+    def test_retained_revisions_are_inspectable_but_not_searchable_and_forget_removes_them(self):
+        original = 'Copper Orchid was paused.'
+        record = self.store.remember(original, 'synthetic')
+        ident = record['id']
+        self.store.correct(ident, 'Steel Otter is cleared.', 'synthetic-correction', 1)
+        reopened = self.open_store()
+        row = reopened.inspect(ident)
+        self.assertEqual(row['content'], 'Steel Otter is cleared.')
+        self.assertEqual([(r['revision'], r['content']) for r in row['history']], [(1, original)])
+        self.assertEqual(reopened.search('Copper Orchid'), [])
+        self.assertNotIn('history', reopened.search('Steel Otter')[0])
+        self.assertNotIn('history', reopened.browse()['results'][0])
+        reopened.forget(ident, 2)
+        stored = self.backend._request('GET', '/_doc/' + ident)['_source']
+        self.assertNotIn('history', stored)
+        self.assertNotIn('content', stored)

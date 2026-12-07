@@ -25,6 +25,9 @@ PREFIX = 'PALIMPSEST_OPENSEARCH_AUTHORITY_'
 _CATEGORIES = frozenset({'general', 'user_pref', 'fact', 'procedure', 'preference'})
 _ID = re.compile(r'[a-f0-9]{32,64}\Z')
 _MAX_TEXT = 4096
+# Keep active documents readable inside the transport's response-size limit.
+# Recall and browse do not request this unindexed payload.
+_MAX_HISTORY_BYTES = 48 * 1024
 _QUERY_CHUNK_SIZE = 1024
 _MAX_QUERY_SIZE = 4096  # At most five chunks, each non-final cut consuming at least 819 characters.
 _MIN_COSINE = 0.70
@@ -135,19 +138,19 @@ class OpenSearchAuthority:
         legacy_fields = {key: value for key, value in expected['properties'].items() if key != 'history'}
         legacy = fields == legacy_fields
         if (mapping.get('_meta') != expected['_meta'] or mapping.get('dynamic') != 'strict'
-                or not (fields == expected['properties'] or (allow_legacy and legacy))):
+                or not (fields == expected['properties'] or legacy)):
             raise ValueError('OpenSearch authority index schema, model or scope does not match')
         derived = settings.get('knn.derived_source.enabled', settings.get('knn.derived_source', {}).get('enabled'))
         if (index.get('aliases') != {} or mapping.get('_routing', {}).get('required')
                 or settings.get('knn') not in (True, 'true')
                 or derived not in (False, 'false')):
             raise ValueError('OpenSearch authority index settings do not match')
+        if legacy and not allow_legacy:
+            raise RuntimeError('OpenSearch authority mapping requires --initialize-authority history upgrade')
         return settings.get('uuid'), legacy
 
     def verify(self):
-        index_id, legacy = self._check_mapping(self.backend._request('GET', ''))
-        if legacy:
-            raise RuntimeError('OpenSearch authority mapping requires initialize() history upgrade')
+        index_id, _ = self._check_mapping(self.backend._request('GET', ''))
         root = self.backend._request('GET', '/', root=True)
         cluster_id = root.get('cluster_uuid')
         if root.get('version', {}).get('distribution') != 'opensearch' or any(
@@ -310,6 +313,8 @@ class OpenSearchAuthority:
             'revision': old['revision'], 'updated_at': old['updated_at'], 'content': old['content'],
             'source': old['source'], 'category': old['category'],
         }]
+        if len(json.dumps(history, ensure_ascii=False).encode('utf-8')) > _MAX_HISTORY_BYTES:
+            raise ValueError('memory history capacity exceeded')
         row = self._active(content, source, old['category'], expected_revision + 1,
                            old['creation_digest'], history)
         self._write(ident, row, current)
@@ -342,7 +347,7 @@ class OpenSearchAuthority:
         ids = list(ranks)[:limit]
         rows = []
         if ids:
-            response = self.backend._request('POST', '/_mget?realtime=true', {'ids': ids})
+            response = self.backend._request('POST', '/_mget?realtime=true&_source_excludes=history', {'ids': ids})
             docs = response.get('docs') if isinstance(response, dict) else None
             if not isinstance(docs, list) or [d.get('_id') for d in docs] != ids or any('error' in d for d in docs):
                 raise RuntimeError('OpenSearch library readback was incomplete')
@@ -402,7 +407,7 @@ class OpenSearchAuthority:
     def _recall_docs(self, ids):
         if not ids:
             return []
-        response = self.backend._request('POST', '/_mget?realtime=true', {'ids': ids})
+        response = self.backend._request('POST', '/_mget?realtime=true&_source_excludes=history', {'ids': ids})
         docs = response.get('docs') if isinstance(response, dict) else None
         if (not isinstance(docs, list) or any(not isinstance(d, dict) or 'error' in d for d in docs)
                 or [d.get('_id') for d in docs] != ids):

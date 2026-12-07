@@ -80,7 +80,7 @@ Persistent BSC vectors and the code index are derived too. They can be rebuilt, 
 
 `palimpsest-mcp-http --storage-backend opensearch` is experimental and distinct from the derived OpenSearch projection described at the end of this page. It opens no SQLite database, rejects `--db`, never falls back to a local store, and serves one dedicated index. Recall proposes lexical, vector and entity candidates, rereads current documents, rejects stale versions and fuses with BSC. Writes use native compare-and-swap revisions and abort if the embedding step fails. Startup pins the cluster/index UUIDs and verifies the existing mapping instead of creating or migrating one.
 
-This is a core backend, not feature parity. History, attribution, source connectors, `memory_doc_sync`, candidate review, SQLite migrations and automatic background-memory writes are absent; unsupported operations are refused rather than delegated to SQLite. Ranking weights and the semantic admission threshold are provisional, and a CRUD smoke test does not establish retrieval quality. Do not present this mode as a drop-in replacement for the default store.
+This is a core backend, not feature parity. Prior revisions from new corrections can be inspected, but historical recall, retrieval attribution, source connectors, `memory_doc_sync`, candidate review, SQLite migrations and automatic background-memory writes are absent. Unsupported operations are refused rather than delegated to SQLite. Ranking weights and the semantic admission threshold are provisional, and a CRUD smoke test does not establish retrieval quality. Do not present this mode as a drop-in replacement for the default store.
 
 ### Provenance gates outlive any index
 

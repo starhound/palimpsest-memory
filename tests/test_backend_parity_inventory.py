@@ -1,6 +1,7 @@
 """Acceptance inventory for the deliberately narrower OpenSearch authority."""
 
 from scripts.backend_parity_inventory import build_inventory, full_parity_claim_blockers
+import unittest
 
 
 def test_inventory_uses_registered_surfaces_and_reports_name_overlap_nuance():
@@ -52,3 +53,12 @@ def test_verified_inventory_has_no_full_parity_blockers():
         public_tools=[], authority_tools=[], unverified_capabilities=[],
     )
     assert full_parity_claim_blockers(inventory) == []
+
+
+def load_tests(_loader, _tests, _pattern):
+    return unittest.TestSuite(unittest.FunctionTestCase(test) for test in (
+        test_inventory_uses_registered_surfaces_and_reports_name_overlap_nuance,
+        test_inventory_exposes_claim_gate_state,
+        test_full_parity_claim_is_blocked_by_unverified_capabilities,
+        test_verified_inventory_has_no_full_parity_blockers,
+    ))

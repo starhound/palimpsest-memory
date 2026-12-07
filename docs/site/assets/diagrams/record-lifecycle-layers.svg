@@ -42,5 +42,5 @@
 
 <path class="rail" d="M572 1140 H586 V748 H576"/>
 <text class="band" x="28" y="1322" fill="#e8b98a">SEPARATE MODE · OPENSEARCH AUTHORITY (EXPERIMENTAL)</text>
-<g><rect x="28" y="1334" width="544" height="140" rx="12" fill="#2b2340" stroke="#a88bc4"/><text class="label" x="46" y="1360">No SQLite. No fallback.</text><text class="note" x="46" y="1383">--storage-backend opensearch · dedicated index + vectors</text><text class="note" x="46" y="1404">lexical + vector + entity candidates · reread + CAS revisions</text><text class="note" x="46" y="1425">Not parity: no history, attribution, source connectors, doc sync</text><text class="note" x="46" y="1446">or candidate review. Writes abort if embedding fails.</text></g>
+<g><rect x="28" y="1334" width="544" height="140" rx="12" fill="#2b2340" stroke="#a88bc4"/><text class="label" x="46" y="1360">No SQLite. No fallback.</text><text class="note" x="46" y="1383">--storage-backend opensearch · dedicated index + vectors</text><text class="note" x="46" y="1404">lexical + vector + entity candidates · reread + CAS revisions</text><text class="note" x="46" y="1425">Prior revisions inspectable; no historical recall or attribution</text><text class="note" x="46" y="1446">No source sync or candidate review. Writes require embeddings.</text></g>
 </svg>

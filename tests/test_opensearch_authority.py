@@ -83,6 +83,15 @@ class AuthorityTests(unittest.TestCase):
     def remember(self):
         return self.store.remember('Copper Orchid is a test project.', 'test', request_id='create-1')
 
+    def test_oversized_history_refuses_correction_but_active_record_can_be_forgotten(self):
+        record = self.remember()
+        ident = record['id']
+        with patch('palimpsest.opensearch_authority._MAX_HISTORY_BYTES', 10, create=True):
+            with self.assertRaisesRegex(ValueError, 'history capacity'):
+                self.store.correct(ident, 'Copper Orchid is cleared.', 'test', 1)
+        self.assertEqual(self.store.inspect(ident)['revision'], 1)
+        self.assertEqual(self.store.forget(ident, 1)['revision'], 2)
+
     def test_no_sqlite_vector_written_in_same_document_and_reopened(self):
         with patch('sqlite3.connect', side_effect=AssertionError('SQLite must not open')):
             record = self.remember()

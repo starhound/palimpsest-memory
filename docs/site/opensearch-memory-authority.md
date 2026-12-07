@@ -17,7 +17,7 @@ only a derived index; SQLite remains authoritative. In authority mode
 explicit `--db`, and rejects a separate vector selector.
 
 !!! warning "Evaluate before you depend on it"
-    This is a bounded core, not SQLite feature parity. History, attribution,
+    This is a bounded core, not SQLite feature parity. Retrieval attribution,
     source connectors, document sync, candidate review and Hermes's automatic
     memory flows are not implemented here. Do not cut over a live Hermes
     profile or remove an existing SQLite store until the missing integration
@@ -33,7 +33,8 @@ explicit `--db`, and rejects a separate vector selector.
 | Vector indexing | Optional derived projection selected separately | The `vector` field in the same authoritative document |
 | Main interfaces | Local CLI/Python, JSON HTTP, MCP, viewer | MCP HTTP (`/mcp`); separate, bounded read-only viewer bridge |
 | Capture/review candidates | Yes | No |
-| Source evidence, history, attribution | Yes | No; `source` is a bounded label, not a provenance graph |
+| Source evidence and retrieval attribution | Yes | No; `source` is a bounded label, not a provenance graph |
+| Correction history | Full correction lineage | Prior revisions since the history mapping upgrade; active-record inspection only |
 | Source connectors and document sync | Yes | No |
 | Retention preview/execute, audit checkpoints | Yes | No |
 | Automatic Hermes memory capture | Yes, against the local SQLite service | Not shipped |
@@ -352,8 +353,13 @@ Lifecycle in this mode is deliberately small:
    operation with no partial document.
 2. `memory_correct` reads the current revision, checks it equals
    `expected_revision`, writes the new content and vector with
-   `if_seq_no`/`if_primary_term`, and returns revision `n+1`. The previous text
-   is overwritten; it is not retained as history.
+   `if_seq_no`/`if_primary_term`, and returns revision `n+1`. Prior revisions
+   are available in the `history` field of `memory_inspect`, not ordinary
+   search or browse. On an older authority index, run `--initialize-authority`
+   explicitly to add the history field before starting the updated service.
+   Revisions overwritten by older versions cannot be reconstructed. Corrections
+   that would exceed the 48 KiB per-record history budget are refused rather
+   than silently dropping an older revision; forgetting remains available.
 3. `memory_forget` performs the same compare-and-swap but writes only scope,
    `state: forgotten`, `revision` and `updated_at`. The payload-free tombstone
    prevents ordinary recall and inspection. It is **not** proof of erasure from
@@ -510,7 +516,8 @@ a bug and rotate the exposed credential.
 | Request-ID replay for creation | Yes | Yes, for creation only |
 | Capture turns and review candidates | Yes | No |
 | Evidence records, provenance graph, stale revalidation | Yes | No; `source` is a short label |
-| Revision history and retrieval attribution | Yes | No; corrections overwrite |
+| Revision history | Yes | Retained for new corrections; no history backfill or historical recall |
+| Retrieval attribution | Yes | No |
 | Retention preview/execute and expiry | Yes | No |
 | Source connectors and `memory_doc_sync` | Yes | No |
 | Scoped audit chain and checkpoints | Yes | No |
@@ -579,7 +586,7 @@ reconciled explicitly.
 - [ ] Capacity, tombstone growth and reindex ownership are assigned.
 - [ ] Operators know that token rotation needs a restart and that there is no
       supervised drain.
-- [ ] No dependent workflow requires candidate review, provenance, history,
+- [ ] No dependent workflow requires candidate review, provenance, historical recall,
       retention, source sync or Hermes background memory.
 
 ## Related
