@@ -824,6 +824,11 @@ sync token or elevate a read credential. No remote sync or history action is add
 The response contains only `source_id` and `confirmed_target_commit`. The latter
 is the existing confirmed checkpoint's Git target, or null if no checkpoint is
 confirmed or a plan is pending (even if the journal retains older receipts).
+From a loopback MCP client, call `AuthorityClient.source_sync_status(source_id)`
+with the dedicated write credential configured on the client. It verifies the
+writer role and authority scope before requesting status, accepts only the
+matching source ID and a full Git commit ID or null, and does not retry or
+fall back to another operation. Server opt-in and the source grant still apply.
 Trusted Python callers can read it directly via
 `OpenSearchDocumentRuntime.read_sync_status(principal, source_id)`; the opt-in
 controls MCP registration, not that Python method. The read checks index identity

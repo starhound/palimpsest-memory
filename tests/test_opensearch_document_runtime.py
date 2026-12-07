@@ -109,6 +109,57 @@ class DocumentRuntimeTests(GitFixture):
     def runtime(self, config=None, **kwargs):
         return OpenSearchDocumentRuntime(self.backend, *SCOPE, self.configured if config is None else config, **kwargs)
 
+    def test_typed_sync_status_uses_shipped_mcp_grants_and_opt_in(self):
+        import uvicorn
+
+        from adapters.opensearch_authority_mcp import create_authority_app
+        from adapters.opensearch_credential_integration import OpenSearchAuthorityCredentialAdapter
+        from palimpsest.authority_client import AuthorityClient, AuthorityClientError
+        from palimpsest.opensearch_authority import OpenSearchAuthority
+        from palimpsest.security import AuthenticationError
+        from tests.test_authority_client import native_authority_listener
+        from tests.test_opensearch_authority import Embeddings, OpenSearchFixture
+
+        (self.repo / 'note.txt').write_text('Synthetic sync-status document', encoding='utf-8')
+        target = self.snapshot()
+
+        store = OpenSearchAuthority(OpenSearchFixture(), Embeddings(), *SCOPE)
+        store.initialize()
+        reader, writer, ungranted = 'r' * 32, 'w' * 32, 'u' * 32
+
+        class Registry:
+            namespace, workspace = SCOPE
+
+            def authenticate(self, token, *, workspace):
+                if workspace != SCOPE[1] or token not in {reader, writer, ungranted}:
+                    raise AuthenticationError('unauthorized')
+                if token == reader:
+                    return replace(ACTOR, role='agent')
+                return ACTOR if token == writer else replace(ACTOR, principal_id='ungranted')
+
+        enabled = self.runtime({**self.configured, 'expose_sync_status': True})
+        enabled.initialize()
+        enabled.sync_source(ACTOR, SOURCE)
+        (checkpoint,) = self.sync_state.glob('*.json')
+        before = checkpoint.read_bytes()
+        credentials = OpenSearchAuthorityCredentialAdapter(Registry())
+
+        for document_runtime in (enabled, self.runtime()):
+            app = create_authority_app(store, credentials, document_runtime=document_runtime)
+            with native_authority_listener(app, uvicorn) as url, patch(
+                    'sqlite3.connect', side_effect=AssertionError('unexpected SQLite access')):
+                client = AuthorityClient(url, *SCOPE, reader, writer)
+                if document_runtime is enabled:
+                    self.assertEqual(client.source_sync_status(SOURCE), {
+                        'source_id': SOURCE, 'confirmed_target_commit': target,
+                    })
+                else:
+                    with self.assertRaises(AuthorityClientError):
+                        client.source_sync_status(SOURCE)
+                with self.assertRaises(AuthorityClientError):
+                    AuthorityClient(url, *SCOPE, reader, ungranted).source_sync_status(SOURCE)
+        self.assertEqual(checkpoint.read_bytes(), before)
+
     def test_authenticated_mcp_document_reads_use_current_grant(self):
         from starlette.testclient import TestClient
 

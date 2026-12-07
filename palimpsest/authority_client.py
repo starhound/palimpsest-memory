@@ -4,7 +4,9 @@ from __future__ import annotations
 import ipaddress
 import json
 import math
+import re
 import secrets
+from typing import TypedDict, cast
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
@@ -12,6 +14,11 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 
 class AuthorityClientError(RuntimeError):
     """Authority could not be identified or the requested operation did not complete."""
+
+
+class SourceSyncStatus(TypedDict):
+    source_id: str
+    confirmed_target_commit: str | None
 
 
 _READ_TOOLS = frozenset({'memory_health', 'memory_usage', 'memory_search_hybrid',
@@ -224,6 +231,24 @@ class AuthorityClient:
     def retention_receipt(self, request_id: str) -> dict:
         """Read scoped, content-free tombstone receipts for a request."""
         return self.call('memory_retention_receipt', {'request_id': request_id})
+
+    def source_sync_status(self, source_id: str) -> SourceSyncStatus:
+        """Read the opt-in confirmed Git target, not sync history or live document state."""
+        # Match the configured source ID contract without normalizing the identifier.
+        if (not isinstance(source_id, str) or not 1 <= len(source_id) <= 256 or not source_id.strip()
+                or any(ord(c) < 32 or 127 <= ord(c) < 160 or 0xD800 <= ord(c) <= 0xDFFF for c in source_id)):
+            raise AuthorityClientError('Invalid configured source ID.')
+        token = self._write_token
+        if token is None:
+            raise AuthorityClientError('This client has no authority write credential.')
+        self.health(write=True)
+        result = self._rpc('source_sync_status', {'source_id': source_id}, token)
+        if (result.keys() == SourceSyncStatus.__required_keys__
+                and isinstance(result['source_id'], str) and result['source_id'] == source_id):
+            commit = result['confirmed_target_commit']
+            if commit is None or (isinstance(commit, str) and re.fullmatch(r'[0-9a-f]{40}|[0-9a-f]{64}', commit)):
+                return cast(SourceSyncStatus, result)
+        raise AuthorityClientError('Authority returned an invalid source sync status.')
 
     def _rpc(self, tool: str, arguments: dict, token: str) -> dict:
         request_id = secrets.token_hex(16)

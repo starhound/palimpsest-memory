@@ -12,7 +12,7 @@ from palimpsest.authority_client import AuthorityClient, AuthorityClientError
 
 
 @contextmanager
-def authority_fixture(override=None, redirect=None):
+def authority_fixture(override=None, redirect=None, *, tool_result=None):
     calls = []
     health = {'status': 'ok', 'engine': 'Palimpsest', 'memory_backend': 'opensearch',
               'authoritative': True, 'namespace': 'agent/default', 'workspace': 'profile',
@@ -34,10 +34,10 @@ def authority_fixture(override=None, redirect=None):
                 return
             if tool == 'memory_health':
                 role = 'write' if self.headers['Authorization'] == 'Bearer ' + 'w' * 32 else 'read'
-                data = {'credential_role': role, **health}
+                result = {'structuredContent': {'credential_role': role, **health}}
             else:
-                data = {'id': 'x', 'revision': 7}
-            envelope = {'jsonrpc': '2.0', 'id': request['id'], 'result': {'structuredContent': data}}
+                result = {'structuredContent': {'id': 'x', 'revision': 7}} if tool_result is None else tool_result
+            envelope = {'jsonrpc': '2.0', 'id': request['id'], 'result': result}
             raw = json.dumps(envelope).encode()
             self.send_response(200)
             self.send_header('Content-Type', 'application/json')
@@ -103,6 +103,68 @@ class AuthorityClientTests(unittest.TestCase):
     def wire_calls(opened):
         return [(request.get_header('Authorization'), json.loads(request.data)['params'])
                 for (request,), _ in opened.call_args_list]
+
+    def test_source_sync_status_uses_exact_source_and_writer_scope(self):
+        for source_id, commit in (('fixture/source', 'a' * 40), (' café ', 'b' * 64), ('s' * 256, None)):
+            data = {'source_id': source_id, 'confirmed_target_commit': commit}
+            with self.subTest(source_id=source_id), authority_fixture(tool_result={
+                    'structuredContent': data}) as (url, calls):
+                client = self.client(url)
+                with patch.object(client._opener, 'open', wraps=client._opener.open) as opened:
+                    self.assertEqual(client.source_sync_status(source_id), data)
+                bearer = 'Bearer ' + 'w' * 32
+                self.assertEqual(self.wire_calls(opened), [
+                    (bearer, {'name': 'memory_health', 'arguments': {}}),
+                    (bearer, {'name': 'source_sync_status', 'arguments': {'source_id': source_id}}),
+                ])
+                self.assertEqual(calls, [('/mcp', bearer, 'memory_health'), ('/mcp', bearer, 'source_sync_status')])
+
+    def test_source_sync_status_rejects_invalid_ids_before_rpc(self):
+        with authority_fixture() as (url, calls):
+            client = self.client(url)
+            for source_id in (None, 1, True, [], '', ' \u2003', 's' * 257, 'a\x00b', 'a\nb',
+                              'a\x7fb', 'a\x9fb', 'a\ud800b'):
+                with self.subTest(source_id=source_id), self.assertRaises(AuthorityClientError):
+                    client.source_sync_status(source_id)  # type: ignore[arg-type]
+            self.assertFalse(calls)
+
+    def test_source_sync_status_rejects_missing_or_unconfirmed_writer(self):
+        with authority_fixture() as (url, calls):
+            with self.assertRaises(AuthorityClientError):
+                self.client(url, write=None).source_sync_status('fixture/source')
+            self.assertFalse(calls)
+        for health in ({'credential_role': 'read'}, {'credential_role': None}, {'namespace': 'agent/other'},
+                       {'workspace': 'other'}, {'memory_backend': 'sqlite'}, {'authoritative': False}):
+            with self.subTest(health=health), authority_fixture(health) as (url, calls):
+                with self.assertRaises(AuthorityClientError):
+                    self.client(url).source_sync_status('fixture/source')
+                self.assertEqual(calls, [('/mcp', 'Bearer ' + 'w' * 32, 'memory_health')])
+
+    def test_source_sync_status_rejects_unbound_or_malformed_result_without_fallback(self):
+        source = 'fixture/source'
+        valid = {'source_id': source, 'confirmed_target_commit': 'a' * 40}
+        malformed = [None, [], {}, {'source_id': source}, {'confirmed_target_commit': None},
+                     {**valid, 'source_id': 'other'}, {**valid, 'source_id': 1}, {**valid, 'completed': []}]
+        malformed.extend({**valid, 'confirmed_target_commit': commit}
+                         for commit in (False, 1, [], {}, '', 'HEAD', 'a' * 39, 'a' * 41, 'a' * 63,
+                                        'a' * 65, 'A' * 40, 'g' * 40, 'a' * 40 + '\n'))
+        results: list[dict] = [{'structuredContent': data} for data in malformed]
+        results.extend(({'isError': True}, {'isError': True, 'structuredContent': valid}))
+        for result in results:
+            with self.subTest(result=result), authority_fixture(tool_result=result) as (url, calls):
+                with self.assertRaises(AuthorityClientError):
+                    self.client(url).source_sync_status(source)
+                bearer = 'Bearer ' + 'w' * 32
+                self.assertEqual(calls, [('/mcp', bearer, 'memory_health'), ('/mcp', bearer, 'source_sync_status')])
+
+    def test_source_sync_status_does_not_expand_generic_dispatch(self):
+        with authority_fixture() as (url, calls):
+            client = self.client(url)
+            for tool in ('source_sync_status', 'source_sync', 'source_sync_history', 'source_refresh_history',
+                         'memory_source_refresh_history'):
+                with self.subTest(tool=tool), self.assertRaises(AuthorityClientError):
+                    client.call(tool, {'source_id': 'fixture/source'})
+            self.assertFalse(calls)
 
     def test_literal_sequence_query_requires_exact_scope_and_read_role(self):
         tool = 'memory_bsc_query_sequence'
