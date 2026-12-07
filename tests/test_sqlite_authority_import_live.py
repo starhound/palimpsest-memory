@@ -1,8 +1,10 @@
 """Opt-in import into a unique index on the identified disposable node."""
 import os
+import sqlite3
 import tempfile
 import unittest
 import uuid
+from contextlib import closing
 from pathlib import Path
 from unittest.mock import patch
 
@@ -112,6 +114,71 @@ class LiveImportTests(unittest.TestCase):
             interval = reopened.search('copper orchid', overlap_start='2026-01-02T00:00:00Z',
                                       overlap_end='2026-02-01T00:00:00Z')
             self.assertEqual([(r['id'], r['revision']) for r in interval], [(ident, 1)])
+
+    def test_import_preserves_submillisecond_interval_edges_on_live_authority(self):
+        self.assertEqual(PORT, '19273')
+        index = 'palimpsest-import-precision-' + uuid.uuid4().hex
+        backend = NativeOpenSearchVectorStore('http://127.0.0.1:19273', index, 2)
+        cluster = backend._request('GET', '/', root=True)
+        self.assertEqual((cluster['cluster_name'], cluster['name'], cluster['version']['distribution']),
+                         ('palimpsest-authority-contract-test', 'disposable-contract-node', 'opensearch'))
+        provider = ChangingEmbeddings()
+        authority = OpenSearchAuthority(backend, provider, 'n', 'w')
+        self.assertEqual(backend._request('GET', '', allow_not_found=True)['status'], 404)
+        identity = None
+
+        def cleanup():
+            self.assertEqual(backend._request('GET', '/', root=True)['cluster_uuid'], cluster['cluster_uuid'])
+            current = backend._request('GET', '', allow_not_found=True)
+            if current.get('status') == 404:
+                return
+            self.assertIsNotNone(identity)
+            self.assertEqual(authority._check_mapping(current)[0], identity)
+            self.assertIs(backend._request('DELETE', '')['acknowledged'], True)
+            self.assertEqual(backend._request('GET', '', allow_not_found=True)['status'], 404)
+
+        self.addCleanup(cleanup)
+        self.assertIs(backend._request('PUT', '', {'settings': {'index': {'knn': True,
+            'knn.derived_source.enabled': False, 'number_of_replicas': 0}}, 'mappings': authority._mapping()})['acknowledged'], True)
+        identity, _ = authority._check_mapping(backend._request('GET', ''))
+        with tempfile.TemporaryDirectory() as tmp:
+            source, checkpoint = Path(tmp) / 'source.db', Path(tmp) / 'checkpoint.json'
+            start = '2026-02-01T00:00:00.123001Z'
+            end = '2026-02-01T00:00:00.123003Z'
+            source_db(source, [('m1', 'n', 'w', 'Copper Orchid', 'fixture', 'fact', 'active',
+                                '2026-01-01T00:00:00.123001Z')])
+            refused = source.read_bytes()
+            with patch.object(backend, '_request', wraps=backend._request) as request:
+                for dry_run in (True, False):
+                    with self.subTest(dry_run=dry_run), self.assertRaisesRegex(
+                        MigrationRefused, r'^active created_at has sub-millisecond precision in indexed updated_at$'
+                    ):
+                        import_current_records(source, authority, checkpoint_path=checkpoint, dry_run=dry_run)
+                request.assert_not_called()
+            self.assertFalse(checkpoint.exists())
+            self.assertEqual(provider.calls, 0)
+            self.assertEqual(source.read_bytes(), refused)
+            self.assertEqual(backend._request('GET', '/_count')['count'], 0)
+            with closing(sqlite3.connect(source)) as db, db:
+                db.execute('UPDATE memories SET created_at=?,t_valid=?,t_invalid=? WHERE id=?',
+                           ('2026-01-01T00:00:00.123000Z', start, end, 'm1'))
+            frozen = source.read_bytes()
+            report = import_current_records(source, authority, checkpoint_path=checkpoint)
+            self.assertEqual(report['verified_count'], 1)
+            ident = deterministic_id('source-fixture-1', 'n', 'w', 'm1')
+            saved = backend._request('GET', '/_doc/' + ident)['_source']
+            self.assertEqual((saved['valid_from'], saved['valid_to']), (start, end))
+            for point, expected in (('2026-02-01T00:00:00.123000Z', []), (start, [ident]),
+                                    ('2026-02-01T00:00:00.123002Z', [ident]), (end, [])):
+                with self.subTest(point=point):
+                    self.assertEqual([row['id'] for row in authority.search('Copper Orchid', as_of=point)], expected)
+            for low, high, expected in (('2026-02-01T00:00:00.123000Z', start, []),
+                                        (start, end, [ident]),
+                                        (end, '2026-02-01T00:00:00.123004Z', [])):
+                with self.subTest(low=low, high=high):
+                    rows = authority.search('Copper Orchid', overlap_start=low, overlap_end=high)
+                    self.assertEqual([row['id'] for row in rows], expected)
+            self.assertEqual(source.read_bytes(), frozen)
 
     def test_resume_refuses_real_unprepared_row_before_repairing_pending_hole(self):
         self.assertEqual(PORT, '19273')
