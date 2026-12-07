@@ -303,6 +303,7 @@ class OpenSearchServiceTests(unittest.TestCase):
         with patch.object(self.authority, 'search', wraps=self.authority.search) as search:
             self.service.dispatch('search_hybrid', {'query': 'fixture', 'limit': 20, 'prefetch': True}, _READ)
             self.assertEqual(search.call_args.args, ('fixture', 8))
+            self.assertIs(search.call_args.kwargs['prefetch'], True)
 
     def test_backend_failure_is_not_abstention_and_usage_is_local(self):
         with (patch('sqlite3.connect', side_effect=AssertionError('must not open SQLite')),

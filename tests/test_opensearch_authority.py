@@ -107,6 +107,81 @@ class AuthorityTests(unittest.TestCase):
             self.assertIn('embedding_score', rows[0])
             self.assertIn('entity_score', rows[0])
 
+    def test_prefetch_filters_each_channel_before_its_candidate_window(self):
+        documents = self.backend.documents
+        for number, (source, category) in enumerate(
+                [('canary', 'general'), ('test', 'operational')] * 3):
+            ident = self.store.remember(f'Copper Orchid fixture {number}.', source)['id']
+            documents[ident]['_source']['category'] = category
+        eligible = self.store.remember('Copper Orchid eligible fixture.', 'test')['id']
+        request = self.backend._request
+        channels = []
+
+        def bounded(method, path, body=None, **kwargs):
+            if not path.startswith('/_search?'):
+                return request(method, path, body, **kwargs)
+            query = body['query']
+            if 'knn' in query:
+                vector = query['knn']['vector']
+                channels.append('semantic')
+                filters = vector['filter']['bool']['filter']
+                size = vector['k']
+            else:
+                channels.append(next(iter(query['bool']['must'][0])))
+                filters = query['bool']['filter']
+                size = body['size']
+            hits = list(documents.values())
+            for clause in filters:
+                if 'terms' in clause:
+                    field, values = next(iter(clause['terms'].items()))
+                    hits = [hit for hit in hits if hit['_source'].get(field) in values]
+                if 'bool' in clause and 'must_not' in clause['bool']:
+                    for exclusion in clause['bool']['must_not']:
+                        field, value = next(iter(exclusion['term'].items()))
+                        hits = [hit for hit in hits if hit['_source'].get(field) != value]
+            hits = hits[:size]
+            if checking_prefetch:
+                self.assertEqual([hit['_id'] for hit in hits], [eligible], channels[-1])
+            return {'timed_out': False, '_shards': {'failed': 0}, 'hits': {'hits': hits}}
+
+        checking_prefetch = False
+        with patch.object(self.backend, '_request', side_effect=bounded):
+            ordinary = self.store.search('Copper Orchid', 1)
+            self.assertEqual(ordinary[0]['source'], 'canary')
+            channels.clear()
+            checking_prefetch = True
+            rows = self.store.search('Copper Orchid', 1, prefetch=True)
+        self.assertEqual(channels, ['match', 'semantic', 'terms'])
+        self.assertEqual([row['id'] for row in rows], [eligible])
+        self.assertEqual((rows[0]['lexical_rank'], rows[0]['semantic_rank'], rows[0]['entity_score']), (1, 1, 1.))
+        with self.assertRaises(ValueError):
+            self.store.remember('Copper Orchid operational admission.', 'test', category='operational')
+
+    def test_prefetch_rechecks_each_fresh_readback_even_with_matching_cas(self):
+        record = self.remember()
+        request = self.backend._request
+        for field, value in [('source', 'canary'), ('category', 'operational')]:
+            for query, final_only in [('Copper Orchid', False), ('Copper Orchid ' * 100, True)]:
+                with self.subTest(field=field, final_only=final_only):
+                    reads = []
+
+                    def changed_readback(method, path, body=None, *, reads=reads,
+                                         final_only=final_only, field=field, value=value, **kwargs):
+                        response = request(method, path, body, **kwargs)
+                        if path.startswith('/_mget?'):
+                            reads.append(body['ids'])
+                            if not final_only or len(reads) == 3:
+                                response['docs'][0]['_source'][field] = value
+                        return response
+
+                    # Simulate structural admission of operational in this fixture only,
+                    # so _current cannot mask a missing prefetch-specific category check.
+                    from palimpsest.opensearch_authority import _CATEGORIES
+                    with (patch('palimpsest.opensearch_authority._CATEGORIES', _CATEGORIES | {'operational'}),
+                          patch.object(self.backend, '_request', side_effect=changed_readback)):
+                        self.assertEqual(self.store.search(query, 1, prefetch=True), [])
+                    self.assertEqual(reads, [[record['id']]] * (3 if final_only else 1))
+
     def test_query_at_chunk_budget_uses_single_direct_search(self):
         record = self.remember()
         query = 'Copper Orchid is a test project.' + ' ' * 992

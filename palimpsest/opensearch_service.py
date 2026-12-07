@@ -233,7 +233,7 @@ class OpenSearchService:
         if not 1 <= limit <= 20:
             raise ValueError('limit must be 1 through 20')
         rows = self._authority.search(query, min(8, limit) if prefetch else limit, as_of=as_of,
-                                      overlap_start=overlap_start, overlap_end=overlap_end)
+                                      overlap_start=overlap_start, overlap_end=overlap_end, prefetch=prefetch)
         return {'results': rows, 'retrieval_status': 'supported' if rows else 'insufficient_evidence',
                 'abstention_reason': None if rows else 'no_eligible_evidence',
                 'retrieval_metadata_version': 'opensearch-authority-v1', 'as_of': as_of}

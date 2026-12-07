@@ -31,6 +31,7 @@ from .vector_identity import batch_vectors, unit_vector
 SCHEMA = 'palimpsest-authority-v1'
 PREFIX = 'PALIMPSEST_OPENSEARCH_AUTHORITY_'
 _CATEGORIES = frozenset({'general', 'user_pref', 'fact', 'procedure', 'preference'})
+_PREFETCH_CATEGORIES = _CATEGORIES - {'operational'}
 _ID = re.compile(r'[a-f0-9]{32,64}\Z')
 _MAX_TEXT = 4096
 # Keep active documents readable inside the transport's response-size limit.
@@ -646,7 +647,13 @@ class OpenSearchAuthority:
             ranks[ident] = (position, hit['_seq_no'], hit['_primary_term'])
         return ranks
 
-    def search(self, query, limit=5, *, as_of=None, overlap_start=None, overlap_end=None):
+    def _current_recall_eligible(self, doc, ident, *, prefetch):
+        if not self._current(doc, ident) or not self._not_expired(doc['_source']):
+            return False
+        row = doc['_source']
+        return not prefetch or (row['source'] != 'canary' and row['category'] in _PREFETCH_CATEGORIES)
+
+    def search(self, query, limit=5, *, prefetch=False, as_of=None, overlap_start=None, overlap_end=None):
         """Search current revisions normally, or retained revisions at a point/interval.
 
         Temporal timestamps require explicit UTC offsets. ``as_of`` is mutually
@@ -661,23 +668,24 @@ class OpenSearchAuthority:
         point = aware_timestamp(as_of, 'as_of') if as_of is not None else None
         if bounds is not None or point is not None:
             return self._search_temporal(query, limit, point, bounds)
+        # Temporal recall above deliberately retains its existing eligibility.
         chunks = _query_chunks(query)
         if len(chunks) == 1:
-            return [row for row, _ in self._search_chunk(chunks[0], limit)[:limit]]
+            return [row for row, _ in self._search_chunk(chunks[0], limit, prefetch=prefetch)[:limit]]
 
         # Combine the strongest evidence per revision, without rewarding repeat
         # mentions. Re-read after the fan-out so an early hit cannot resurrect a
         # revision corrected or forgotten while a later chunk was searched.
         best = {}
         for chunk in chunks:
-            for row, version in self._search_chunk(chunk, limit):
+            for row, version in self._search_chunk(chunk, limit, prefetch=prefetch):
                 key = (row['id'], version)
                 if key not in best or row['score'] > best[key]['score']:
                     best[key] = row
         ids = list(dict.fromkeys(ident for ident, _ in best))
         rows = []
         for ident, doc in zip(ids, self._recall_docs(ids), strict=True):
-            if self._current(doc, ident) and self._not_expired(doc['_source']):
+            if self._current_recall_eligible(doc, ident, prefetch=prefetch):
                 row = best.get((ident, (doc['_seq_no'], doc['_primary_term'])))
                 if (row is not None
                         and query_support_decision(query, [doc['_source']['content']]).supported):
@@ -790,11 +798,16 @@ class OpenSearchAuthority:
             raise RuntimeError('OpenSearch recall readback was incomplete')
         return docs
 
-    def _search_chunk(self, query, limit):
+    def _search_chunk(self, query, limit, *, prefetch=False):
         self.verify()
         vector = self._vector(query)
         entities = {e.casefold() for e in extract_entities(query)}
         filters = self._active_filters()
+        if prefetch:
+            filters += [
+                {'terms': {'category': sorted(_PREFETCH_CATEGORIES)}},
+                {'bool': {'must_not': [{'term': {'source': 'canary'}}]}},
+            ]
         size = min(24, limit * 3)
         lexical = self._hits({'bool': {'filter': filters, 'must': [{'match': {'content': {
             'query': query, 'minimum_should_match': '2<65%'}}}]}}, size)
@@ -807,7 +820,7 @@ class OpenSearchAuthority:
         rows = []
         versions = {}
         for ident, doc in zip(ids, self._recall_docs(ids), strict=True):
-            if not self._current(doc, ident) or not self._not_expired(doc['_source']):
+            if not self._current_recall_eligible(doc, ident, prefetch=prefetch):
                 continue
             version = (doc['_seq_no'], doc['_primary_term'])
             ranks = [table[ident][0] if ident in table and table[ident][1:] == version else None

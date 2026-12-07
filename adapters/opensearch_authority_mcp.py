@@ -271,7 +271,8 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
         if prefetch:
             limit = min(8, limit)
         def recall():
-            rows = store.search(query, limit, as_of=as_of, overlap_start=overlap_start, overlap_end=overlap_end)
+            rows = store.search(query, limit, as_of=as_of, overlap_start=overlap_start,
+                                overlap_end=overlap_end, prefetch=prefetch)
             response = {'results': rows, 'retrieval_status': 'supported' if rows else 'insufficient_evidence',
                         'abstention_reason': None if rows else 'no_eligible_evidence',
                         'retrieval_metadata_version': 'opensearch-authority-v1', 'as_of': as_of}
