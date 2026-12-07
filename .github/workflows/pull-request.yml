@@ -122,6 +122,9 @@ jobs:
             tests.test_opensearch_document_mcp tests.test_hermes_turn_capture \
             tests.test_opensearch_authority_mcp.NativeMcpTests.test_literal_bsc_dimension_schema_reports_native_bounds \
             tests.test_opensearch_authority_mcp.NativeMcpTests.test_literal_bsc_dimension_validation_precedes_dispatch_for_all_tools \
+            tests.test_opensearch_authority_mcp.NativeMcpTests.test_native_paging_prefetch_on_wire \
+            tests.test_opensearch_authority_mcp.NativeMcpTests.test_paging_client_mixed_version_contract \
+            tests.test_opensearch_authority_mcp.NativeMcpTests.test_authority_client_literal_association_uses_exact_scope_and_dedicated_roles \
             tests.test_opensearch_restore_fixture tests.test_opensearch_snapshot_restore_live tests.test_shared_backend_contract \
             tests.test_native_browse_parity tests.test_retention_suppression_parity \
             tests.test_historical_reference_parity \
