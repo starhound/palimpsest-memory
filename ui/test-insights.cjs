@@ -7,6 +7,8 @@ module.exports=async function testInsights(page,overview){
  for(const width of [1440,390,320]){
   await page.setViewportSize({width,height:900});
   await navigate(page,'Overview');
+  // Navigation focuses the heading on the next animation frame, even on the current view.
+  await page.waitForFunction(()=>document.activeElement===document.querySelector('.page-heading h1'));
   const detailed=page.locator('.overview-inventory-details');if(!await detailed.evaluate(n=>n.open))await detailed.locator(':scope > summary').click();await page.getByText(/Current survivors only:/).waitFor();
   assert.equal(await page.locator('.inventory-chart svg').count(),3);
   for(let j=0;j<names.length;j++){
@@ -14,14 +16,15 @@ module.exports=async function testInsights(page,overview){
    const image=panel.getByRole('img',{name:new RegExp(names[j]+': 56 current scoped survivors')});
    await image.waitFor();
    assert.equal(await image.locator('rect').count(),Object.keys(inventory[fields[j]]).length);
-   const summary=panel.locator('summary');await summary.focus();await page.keyboard.press('Enter');
+   const summary=panel.locator('summary');await summary.press('Enter');
    const table=panel.getByRole('table');await table.waitFor({state:'visible'});
    const rows=await table.locator('tbody tr').allTextContents();
    assert.deepEqual(rows,Object.entries(inventory[fields[j]]).map(([k,v])=>k+v));
    assert.equal(await table.locator('tfoot td').textContent(),'56');
    assert.equal(await table.locator('thead th[scope="col"]').count(),2);
    assert.equal(await table.locator('tbody th[scope="row"]').count(),rows.length);
-   await summary.focus();await page.keyboard.press('Enter');
+   await summary.press('Enter');
+   await table.waitFor({state:'hidden'});
   }
   assert(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),'insights must not overflow '+width);
  }
