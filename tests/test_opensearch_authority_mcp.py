@@ -1,7 +1,10 @@
 import json
 import threading
 import unittest
+from email.message import Message
+from io import BytesIO
 from unittest.mock import patch
+from urllib.response import addinfourl
 
 from starlette.testclient import TestClient
 
@@ -11,6 +14,48 @@ from tests.test_opensearch_authority import Embeddings, OpenSearchFixture
 
 
 class NativeMcpTests(unittest.TestCase):
+    def test_authority_client_sequence_recall_uses_native_schema_and_scope(self):
+        from palimpsest.authority_client import AuthorityClient, AuthorityClientError
+
+        url = 'http://127.0.0.1:15301/mcp'
+        read, write = 'r' * 32, 'w' * 32
+        tool = 'memory_bsc_sequence_recall'
+        store = OpenSearchAuthority(OpenSearchFixture(), Embeddings(), 'vm', 'default')
+        store.initialize()
+        app = create_authority_app(store, AuthorityCredentials(read, write, 'default'))
+        calls = []
+        with patch('sqlite3.connect', side_effect=AssertionError('no SQLite')), TestClient(
+                app, base_url=url, client=('127.0.0.1', 12345)) as transport:
+            def open_in_process(request, *, timeout):
+                headers = dict(request.header_items())
+                calls.append((headers['Authorization'], json.loads(request.data)['params']))
+                response = transport.post(request.full_url, headers=headers, content=request.data)
+                response_headers = Message()
+                response_headers['Content-Type'] = response.headers['content-type']
+                return addinfourl(BytesIO(response.content), response_headers, url, response.status_code)
+
+            client = AuthorityClient(url, 'vm', 'default', read, write)
+            args = {'episode': 'Cedar', 'limit': 4, 'prefetch': True, 'from_position': 255}
+            with patch.object(client._opener, 'open', side_effect=open_in_process):
+                packet = client.bsc_sequence_recall(**args)
+                self.assertEqual(calls, [
+                    ('Bearer ' + read, {'name': 'memory_health', 'arguments': {}}),
+                    ('Bearer ' + read, {'name': tool, 'arguments': args}),
+                ])
+                self.assertEqual(packet['retrieval_status'], 'insufficient_evidence')
+                self.assertEqual(packet['results'], [])
+                with self.assertRaises(AuthorityClientError):
+                    client.bsc_sequence_recall('Cedar', from_position=True)
+                with self.assertRaises(AuthorityClientError):
+                    client.call(tool, {**args, 'workspace': 'other'})
+
+            wrong_scope = AuthorityClient(url, 'vm', 'other', read)
+            calls.clear()
+            with patch.object(wrong_scope._opener, 'open', side_effect=open_in_process):
+                with self.assertRaises(AuthorityClientError):
+                    wrong_scope.bsc_sequence_recall('Cedar')
+            self.assertEqual(calls, [('Bearer ' + read, {'name': 'memory_health', 'arguments': {}})])
+
     def test_middleware_and_tool_authorization_offload_to_worker(self):
         import anyio
 

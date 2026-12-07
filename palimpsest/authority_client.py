@@ -93,6 +93,9 @@ class AuthorityClient:
                 raise AuthorityClientError('This client has no authority write credential.')
             self.health(write=True)  # No mutation is sent until this credential sees the exact authority.
             return self._rpc(tool, arguments, self._write_token)
+        if tool == 'memory_bsc_sequence_recall':
+            self.health()  # Confirm the configured authority before requesting sequence evidence.
+            return self._rpc(tool, arguments, self._read_token)
         if tool in _READ_TOOLS and tool != 'memory_health':
             return self._rpc(tool, arguments, self._read_token)
         raise AuthorityClientError('Unsupported authority memory operation.')
@@ -104,6 +107,13 @@ class AuthorityClient:
         return self.call('memory_search_hybrid', {
             'query': query, 'limit': limit, 'prefetch': prefetch, 'as_of': as_of,
             'overlap_start': overlap_start, 'overlap_end': overlap_end,
+        })
+
+    def bsc_sequence_recall(self, episode: str, *, limit: int = 32, prefetch: bool = False,
+                            from_position: int = 0) -> dict:
+        """Recall projected sequence evidence from an inclusive native position (0-255)."""
+        return self.call('memory_bsc_sequence_recall', {
+            'episode': episode, 'limit': limit, 'prefetch': prefetch, 'from_position': from_position,
         })
 
     def browse(self, *, limit: int = 20, offset: int = 0) -> dict:
