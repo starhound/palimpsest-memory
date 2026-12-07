@@ -1131,12 +1131,28 @@ class LiveDocumentRuntimeTests(GitFixture):
         renamed = self.repo / "renamed.txt"
         original.write_text("Original synthetic cobalt document", encoding="utf-8")
         first = self.snapshot()
-        self.assertEqual(runtime.sync_source(ACTOR, SOURCE)["target_commit"], first)
+        settings_path = '/_settings'
+        self.assertIs(index._request('PUT', settings_path, {
+            'index': {'translog': {'durability': 'async'}},
+        })['acknowledged'], True)
+        settings = index._request('GET', '')[name]['settings']['index']
+        self.assertEqual(settings['translog']['durability'], 'async')
+        with self.assertRaisesRegex(ValueError, 'requires request translog durability'):
+            runtime.sync_source(ACTOR, SOURCE, checkpoint_history=True)
+        self.assertEqual(list(self.sync_state.glob('*.json')), [])
+        self.assertEqual(index._request('GET', '/_count')['count'], 0)
+        self.assertIs(index._request('PUT', settings_path, {
+            'index': {'translog': {'durability': 'request'}},
+        })['acknowledged'], True)
+        confirmed = runtime.sync_source(ACTOR, SOURCE, checkpoint_history=True)
+        self.assertEqual((confirmed['target_commit'], confirmed['created']), (first, 1))
+        self.assertEqual([receipt.target for receipt in runtime.read_sync_history(ACTOR, SOURCE)], [first])
         handle = runtime.resolve_source(ACTOR, SOURCE)
         original_id = runtime.read_documents(ACTOR, handle)["documents"][0]["document_id"]
         original.rename(renamed)
         second = self.snapshot(first)
-        result = OpenSearchDocumentRuntime(backend, *SCOPE, self.config(name, indexed_commit=first)).sync_source(ACTOR, SOURCE)
+        result = OpenSearchDocumentRuntime(backend, *SCOPE, self.config(name, indexed_commit=first)).sync_source(
+            ACTOR, SOURCE, checkpoint_history=True)
         self.assertEqual((result["created"], result["deleted"], result["target_commit"]), (1, 1, second))
         with self.assertRaises(LookupError):
             runtime.read_document(ACTOR, handle, original_id)
@@ -1145,14 +1161,14 @@ class LiveDocumentRuntimeTests(GitFixture):
         runtime.verify()
         renamed.write_text("Updated synthetic amber document", encoding="utf-8")
         third = self.snapshot(second)
-        self.assertEqual(runtime.sync_source(ACTOR, SOURCE)["updated"], 1)
+        self.assertEqual(runtime.sync_source(ACTOR, SOURCE, checkpoint_history=True)["updated"], 1)
         handle = runtime.resolve_source(ACTOR, SOURCE)
         ident = runtime.read_documents(ACTOR, handle)["documents"][0]["document_id"]
         self.assertEqual(runtime.read_document(ACTOR, handle, ident)["content"], "Updated synthetic amber document")
         renamed.unlink()
         self.snapshot(third)
         maintainer = OpenSearchDocumentRuntime(backend, *SCOPE, self.config(name, indexed_commit=third))
-        self.assertEqual(maintainer.sync_source(ACTOR, SOURCE)["deleted"], 1)
+        self.assertEqual(maintainer.sync_source(ACTOR, SOURCE, checkpoint_history=True)["deleted"], 1)
         self.assertEqual(runtime.read_documents(ACTOR, handle)["documents"], [])
         with self.assertRaises(LookupError):
             runtime.read_document(ACTOR, handle, ident)
