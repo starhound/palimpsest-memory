@@ -317,8 +317,10 @@ class OpenSearchAuthority:
         _string(content, 'content', _MAX_TEXT)
         _string(source, 'source', 256)
         _string(category, 'category', 32)
+        explicit_validity = _temporal_value(t_valid, 't_valid') if t_valid is not None else None
         self.verify()
-        digest = _digest(content, source, category)
+        digest = (_digest(content, source, category) if explicit_validity is None
+                  else _digest(content, source, category, explicit_validity))
         if request_id is None:
             ident = uuid.uuid4().hex
         else:
@@ -326,7 +328,7 @@ class OpenSearchAuthority:
             current = self._read(ident)
             if current is not None:
                 return self._replay(ident, digest, current)
-        valid_from = _temporal_value(t_valid, 't_valid') if t_valid is not None else _now()
+        valid_from = explicit_validity or _now()
         row = self._active(content, source, category, 1, digest, valid_from=valid_from)
         try:
             self._write(ident, row)
@@ -357,21 +359,21 @@ class OpenSearchAuthority:
         """Correct with optional explicit effective instant; default is current UTC."""
         current = self._at_revision(ident, expected_revision)
         old = current['_source']
-        if not old.get('valid_from'):
-            raise ValueError('legacy revision lacks temporal metadata; re-ingest with an explicit t_valid')
         effective = _temporal_value(t_valid, 't_valid') if t_valid is not None else _now()
-        effective_value, old_start = instant_value(effective), instant_value(old['valid_from'])
+        effective_value, old_start = instant_value(effective), instant_value(old.get('valid_from'))
         old_end = instant_value(old['valid_to']) if old.get('valid_to') is not None else None
-        if old_start is None or effective_value is None or effective_value < old_start or (
+        if effective_value is None or (old.get('valid_from') is not None and
+                (old_start is None or effective_value < old_start)) or (
                 old_end is not None and effective_value >= old_end):
             raise ValueError('correction effective time must fall within the current validity interval')
         history = [*old.get('history', []), {
             'revision': old['revision'], 'updated_at': old['updated_at'], 'content': old['content'],
             'source': old['source'], 'category': old['category'],
         }]
-        temporal_history = [*old.get('temporal_history', []), {
-            'revision': old['revision'], 'valid_from': old['valid_from'],
-            'valid_to': effective, 'vector': old['vector']}]
+        temporal_history = list(old.get('temporal_history', []))
+        if old_start is not None:
+            temporal_history.append({'revision': old['revision'], 'valid_from': old['valid_from'],
+                                     'valid_to': effective, 'vector': old['vector']})
         if len(json.dumps([history, temporal_history], ensure_ascii=False).encode('utf-8')) > _MAX_HISTORY_BYTES:
             raise ValueError('memory history capacity exceeded')
         row = self._active(content, source, old['category'], expected_revision + 1,

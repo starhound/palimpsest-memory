@@ -1,5 +1,6 @@
 """Bounded authenticated MCP surface for the OpenSearch-authoritative core."""
 from __future__ import annotations
+from functools import partial
 
 import hashlib
 import hmac
@@ -147,16 +148,19 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
         return await run(usage.report)
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
-    async def memory_search_hybrid(query: str, limit: StrictInt = 5, prefetch: bool = False) -> dict:
-        """Recall via OpenSearch vector, lexical, BSC and entity signals; prefetch returns at most eight facts."""
+    async def memory_search_hybrid(query: str, limit: StrictInt = 5, prefetch: bool = False,
+                                   as_of: str | None = None, overlap_start: str | None = None,
+                                   overlap_end: str | None = None) -> dict:
+        """Recall current memories or select retained revisions by an instant or interval."""
         if not 1 <= limit <= 20:
             raise ToolError('limit must be 1 through 20')
         if prefetch:
             limit = min(8, limit)
-        rows = await run(store.search, query, limit, operation='prefetch' if prefetch else 'search')
+        search = partial(store.search, as_of=as_of, overlap_start=overlap_start, overlap_end=overlap_end)
+        rows = await run(search, query, limit, operation='prefetch' if prefetch else 'search')
         return {'results': rows, 'retrieval_status': 'supported' if rows else 'insufficient_evidence',
                 'abstention_reason': None if rows else 'no_eligible_evidence',
-                'retrieval_metadata_version': 'opensearch-authority-v1', 'as_of': None}
+                'retrieval_metadata_version': 'opensearch-authority-v1', 'as_of': as_of}
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
     async def memory_browse(limit: StrictInt = 20, offset: StrictInt = 0) -> dict:
@@ -169,14 +173,18 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
         return await run(store.inspect, id, operation='inspect')
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=False))
-    async def memory_remember(content: str, source: str, category: str = 'general', request_id: str | None = None) -> dict:
+    async def memory_remember(content: str, source: str, category: str = 'general', request_id: str | None = None,
+                              t_valid: str | None = None) -> dict:
         """Commit one memory with its embedding; use request_id to make initial creation retryable."""
-        return await run(store.remember, content, source, category, request_id, write=True, operation='remember')
+        return await run(partial(store.remember, t_valid=t_valid), content, source, category, request_id,
+                         write=True, operation='remember')
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=False))
-    async def memory_correct(id: str, content: str, source: str, expected_revision: StrictInt) -> dict:
+    async def memory_correct(id: str, content: str, source: str, expected_revision: StrictInt,
+                             t_valid: str | None = None) -> dict:
         """Replace the current content and vector only if the inspected revision still matches."""
-        return await run(store.correct, id, content, source, expected_revision, write=True, operation='correct')
+        return await run(partial(store.correct, t_valid=t_valid), id, content, source, expected_revision,
+                         write=True, operation='correct')
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=False))
     async def memory_forget(id: str, expected_revision: StrictInt) -> dict:

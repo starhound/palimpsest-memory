@@ -10,6 +10,30 @@ from tests.test_opensearch_authority import Embeddings, OpenSearchFixture
 
 
 class NativeMcpTests(unittest.TestCase):
+    def test_temporal_recall_through_registered_http_tool(self):
+        reader, writer = 'r' * 32, 'w' * 32
+        store = OpenSearchAuthority(OpenSearchFixture(), Embeddings(), 'vm', 'default')
+        store.initialize()
+        app = create_authority_app(store, AuthorityCredentials(reader, writer, 'default'))
+        with patch('sqlite3.connect', side_effect=AssertionError('no SQLite')), TestClient(
+                app, base_url='http://127.0.0.1:15301', client=('127.0.0.1', 12345)) as client:
+            def call(name, arguments, token=reader):
+                response = client.post('/mcp', headers={'Accept': 'application/json, text/event-stream',
+                                       'Authorization': 'Bearer ' + token}, json={'jsonrpc': '2.0', 'id': 1,
+                                       'method': 'tools/call', 'params': {'name': name, 'arguments': arguments}})
+                result = response.json()['result']
+                self.assertFalse(result.get('isError'), result)
+                return result.get('structuredContent') or json.loads(result['content'][0]['text'])
+
+            record = call('memory_remember', {'content': 'Copper Orchid paused', 'source': 'test',
+                          't_valid': '2026-01-01T00:00:00Z'}, writer)
+            call('memory_correct', {'id': record['id'], 'content': 'Steel Otter cleared', 'source': 'test',
+                 'expected_revision': 1, 't_valid': '2026-02-01T00:00:00Z'}, writer)
+            point = '2026-01-15T00:00:00Z'
+            result = call('memory_search_hybrid', {'query': 'Copper Orchid', 'as_of': point})
+            self.assertEqual(result['as_of'], point)
+            self.assertEqual([row['revision'] for row in result['results']], [1])
+
     def test_app_itself_denies_non_loopback_with_valid_token(self):
         store = OpenSearchAuthority(OpenSearchFixture(), Embeddings(), 'vm', 'default')
         app = create_authority_app(store, AuthorityCredentials('r' * 32, 'w' * 32, 'default'))

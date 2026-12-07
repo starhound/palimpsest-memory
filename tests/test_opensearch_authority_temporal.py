@@ -42,6 +42,26 @@ class OpenSearchAuthorityTemporalTests(unittest.TestCase):
             'Silver Orchid project charter', overlap_start='2026-02-01T00:00:00Z')],
             ['Silver Orchid project charter'])
 
+    def test_creation_retry_binds_explicit_validity(self):
+        kwargs = dict(request_id='create-temporal', t_valid='2026-01-01T00:00:00Z')
+        created = self.store.remember('Copper Orchid', 'test', **kwargs)
+        self.assertEqual(self.store.remember('Copper Orchid', 'test', **kwargs), created)
+        with self.assertRaisesRegex(ValueError, 'request id is already bound'):
+            self.store.remember('Copper Orchid', 'test', request_id=kwargs['request_id'],
+                                t_valid='2026-02-01T00:00:00Z')
+
+    def test_correcting_a_legacy_record_does_not_invent_older_validity(self):
+        created = self.store.remember('Copper Orchid was paused', 'test')
+        ident = created['id']
+        persisted = self.backend.documents[ident]['_source']
+        persisted.pop('valid_from')
+        persisted.pop('valid_to')
+        self.store.correct(ident, 'Steel Otter is active', 'test', 1,
+                           t_valid='2026-02-01T00:00:00Z')
+        self.assertEqual(self.store.inspect(ident)['history'][0]['content'], created['content'])
+        self.assertEqual(self.store.search('Copper Orchid', as_of='2026-01-15T00:00:00Z'), [])
+        self.assertEqual(self.store.search('Steel Otter', as_of='2026-02-01T00:00:00Z')[0]['revision'], 2)
+
     def test_temporal_revision_eligibility_matches_sqlite_half_open_predicates(self):
         original = self.store.remember('Copper Orchid project charter', 'test',
                                        t_valid='2026-01-01T00:00:00Z')

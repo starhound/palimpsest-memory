@@ -516,7 +516,8 @@ a bug and rotate the exposed credential.
 | Request-ID replay for creation | Yes | Yes, for creation only |
 | Capture turns and review candidates | Yes | No |
 | Evidence records, provenance graph, stale revalidation | Yes | No; `source` is a short label |
-| Revision history | Yes | Retained for new corrections; no history backfill or historical recall |
+| Revision history | Yes | Retained for new corrections; no backfill for previously overwritten values |
+| Temporal recall | SQLite eligibility and ranking policies | Bounded vector-candidate recall via `as_of`, `overlap_start`, or `overlap_end` for revisions with stored validity and embeddings |
 | Retrieval attribution | Yes | No |
 | Retention preview/execute and expiry | Yes | No |
 | Source connectors and `memory_doc_sync` | Yes | No |
@@ -586,7 +587,7 @@ reconciled explicitly.
 - [ ] Capacity, tombstone growth and reindex ownership are assigned.
 - [ ] Operators know that token rotation needs a restart and that there is no
       supervised drain.
-- [ ] No dependent workflow requires candidate review, provenance, historical recall,
+- [ ] No dependent workflow requires candidate review, provenance, full SQLite temporal retrieval policies,
       retention, source sync or Hermes background memory.
 
 ## Related
