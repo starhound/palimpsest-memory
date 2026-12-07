@@ -157,6 +157,17 @@ jobs:
                   if metrics[metric] != {'value': expected, 'cases': cases}:
                       raise SystemExit(f'{name}: failed frozen retrieval gate {metric}')
           PY
+          python -m benchmarks.bench_authority_retrieval_heldout --live --stale-probe > "$runtime/stale-delivery.json"
+          jq -e '
+            .authority.status == "live" and .authority.index_cleanup_verified == true and
+            .stale_candidate_delivery_verified == true and
+            (.stale_probe.refreshed_replacement_id | type == "string" and length > 0) and
+            (.stale_probe.cases | keys == ["diameter-retired", "old-setpoint-retired", "replacement-live"]) and
+            (.stale_probe.cases["diameter-retired"].readback_state == "forgotten") and
+            (.stale_probe.cases["old-setpoint-retired"].readback_state == "active") and
+            (.stale_probe.cases["replacement-live"].readback_state == "active") and
+            ([.stale_probe.cases[] | (.search_hit_version[0] < .readback_version[0]) and (.returned_ids == [])] | all)
+          ' "$runtime/stale-delivery.json"
 
   benchmark-reproducibility:
     runs-on: ${{ vars.PALIMPSEST_CI_RUNNER || 'ubuntu-24.04' }}
