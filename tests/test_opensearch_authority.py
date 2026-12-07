@@ -109,7 +109,7 @@ class AuthorityTests(unittest.TestCase):
 
     def test_query_at_chunk_budget_uses_single_direct_search(self):
         record = self.remember()
-        query = 'Copper Orchid is a test project.' + ' pad' * 248
+        query = 'Copper Orchid is a test project.' + ' ' * 992
         self.assertEqual(len(query), 1024)
         with patch.object(self.provider, 'embed', wraps=self.provider.embed) as embed:
             rows = self.store.search(query, 3)
@@ -119,7 +119,7 @@ class AuthorityTests(unittest.TestCase):
 
     def test_long_query_searches_middle_and_deduplicates_fused_results(self):
         record = self.remember()
-        query = ('context ' * 150 + '\nMiddle clue: Copper Orchid.\n' + 'background ' * 150).strip()
+        query = ('project ' * 150 + '\nCopper Orchid.\n' + 'project ' * 150).strip()
         with patch.object(self.provider, 'embed', wraps=self.provider.embed) as embed:
             rows = self.store.search(query, 3)
         chunks = [call.args[0][0] for call in embed.call_args_list]
@@ -127,7 +127,7 @@ class AuthorityTests(unittest.TestCase):
         self.assertLessEqual(len(chunks), 5)
         self.assertTrue(all(len(chunk) <= 1024 for chunk in chunks))
         self.assertEqual(' '.join(' '.join(chunks).split()), ' '.join(query.split()))
-        self.assertTrue(any('Middle clue: Copper Orchid.' in chunk for chunk in chunks))
+        self.assertTrue(any('Copper Orchid.' in chunk for chunk in chunks))
         self.assertEqual([row['id'] for row in rows], [record['id']])
         self.assertEqual(rows[0]['retrieval_method'], 'opensearch-lexical+vector+bsc+entity-v1')
 

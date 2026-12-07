@@ -75,7 +75,7 @@ jobs:
             tests.test_opensearch_credential_cli_live tests.test_opensearch_audit_mcp \
             tests.test_opensearch_revision_mcp tests.test_opensearch_attribution \
             tests.test_opensearch_snapshot_restore_live tests.test_shared_backend_contract \
-            tests.test_authority_retrieval_bench <<'PY'
+            tests.test_authority_retrieval_bench tests.test_opensearch_query_support_gate <<'PY'
           import sys
           import unittest
 
@@ -84,7 +84,24 @@ jobs:
           if not result.wasSuccessful() or result.skipped or not result.testsRun:
               raise SystemExit('Required OpenSearch checks failed, skipped, or did not run')
           PY
-          python -m benchmarks.bench_authority_retrieval --live --repeats 5
+          python -m benchmarks.bench_authority_retrieval --live --repeats 5 > "$runtime/retrieval.json"
+          python - "$runtime/retrieval.json" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          report = json.loads(Path(sys.argv[1]).read_text())
+          for name in ('sqlite', 'authority'):
+              metrics = report[name]['common']['metrics']
+              print(name, metrics)
+              for metric, expected, cases in (
+                  ('recall_at_k', 1.0, 7), ('top1', 1.0, 7),
+                  ('no_answer_abstention', 1.0, 3), ('stale_negative_abstention', 1.0, 2),
+                  ('stale_leak_at_k', 0.0, 10),
+              ):
+                  if metrics[metric] != {'value': expected, 'cases': cases}:
+                      raise SystemExit(f'{name}: failed frozen retrieval gate {metric}')
+          PY
 
   benchmark-reproducibility:
     runs-on: ${{ vars.PALIMPSEST_CI_RUNNER || 'ubuntu-24.04' }}

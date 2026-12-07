@@ -22,6 +22,7 @@ from .native_search_backends import (
     _canonical_field_mapping,
     native_vector_backend_from_environment,
 )
+from .retrieval import query_support_decision
 from .store import extract_entities
 from .temporal import aware_timestamp, instant_value, overlap_bounds
 from .vector_identity import batch_vectors, unit_vector
@@ -616,7 +617,8 @@ class OpenSearchAuthority:
         for ident, doc in zip(ids, self._recall_docs(ids), strict=True):
             if self._current(doc, ident) and self._not_expired(doc['_source']):
                 row = best.get((ident, (doc['_seq_no'], doc['_primary_term'])))
-                if row is not None:
+                if (row is not None
+                        and query_support_decision(query, [doc['_source']['content']]).supported):
                     rows.append(row)
         self.verify()
         return sorted(rows, key=lambda row: (-row['score'], row['id']))[:limit]
@@ -668,6 +670,8 @@ class OpenSearchAuthority:
                     eligible = ((end_bound is None or first < end_bound)
                                 and (start_bound is None or last is None or last > start_bound))
                 if not eligible:
+                    continue
+                if not query_support_decision(query, [revision['content']]).supported:
                     continue
                 try:
                     stored = unit_vector(revision['vector'], self.backend.dimension)
@@ -721,6 +725,8 @@ class OpenSearchAuthority:
             if all(r is None for r in ranks):
                 continue
             row = doc['_source']
+            if not query_support_decision(query, [row['content']]).supported:
+                continue
             stored_vector = unit_vector(row.get('vector'), self.backend.dimension)
             cosine = sum(q * v for q, v in zip(vector, stored_vector, strict=True))
             matches = len(entities.intersection(row['entity_keys']))

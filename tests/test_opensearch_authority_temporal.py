@@ -1,13 +1,13 @@
 """Temporal recall contract and SQLite interval parity for OpenSearch authority."""
-import unittest
 import os
 import sqlite3
+import unittest
 import uuid
 from unittest.mock import patch
 
 from palimpsest.native_search_backends import NativeOpenSearchVectorStore
-from tests.test_opensearch_authority import Embeddings, OpenSearchFixture
 from palimpsest.opensearch_authority import OpenSearchAuthority
+from tests.test_opensearch_authority import Embeddings, OpenSearchFixture
 
 
 class OpenSearchAuthorityTemporalTests(unittest.TestCase):
@@ -32,9 +32,10 @@ class OpenSearchAuthorityTemporalTests(unittest.TestCase):
             'Copper Orchid project charter', as_of='2026-01-15T00:00:00Z')],
             ['Copper Orchid project charter'])
         boundary = self.store.search(
-            'Copper Orchid project charter', as_of='2026-02-01T00:00:00Z')
+            'Silver Orchid project charter', as_of='2026-02-01T00:00:00Z')
         self.assertEqual([r['revision'] for r in boundary], [2])
         self.assertEqual(boundary[0]['content'], 'Silver Orchid project charter')
+        self.assertEqual(self.store.search('Copper Orchid project charter', as_of='2026-02-01T00:00:00Z'), [])
         self.assertEqual([r['content'] for r in self.store.search(
             'Copper Orchid project charter', overlap_end='2026-02-01T00:00:00Z')],
             ['Copper Orchid project charter'])
