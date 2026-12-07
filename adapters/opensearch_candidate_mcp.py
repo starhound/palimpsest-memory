@@ -17,7 +17,8 @@ from mcp.types import ToolAnnotations
 
 def _summary(row: dict[str, Any]) -> dict[str, Any]:
     """Expose a deliberately small candidate result, never its internal links."""
-    return {key: row[key] for key in ("id", "status", "revision", "confirmation_sha256") if key in row}
+    return {key: row[key] for key in ("id", "status", "revision", "confirmation_sha256",
+                                      "authority_memory_id", "authority_revision", "authority_status") if key in row}
 
 
 def _inspection(row: dict[str, Any]) -> dict[str, Any]:
@@ -38,11 +39,12 @@ def register_candidate_tools(server: Any, candidate_service: Any = None, *,
         return ()
     if aggregate_store is None or candidate_service.aggregates is not aggregate_store:
         raise ValueError("candidate tools require their explicitly configured aggregate store")
-    if authority_store is not None:
-        if aggregate_store.backend.index == authority_store.backend.index:
-            raise ValueError("candidate aggregates must use a separate OpenSearch store")
-        if aggregate_store.scope != authority_store.scope:
-            raise ValueError("candidate aggregates must use the authority scope")
+    if authority_store is None:
+        raise ValueError("candidate tools require the configured memory authority")
+    if aggregate_store.backend.index == authority_store.backend.index:
+        raise ValueError("candidate aggregates must use a separate OpenSearch store")
+    if aggregate_store.scope != authority_store.scope:
+        raise ValueError("candidate aggregates must use the authority scope")
     if invoke is None or not callable(invoke):
         raise ValueError("candidate tools require the authenticated authority runner")
 
@@ -77,8 +79,17 @@ def register_candidate_tools(server: Any, candidate_service: Any = None, *,
     @server.tool(annotations=ToolAnnotations(readOnlyHint=False))
     async def candidate_approve(candidate_id: str, confirmed_content_sha256: str, request_id: str) -> dict:
         """Approve only the exact content confirmed by its SHA-256 digest."""
-        result = await call(partial(candidate_service.approve, candidate_id, confirmed_content_sha256,
-                                    actor=actor, request_id=request_id), operation="candidate_approve")
+        result = await call(partial(candidate_service.approve_authoritative, candidate_id, confirmed_content_sha256,
+                                    authority_store, actor=actor, request_id=request_id),
+                           operation="candidate_approve")
+        return _summary(result)
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=False))
+    async def candidate_recover(candidate_id: str, confirmed_content_sha256: str, request_id: str) -> dict:
+        """Resume an uncertain promotion using its original review request ID."""
+        result = await call(partial(candidate_service.recover_authoritative, candidate_id, confirmed_content_sha256,
+                                    authority_store, actor=actor, request_id=request_id),
+                           operation="candidate_recover")
         return _summary(result)
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=False))
@@ -88,4 +99,4 @@ def register_candidate_tools(server: Any, candidate_service: Any = None, *,
                             operation="candidate_reject")
         return _summary(result)
 
-    return ("candidate_capture", "candidate_inspect", "candidate_approve", "candidate_reject")
+    return ("candidate_capture", "candidate_inspect", "candidate_approve", "candidate_recover", "candidate_reject")

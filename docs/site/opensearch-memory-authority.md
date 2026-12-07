@@ -18,7 +18,7 @@ explicit `--db`, and rejects a separate vector selector.
 
 !!! warning "Evaluate before you depend on it"
     This is a bounded core, not SQLite feature parity. Retrieval attribution,
-    source connectors, document sync, ordinary recall of approved candidates and Hermes's automatic
+    source connectors, document sync and Hermes's automatic
     memory flows are not implemented here. Do not cut over a live Hermes
     profile or remove an existing SQLite store until the missing integration
     and migration paths are proven. See [Limitations and migration](#limitations-and-migration).
@@ -32,7 +32,7 @@ explicit `--db`, and rejects a separate vector selector.
 | Local database opened | Yes | No; the SQLite code path and refresh scheduler are not started |
 | Vector indexing | Optional derived projection selected separately | The `vector` field in the same authoritative document |
 | Main interfaces | Local CLI/Python, JSON HTTP, MCP, viewer | MCP HTTP (`/mcp`); separate, bounded read-only viewer bridge |
-| Capture/review candidates | Yes | Opt-in writer-only candidate queue; not integrated into ordinary recall or automatic capture |
+| Capture/review candidates | Yes | Opt-in writer-only candidate queue; approved items are promoted to ordinary authority records and hybrid recall; no automatic capture |
 | Source evidence and retrieval attribution | Yes | Opt-in evidence tools bind to current source revisions; ordinary recall does not return SQLite's provenance graph or retrieval attribution |
 | Correction history | Full correction lineage | Prior revisions since the history mapping upgrade; active-record inspection only |
 | Source connectors and document sync | Yes | No |
@@ -514,7 +514,7 @@ a bug and rotate the exposed credential.
 | Hybrid recall | Lexical, BSC and entity; optional embedding rerank of admitted candidates | Lexical, k-NN and entity candidate retrieval, then BSC fusion with provisional weights |
 | Browse and inspect | Yes | Yes, bounded |
 | Request-ID replay for creation | Yes | Yes, for creation only |
-| Capture turns and review candidates | Yes | Explicit candidate tools with a separate index; no automatic capture, consent workflow, or ordinary recall integration |
+| Capture turns and review candidates | Yes | Explicit candidate tools with a separate index; reviewed items promote into ordinary hybrid recall; no automatic capture, consent workflow, or principal ownership |
 | Evidence records, provenance graph, stale revalidation | Yes | Scoped evidence storage and bound revalidation are available; no provenance graph in ordinary recall |
 | Revision history | Yes | Retained for new corrections; no backfill for previously overwritten values |
 | Temporal recall | SQLite eligibility and ranking policies | Bounded vector-candidate recall via `as_of`, `overlap_start`, or `overlap_end` for revisions with stored validity and embeddings |
@@ -596,13 +596,25 @@ reconciled explicitly.
 ### Optional candidate queue
 
 Supply `--authority-candidate-index NAME` with `--storage-backend opensearch`
-to register `candidate_capture`, `candidate_inspect`, `candidate_approve`, and
-`candidate_reject`. Run the same configuration with `--initialize-authority`
-to initialize the two distinct indexes before starting the service. These
-tools require the write credential, including inspection. Approval binds a
-candidate's content digest and review receipt. This workflow does not put
-approved candidates into ordinary hybrid recall, ingest Hermes transcripts,
-or implement SQLite's consent and principal ownership policies.
+to register `candidate_capture`, `candidate_inspect`, `candidate_approve`,
+`candidate_recover`, and `candidate_reject`. Run the same configuration with
+`--initialize-authority` to initialize the two distinct indexes before starting
+the service. These tools require the write credential, including inspection.
+Approval binds the exact content digest and review receipt. After the candidate's
+review CAS, approval creates the ordinary authority record through the same
+vector-producing, create-only OpenSearch write/readback path as a direct memory;
+normal `memory_search_hybrid` can then retrieve it. Pending and rejected
+proposals are never written to the authority index.
+
+This is a cross-document workflow, **not a native atomic transaction**. If the
+process fails between candidate review and authority creation, call
+`candidate_recover` with the same candidate ID, confirmation digest, and original
+review request ID. If the authority write committed but its response was lost,
+the deterministic promotion request ID reads back that exact record. A forgotten
+record is terminal for that activation: recovery refuses rather than recreating
+it. This queue does not ingest Hermes transcripts or implement SQLite's consent
+and principal-ownership policies; corrections remain ordinary reviewed-memory
+corrections, not a replay of candidate activation.
 
 ### Structured BSC recall
 

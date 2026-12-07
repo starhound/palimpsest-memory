@@ -1,14 +1,16 @@
-import threading
 import os
-import uuid
+import threading
 import unittest
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 
-from palimpsest.opensearch_aggregate import OpenSearchAggregate, AggregateConflict
 from palimpsest.native_search_backends import NativeOpenSearchVectorStore
+from palimpsest.opensearch_aggregate import AggregateConflict, OpenSearchAggregate
+from palimpsest.opensearch_authority import OpenSearchAuthority
 from palimpsest.opensearch_candidates import OpenSearchCandidateService
 from tests.test_opensearch_aggregate import Fixture
+from tests.test_opensearch_authority import Embeddings, OpenSearchFixture
 
 
 class OpenSearchCandidateServiceTests(unittest.TestCase):
@@ -39,7 +41,84 @@ class OpenSearchCandidateServiceTests(unittest.TestCase):
             self.service.approve(rejected, "0" * 64, actor="reviewer", request_id="approve-rejected")
         self.assertEqual(self.service.recall([pending, rejected]), [])
 
-    def test_capture_retry_cannot_add_new_unconfirmed_facts(self):
+    def test_authoritative_promotion_is_recalled_by_normal_hybrid_search(self):
+        backend = OpenSearchFixture()
+        authority = OpenSearchAuthority(backend, Embeddings(), "synthetic", "candidate-test")
+        authority.initialize()
+        item = self.service.capture("authority-turn", "source", ["Orchid proposal is verified."],
+                                    request_id="authority-capture")["candidates"][0]
+        authority_calls = []
+        original = authority.remember
+
+        def uncertain_commit(*args, **kwargs):
+            result = original(*args, **kwargs)
+            authority_calls.append(result)
+            raise RuntimeError("response lost after authority commit")
+
+        with patch.object(authority, "remember", side_effect=uncertain_commit):
+            with self.assertRaisesRegex(RuntimeError, "response lost"):
+                self.service.approve_authoritative(item["id"], item["confirmation_sha256"], authority,
+                    actor="reviewer", request_id="authority-approve")
+        # Native write/readback committed before the simulated lost response, so
+        # the normally recallable authority record is already present.
+        self.assertEqual([hit["content"] for hit in authority.search("Orchid proposal", 5)],
+                         ["Orchid proposal is verified."])
+        promoted = self.service.recover_authoritative(item["id"], item["confirmation_sha256"], authority,
+                    actor="reviewer", request_id="authority-approve")
+        hits = authority.search("Orchid proposal", 5)
+        self.assertEqual([hit["content"] for hit in hits], ["Orchid proposal is verified."])
+        self.assertEqual(promoted["authority_memory_id"], hits[0]["id"])
+        self.assertEqual(len(backend.documents), 1)
+
+    def test_authority_unavailable_after_review_is_hidden_until_recovery(self):
+        authority = OpenSearchAuthority(OpenSearchFixture(), Embeddings(), "synthetic", "candidate-test")
+        authority.initialize()
+        item = self.service.capture("offline-turn", "source", ["Nocturne proposal is approved."],
+                                    request_id="offline-capture")["candidates"][0]
+        with patch.object(authority.embedder, "embed", side_effect=RuntimeError("embedding offline")):
+            with self.assertRaisesRegex(RuntimeError, "embedding offline"):
+                self.service.approve_authoritative(item["id"], item["confirmation_sha256"], authority,
+                    actor="reviewer", request_id="offline-approve")
+        self.assertEqual(authority.search("Nocturne proposal", 5), [])
+        recovered = self.service.recover_authoritative(item["id"], item["confirmation_sha256"], authority,
+                    actor="reviewer", request_id="offline-approve")
+        self.assertEqual(recovered["authority_status"], "active")
+        self.assertEqual([row["content"] for row in authority.search("Nocturne proposal", 5)],
+                         ["Nocturne proposal is approved."])
+
+    def test_authoritative_retry_does_not_replay_a_corrected_activation(self):
+        authority = OpenSearchAuthority(OpenSearchFixture(), Embeddings(), "synthetic", "candidate-test")
+        authority.initialize()
+        item = self.service.capture("correct-turn", "source", ["Orchid original proposal."],
+                                    request_id="correct-capture")["candidates"][0]
+        promoted = self.service.approve_authoritative(item["id"], item["confirmation_sha256"], authority,
+                    actor="reviewer", request_id="correct-approve")
+        corrected = authority.correct(promoted["authority_memory_id"], "Orchid corrected statement.",
+                                      "user-correction", 1)
+        self.assertEqual(corrected["revision"], 2)
+        with self.assertRaisesRegex(ValueError, "request id is already bound"):
+            self.service.recover_authoritative(item["id"], item["confirmation_sha256"], authority,
+                    actor="reviewer", request_id="correct-approve")
+        self.assertEqual(authority.inspect(promoted["authority_memory_id"])["content"],
+                         "Orchid corrected statement.")
+
+    def test_authoritative_retry_never_recreates_a_forgotten_promotion(self):
+        authority = OpenSearchAuthority(OpenSearchFixture(), Embeddings(), "synthetic", "candidate-test")
+        authority.initialize()
+        item = self.service.capture("forget-turn", "source", ["Orchid remembered proposal."],
+                                    request_id="forget-capture")["candidates"][0]
+        promoted = self.service.approve_authoritative(item["id"], item["confirmation_sha256"], authority,
+                    actor="reviewer", request_id="forget-approve")
+        memory_id = promoted["authority_memory_id"]
+        authority.forget(memory_id, 1)
+        with self.assertRaisesRegex(ValueError, "request id is already bound"):
+            self.service.recover_authoritative(item["id"], item["confirmation_sha256"], authority,
+                    actor="reviewer", request_id="forget-approve")
+        with self.assertRaisesRegex(ValueError, "memory not available"):
+            authority.inspect(memory_id)
+        self.assertEqual(authority.search("Orchid remembered", 5), [])
+
+    def test_capture_replay_cannot_add_new_unconfirmed_facts(self):
         self.service.capture('turn-1', 'source', ['first proposal'], request_id='capture')
         with self.assertRaises(AggregateConflict):
             self.service.capture('turn-1', 'source', ['substituted proposal'], request_id='capture')
@@ -126,6 +205,32 @@ class LiveCandidateServiceTests(unittest.TestCase):
             self.assertEqual(self.service.recall([candidate["id"]]), [])
             self.service.approve(candidate["id"], candidate["confirmation_sha256"], actor="reviewer", request_id="live-approve")
             self.assertEqual([hit["content"] for hit in self.service.recall([candidate["id"]])], ["synthetic approved statement"])
+    def test_live_authority_promotion_uses_normal_search_and_forget_is_terminal(self):
+        authority_index = "palimpsest-candidate-authority-" + uuid.uuid4().hex
+        authority_backend = NativeOpenSearchVectorStore(f"http://127.0.0.1:{int(_PORT)}", authority_index, 2)
+        root = authority_backend._request("GET", "/", root=True)
+        self.assertEqual(root["cluster_name"], "palimpsest-authority-contract-test")
+        template = "/_index_template/" + authority_index
+        self.addCleanup(authority_backend._request, "DELETE", template, root=True, allow_not_found=True)
+        self.assertIs(authority_backend._request("PUT", template, {
+            "index_patterns": [authority_index], "template": {"settings": {"number_of_replicas": 0}},
+        }, root=True).get("acknowledged"), True)
+        self.addCleanup(authority_backend._request, "DELETE", "", allow_not_found=True)
+        authority = OpenSearchAuthority(authority_backend, Embeddings(), "candidate-service-test", "synthetic-review")
+        authority.initialize()
+        with patch("sqlite3.connect", side_effect=AssertionError("SQLite forbidden")):
+            candidate = self.service.capture("live-authority-turn", "synthetic source",
+                ["Orchid live authority candidate"], request_id="live-authority-capture")["candidates"][0]
+            self.assertEqual(authority.search("Orchid live authority candidate", 5), [])
+            promoted = self.service.approve_authoritative(candidate["id"], candidate["confirmation_sha256"],
+                authority, actor="reviewer", request_id="live-authority-approve")
+            hits = authority.search("Orchid live authority candidate", 5)
+            self.assertIn(promoted["authority_memory_id"], [hit["id"] for hit in hits])
+            authority.forget(promoted["authority_memory_id"], 1)
+            with self.assertRaisesRegex(ValueError, "request id is already bound"):
+                self.service.recover_authoritative(candidate["id"], candidate["confirmation_sha256"],
+                    authority, actor="reviewer", request_id="live-authority-approve")
+            self.assertEqual(authority.search("Orchid live authority candidate", 5), [])
 
 
 if __name__ == "__main__":

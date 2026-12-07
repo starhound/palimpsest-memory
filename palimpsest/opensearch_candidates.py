@@ -112,6 +112,31 @@ class OpenSearchCandidateService:
         self._activate_memory(candidate_id)
         return self._candidate(reviewed)
 
+    def approve_authoritative(self, candidate_id: str, confirmed_content_sha256: str, authority: Any, *,
+                              actor: str, request_id: str) -> dict[str, Any]:
+        """Review, then create/read back the ordinary authority record.
+
+        Candidate review and authoritative memory are separate OpenSearch documents
+        and cannot commit atomically. The deterministic authority request id makes
+        retry safe after an uncertain response; a forgotten record stays forgotten.
+        """
+        if (authority.namespace, authority.workspace) != (self.aggregates.namespace, self.aggregates.workspace):
+            raise ValueError("candidate and memory authority scopes must match")
+        reviewed = self.approve(candidate_id, confirmed_content_sha256, actor=actor, request_id=request_id)
+        promotion_request_id = "candidate-promotion:" + candidate_id
+        memory = authority.remember(reviewed["content"], "candidate-review:" + candidate_id,
+                                    "general", request_id=promotion_request_id)
+        if memory.get("content") != reviewed["content"] or memory.get("status") != "active":
+            raise RuntimeError("authoritative promotion readback did not match reviewed content")
+        return {**reviewed, "authority_memory_id": memory["id"],
+                "authority_revision": memory["revision"], "authority_status": memory["status"]}
+
+    def recover_authoritative(self, candidate_id: str, confirmed_content_sha256: str, authority: Any, *,
+                              actor: str, request_id: str) -> dict[str, Any]:
+        """Resume the same reviewed promotion; pass the original review request id."""
+        return self.approve_authoritative(candidate_id, confirmed_content_sha256, authority,
+                                         actor=actor, request_id=request_id)
+
     def _activate_memory(self, candidate_id: str) -> None:
         candidate = self.aggregates.get(candidate_id)
         if candidate["status"] != "reviewed":
