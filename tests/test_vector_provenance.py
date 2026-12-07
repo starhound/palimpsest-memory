@@ -6,13 +6,17 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from palimpsest.embedding_provider import RemoteGPUEmbeddingProvider, EmbeddingProviderError
+from palimpsest.embedding_provider import (
+    EmbeddingProviderError,
+    RemoteGPUEmbeddingProvider,
+)
 from palimpsest.research import ResearchLayer
 from palimpsest.service import Service
 from palimpsest.store import Store
 from palimpsest.vector_adapters import RemoteVectorAdapter
 from palimpsest.vector_identity import GENERATION_POLICY, identity
 from palimpsest.vector_store import SQLiteVectorStore
+from tests.embedding_transport_fixture import embedding_response
 from tests.retention_fixtures import remember_verified
 
 
@@ -325,7 +329,6 @@ class VectorProvenanceTests(unittest.TestCase):
                 self.assertEqual(self.backend.db.execute('SELECT vector,metadata FROM palimpsest_vectors').fetchone(), before)
 
     def test_provider_malformed_response_model_indices_dimensions_and_norm(self):
-        provider = RemoteGPUEmbeddingProvider('http://127.0.0.1:9', 'stub-v1')
         documents = [
             {'model': 'other', 'data': [{'index': 0, 'embedding': [1, 0]}]},
             {'data': [{'index': 1, 'embedding': [1, 0]}]},
@@ -336,11 +339,10 @@ class VectorProvenanceTests(unittest.TestCase):
         ]
         for document in documents:
             with self.subTest(document=document):
-                response = SimpleNamespace(read=lambda: json.dumps(document).encode())
-                context = unittest.mock.MagicMock()
-                context.__enter__.return_value = response
-                with patch('palimpsest.embedding_provider.urlopen', return_value=context):
-                    with self.assertRaises(EmbeddingProviderError):
+                provider = RemoteGPUEmbeddingProvider('http://127.0.0.1:9', 'stub-v1')
+                response = embedding_response(json.dumps(document).encode())
+                with patch('palimpsest.embedding_provider.urlopen', return_value=response):
+                    with self.assertRaisesRegex(EmbeddingProviderError, '^embedding provider returned invalid data$'):
                         provider.embed(['one', 'two'] if len(document['data']) == 2 else ['one'])
                 self.assertIsNone(provider._dimension)
 

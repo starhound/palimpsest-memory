@@ -1,24 +1,25 @@
 """Disposable real Service + authenticated HTTP + dashboard settings acceptance."""
-from contextlib import closing
-from concurrent.futures import ThreadPoolExecutor
 import http.cookiejar
-from adapters.http_admission import BoundedHTTPServer as ThreadingHTTPServer
 import json
 import os
-from pathlib import Path
 import tempfile
 import threading
 import unittest
-from unittest.mock import patch
 import urllib.error
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
+from pathlib import Path
+from unittest.mock import patch
 
 from adapters.global_http import APIHandler
+from adapters.http_admission import BoundedHTTPServer as ThreadingHTTPServer
 from adapters.local_ui import Backend, Viewer
 from contracts.operations import ContractError, IdempotencyConflict
 from palimpsest.embedding_provider import RemoteGPUEmbeddingProvider
 from palimpsest.service import Service
 from palimpsest.store import Store
+from tests.embedding_transport_fixture import embedding_response
 
 
 class SettingsTests(unittest.TestCase):
@@ -50,8 +51,8 @@ class SettingsTests(unittest.TestCase):
         self.assertEqual(result['outcome'],'applied');self.assertFalse(result['staged']);self.assertFalse(result['restart_required'])
         self.assertEqual(result['version'],self.read()['version'])
         # Actual existing request path consumes the new timeout; no real network.
-        import io
-        with patch('palimpsest.embedding_provider.urlopen',return_value=io.BytesIO(b'{"data":[{"index":0,"embedding":[1,0]}]}')) as call:
+        response = embedding_response(b'{"data":[{"index":0,"embedding":[1,0]}]}')
+        with patch('palimpsest.embedding_provider.urlopen', return_value=response) as call:
             self.provider.embed(['disposable'])
         self.assertEqual(call.call_args.kwargs['timeout'],2.5)
         self.assertEqual(self.provider.recovery_timeout,12)
