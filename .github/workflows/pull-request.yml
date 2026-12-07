@@ -40,7 +40,7 @@ jobs:
           tar -xzf "$runtime/$archive" -C "$runtime"
           sudo sysctl -w vm.max_map_count=262144
           "$runtime/opensearch-3.9.0/bin/opensearch" \
-            -Ecluster.name=palimpsest-authority-contract-test \
+            -Ecluster.name=palimpsest-authority-contract-test -Enode.name=disposable-contract-node \
             -Enetwork.host=127.0.0.1 -Ehttp.port="$PALIMPSEST_TEST_OPENSEARCH_PORT" \
             -Etransport.port=19373 -Ediscovery.type=single-node \
             -Eplugins.security.disabled=true -Epath.data="$runtime/data" \
@@ -65,7 +65,8 @@ jobs:
             tests.test_opensearch_authority_temporal tests.test_opensearch_aggregate_live \
             tests.test_opensearch_candidates tests.test_opensearch_hms_live \
             tests.test_opensearch_provenance tests.test_opensearch_credentials_live \
-            tests.test_opensearch_document_sync_live -v
+            tests.test_opensearch_document_sync_live tests.test_opensearch_audit_live \
+            tests.test_sqlite_authority_import_live -v
 
   benchmark-reproducibility:
     runs-on: ${{ vars.PALIMPSEST_CI_RUNNER || 'ubuntu-24.04' }}

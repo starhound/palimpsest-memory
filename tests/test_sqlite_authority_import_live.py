@@ -1,0 +1,43 @@
+"""Opt-in import into a unique index on the identified disposable node."""
+import os
+import tempfile
+import unittest
+import uuid
+from pathlib import Path
+
+from palimpsest.native_search_backends import NativeOpenSearchVectorStore
+from palimpsest.opensearch_authority import OpenSearchAuthority
+from palimpsest.sqlite_authority_import import import_current_records
+from palimpsest.sqlite_opensearch_migration import deterministic_id
+from tests.test_opensearch_authority import Embeddings
+from tests.test_sqlite_opensearch_migration import source_db
+
+PORT = os.environ.get('PALIMPSEST_TEST_OPENSEARCH_PORT', '')
+
+
+@unittest.skipUnless(PORT, 'disposable OpenSearch opt-in required')
+class LiveImportTests(unittest.TestCase):
+    def test_import_replay_and_authority_read(self):
+        self.assertTrue(PORT.isascii() and PORT.isdecimal() and 1 <= int(PORT) <= 65535)
+        index = 'palimpsest-import-' + uuid.uuid4().hex
+        backend = NativeOpenSearchVectorStore(f'http://127.0.0.1:{int(PORT)}', index, 2)
+        root = backend._request('GET', '/', root=True)
+        self.assertEqual(root.get('cluster_name'), 'palimpsest-authority-contract-test')
+        self.assertEqual(root.get('name'), 'disposable-contract-node')
+        self.assertEqual(root.get('version', {}).get('distribution'), 'opensearch')
+        authority = OpenSearchAuthority(backend, Embeddings(), 'synthetic-n', 'synthetic-w')
+        created = backend._request('PUT', '', {'settings': {'index': {'knn': True,
+            'knn.derived_source.enabled': False, 'number_of_replicas': 0}}, 'mappings': authority._mapping()})
+        self.assertIs(created.get('acknowledged'), True)
+        self.addCleanup(backend._request, 'DELETE', '')
+        with tempfile.TemporaryDirectory() as tmp:
+            source, checkpoint = Path(tmp) / 'source.db', Path(tmp) / 'checkpoint.json'
+            source_db(source, [('m1', 'synthetic-n', 'synthetic-w', 'Copper Orchid', 'fixture', 'fact', 'active', '2026-01-01T00:00:00Z')])
+            before = source.read_bytes()
+            self.assertEqual(import_current_records(source, authority, checkpoint_path=checkpoint, dry_run=True)['planned_count'], 1)
+            self.assertFalse(checkpoint.exists())
+            self.assertEqual(import_current_records(source, authority, checkpoint_path=checkpoint)['verified_count'], 1)
+            self.assertEqual(import_current_records(source, authority, checkpoint_path=checkpoint)['remote_count'], 1)
+            ident = deterministic_id('source-fixture-1', 'synthetic-n', 'synthetic-w', 'm1')
+            self.assertEqual(authority.inspect(ident)['content'], 'Copper Orchid')
+            self.assertEqual(source.read_bytes(), before)

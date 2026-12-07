@@ -1,0 +1,100 @@
+import json
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from palimpsest.opensearch_authority import OpenSearchAuthority
+from palimpsest.sqlite_authority_import import import_current_records
+from palimpsest.sqlite_opensearch_migration import MigrationRefused, deterministic_id
+from tests.test_opensearch_authority import Embeddings, OpenSearchFixture
+from tests.test_sqlite_opensearch_migration import source_db
+
+
+class ImportBackend(OpenSearchFixture):
+    def _request(self, method, path, body=None, **kwargs):
+        if path == '/_count':
+            return {'count': len(self.documents), '_shards': {'failed': 0}}
+        return super()._request(method, path, body, **kwargs)
+
+
+class ImportTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.source = Path(tmp.name) / 'source.db'
+        self.checkpoint = Path(tmp.name) / 'checkpoint.json'
+        source_db(self.source, [('m1', 'n', 'w', 'Copper Orchid', 'test', 'fact', 'active', '2026-01-01T00:00:00Z'),
+                                ('m2', 'n', 'w', 'Other fact', 'test', 'general', 'active', '2026-01-01T00:00:00Z')])
+        self.backend = ImportBackend()
+        self.authority = OpenSearchAuthority(self.backend, Embeddings(), 'n', 'w')
+        self.authority.initialize()
+
+    def run_import(self, **kwargs):
+        return import_current_records(self.source, self.authority, checkpoint_path=self.checkpoint, **kwargs)
+
+    def test_current_fact_import_is_readable_by_authority_and_replays(self):
+        before = self.source.read_bytes()
+        report = self.run_import()
+        ident = deterministic_id('source-fixture-1', 'n', 'w', 'm1')
+        self.assertEqual(report['verified_count'], 2)
+        self.assertEqual(self.authority.inspect(ident)['content'], 'Copper Orchid')
+        self.assertEqual(self.authority.inspect(ident)['updated_at'], '2026-01-01T00:00:00Z')
+        self.assertEqual(self.run_import()['verified_count'], 2)
+        self.assertEqual(self.backend.next_sequence, 2)
+        self.assertEqual(self.source.read_bytes(), before)
+
+    def test_dry_run_does_not_write_or_change_checkpoint(self):
+        self.checkpoint.write_text('sentinel')
+        with self.assertRaises(MigrationRefused):
+            self.run_import(dry_run=True)
+        self.assertEqual(self.checkpoint.read_text(), 'sentinel')
+        self.checkpoint.unlink()
+        self.assertEqual(self.run_import(dry_run=True)['planned_count'], 2)
+        self.assertFalse(self.checkpoint.exists())
+        self.assertEqual(self.backend.documents, {})
+
+    def test_interruption_after_write_resumes_without_duplicate(self):
+        write = self.authority._write
+        def interrupt(*args):
+            write(*args)
+            raise OSError('lost acknowledgment')
+        with patch.object(self.authority, '_write', side_effect=interrupt):
+            with self.assertRaises(OSError):
+                self.run_import(batch_size=1)
+        self.assertEqual(json.loads(self.checkpoint.read_text())['cursor'], 0)
+        self.assertEqual(self.run_import(batch_size=1)['verified_count'], 2)
+        self.assertEqual(self.backend.next_sequence, 2)
+
+    def test_modified_destination_refuses_exact_readback(self):
+        self.run_import()
+        ident = deterministic_id('source-fixture-1', 'n', 'w', 'm1')
+        self.backend.documents[ident]['_source']['vector'] = [0., 1.]
+        with self.assertRaisesRegex(MigrationRefused, 'readback mismatch'):
+            self.run_import()
+
+    def test_unsupported_history_refused_before_writes(self):
+        with sqlite3.connect(self.source) as db:
+            db.execute('CREATE TABLE correction_events(id TEXT)')
+            db.execute("INSERT INTO correction_events VALUES ('1')")
+        with self.assertRaises(MigrationRefused):
+            self.run_import()
+        self.assertEqual(self.backend.documents, {})
+        self.assertFalse(self.checkpoint.exists())
+
+    def test_checkpoint_cannot_overwrite_source(self):
+        before = self.source.read_bytes()
+        sidecar = Path(str(self.source) + '-wal')
+        with self.assertRaises(MigrationRefused):
+            import_current_records(self.source, self.authority, checkpoint_path=sidecar)
+        self.assertFalse(sidecar.exists())
+        self.assertEqual(self.source.read_bytes(), before)
+        self.assertEqual(self.backend.documents, {})
+
+    def test_changed_destination_identity_rejected(self):
+        self.run_import()
+        self.backend.index_uuid = 'index-b'
+        new_authority = OpenSearchAuthority(self.backend, Embeddings(), 'n', 'w')
+        with self.assertRaises(MigrationRefused):
+            import_current_records(self.source, new_authority, checkpoint_path=self.checkpoint)

@@ -135,6 +135,22 @@ class OpenSearchAuditChain:
                                            request_id="audit-append-" + record["request_id"])
             except AggregateConflict:
                 continue
+            except RuntimeError:
+                # A concurrent append may advance the aggregate after our CAS
+                # commits but before its strict readback. Resolve that
+                # ambiguous acknowledgment by request id; never report success
+                # unless the exact append is present in the authoritative chain.
+                confirmed = self._load()
+                if confirmed is not None:
+                    for saved in confirmed["payload"]["events"]:
+                        if saved.get("request_id") == record["request_id"]:
+                            same_request = all(saved.get(k) == record[k] for k in (
+                                "request_id", "principal", "operation", "resource", "outcome", "details"))
+                            if not same_request:
+                                raise AggregateConflict("audit request id already bound") from None
+                            return {"sequence": saved["sequence"], "entry_hash": saved["entry_hash"],
+                                    "previous_hash": saved["previous_hash"]}
+                raise
             return {"sequence": seq, "entry_hash": record["entry_hash"], "previous_hash": previous}
         raise AggregateConflict("audit append contention exceeded retry bound")
 

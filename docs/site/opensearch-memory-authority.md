@@ -520,10 +520,10 @@ a bug and rotate the exposed credential.
 | Temporal recall | SQLite eligibility and ranking policies | Bounded vector-candidate recall via `as_of`, `overlap_start`, or `overlap_end` for revisions with stored validity and embeddings |
 | Retrieval attribution | Yes | No |
 | Retention preview/execute and expiry | Yes | Bounded preview and per-record conditional writes; partial batches are reported, not rolled back |
-| Source connectors and `memory_doc_sync` | Yes | No |
-| Scoped audit chain and checkpoints | Yes | No |
+| Source connectors and `memory_doc_sync` | Yes | Library-only local Git snapshot sync and ACL-checked document reads; no equivalent `memory_doc_sync` or ordinary recall integration |
+| Scoped audit chain and checkpoints | Yes | Library support for scoped append, verification and signed checkpoints; authority MCP writes do not append to that chain |
 | SQLite schema migrations | Yes | Not applicable; mapping is fixed |
-| Credential provisioning/rotation API | Yes | No; tokens are process configuration |
+| Credential provisioning/rotation API | Yes | Native registry tools in custom apps that inject the registry adapter; the standard CLI still uses process-configured tokens |
 | JSON HTTP `/v1/dispatch` and full viewer backend | Yes | No; separate read-only MCP viewer bridge only |
 | Supervised drain | Yes | No |
 | Hermes built-in/background memory flows | Yes, against SQLite | **Not shipped; local-only integration** |
@@ -538,12 +538,15 @@ unimplemented work.
 
 ### Migration
 
-There is a limited current-record export to a dedicated export index, not an
-authority import. There is no supported automatic migration, backfill, dual-write or fallback
-path from SQLite to this mode. Nothing copies facts, vectors, evidence,
-candidates, history or credentials into the index. Pointing the authority
-process at SQLite's derived vector index is wrong: that index is a projection,
-not an authority corpus, and it will fail the mapping checks.
+The current-record export writes to a dedicated export index. A separate
+operator-only Python entry point, `palimpsest.sqlite_authority_import.import_current_records`,
+imports a supported subset of scoped current facts into a pre-initialized,
+dedicated authority index. Fence source and destination writers, use a separate
+checkpoint path, and dry-run first. The import refuses unsupported state rather
+than copying history, evidence, candidates or credentials. It re-embeds facts;
+a resumed import fails closed if regenerated embeddings differ at readback.
+There is no automatic migration, dual-write, or fallback. A SQLite derived
+vector index is not an authority corpus and will fail the mapping checks.
 
 If you are evaluating a future cutover:
 
