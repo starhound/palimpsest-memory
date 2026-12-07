@@ -367,13 +367,13 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
     @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
     async def memory_bsc_association_recall(subject: str, relation: str, limit: StrictInt = 5,
                                             prefetch: bool = False) -> dict:
-        """Recall an explicit, current association with a materialized BSC projection."""
+        """Recall an explicit, current association without requiring a stored BSC projection."""
         return await run(association, subject, relation, limit, prefetch)
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
     async def memory_bsc_sequence_recall(episode: str, limit: StrictInt = 32, prefetch: bool = False,
                                          from_position: Annotated[int, Field(ge=0, le=255, strict=True)] = 0) -> dict:
-        """Recall explicit, current sequence steps with materialized BSC projections."""
+        """Recall explicit, current sequence steps without requiring stored BSC projections."""
         return await run(sequence, episode, limit, prefetch, from_position)
 
     if audit_chain is not None:

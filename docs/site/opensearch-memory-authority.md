@@ -963,17 +963,18 @@ corrections, not a replay of candidate activation.
 ### Structured BSC recall
 
 A writer can call `memory_bsc_project_source` with the ID of a current,
-explicitly structured memory to materialize its BSC projection. Readers can
-call `memory_bsc_association_recall` and `memory_bsc_sequence_recall`; both
-revalidate the source revision before returning it. Project a corrected source
-again before expecting its new revision in structured recall. The separate
+explicitly structured memory to materialize its BSC projection. Materialization
+is optional for `memory_bsc_association_recall` and `memory_bsc_sequence_recall`.
+Both readers revalidate the source revision before returning it. On a confirmed
+projection miss, they can derive the binding in memory from an already-admitted
+current literal. Recall never creates or repairs projections, and malformed or
+contradictory readback is not treated as a miss. The separate
 `-bsc` index stores derived bindings and digests, not literal role fields.
 Its credentials and index settings must allow explicit creation and writes.
 Suppression of stale or forgotten sources does not erase derived vectors.
 Both recall packets report the literal contract `version` and the configured
 `candidate_limit` (20 for native OpenSearch, 64 for SQLite). The shared fields
-do not imply identical candidate discovery, projection requirements, or
-exhaustive results.
+do not imply identical candidate discovery or exhaustive results.
 
 ### Optional evidence index
 

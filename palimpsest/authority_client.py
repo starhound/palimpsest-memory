@@ -139,7 +139,7 @@ class AuthorityClient:
 
     def bsc_sequence_recall(self, episode: str, *, limit: int = 32, prefetch: bool = False,
                             from_position: int = 0) -> dict:
-        """Recall projected sequence evidence from an inclusive native position (0-255)."""
+        """Recall current literal sequence evidence from an inclusive native position (0-255)."""
         return self.call('memory_bsc_sequence_recall', {
             'episode': episode, 'limit': limit, 'prefetch': prefetch, 'from_position': from_position,
         })
