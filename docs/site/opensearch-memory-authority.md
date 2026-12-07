@@ -668,14 +668,16 @@ Native discovery already caps candidates with a sentinel hit in
 other revisions can consume that budget. Do not attach the current graph to
 historical results or expose the internal temporal join as a fallback.
 
-### Literal BSC associations
+### Literal BSC associations and sequences
 
 With the optional literal BSC service enabled, `AuthorityClient` exposes
-`bsc_put_association(...)` and `bsc_query_association(...)`. The client verifies
-its configured authority scope and dedicated write or read role before calling
-the respective native MCP tool. Use a stable `request_id` for a retryable put.
-Association queries return the native `result` envelope. When the service is
-disabled, calls fail rather than falling back to another backend.
+`bsc_put_association(...)`, `bsc_query_association(...)`,
+`bsc_put_sequence(...)`, and `bsc_query_sequence(...)`. The client verifies its
+configured authority scope and dedicated write or read role before calling the
+respective native MCP tool. Use a stable `request_id` for a retryable put.
+Literal association and sequence queries return the native `result` envelope.
+When the service is disabled, calls fail rather than falling back to another
+backend.
 
 ### Strict policy for linked literal BSC projections
 

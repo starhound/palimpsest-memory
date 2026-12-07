@@ -55,6 +55,28 @@ def authority_fixture(override=None, redirect=None):
             thread.join()
 
 
+@contextmanager
+def native_authority_listener(app, uvicorn):
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
+        listener.bind(('127.0.0.1', 0))
+        host, port = listener.getsockname()
+        server = uvicorn.Server(uvicorn.Config(app, host=host, port=port, log_level='critical'))
+        task = threading.Thread(target=server.run, kwargs={'sockets': [listener]}, daemon=True)
+        task.start()
+        try:
+            deadline = time.monotonic() + 5
+            while not server.started and task.is_alive() and time.monotonic() < deadline:
+                time.sleep(.01)
+            if not server.started:
+                raise AssertionError('disposable native MCP listener did not start')
+            yield f'http://{host}:{port}/mcp'
+        finally:
+            server.should_exit = True
+            task.join(5)
+            if task.is_alive():
+                raise AssertionError('disposable listener did not stop')
+
+
 class AuthorityClientTests(unittest.TestCase):
     def client(self, url, write: str | None = 'w' * 32):
         return AuthorityClient(url, 'agent/default', 'profile', 'r' * 32, write, timeout=2)
@@ -76,6 +98,23 @@ class AuthorityClientTests(unittest.TestCase):
                 with self.assertRaises(AuthorityClientError):
                     self.client(url).forget('x', expected_revision=1)
                 self.assertEqual([call[2] for call in calls], ['memory_health'])
+
+    @staticmethod
+    def wire_calls(opened):
+        return [(request.get_header('Authorization'), json.loads(request.data)['params'])
+                for (request,), _ in opened.call_args_list]
+
+    def test_literal_sequence_query_requires_exact_scope_and_read_role(self):
+        tool = 'memory_bsc_query_sequence'
+        arguments = {'sequence': ['one', 'two'], 'dimensions': 256}
+        for health in ({'namespace': 'agent/other'}, {'workspace': 'other'}, {'credential_role': 'write'}):
+            with self.subTest(health=health), authority_fixture(health) as (url, calls):
+                client = self.client(url)
+                with self.assertRaises(AuthorityClientError):
+                    client.call(tool, arguments)
+                with self.assertRaises(AuthorityClientError):
+                    client.bsc_query_sequence(**arguments)
+                self.assertEqual(calls, [('/mcp', 'Bearer ' + 'r' * 32, 'memory_health')] * 2)
 
     def test_read_only_client_cannot_dispatch_a_write(self):
         with authority_fixture() as (url, calls):
@@ -119,21 +158,9 @@ class AuthorityClientTests(unittest.TestCase):
         repo.initialize()
         app = create_authority_app(store, AuthorityCredentials('r' * 32, 'w' * 32, scope[1]),
                                    literal_bsc=OpenSearchLiteralBSC(repo, store))
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
-            listener.bind(('127.0.0.1', 0))
-            host, port = listener.getsockname()
-            server = uvicorn.Server(uvicorn.Config(app, host=host, port=port, log_level='critical'))
-            task = threading.Thread(target=server.run, kwargs={'sockets': [listener]}, daemon=True)
-            task.start()
-            sqlite_guard = None
-            try:
-                deadline = time.monotonic() + 5
-                while not server.started and task.is_alive() and time.monotonic() < deadline:
-                    time.sleep(.01)
-                self.assertTrue(server.started, 'disposable native MCP listener did not start')
-                sqlite_guard = patch('sqlite3.connect', side_effect=AssertionError('native authority used SQLite'))
-                sqlite_guard.start()
-                client = self.client(f'http://{host}:{port}/mcp')
+        with native_authority_listener(app, uvicorn) as url:
+            with patch('sqlite3.connect', side_effect=AssertionError('native authority used SQLite')):
+                client = self.client(url)
                 self.assertEqual(client.health()['credential_role'], 'read')
                 self.assertEqual(client.health(write=True)['credential_role'], 'write')
                 self.assertEqual(client.retention_receipt('missing-fixture-request')['status'], 'not_found')
@@ -173,9 +200,27 @@ class AuthorityClientTests(unittest.TestCase):
                 self.assertEqual(client.call('memory_bsc_put_association', put), projection)
                 query = {'subject': 'Tin Petal', 'relation': 'owner', 'candidates': ['Mira'], 'dimensions': 256}
                 self.assertEqual(client.call('memory_bsc_query_association', query), {'result': [['Mira', 1.0]]})
-                seq = client.call('memory_bsc_put_sequence', {'items': ['one', 'two'], 'dimensions': 256})
-                matched = client.call('memory_bsc_query_sequence', {'sequence': ['one', 'two'], 'dimensions': 256})
-                self.assertEqual(matched['result'][0]['id'], seq['id'])
+                sequence = ['one', 'two']
+                seq = client.bsc_put_sequence(sequence, dimensions=256)
+                reader = self.client(url, write=None)
+                with patch.object(reader._opener, 'open', wraps=reader._opener.open) as opened:
+                    matched = reader.bsc_query_sequence(sequence, dimensions=256)
+                    self.assertEqual(matched, {'result': [{
+                        'id': seq['id'], 'score': 1.0, 'items': sequence, 'memory_id': None,
+                        'created_at': repo.get(seq['id'])['created_at'],
+                    }]})
+                    self.assertEqual(reader.bsc_query_sequence(sequence), {'result': []})
+                    with self.assertRaises(AuthorityClientError):
+                        reader.bsc_query_sequence(sequence, dimensions=255)
+                bearer = 'Bearer ' + 'r' * 32
+                health = (bearer, {'name': 'memory_health', 'arguments': {}})
+                self.assertEqual(self.wire_calls(opened), [
+                    call for dimensions in (256, 8192, 255) for call in (
+                        health, (bearer, {'name': 'memory_bsc_query_sequence', 'arguments': {
+                            'sequence': sequence, 'dimensions': dimensions,
+                        }}),
+                    )
+                ])
                 client.set_retention(record, expires_at='2024-01-01T00:00:00Z', expected_revision=2)
                 self.assertEqual(client.call('memory_bsc_query_association', query), {'result': []})
                 preview = client.retention_preview(now='2024-01-02T00:00:00Z')
@@ -184,12 +229,40 @@ class AuthorityClientTests(unittest.TestCase):
                 self.assertEqual(client.retention_execute(**execution)['counts'], {'tombstoned': 1})
                 self.assertEqual(client.retention_receipt(execution['request_id'])['status'], 'applied')
                 self.assertFalse(client.call('memory_search_hybrid', {'query': 'Tin Petal'})['results'])
-            finally:
-                if sqlite_guard:
-                    sqlite_guard.stop()
-                server.should_exit = True
-                task.join(5)
-                self.assertFalse(task.is_alive(), 'disposable listener did not stop')
+
+    def test_native_literal_sequence_query_fails_closed_when_disabled(self):
+        try:
+            import uvicorn
+
+            from adapters.opensearch_authority_mcp import (
+                AuthorityCredentials,
+                create_authority_app,
+            )
+        except ModuleNotFoundError as error:
+            if error.name in {'mcp', 'uvicorn'}:
+                self.skipTest('install the MCP extra to exercise the real HTTP envelope')
+            raise
+        from palimpsest.opensearch_authority import OpenSearchAuthority
+        from tests.test_opensearch_authority import Embeddings
+        from tests.test_opensearch_retention_receipt import ReceiptFixture
+
+        scope = ('agent/default', 'profile')
+        store = OpenSearchAuthority(ReceiptFixture(), Embeddings(), *scope)
+        store.initialize()
+        app = create_authority_app(store, AuthorityCredentials('r' * 32, 'w' * 32, scope[1]))
+        with native_authority_listener(app, uvicorn) as url:
+            client = self.client(url)
+            with patch('sqlite3.connect', side_effect=AssertionError('native authority used SQLite')), \
+                    patch.object(client._opener, 'open', wraps=client._opener.open) as opened:
+                with self.assertRaises(AuthorityClientError):
+                    client.bsc_query_sequence(['one', 'two'])
+            bearer = 'Bearer ' + 'r' * 32
+            self.assertEqual(self.wire_calls(opened), [
+                (bearer, {'name': 'memory_health', 'arguments': {}}),
+                (bearer, {'name': 'memory_bsc_query_sequence', 'arguments': {
+                    'sequence': ['one', 'two'], 'dimensions': 8192,
+                }}),
+            ])
 
     def test_rejects_remote_and_credential_bearing_urls(self):
         for url in ('http://example.invalid/mcp', 'http://localhost.example.invalid/mcp',
