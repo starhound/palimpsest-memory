@@ -1,4 +1,4 @@
-"""Real POSIX supervisor and HTTP transport, with only a synthetic native backend."""
+"""Real POSIX supervisor and HTTP transport, with synthetic and live native backends."""
 import asyncio
 import http.client
 import json
@@ -11,16 +11,20 @@ import tempfile
 import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
+from uuid import uuid4
 
+from palimpsest.native_search_backends import NativeOpenSearchVectorStore
 from palimpsest.opensearch_authority import PREFIX, OpenSearchAuthority
 from tests.test_opensearch_authority import Embeddings, OpenSearchFixture
 
 ROOT = Path(__file__).resolve().parents[1]
 READ = 'synthetic-drain-reader-' + 'r' * 32
 WRITE = 'synthetic-drain-writer-' + 'w' * 32
+LIVE_PORT = os.environ.get('PALIMPSEST_TEST_OPENSEARCH_PORT')
 
 
 def install_fixture():
@@ -44,29 +48,42 @@ def install_fixture():
         while not (root / 'release').exists():
             time.sleep(0.01)
 
-    class Backend(OpenSearchFixture):
-        def _request(self, method, path, body=None, **kwargs):
-            create = method == 'PUT' and path.startswith('/_create/')
-            if create:
-                with (root / 'create-attempts').open('a', encoding='utf-8') as attempts:
-                    attempts.write(path + '\n')
-            result = super()._request(method, path, body, **kwargs)
-            if create:
-                # Record the committed synthetic document before withholding its
-                # acknowledgement. The test reads this ledger after process exit.
-                with (root / 'commits.jsonl').open('a', encoding='utf-8') as ledger:
-                    ledger.write(json.dumps(self.documents[result['_id']]) + '\n')
-                    ledger.flush()
-                    os.fsync(ledger.fileno())
-                (root / 'write-committed').touch()
-                wait_for_release()
-            return result
+    live_index = os.environ.get('SYNTHETIC_DRAIN_LIVE_INDEX')
+
+    def observe_create(handle, method, path, body=None, **kwargs):
+        create = method == 'PUT' and path.startswith('/_create/')
+        if create:
+            with (root / 'create-attempts').open('a', encoding='utf-8') as attempts:
+                attempts.write(path + '\n')
+        result = handle(method, path, body, **kwargs)
+        if create:
+            # Withhold the confirmed result from the authority until the test releases it.
+            with (root / 'commits.jsonl').open('a', encoding='utf-8') as ledger:
+                ledger.write(json.dumps({'_id': result['_id'], '_source': body}) + '\n')
+                ledger.flush()
+                os.fsync(ledger.fileno())
+            (root / 'write-committed').touch()
+            wait_for_release()
+        return result
 
     @classmethod
     def from_environment(cls, environ, namespace, workspace):
         (root / 'server-pid').write_text(str(os.getpid()), encoding='utf-8')
-        store = cls(Backend(), Embeddings(), namespace, workspace)
-        store.initialize()
+        backend = (NativeOpenSearchVectorStore('http://127.0.0.1:19273', live_index, 2, auth_mode='none')
+                   if live_index else OpenSearchFixture())
+        if live_index:
+            identity = backend._request('GET', '/', root=True)
+            if (identity['cluster_name'], identity['name'], identity['cluster_uuid']) != (
+                'palimpsest-authority-contract-test', 'disposable-contract-node',
+                os.environ['SYNTHETIC_DRAIN_LIVE_UUID'],
+            ):
+                raise RuntimeError('unexpected test cluster')
+        backend._request = partial(observe_create, backend._request)
+        store = cls(backend, Embeddings(), namespace, workspace)
+        if live_index:
+            store.verify()
+        else:
+            store.initialize()
         return store
 
     patch.object(OpenSearchAuthority, 'from_environment', from_environment).start()
@@ -93,7 +110,7 @@ def install_fixture():
 
 @unittest.skipUnless(os.name == 'posix', 'requires POSIX process groups')
 class OpenSearchSupervisedDrainTests(unittest.TestCase):
-    def _start(self, mode, drain_ms, shutdown_ms):
+    def _start(self, mode, drain_ms, shutdown_ms, *, live=None):
         temporary = tempfile.TemporaryDirectory(prefix='authority-drain-', dir=ROOT)
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
@@ -109,6 +126,8 @@ class OpenSearchSupervisedDrainTests(unittest.TestCase):
             PREFIX + 'READ_TOKEN': READ, PREFIX + 'WRITE_TOKEN': WRITE,
             'SYNTHETIC_DRAIN_ROOT': str(root), 'SYNTHETIC_DRAIN_MODE': mode,
         }
+        if live is not None:
+            env.update(SYNTHETIC_DRAIN_LIVE_INDEX=live[0], SYNTHETIC_DRAIN_LIVE_UUID=live[1])
         self.process = subprocess.Popen([
             sys.executable, '-m', 'adapters.palimpsest_mcp_http',
             '--storage-backend', 'opensearch', '--host', '127.0.0.1', '--port', str(port),
@@ -258,7 +277,10 @@ class OpenSearchSupervisedDrainTests(unittest.TestCase):
         self.assertEqual(stderr.count(b'"phase": "confirmed"'), 1)
 
     def test_total_deadline_reaps_committed_write_without_acknowledgement_or_retry(self):
-        self._start('forced', drain_ms=150, shutdown_ms=1600)
+        self._check_total_deadline()
+
+    def _check_total_deadline(self, *, live=None):
+        self._start('forced', drain_ms=150, shutdown_ms=1600, live=live)
         with ThreadPoolExecutor(max_workers=1) as clients:
             write = clients.submit(self._remember)
             self._await_file('write-committed')
@@ -274,3 +296,29 @@ class OpenSearchSupervisedDrainTests(unittest.TestCase):
                 pass  # Connections may close before an HTTP error can be sent.
             else:
                 self.assertNotEqual(status, 200, body)
+
+    @unittest.skipUnless(LIVE_PORT, 'requires the disposable live OpenSearch node')
+    def test_live_forced_shutdown_leaves_exactly_one_reconcilable_write(self):
+        self.assertEqual(LIVE_PORT, '19273')
+        index = 'palimpsest-drain-live-' + uuid4().hex
+        backend = NativeOpenSearchVectorStore('http://127.0.0.1:19273', index, 2, auth_mode='none')
+        identity = backend._request('GET', '/', root=True)
+        self.assertEqual((identity['cluster_name'], identity['name'], identity['version']['distribution']),
+                         ('palimpsest-authority-contract-test', 'disposable-contract-node', 'opensearch'))
+        self.assertTrue(identity['cluster_uuid'] and identity['cluster_uuid'] != '_na_')
+        self.assertEqual(backend._request('GET', '', allow_not_found=True)['status'], 404)
+        authority = OpenSearchAuthority(backend, Embeddings(), 'synthetic/drain', 'fixture')
+
+        def cleanup():
+            self.assertEqual(backend._request('GET', '/', root=True)['cluster_uuid'], identity['cluster_uuid'])
+            backend._request('DELETE', '', allow_not_found=True)
+            self.assertEqual(backend._request('GET', '', allow_not_found=True)['status'], 404)
+
+        self.addCleanup(cleanup)
+        settings = {'index': {'knn': True, 'knn.derived_source.enabled': False, 'number_of_replicas': 0}}
+        self.assertTrue(backend._request('PUT', '', {'settings': settings, 'mappings': authority._mapping()})['acknowledged'])
+        self._check_total_deadline(live=(index, identity['cluster_uuid']))
+        ledger = json.loads((self.root / 'commits.jsonl').read_text())
+        row = authority.inspect(ledger['_id'])
+        self.assertEqual((row['content'], row['revision']), (self._write_args('admitted')['content'], 1))
+        self.assertEqual(backend._request('GET', '/_count')['count'], 1)
