@@ -93,6 +93,20 @@ class AuthorityClient:
                 raise AuthorityClientError('This client has no authority write credential.')
             self.health(write=True)  # No mutation is sent until this credential sees the exact authority.
             return self._rpc(tool, arguments, self._write_token)
+        if tool == 'memory_search_hybrid_page':
+            arguments = dict(arguments)
+            prefetch = arguments.pop('prefetch', False)
+            if type(prefetch) is not bool:
+                raise AuthorityClientError('Prefetch must be boolean.')
+            status = self.health()  # Verify scope and role with the same read credential as the page call.
+            if prefetch:
+                if status.get('search_hybrid_page_prefetch') is not True:
+                    raise AuthorityClientError('Authority did not advertise prefetch paging support.')
+                arguments['prefetch'] = True
+            page = self._rpc(tool, arguments, self._read_token)
+            if prefetch and page.get('prefetch_applied') is not True:
+                raise AuthorityClientError('Authority did not confirm prefetch paging on this result.')
+            return page
         if tool in ('memory_bsc_sequence_recall', 'memory_select_retained_revision'):
             self.health()  # Confirm the configured authority before requesting evidence.
             return self._rpc(tool, arguments, self._read_token)
@@ -107,6 +121,13 @@ class AuthorityClient:
         return self.call('memory_search_hybrid', {
             'query': query, 'limit': limit, 'prefetch': prefetch, 'as_of': as_of,
             'overlap_start': overlap_start, 'overlap_end': overlap_end,
+        })
+
+    def search_hybrid_page(self, query: str, *, limit: int = 20, cursor: str | None = None,
+                           negative: list[str] | None = None, prefetch: bool = False) -> dict:
+        """Read a native current-result page; repeat the same options with the cursor."""
+        return self.call('memory_search_hybrid_page', {
+            'query': query, 'limit': limit, 'cursor': cursor, 'negative': negative, 'prefetch': prefetch,
         })
 
     def bsc_sequence_recall(self, episode: str, *, limit: int = 32, prefetch: bool = False,

@@ -16,7 +16,7 @@ import anyio
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
 from mcp.types import ToolAnnotations
-from pydantic import Field, StrictInt
+from pydantic import Field, StrictBool, StrictInt
 from starlette.responses import JSONResponse
 
 from palimpsest.authority_usage import AuthorityUsage
@@ -35,6 +35,10 @@ from .mcp_http_admission import (
     McpHttpAdmissionMiddleware,
     ShutdownAdmissionFlag,
     install_lifespan_drain,
+)
+from .opensearch_credential_integration import (
+    OpenSearchAuthorityCredentialAdapter,
+    register_credential_management_tools,
 )
 
 _AUDIT = logging.getLogger('palimpsest.authority.audit')
@@ -148,6 +152,7 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
                                  shutdown_event=shutdown_event if drain_on_exit else None)
     limiter = anyio.CapacityLimiter(max_requests)
     usage = AuthorityUsage()
+    paging_enabled = isinstance(credentials, OpenSearchAuthorityCredentialAdapter)
 
     async def authenticate(token):
         return await anyio.to_thread.run_sync(partial(credentials.authenticate, workspace=store.workspace),
@@ -250,8 +255,11 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
 
     def check_health():
         store.verify()
-        return {'status': 'ok', 'engine': 'Palimpsest', 'memory_backend': 'opensearch',
-                'authoritative': True, 'schema': SCHEMA, **store.scope, 'embedding_dimension': store.backend.dimension}
+        status = {'status': 'ok', 'engine': 'Palimpsest', 'memory_backend': 'opensearch',
+                  'authoritative': True, 'schema': SCHEMA, **store.scope, 'embedding_dimension': store.backend.dimension}
+        if paging_enabled:
+            status['search_hybrid_page_prefetch'] = True
+        return status
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
     async def memory_health() -> dict:
@@ -482,16 +490,11 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
     if provenance_service is not None:
         from .opensearch_provenance_mcp import register_provenance_tools
         register_provenance_tools(server, provenance_service, store, invoke=run)
-    from .opensearch_credential_integration import (
-        OpenSearchAuthorityCredentialAdapter,
-        register_credential_management_tools,
-    )
     if document_runtime is not None and (
-        not isinstance(credentials, OpenSearchAuthorityCredentialAdapter)
-        or document_runtime.scope != (store.namespace, store.workspace)
+        not paging_enabled or document_runtime.scope != (store.namespace, store.workspace)
     ):
         raise ValueError('document tools require matching native credentials and authority scope')
-    if isinstance(credentials, OpenSearchAuthorityCredentialAdapter):
+    if paging_enabled:
         registry = credentials.registry
         if (registry.namespace, registry.workspace) != (store.namespace, store.workspace):
             raise ValueError('credential registry scope must match authority scope')
@@ -526,10 +529,12 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
 
         @server.tool(annotations=ToolAnnotations.model_validate({'readOnlyHint': True}))
         async def memory_search_hybrid_page(query: str, limit: StrictInt = 20, cursor: str | None = None,
-                                            negative: list[str] | None = None) -> dict[str, Any]:
-            """Read a bounded current-result page; refuse stale or mismatched continuations."""
-            return await run(partial(controls.search_page, principal=current_principal(), negative=negative),
-                             query, limit, cursor)
+                                            negative: list[str] | None = None,
+                                            prefetch: StrictBool = False) -> dict[str, Any]:
+            """Read a bounded current-result page. Repeat the same prefetch setting on continuation."""
+            page = await run(partial(controls.search_page, principal=current_principal(),
+                                     negative=negative, prefetch=prefetch), query, limit, cursor)
+            return {**page, 'prefetch_applied': True} if prefetch else page
 
     if attribution_service is not None:
         from palimpsest.identity import Identity

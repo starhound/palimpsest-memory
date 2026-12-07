@@ -14,6 +14,179 @@ from tests.test_opensearch_authority import Embeddings, OpenSearchFixture
 
 
 class NativeMcpTests(unittest.TestCase):
+    def test_paging_client_mixed_version_contract(self):
+        from starlette.applications import Starlette
+        from starlette.responses import JSONResponse
+        from starlette.routing import Route
+
+        from palimpsest.authority_client import AuthorityClient, AuthorityClientError
+
+        url = 'http://127.0.0.1:15301/mcp'
+        read, write = 'r' * 32, 'w' * 32
+        tool = 'memory_search_hybrid_page'
+        args = {'query': 'synthetic', 'limit': 20, 'cursor': None, 'negative': None}
+        ordinary_page = {'results': [{'content': 'ordinary result'}], 'next_cursor': None}
+        status = {'status': 'ok', 'engine': 'Palimpsest', 'memory_backend': 'opensearch',
+                  'authoritative': True, 'namespace': 'vm', 'workspace': 'default',
+                  'embedding_dimension': 8, 'credential_role': 'read'}
+        health_call = ('memory_health', {})
+        missing = object()
+        cases = (
+            ('omitted option', {}, {}, {}, False, (health_call, (tool, args))),
+            ('false option', {'prefetch': False}, {}, {}, False, (health_call, (tool, args))),
+            *((f'capability {"absent" if capability is missing else repr(capability)}', {'prefetch': True},
+               {} if capability is missing else {'search_hybrid_page_prefetch': capability},
+               {}, True, (health_call,)) for capability in (missing, False, None, 1, 'true')),
+            ('wrong credential role', {'prefetch': True},
+             {'search_hybrid_page_prefetch': True, 'credential_role': 'write'}, {}, True, (health_call,)),
+            *((f'confirmation {"absent" if confirmation is missing else repr(confirmation)}',
+               {'prefetch': True}, {'search_hybrid_page_prefetch': True},
+               {} if confirmation is missing else {'prefetch_applied': confirmation}, True,
+               (health_call, (tool, {**args, 'prefetch': True})))
+              for confirmation in (missing, False, None, 1, 'true')),
+        )
+        for label, options, health_extra, page_extra, refused, expected in cases:
+            with self.subTest(case=label):
+                calls = []
+
+                async def rpc(request, *, calls=calls, health_extra=health_extra, page_extra=page_extra):
+                    message = await request.json()
+                    name = message['params']['name']
+                    arguments = message['params']['arguments']
+                    calls.append((request.headers['authorization'], name, arguments))
+                    if name == 'memory_health':
+                        result = {'structuredContent': {**status, **health_extra}}
+                    elif name == tool and (arguments == args or health_extra.get('search_hybrid_page_prefetch') is True):
+                        # A legacy handler can ignore unknown arguments and return an ordinary success.
+                        result = {'structuredContent': {**ordinary_page, **page_extra}}
+                    else:
+                        result = {'isError': True}
+                    return JSONResponse({'jsonrpc': '2.0', 'id': message['id'], 'result': result})
+
+                client = AuthorityClient(url, 'vm', 'default', read, write)
+                with TestClient(Starlette(routes=[Route('/mcp', rpc, methods=['POST'])])) as transport:
+                    def open_in_process(request, *, timeout):
+                        response = transport.post(request.full_url, headers=dict(request.header_items()),
+                                                  content=request.data)
+                        headers = Message()
+                        headers['Content-Type'] = response.headers['content-type']
+                        return addinfourl(BytesIO(response.content), headers, url, response.status_code)
+
+                    def page_request(*, client=client, options=options):
+                        if 'prefetch' in options:
+                            return client.search_hybrid_page('synthetic', prefetch=options['prefetch'])
+                        return client.search_hybrid_page('synthetic')
+
+                    with patch.object(client._opener, 'open', side_effect=open_in_process):
+                        if refused:
+                            with self.assertRaises(AuthorityClientError):
+                                page_request()
+                        else:
+                            self.assertEqual(page_request(), ordinary_page)
+                self.assertEqual(calls, [('Bearer ' + read, name, arguments) for name, arguments in expected])
+
+    def test_native_paging_prefetch_on_wire(self):
+        from adapters.opensearch_credential_integration import (
+            OpenSearchAuthorityCredentialAdapter,
+        )
+        from palimpsest.authority_client import AuthorityClient, AuthorityClientError
+        from palimpsest.security import AuthenticationError, Principal
+        from tests.test_opensearch_retrieval_controls import (
+            QUERY,
+            TEXTS,
+            BoundedFixture,
+        )
+
+        read, other, write = 'r' * 32, 's' * 32, 'w' * 32
+        url = 'http://127.0.0.1:15301/mcp'
+        tool = 'memory_search_hybrid_page'
+
+        class Registry:
+            namespace, workspace = 'vm', 'default'
+
+            def authenticate(self, token, workspace=None):
+                if workspace != self.workspace or token not in (read, other, write):
+                    raise AuthenticationError('unauthorized')
+                return Principal('actor', 'agent', 'deployment', self.workspace,
+                                 'read-write' if token == write else 'agent', token)
+
+        store = OpenSearchAuthority(BoundedFixture(), Embeddings(), 'vm', 'default', operational=True)
+        store.initialize()
+        for text in TEXTS:
+            store.remember(text, 'synthetic')
+        store.remember(f'{QUERY} cabinet', 'synthetic', category='operational')
+        app = create_authority_app(store, OpenSearchAuthorityCredentialAdapter(Registry()))
+        with patch('sqlite3.connect', side_effect=AssertionError('no SQLite')), TestClient(
+                app, base_url=url, client=('127.0.0.1', 12345)) as transport:
+            def rpc(method, params, token=read):
+                response = transport.post(url, headers={'Accept': 'application/json, text/event-stream',
+                                          'Authorization': 'Bearer ' + token}, json={
+                    'jsonrpc': '2.0', 'id': 1, 'method': method, 'params': params})
+                self.assertEqual(response.status_code, 200, response.text)
+                return response.json()['result']
+
+            def call(token=read, **options):
+                return rpc('tools/call', {'name': tool, 'arguments': {'query': QUERY, **options}}, token)
+
+            ordinary = call()['structuredContent']
+            self.assertEqual(ordinary['snapshot_result_count'], 4)
+            self.assertNotIn('prefetch_applied', ordinary)
+            health_result = rpc('tools/call', {'name': 'memory_health', 'arguments': {}})
+            health = (health_result['structuredContent'] if 'structuredContent' in health_result
+                      else json.loads(health_result['content'][0]['text']))
+            self.assertIs(health.get('search_hybrid_page_prefetch'), True)
+            first = call(limit=1, negative=['copper'], prefetch=True)
+            self.assertFalse(first.get('isError'), first)
+            page = first['structuredContent']
+            self.assertIs(page.get('prefetch_applied'), True)
+            self.assertEqual(page['snapshot_result_count'], 2)
+            opts = {'limit': 1, 'negative': ['copper'], 'cursor': page['next_cursor']}
+            self.assertIsNotNone(opts['cursor'])
+            schema = next(t['inputSchema'] for t in rpc('tools/list', {})['tools'] if t['name'] == tool)
+            self.assertEqual(schema['properties']['prefetch']['type'], 'boolean')
+            self.assertIs(schema['properties']['prefetch']['default'], False)
+            self.assertEqual(call(prefetch=False)['structuredContent']['snapshot_result_count'], 4)
+            with patch.object(store, '_search_chunk', side_effect=AssertionError('no rerank')) as search:
+                continued = call(**opts, prefetch=True)['structuredContent']
+                self.assertEqual({row['content'] for row in page['results'] + continued['results']}, set(TEXTS[1:]))
+                self.assertIsNone(continued['next_cursor'])
+                self.assertTrue(call(**opts)['isError'])
+                self.assertTrue(call(**opts, prefetch=False)['isError'])
+                self.assertTrue(call(other, **opts, prefetch=True)['isError'])
+                for invalid in (0, 1, 'true', None):
+                    self.assertTrue(call(prefetch=invalid)['isError'])
+                search.assert_not_called()
+            with patch.object(store, '_search_chunk', side_effect=RuntimeError('synthetic')) as search:
+                self.assertTrue(call(prefetch=True)['isError'])
+                search.assert_called_once_with(QUERY, 20, prefetch=True)
+
+            calls = []
+
+            def open_in_process(request, *, timeout):
+                headers = dict(request.header_items())
+                calls.append((headers['Authorization'], json.loads(request.data)['params']))
+                response = transport.post(request.full_url, headers=headers, content=request.data)
+                response_headers = Message()
+                response_headers['Content-Type'] = response.headers['content-type']
+                return addinfourl(BytesIO(response.content), response_headers, url, response.status_code)
+
+            client = AuthorityClient(url, 'vm', 'default', read, write)
+            wrong_scope = AuthorityClient(url, 'vm', 'other', read, write)
+            with patch.object(client._opener, 'open', side_effect=open_in_process), patch.object(
+                    wrong_scope._opener, 'open', side_effect=open_in_process):
+                self.assertEqual(client.search_hybrid_page(QUERY, **opts, prefetch=True), continued)
+                with self.assertRaisesRegex(AuthorityClientError, 'Prefetch must be boolean'):
+                    client.search_hybrid_page(QUERY, prefetch='true')  # type: ignore[arg-type]
+                with self.assertRaises(AuthorityClientError):
+                    wrong_scope.search_hybrid_page(QUERY, **opts, prefetch=True)
+            self.assertEqual(calls, [('Bearer ' + read, params) for params in (
+                {'name': 'memory_health', 'arguments': {}},
+                {'name': tool, 'arguments': {'query': QUERY, **opts, 'prefetch': True}},
+                {'name': 'memory_health', 'arguments': {}},
+            )])
+            store.forget(page['results'][0]['id'], page['results'][0]['revision'])
+            self.assertTrue(call(**opts, prefetch=True)['isError'])
+
     def test_authority_client_selects_exact_retained_revision_in_scope(self):
         from palimpsest.authority_client import AuthorityClient, AuthorityClientError
 

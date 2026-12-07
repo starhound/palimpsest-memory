@@ -398,6 +398,21 @@ not an OpenSearch `DELETE`.
 | `memory_correct` | write | Requires `expected_revision`; compare-and-swap; increments revision |
 | `memory_forget` | write | Requires `expected_revision`; writes a payload-free tombstone; increments revision |
 
+With the native credential registry, `memory_search_hybrid_page` returns a
+process-local snapshot of at most 20 current results. On continuation, repeat
+`query`, `limit`, `negative`, and `prefetch` with `next_cursor` under the same
+credential. A stale revision or an expired snapshot is refused; start a new
+snapshot rather than combining old and new pages.
+
+Paging uses ordinary recall unless `prefetch: true` is requested. The prefetch
+mode applies native category restrictions and does not enable temporal paging.
+Before requesting it, `AuthorityClient.search_hybrid_page(..., prefetch=True)`
+requires `memory_health` to confirm the configured authority and read role and
+return `search_hybrid_page_prefetch: true`. Each prefetched page must then
+return `prefetch_applied: true`. If either confirmation is absent, the client
+refuses rather than accepting an ordinary page. Ordinary requests omit the
+prefetch argument for compatibility with older servers.
+
 Lifecycle in this mode is deliberately small:
 
 1. `memory_remember` writes an active document at revision 1. The text, source,
