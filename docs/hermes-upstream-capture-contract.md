@@ -1,0 +1,28 @@
+# Hermes upstream capture contract (proposed)
+
+Maintainer handoff, not a compatibility claim. Source-only audit: Hermes host `a428f5344f777ccafe389c79d5b09384abef1437`, memory gateway `37917daa8d55de9cf79e215ad7fb587d07812f45`. The pinned host has no supported durable gateway capture callback. This contract adds no runtime integration.
+
+## Existing routes are not capture producers
+
+| Host path at the pin | What it does not prove |
+| --- | --- |
+| `gateway/run_inbound.py:1335,1437` → `gateway/run_inbound_hooks.py:60–72` (`post_gateway_admission`) | An ingress consumer can intercept before turn execution; the authority path offers the message before admission commit. This is neither completion nor writer consent. |
+| `agent/turn_finalizer.py:748–808` (`on_turn_complete`) | A fail-open observer after a guarded persistence attempt; not a commit acknowledgement or delivery outcome. |
+| `agent/turn_finalizer.py:621–631` → `run_agent.py:928–959` → `agent/memory_manager.py:486–525` (`MemoryProvider.sync_turn`) | A background mirror of shaped turn text and session metadata, not original admitted-human identity, gateway commit, or transport success. |
+| `gateway/run_turn.py:249–291` → `gateway/run_turn_persistence.py:299–304` (`agent:end`) | Fires before failure classification and gateway transcript persistence; response is truncated. Awaiting an append is not proof either: `gateway/session_transcript.py:160–199` can skip or queue it. |
+| `gateway/platforms/base.py:4150–4171,4189–4198` (normal final-text send and delivery bookkeeping) | Useful transport-side join point, not a transcript commit attestation or consumer API. `gateway/session_receipt_checkpoint.py` does not exist at the pin; a synthetic receipt fixture is not a host contract. |
+
+The existing `register_post_delivery_callback` / `pop_post_delivery_callback` machinery (`gateway/platforms/base.py:3326,3360,4306`; `gateway/run_turn.py:1635`) is also not a supported durable capture route. Do not treat its invocation as a correlated commit-and-send receipt.
+
+## Proposed v1 eligibility and handoff
+
+- Default off; require explicitly enabled, revocable profile registration. Admit only one authenticated human sender in an ordinary non-streamed, text-only DM. Carry a stable opaque admission ID bound to the admitted principal, profile, session and current turn owner. Preserve it across retries; do not infer it from transcript roles, text, or session ID.
+- Distinguish committed, deferred/skipped, failed and unknown transcript outcomes, and accepted, rejected, partial and unknown transport outcomes. Only a durable commit and adapter-confirmed acceptance of the full final text for the same admission and current owner qualify. Transport acceptance is not a read receipt. Fail closed on missing or mismatched evidence. Exclude queued chains, stale or interrupted turns, failures, silence, uncertain or partial sends, streaming, media, commands, group chats, and non-human or synthetic event routes (a test fixture may represent a human).
+- Use a versioned, profile-bound capture outbox distinct from the reply delivery ledger. Persist the eligible handoff before dispatch. Replay only that handoff, never the reply, and deduplicate candidate writes by profile and admission ID. A crash before a handoff becomes durable can lose capture even if the reply was sent; do not infer success from an unrecorded or ambiguous send. A durable write or verified prior write permits acknowledgement. Transient failure leaves the record pending with bounded retries until expiry; permanent rejection retires it without a success acknowledgement. The existing session-and-content-derived key and ambiguous `None` return do not provide this contract.
+- Recheck registration and explicit writer consent before extraction on first dispatch and each replay. The proposed write boundary must fence both registration generation and the consent actor/version; re-registration must not revive older pending records. Reuse the writer-bound candidate flow in `integrations/hermes/authority.py:125–218` for consent. No fallback writer or direct promotion. Persist only minimal extraction input, with size, per-profile quota and expiry limits. Purge it on acknowledgement, revocation, permanent rejection or expiry. Keep only bounded, content-free bookkeeping as needed. Do not forward full transcripts, tool output, attachments or credentials, or log raw text.
+
+## Next patch: proposed producer and consumer split
+
+Subject to upstream agreement, the Hermes host would own the producer and capture outbox; the memory gateway would own the consumer and candidate acknowledgement. Start with a failing host integration test that drives real ingress, transcript persistence and normal final-text delivery, substituting a fake transport and explicit test consumer. Verify that only the correlated positive outcomes produce a handoff; cover disabled registration, stale ownership, and each nonqualifying outcome. Carry the admission ID from `gateway/run_inbound.py`, return an explicit commit outcome through `gateway/session_transcript.py` and `gateway/run_turn.py`, then join it with the send result in `gateway/platforms/base.py`.
+
+Test a crash before the outbox record becomes durable separately from restart with a durable pending handoff and restart after candidate commit but before acknowledgement. The last case must verify the same write without creating another candidate or resending the reply. Consumer tests must cover registration and consent revocation before replay and between extraction and write, plus input purge on every terminal outcome. A fabricated receipt may test consumer branches but cannot establish host compatibility. Do not wire an adapter against this host pin.
