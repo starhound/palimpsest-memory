@@ -17,6 +17,12 @@ if str(ROOT) not in sys.path:
 
 CONTRACT = ROOT / "contracts" / "backend_parity_inventory.json"
 _IGNORED_SCHEMA_KEYS = {"description", "title", "$comment", "examples"}
+_SCHEMA_MAPS = {"properties", "patternProperties", "$defs", "definitions", "dependentSchemas", "dependencies"}
+_SCHEMA_ARRAYS = {"allOf", "anyOf", "oneOf", "prefixItems"}
+_SCHEMA_CHILDREN = {
+    "additionalProperties", "unevaluatedProperties", "propertyNames", "items", "additionalItems",
+    "unevaluatedItems", "contains", "not", "if", "then", "else", "contentSchema",
+}
 
 
 def _tool_contract(tool):
@@ -35,12 +41,32 @@ def _tool_contract(tool):
 
 def _normalize_schema(value):
     """Keep contract semantics (types/defaults/constraints/nesting), drop prose."""
-    if isinstance(value, dict):
-        return {key: _normalize_schema(item) for key, item in sorted(value.items())
-                if key not in _IGNORED_SCHEMA_KEYS}
-    if isinstance(value, list):
-        return [_normalize_schema(item) for item in value]
-    return value
+    if not isinstance(value, dict):
+        return value
+    normalized = {}
+    for key, item in sorted(value.items()):
+        if key in _IGNORED_SCHEMA_KEYS:
+            continue
+        if key in _SCHEMA_MAPS and isinstance(item, dict):
+            # Keys in a schema map are user-facing names, not annotations.
+            item = {name: _normalize_schema(child) for name, child in sorted(item.items())}
+        elif (key in _SCHEMA_ARRAYS or key == "items") and isinstance(item, list):
+            item = [_normalize_schema(child) for child in item]
+        elif key in _SCHEMA_CHILDREN:
+            item = _normalize_schema(item)
+        normalized[key] = item
+    return normalized
+
+
+def _literal_equal(left, right):
+    # JSON booleans are not numbers, even though bool subclasses int in Python.
+    if isinstance(left, bool) or isinstance(right, bool):
+        return left is right
+    if isinstance(left, list) and isinstance(right, list):
+        return len(left) == len(right) and all(_literal_equal(a, b) for a, b in zip(left, right, strict=True))
+    if isinstance(left, dict) and isinstance(right, dict):
+        return left.keys() == right.keys() and all(_literal_equal(left[k], right[k]) for k in left)
+    return left == right
 
 
 def _sorted_tools(tools, label):
@@ -64,11 +90,11 @@ def _leaf_differences(left, right, path=""):
                 result.extend(_leaf_differences(left[key], right[key], child))
         return result
     if isinstance(left, list) and isinstance(right, list):
-        if left == right:
+        if _literal_equal(left, right):
             return []
         # Arrays like enums/items are atomic schema constraints; retain their path.
         return [path]
-    return [] if left == right else [path]
+    return [] if _literal_equal(left, right) else [path]
 
 
 def _arguments(schema):

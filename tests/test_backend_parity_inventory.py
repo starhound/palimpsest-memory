@@ -40,6 +40,38 @@ class BackendParityInventoryTests(unittest.TestCase):
         )
         self.assertEqual(report["shared_name_contract_differences"], [])
 
+    def test_annotation_names_in_properties_and_literal_defaults_are_not_ignored(self):
+        public = {"properties": {
+            "title": {"type": "string", "description": "tool prose"},
+            "nested": {"type": "object", "default": {"description": "old"}},
+        }}
+        authority = {"properties": {
+            "title": {"type": "integer", "description": "different tool prose"},
+            "nested": {"type": "object", "default": {"description": "new"}},
+        }}
+        report = build_inventory(
+            public_tools=[{"name": "same", "inputSchema": public}],
+            authority_tools=[{"name": "same", "inputSchema": authority}],
+            unverified_capabilities=[],
+        )
+        self.assertEqual([row["differences"] for row in report["shared_name_contract_differences"]], [[
+            "properties.nested.default.description", "properties.title.type",
+        ]])
+        self.assertFalse(report["full_parity_claim_allowed"])
+
+    def test_boolean_defaults_and_enum_values_do_not_match_numeric_values(self):
+        public = {"properties": {"x": {"default": False, "enum": [True, {"nested": False}]}}}
+        authority = {"properties": {"x": {"default": 0, "enum": [1, {"nested": 0}]}}}
+        report = build_inventory(
+            public_tools=[{"name": "same", "inputSchema": public}],
+            authority_tools=[{"name": "same", "inputSchema": authority}],
+            unverified_capabilities=[],
+        )
+        self.assertEqual([row["differences"] for row in report["shared_name_contract_differences"]], [[
+            "properties.x.default", "properties.x.enum",
+        ]])
+        self.assertFalse(report["full_parity_claim_allowed"])
+
     def test_empty_surfaces_fail_closed(self):
         with self.assertRaisesRegex(ValueError, "empty"):
             build_inventory(public_tools=[], authority_tools=[{"name": "x", "inputSchema": {}}],
