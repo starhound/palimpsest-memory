@@ -98,6 +98,18 @@ class NativeMcpTests(unittest.TestCase):
                              'memory_bsc_association_recall', 'memory_bsc_sequence_recall',
                              'memory_set_retention', 'memory_retention_preview', 'memory_retention_execute',
                              'memory_retention_receipt', 'memory_correction_history'})
+            sequence_tool = next(t for t in tools if t['name'] == 'memory_bsc_sequence_recall')
+            cursor = sequence_tool['inputSchema']['properties']['from_position']
+            # Match the shipped SQLite MCP sequence cursor contract.
+            self.assertEqual({key: cursor.get(key) for key in ('type', 'minimum', 'maximum', 'default')},
+                             {'type': 'integer', 'minimum': 0, 'maximum': 255, 'default': 0})
+            with patch.object(store, 'search', side_effect=AssertionError('invalid cursor reached search')) as search:
+                for invalid in (-1, 256, True, '0', 0.0):
+                    with self.subTest(invalid=invalid):
+                        self.assertTrue(call('memory_bsc_sequence_recall', {
+                            'episode': 'Copper Orchid', 'from_position': invalid,
+                        })['isError'])
+                search.assert_not_called()
             self.assertTrue(call('memory_health')['structuredContent']['authoritative'])
             receipt = call('memory_retention_receipt', {'request_id': 'unseen-request'})['structuredContent']
             self.assertEqual(receipt['status'], 'not_found')

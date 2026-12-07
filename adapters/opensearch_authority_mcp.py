@@ -9,14 +9,14 @@ import re
 import time
 from functools import partial
 from ipaddress import ip_address
-from typing import Any
+from typing import Annotated, Any
 from uuid import uuid4
 
 import anyio
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
 from mcp.types import ToolAnnotations
-from pydantic import StrictInt
+from pydantic import Field, StrictInt
 from starlette.responses import JSONResponse
 
 from palimpsest.authority_usage import AuthorityUsage
@@ -362,7 +362,7 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
     async def memory_bsc_sequence_recall(episode: str, limit: StrictInt = 32, prefetch: bool = False,
-                                         from_position: StrictInt = 0) -> dict:
+                                         from_position: Annotated[int, Field(ge=0, le=255, strict=True)] = 0) -> dict:
         """Recall explicit, current sequence steps with materialized BSC projections."""
         return await run(sequence, episode, limit, prefetch, from_position)
 
