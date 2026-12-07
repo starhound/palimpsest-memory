@@ -240,9 +240,10 @@ class RetentionReceiptTests(unittest.TestCase):
             retention_receipt(self.authority, _REQUEST_ID)
 
 
-@unittest.skipUnless(_PORT, 'requires an explicit disposable loopback OpenSearch port')
-class LiveRetentionReceiptTests(unittest.TestCase):
-    def test_live_receipts_after_interrupted_execution_and_followup(self):
+class DisposableRetentionOpenSearch(unittest.TestCase):
+    def open_retention_authority(self):
+        if not _PORT and os.environ.get('PALIMPSEST_REQUIRE_LIVE_OPENSEARCH') != '1':
+            self.skipTest('requires an explicit disposable loopback OpenSearch port')
         if not _PORT or not _PORT.isascii() or not _PORT.isdecimal() or not 1 <= int(_PORT) <= 65535:
             self.fail('PALIMPSEST_TEST_OPENSEARCH_PORT must be a TCP port')
         index = 'palimpsest-receipt-contract-' + uuid.uuid4().hex
@@ -264,6 +265,13 @@ class LiveRetentionReceiptTests(unittest.TestCase):
             'mappings': store._mapping(),
         })['acknowledged'], True)
         store.verify()
+        return store
+
+
+class LiveRetentionReceiptTests(DisposableRetentionOpenSearch):
+    def test_live_receipts_after_interrupted_execution_and_followup(self):
+        store = self.open_retention_authority()
+        backend = store.backend
         ids = set()
         for n in range(2):
             ident = store.remember(f'Synthetic Orchid receipt payload {n}', 'synthetic source')['id']
