@@ -188,7 +188,12 @@ class OpenSearchSnapshotRestoreTests(unittest.TestCase):
         old_principal = registry.authenticate(rotated['token'], workspace='synthetic')
         expected = fixture.documents(fixture.source)
         fixture.snapshot()
-        registry.provision('later-agent', 'synthetic', 'synthetic')
+        self.assertEqual(registry.revoke(rotated['credential_id'], actor=admin),
+                         {'credential_id': rotated['credential_id'], 'revoked': True})
+        with self.assertRaises(AuthenticationError):
+            registry.authenticate(rotated['token'], workspace='synthetic')
+        divergent = fixture.documents(fixture.source)
+        self.assertNotEqual(divergent, expected)
         fixture.restore()
         fixture.assert_distinct_indices()
         restored = OpenSearchCredentialRegistry(fixture.destination, 'restore-test', 'synthetic')
@@ -198,6 +203,10 @@ class OpenSearchSnapshotRestoreTests(unittest.TestCase):
             restored.authenticate(original['token'], workspace='synthetic')
         with self.assertRaises(AuthenticationError):
             restored.authenticate(rotated['token'], workspace='foreign')
+        self.assertEqual(fixture.documents(fixture.destination), expected)
+        self.assertEqual(fixture.documents(fixture.source), divergent)
+        with self.assertRaises(AuthenticationError):
+            registry.authenticate(rotated['token'], workspace='synthetic')
         self.assertEqual(len(expected), 2)
 
     def test_restored_audit_preserves_events_but_rejects_old_index_anchor(self):
