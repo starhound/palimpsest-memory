@@ -223,6 +223,49 @@ class LiveCandidateServiceTests(unittest.TestCase):
         with patch("sqlite3.connect", side_effect=AssertionError("SQLite forbidden")):
             self.repo.initialize()
 
+    def test_live_terminal_consent_revocation_has_one_winner(self):
+        # Seed through the real aggregate writer, with a short refresh interval
+        # on this disposable index only so 499 acknowledged appends are practical.
+        self.assertIs(self.backend._request("PUT", "/_settings", {
+            "index": {"refresh_interval": "50ms"},
+        }).get("acknowledged"), True)
+        actor = "synthetic-terminal-writer"
+        receipt = self.service._consent_default(actor, self.repo.namespace, self.repo.workspace)
+        for version in range(1, 500):
+            self.repo.create(self.service._consent_id(actor, version),
+                             {**receipt, "version": version, "explicit": True},
+                             request_id=f"fixture-consent-{version}")
+
+        def set_policy(version, state, source):
+            return self.service.capture_consent_set(actor=actor, expected_version=version,
+                state=state, denied_categories=[], retention="durable", existing_history="retain", source=source)
+
+        self.assertEqual(set_policy(499, "active", "fixture")["version"], 500)
+        ready_to_write = threading.Barrier(2, timeout=30)
+        write = self.repo._write
+
+        def concurrent_create(resource_id, row, previous):
+            self.assertEqual(resource_id, self.service._consent_id(actor, 501))
+            self.assertIsNone(previous)
+            ready_to_write.wait()
+            return write(resource_id, row, previous)
+
+        with (patch.object(self.repo, "_write", side_effect=concurrent_create),
+              ThreadPoolExecutor(max_workers=2) as pool):
+            outcomes = [pool.submit(set_policy, 500, "revoked", source) for source in ("first", "second")]
+            confirmed = []
+            for outcome in outcomes:
+                try:
+                    confirmed.append(outcome.result(timeout=60))
+                except AggregateConflict:
+                    pass
+
+        self.assertEqual(len(confirmed), 1)
+        self.assertEqual((confirmed[0]["version"], confirmed[0]["state"]), (501, "revoked"))
+        self.assertEqual(self.service.capture_consent_inspect(actor=actor), confirmed[0])
+        with self.assertRaises(ValueError):
+            set_policy(501, "active", "fixture")
+
     def test_live_capture_confirmed_promotion_and_recall(self):
         with patch("sqlite3.connect", side_effect=AssertionError("SQLite forbidden")):
             candidate = self.service.capture("live-turn", "synthetic source", ["synthetic approved statement"], request_id="live-capture")["candidates"][0]

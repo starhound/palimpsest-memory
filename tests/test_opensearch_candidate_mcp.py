@@ -122,6 +122,35 @@ class CandidateToolTests(unittest.TestCase):
             'existing_history': 'retain', 'source': 'synthetic', 'expected_version': version,
         }, token)
 
+    def test_exhausted_consent_can_be_revoked_only_at_exact_version_by_owner(self):
+        actor = 'writer-one'
+        receipt = self.service._consent_default(actor, self.aggregate.namespace, self.aggregate.workspace)
+        for version in range(1, 501):
+            self.aggregate.create(self.service._consent_id(actor, version),
+                                  {**receipt, 'version': version, 'explicit': True},
+                                  request_id=f'fixture-consent-{version}')
+        client = self.automatic_client()
+        inspect = 'capture_consent_inspect'
+        self.assertEqual(self.rpc(client, inspect, {})['version'], 500)
+        for token, version, state in (('b', 500, 'revoked'), ('r', 500, 'revoked'),
+                                      ('w', 499, 'revoked'), ('w', 500, 'active'),
+                                      ('w', 500, 'paused')):
+            with self.subTest(token=token, version=version, state=state), self.assertRaises(RuntimeError):
+                self.consent(client, version, token=token, state=state)
+        self.assertEqual(self.rpc(client, inspect, {})['state'], 'active')
+        revoked = self.consent(client, 500, state='revoked')
+        self.assertEqual((revoked['version'], revoked['state'], revoked['actor']), (501, 'revoked', actor))
+        self.assertEqual(self.rpc(client, inspect, {}), revoked)
+        self.assertEqual(self.rpc(client, inspect, {}, token='b')['version'], 0)
+        for version in (500, 501):
+            with self.assertRaises(RuntimeError):
+                self.consent(client, version, state='revoked')
+        history = self.rpc(client, 'capture_consent_history', {'limit': 500})['results']
+        self.assertEqual([item['version'] for item in history], list(range(501, 1, -1)))
+        self.assertEqual(history[0], revoked)
+        with self.assertRaises(RuntimeError):
+            self.rpc(client, 'capture_consent_history', {'limit': 501})
+
     def capture_docs(self):
         return {key: doc['_source'] for key, doc in self.aggregate.backend.docs.items()
                 if doc['_source']['resource_id'].startswith(('turn-', 'candidate-'))}
