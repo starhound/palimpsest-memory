@@ -169,8 +169,7 @@ class OpenSearchProvenanceService:
             if self.aggregates.legacy:
                 raise RuntimeError("legacy evidence lookup requires OpenSearch derived-field search") from exc
             raise
-        shards = result.get("_shards") if isinstance(result, dict) else None
-        if not isinstance(shards, dict) or shards.get("failed") != 0 or result.get("timed_out") is not False:
+        if not complete_search_execution(result):
             raise RuntimeError("OpenSearch evidence search was incomplete")
         envelope = result.get("hits")
         hits = envelope.get("hits") if isinstance(envelope, dict) else None
@@ -310,14 +309,18 @@ class OpenSearchProvenanceService:
                                  "stale_status": payload["stale_status"], "review_status": "unreviewed"}})
         return graph
 
-    def _scoped_id_pages(self, after: str | None = None):
+    def _scoped_id_pages(self, after: str | None = None, *, exact: bool = False):
         self.aggregates.verify()
         cursor = after
         size = 500
+        expected_total = None
+        seen = 0
         while True:
             query = {"size": size, "query": {"bool": {"filter": [
                 {"term": {"namespace": self.namespace}}, {"term": {"workspace": self.workspace}}]}},
                 "sort": [{"resource_id": "asc"}], "_source": ["namespace", "workspace", "resource_id"]}
+            if exact:
+                query["track_total_hits"] = True
             if cursor is not None:
                 query["search_after"] = [cursor]
             response = self.backend._request("POST", "/_search?allow_partial_search_results=false", query)
@@ -327,6 +330,18 @@ class OpenSearchProvenanceService:
             hits = envelope.get("hits") if isinstance(envelope, dict) else None
             if not isinstance(hits, list) or len(hits) > size:
                 raise RuntimeError("invalid or oversized evidence enumeration search page")
+            if exact:
+                # search_after advances the page, not the total query match count.
+                # This detects count drift, but is not a snapshot of the index.
+                total = envelope.get("total")
+                if (not isinstance(total, dict) or total.get("relation") != "eq"
+                        or type(total.get("value")) is not int or total["value"] < 0):
+                    raise RuntimeError("missing exact evidence enumeration search total")
+                if expected_total is None:
+                    expected_total = total["value"]
+                if total["value"] != expected_total or len(hits) != min(size, expected_total - seen):
+                    raise RuntimeError("evidence enumeration search count mismatch")
+                seen += len(hits)
             ids = []
             for hit in hits:
                 src = hit.get("_source") if isinstance(hit, dict) else None
@@ -365,7 +380,7 @@ class OpenSearchProvenanceService:
     def verify(self) -> dict[str, Any]:
         checked = 0
         invalid = []
-        for page in self._scoped_id_pages():
+        for page in self._scoped_id_pages(exact=True):
             for ident in page:
                 try:
                     self._verified_row(ident)

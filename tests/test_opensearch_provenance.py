@@ -22,11 +22,12 @@ class SearchFixture(Fixture):
             for ident, doc in self.docs.items():
                 src = doc["_source"]
                 if all((src.get(field) if not field.startswith("payload.") else src.get("payload", {}).get(field.split(".", 1)[1])) == value
-                       for field, value in terms.items()) and (after is None or src["resource_id"] > after):
+                       for field, value in terms.items()):
                     rows.append({"_id": ident, "_index": self.index, "_source": copy.deepcopy(src), "sort": [src["resource_id"]]})
             rows.sort(key=lambda hit: hit["_source"]["resource_id"])
+            page = [hit for hit in rows if after is None or hit["sort"][0] > after]
             return {"timed_out": False, "_shards": {"total": 1, "successful": 1, "failed": 0},
-                    "hits": {"hits": rows[:body["size"]]}}
+                    "hits": {"hits": page[:body["size"]], "total": {"relation": "eq", "value": len(rows)}}}
         return super()._request(method, path, body, **kwargs)
 
 
@@ -110,9 +111,31 @@ class ProvenanceTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'evidence integrity'):
             self.repo.list(limit=1)
         doc['namespace'] = 'wrong-scope'
-        with self._search_response({**search, 'hits': {'hits': [*search['hits']['hits'][:-1],
+        with self._search_response({**search, 'hits': {**search['hits'], 'hits': [*search['hits']['hits'][:-1],
                                                                {**tail, '_source': {**tail['_source'], 'namespace': self.repo.namespace}}]}}):
             with self.assertRaisesRegex(RuntimeError, 'scope'):
+                self.repo.verify()
+
+    def test_verify_covers_second_page_and_rejects_omitted_tail(self):
+        ids = [f'ev-{n:03}' for n in range(501)]
+        for ident in ids:
+            self.repo.append(ident, content='fixture body', source='fixture ref', request_id=ident)
+        request = self.backend._request
+
+        def search(method, path, body=None, *, omit=False, **kwargs):
+            response = request(method, path, body, **kwargs)
+            if path.startswith('/_search'):
+                response['hits']['total'] = {'relation': 'eq', 'value': len(ids)}
+                if omit and body.get('search_after') == [ids[499]]:
+                    response['hits']['hits'].clear()
+            return response
+
+        self.backend.docs[self.repo.aggregates._doc_id(ids[-1])]['_source']['payload']['content'] = 'altered'
+        with patch.object(self.backend, '_request', side_effect=search):
+            self.assertEqual(self.repo.verify(), {'valid': False, 'count': len(ids),
+                                                 'invalid_ids': ids[-1:], 'content_included': False})
+        with patch.object(self.backend, '_request', side_effect=lambda *a, **kw: search(*a, omit=True, **kw)):
+            with self.assertRaisesRegex(RuntimeError, 'search'):
                 self.repo.verify()
 
     def test_verify_reports_digest_failure_without_weakening_list(self):

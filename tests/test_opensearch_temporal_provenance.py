@@ -113,6 +113,25 @@ class SyntheticTemporalJoinTests(TemporalJoinChecks):
         self.assertTrue(read['isError'], read)
         self.assertNotIn('synthetic evidence body', repr(read))
 
+    def test_historical_join_rejects_incomplete_discovery_before_authorization(self):
+        old = self.remember()
+        self.append('old', row=old)
+        self.correct(old)
+        backend = self.provenance.backend
+        request = backend._request
+
+        def incomplete(method, path, *args, **kwargs):
+            response = request(method, path, *args, **kwargs)
+            if path.startswith('/_search'):
+                response['_shards'] = {'total': 2, 'successful': 1, 'failed': 0}
+            return response
+
+        with (patch.object(backend, '_request', side_effect=incomplete),
+              patch.object(self.authority, '_revalidate_temporal_revision') as authorize):
+            with self.assertRaisesRegex(RuntimeError, 'search was incomplete'):
+                self.join([old], as_of=self.first)
+            authorize.assert_not_called()
+
     def test_mcp_withholds_exact_retained_evidence_without_visibility_policy(self):
         old = self.authority.remember('Copper Orchid is a synthetic project.', 'fixture', t_valid=self.first)
         evidence_id = 'historical-only-fixture'
