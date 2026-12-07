@@ -7,7 +7,15 @@ from typing import Any
 
 from .opensearch_aggregate import AggregateConflict, OpenSearchAggregate
 
-_RECALL_SCAN_LIMIT = 100
+_RECALL_CANDIDATE_LIMIT = 100
+_SOURCE_ID_FIELD = "evidence_source_id"
+_LEGACY_SOURCE_ID = {"type": "keyword", "script": {"source": """
+    def payload = params._source.get('payload');
+    if (payload instanceof Map) {
+        def sourceId = payload.get('source_id');
+        if (sourceId instanceof String) emit(sourceId);
+    }
+"""}}
 
 
 def source_binding(row: dict[str, Any], source_id: str, namespace: str, workspace: str) -> dict[str, Any]:
@@ -34,12 +42,48 @@ def _sha(value: Any) -> str:
     return hashlib.sha256(_canonical(value).encode("utf-8")).hexdigest()
 
 
+class _EvidenceAggregate(OpenSearchAggregate):
+    """Keep the lookup key in the same CAS document as the verified evidence."""
+
+    def _mapping(self) -> dict[str, Any]:
+        mapping = super()._mapping()
+        mapping["_meta"]["evidence_lookup"] = "source-id-v1"
+        # Native record IDs are short. Historical append accepts arbitrary
+        # references; don't let a long non-record reference break indexing.
+        mapping["properties"][_SOURCE_ID_FIELD] = {"type": "keyword", "ignore_above": 8191}
+        return mapping
+
+    def _check_mapping(self, result: Any) -> str:
+        if isinstance(result, dict) and set(result) == {self.backend.index}:
+            index = result[self.backend.index]
+            if isinstance(index, dict) and index.get("mappings") == super()._mapping():
+                # Check all the usual concrete-index, alias and settings invariants.
+                normalized = {self.backend.index: {**index, "mappings": self._mapping()}}
+                return "legacy:" + super()._check_mapping(normalized)
+        # Pin the layout with the index identity: adding a field in place would
+        # otherwise leave preexisting documents silently absent from lookup.
+        return "indexed:" + super()._check_mapping(result)
+
+    @property
+    def legacy(self) -> bool:
+        if self._pin is None:
+            raise RuntimeError("evidence index is not verified")
+        return self._pin[1].startswith("legacy:")
+
+    def _write(self, resource_id: str, row: dict[str, Any], previous: dict[str, Any] | None) -> None:
+        # create/_mutate have already pinned the layout. The base write
+        # re-verifies it before sending the CAS and checking its readback.
+        if not self.legacy:
+            row = {**row, _SOURCE_ID_FIELD: row["payload"].get("source_id")}
+        super()._write(resource_id, row, previous)
+
+
 class OpenSearchProvenanceService:
     """Store append-only evidence and CAS-updated lifecycle metadata in scoped docs."""
 
     def __init__(self, backend: Any, namespace: str, workspace: str):
         self.backend = backend
-        self.aggregates = OpenSearchAggregate(backend, namespace, workspace)
+        self.aggregates = _EvidenceAggregate(backend, namespace, workspace)
         self.namespace = namespace
         self.workspace = workspace
 
@@ -101,15 +145,24 @@ class OpenSearchProvenanceService:
                 "source_id": payload.get("source_id"), "provenance": payload["provenance"],
                 "events": payload["events"]}
 
-    def _recall_candidates(self, bindings):
-        # The existing aggregate payload is not indexed. Scan one bounded,
-        # deterministic page without projecting evidence bodies into search hits.
-        size = _RECALL_SCAN_LIMIT + 1
-        query = {"size": size, "track_total_hits": False, "query": {"bool": {"filter": [
-            {"term": {key: value}} for key, value in self.aggregates.scope.items()]}},
-            "sort": [{"resource_id": "asc"}],
-            "_source": ["namespace", "workspace", "resource_id", "payload.source_id"]}
-        result = self.backend._request("POST", "/_search?allow_partial_search_results=false", query)
+    def _recall_candidates(self, bindings: dict[str, dict[str, Any]]):
+        size = _RECALL_CANDIDATE_LIMIT + 1
+        filters: list[dict[str, Any]] = [{"term": {key: value}} for key, value in self.aggregates.scope.items()]
+        filters.append({"terms": {_SOURCE_ID_FIELD: sorted(bindings)}})
+        query: dict[str, Any] = {"size": size, "track_total_hits": False,
+                                "query": {"bool": {"filter": filters}},
+                                "sort": [{"resource_id": "asc"}],
+                                "_source": ["namespace", "workspace", "resource_id", "payload.source_id"]}
+        if self.aggregates.legacy:
+            # The v1 aggregate disabled payload indexing. Query an exact
+            # derived keyword on that layout without rewriting legacy evidence.
+            query["derived"] = {_SOURCE_ID_FIELD: _LEGACY_SOURCE_ID}
+        try:
+            result = self.backend._request("POST", "/_search?allow_partial_search_results=false", query)
+        except RuntimeError as exc:
+            if self.aggregates.legacy:
+                raise RuntimeError("legacy evidence lookup requires OpenSearch derived-field search") from exc
+            raise
         shards = result.get("_shards") if isinstance(result, dict) else None
         if not isinstance(shards, dict) or shards.get("failed") != 0 or result.get("timed_out") is not False:
             raise RuntimeError("OpenSearch evidence search was incomplete")
@@ -133,7 +186,9 @@ class OpenSearchProvenanceService:
             if not isinstance(payload, dict):
                 raise RuntimeError("invalid evidence search projection")
             source_id = payload.get("source_id")
-            if position < _RECALL_SCAN_LIMIT and isinstance(source_id, str) and source_id in bindings:
+            if not isinstance(source_id, str) or source_id not in bindings:
+                raise RuntimeError("unexpected evidence search source ID")
+            if position < _RECALL_CANDIDATE_LIMIT:
                 candidates[hit["_id"]] = (ident, source_id)
         return candidates, len(hits) == size
 
@@ -152,7 +207,11 @@ class OpenSearchProvenanceService:
                 continue
             if not self.aggregates._valid(doc, ident):
                 raise RuntimeError("invalid scoped evidence readback")
-            yield self._verify_evidence(doc["_source"]), source_id
+            row = self._verify_evidence(doc["_source"])
+            if (row["payload"].get("source_id") != source_id
+                    or (not self.aggregates.legacy and row.get(_SOURCE_ID_FIELD) != source_id)):
+                raise RuntimeError("evidence readback source ID mismatch")
+            yield row, source_id
 
     def recall_graph(self, authority, rows: list[dict[str, Any]]) -> dict[str, Any]:
         """Return review references, not evidence bodies, verdicts, or ranking signals."""

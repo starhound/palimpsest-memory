@@ -12,6 +12,7 @@ from starlette.testclient import TestClient
 
 from adapters.opensearch_authority_mcp import AuthorityCredentials, create_authority_app
 from palimpsest.native_search_backends import NativeOpenSearchVectorStore
+from palimpsest.opensearch_aggregate import OpenSearchAggregate
 from palimpsest.opensearch_authority import OpenSearchAuthority
 from palimpsest.opensearch_provenance import OpenSearchProvenanceService
 from tests.test_opensearch_authority import Embeddings, OpenSearchFixture
@@ -21,12 +22,25 @@ from tests.test_opensearch_provenance import SearchFixture
 class RetrievalEvidenceFixture(SearchFixture):
     def _request(self, method, path, body=None, **kwargs):
         if method == 'POST' and path == '/_search?allow_partial_search_results=false':
-            response: Any = super()._request(method, '/_search', body, **kwargs)
-            for hit in response['hits']['hits']:
-                src = hit['_source']
-                hit['_source'] = {k: src[k] for k in ('resource_id', 'namespace', 'workspace')}
-                hit['_source']['payload'] = {'source_id': src['payload'].get('source_id')}
-            return {**response, 'timed_out': False, '_shards': {'failed': 0}}
+            assert body is not None and self.mapping is not None
+            filters = body['query']['bool']['filter']
+            scope = {k: v for clause in filters for k, v in clause.get('term', {}).items()}
+            terms = next(clause['terms']['evidence_source_id'] for clause in filters if 'terms' in clause)
+            legacy = 'evidence_source_id' not in self.mapping['properties']
+            hits: list[dict[str, Any]] = []
+            for ident, doc in self.docs.items():
+                src = doc['_source']
+                source_id = src['payload'].get('source_id')
+                key = src.get('evidence_source_id')
+                if legacy and 'evidence_source_id' in body.get('derived', {}):
+                    key = source_id
+                if any(src.get(k) != v for k, v in scope.items()) or key not in terms:
+                    continue
+                hits.append({'_id': ident, '_index': self.index, '_source': {
+                    **{k: src[k] for k in ('resource_id', 'namespace', 'workspace')},
+                    'payload': {'source_id': source_id}}})
+            hits.sort(key=lambda hit: hit['_source']['resource_id'])
+            return {'hits': {'hits': hits[:body['size']]}, 'timed_out': False, '_shards': {'failed': 0}}
         if method == 'POST' and path == '/_mget?realtime=true':
             assert body is not None
             return {'docs': [copy.deepcopy(self.docs.get(ident, {'_id': ident, '_index': self.index, 'found': False}))
@@ -35,6 +49,8 @@ class RetrievalEvidenceFixture(SearchFixture):
 
 
 class RetrievalContract(unittest.TestCase):
+    legacy = False
+
     def initialize(self, authority_backend, evidence_backend):
         stack = ExitStack()
         self.addCleanup(stack.close)
@@ -120,6 +136,32 @@ class RetrievalContract(unittest.TestCase):
         self.assertEqual(self.edge_ids(gone), [])
         self.assertEqual(gone['retrieval_status'], 'insufficient_evidence')
 
+    def check_returned_records_filter_before_candidate_limit(self):
+        unrelated = self.authority.remember('Synthetic unrelated recipe.', 'fixture')
+        for i in range(105):
+            self.append(f'a-distractor-{i:03d}', row=unrelated)
+        self.append('z-match')
+        with patch.object(self.provenance.backend, '_request', wraps=self.provenance.backend._request) as requests:
+            response = self.search(limit=1)
+        self.assertEqual([row['id'] for row in response['results']], [self.row['id']])
+        self.assertEqual(self.edge_ids(response), ['z-match'])
+        self.assertFalse(response['source_provenance']['truncated'])
+        lookups = [call for call in requests.call_args_list if call.args[1].startswith(('/_search', '/_mget'))]
+        search, readback = lookups
+        self.assertEqual(search.args[:2], ('POST', '/_search?allow_partial_search_results=false'))
+        self.assertEqual(search.kwargs, {})  # Backend prefixes its configured concrete index.
+        query = search.args[2]
+        self.assertEqual(query['size'], 101)
+        self.assertEqual(query['query']['bool']['filter'], [
+            {'term': {'namespace': 'synthetic'}}, {'term': {'workspace': 'workspace'}},
+            {'terms': {'evidence_source_id': [self.row['id']]}}])
+        self.assertEqual(query['_source'], ['namespace', 'workspace', 'resource_id', 'payload.source_id'])
+        self.assertEqual('derived' in query, self.legacy)
+        self.assertEqual(readback.args, ('POST', '/_mget?realtime=true',
+                                        {'ids': [self.provenance.aggregates._doc_id('z-match')]}))
+        self.assertEqual(readback.kwargs, {})
+        self.assertFalse(any(call.args[0] in ('PUT', 'DELETE') for call in requests.call_args_list))
+
 
 class SyntheticRetrievalTests(RetrievalContract):
     def setUp(self):
@@ -177,20 +219,36 @@ class SyntheticRetrievalTests(RetrievalContract):
     def test_corrupt_or_incomplete_evidence_backend_fails_closed(self):
         self.append('exact')
         handle = self.provenance.backend._request
-        for flaw in ('partial search', 'foreign scope', 'wrong document', 'tampered body'):
+        for flaw in ('partial search', 'foreign scope', 'foreign search index', 'unexpected source',
+                     'too many hits', 'wrong document', 'foreign readback index', 'wrong lookup key',
+                     'missing readback', 'tampered body'):
             with self.subTest(flaw=flaw):
                 def request(method, path, body=None, *, flaw=flaw, **kwargs):
                     reply = handle(method, path, body, **kwargs)
                     if path.startswith('/_search'):
+                        hits = reply['hits']['hits']
                         if flaw == 'partial search':
                             reply['_shards']['failed'] = 1
                         elif flaw == 'foreign scope':
-                            reply['hits']['hits'][0]['_source']['workspace'] = 'foreign'
+                            hits[0]['_source']['workspace'] = 'foreign'
+                        elif flaw == 'foreign search index':
+                            hits[0]['_index'] = 'foreign'
+                        elif flaw == 'unexpected source':
+                            hits[0]['_source']['payload']['source_id'] = 'not-returned'
+                        elif flaw == 'too many hits':
+                            hits *= 102
                     elif path.startswith('/_mget'):
+                        doc = reply['docs'][0]
                         if flaw == 'wrong document':
-                            reply['docs'][0]['_id'] = 'not-the-requested-evidence'
+                            doc['_id'] = 'not-the-requested-evidence'
+                        elif flaw == 'foreign readback index':
+                            doc['_index'] = 'foreign'
+                        elif flaw == 'wrong lookup key':
+                            doc['_source']['evidence_source_id'] = 'not-returned'
+                        elif flaw == 'missing readback':
+                            reply['docs'].clear()
                         elif flaw == 'tampered body':
-                            reply['docs'][0]['_source']['payload']['content'] = 'forged evidence'
+                            doc['_source']['payload']['content'] = 'forged evidence'
                     return reply
 
                 with patch.object(self.provenance.backend, '_request', side_effect=request):
@@ -204,33 +262,99 @@ class SyntheticRetrievalTests(RetrievalContract):
         with patch.object(self.provenance, 'recall_graph', side_effect=AssertionError('unexpected graph lookup')):
             self.assertNotIn('source_provenance', self.search(as_of='2026-01-01T00:00:00Z'))
 
-    def test_bounded_scope_scan_marks_graph_truncated(self):
-        self.append('a-first')
-        self.append('z-second')
-        with patch('palimpsest.opensearch_provenance._RECALL_SCAN_LIMIT', 1):
+    test_returned_records_filter_before_candidate_limit = RetrievalContract.check_returned_records_filter_before_candidate_limit
+
+    def test_lookup_includes_every_returned_record_id(self):
+        other = self.authority.remember('Copper Orchid has a synthetic launch date.', 'fixture')
+        self.append('second', row=other)
+        self.append('first')
+        with patch.object(self.provenance.backend, '_request', wraps=self.provenance.backend._request) as requests:
+            response = self.search(limit=2)
+        self.assertEqual({row['id'] for row in response['results']}, {self.row['id'], other['id']})
+        self.assertEqual(self.edge_ids(response), ['first', 'second'])
+        search, = [call for call in requests.call_args_list if call.args[1].startswith('/_search')]
+        self.assertIn({'terms': {'evidence_source_id': sorted((self.row['id'], other['id']))}},
+                      search.args[2]['query']['bool']['filter'])
+
+    def test_bounded_matching_candidates_use_one_extra_hit_and_no_extra_readback(self):
+        for n in range(100):
+            self.append(f'match-{n:03d}')
+        self.assertFalse(self.search()['source_provenance']['truncated'])
+        self.append('match-100')
+        with patch.object(self.provenance.backend, '_request', wraps=self.provenance.backend._request) as requests:
             response = self.search()
-        self.assertEqual(self.edge_ids(response), ['a-first'])
+        ids = [f'match-{n:03d}' for n in range(100)]
+        self.assertEqual(self.edge_ids(response), ids)
         self.assertTrue(response['source_provenance']['truncated'])
+        readback, = [call for call in requests.call_args_list if call.args[1].startswith('/_mget')]
+        self.assertEqual(readback.args[2]['ids'], [self.provenance.aggregates._doc_id(ident) for ident in ids])
+
+
+class SyntheticLegacyRetrievalTests(RetrievalContract):
+    legacy = True
+
+    def setUp(self):
+        evidence = RetrievalEvidenceFixture()
+        OpenSearchAggregate(evidence, 'synthetic', 'workspace').initialize()
+        self.initialize(OpenSearchFixture(), evidence)
+
+    def test_legacy_lookup_failure_does_not_fall_back_to_global_scan(self):
+        self.append('exact')
+        backend = self.provenance.backend
+        handle = backend._request
+
+        def request(method, path, body=None, **kwargs):
+            if path.startswith('/_search'):
+                raise RuntimeError('derived fields unavailable')
+            return handle(method, path, body, **kwargs)
+
+        with patch.object(backend, '_request', side_effect=request) as requests:
+            with self.assertRaisesRegex(RuntimeError, 'legacy evidence.*derived-field search'):
+                self.provenance.recall_graph(self.authority, [self.row])
+        self.assertEqual([call.args[1] for call in requests.call_args_list
+                          if call.args[1].startswith(('/_search', '/_mget'))],
+                         ['/_search?allow_partial_search_results=false'])
+        self.assertEqual(self.provenance.read('exact')['source_id'], self.row['id'])
+
+    def test_rejects_in_place_lookup_mapping_change(self):
+        self.append('old')
+        backend = self.provenance.backend
+        backend.mapping = self.provenance.aggregates._mapping()
+        with self.assertRaisesRegex(RuntimeError, 'index or cluster changed'):
+            self.provenance.recall_graph(self.authority, [self.row])
 
 
 @unittest.skipUnless(os.environ.get('PALIMPSEST_TEST_OPENSEARCH_PORT') == '19273',
                      'requires verified disposable OpenSearch at 127.0.0.1:19273')
-class LiveRetrievalTests(RetrievalContract):
-    test_current_exact_lifecycle_and_no_auto_trust = RetrievalContract.check_current_exact_lifecycle_and_no_auto_trust
-    test_same_content_correction = RetrievalContract.check_same_content_correction_and_forgotten_record_do_not_inherit_evidence
-
+class LiveRetrievalContract(RetrievalContract):
     def setUp(self):
         def backend(kind):
             index = 'palimpsest-retrieval-provenance-' + kind + '-' + uuid.uuid4().hex
             store = NativeOpenSearchVectorStore('http://127.0.0.1:19273', index, 2)
             root = store._request('GET', '/', root=True)
             self.assertEqual(root['cluster_name'], 'palimpsest-authority-contract-test')
+            self.assertEqual(root['name'], 'disposable-contract-node')
             self.assertEqual(root['version']['distribution'], 'opensearch')
             template = '/_index_template/' + index
             self.addCleanup(store._request, 'DELETE', template, root=True, allow_not_found=True)
             self.assertIs(store._request('PUT', template, {'index_patterns': [index],
-                'template': {'settings': {'number_of_replicas': 0}}}, root=True)['acknowledged'], True)
+                'template': {'settings': {'number_of_replicas': 0, 'refresh_interval': '100ms'}}},
+                root=True)['acknowledged'], True)
             self.addCleanup(store._request, 'DELETE', '', allow_not_found=True)
             return store
 
-        self.initialize(backend('authority'), backend('evidence'))
+        authority, evidence = backend('authority'), backend('evidence')
+        if self.legacy:
+            OpenSearchAggregate(evidence, 'synthetic', 'workspace').initialize()
+        self.initialize(authority, evidence)
+
+
+class LiveRetrievalTests(LiveRetrievalContract):
+    test_current_exact_lifecycle_and_no_auto_trust = RetrievalContract.check_current_exact_lifecycle_and_no_auto_trust
+    test_same_content_correction = RetrievalContract.check_same_content_correction_and_forgotten_record_do_not_inherit_evidence
+    test_returned_records_filter_before_candidate_limit = RetrievalContract.check_returned_records_filter_before_candidate_limit
+
+
+class LiveLegacyRetrievalTests(LiveRetrievalContract):
+    legacy = True
+    test_returned_records_filter_before_candidate_limit = RetrievalContract.check_returned_records_filter_before_candidate_limit
