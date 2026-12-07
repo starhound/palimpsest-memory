@@ -1,0 +1,149 @@
+import copy
+import os
+import threading
+import unittest
+import uuid
+from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import patch
+
+from palimpsest.native_search_backends import NativeOpenSearchVectorStore
+from palimpsest.opensearch_aggregate import AggregateConflict
+from palimpsest.opensearch_provenance import OpenSearchProvenanceService
+from tests.test_opensearch_aggregate import Fixture
+
+
+class SearchFixture(Fixture):
+    def _request(self, method, path, body=None, **kwargs):
+        if method == "POST" and path == "/_search":
+            terms = {term: value for clause in body["query"]["bool"]["filter"]
+                     for term, value in clause.get("term", {}).items()}
+            after = body.get("search_after", [None])[0]
+            rows = []
+            for ident, doc in self.docs.items():
+                src = doc["_source"]
+                if all((src.get(field) if not field.startswith("payload.") else src.get("payload", {}).get(field.split(".", 1)[1])) == value
+                       for field, value in terms.items()) and (after is None or src["resource_id"] > after):
+                    rows.append({"_id": ident, "_index": self.index, "_source": copy.deepcopy(src), "sort": [src["resource_id"]]})
+            rows.sort(key=lambda hit: hit["_source"]["resource_id"])
+            return {"hits": {"hits": rows[:body["size"]]}}
+        return super()._request(method, path, body, **kwargs)
+
+
+class ProvenanceTests(unittest.TestCase):
+    def setUp(self):
+        self.backend = SearchFixture()
+        self.repo = OpenSearchProvenanceService(self.backend, "synthetic-ns", "synthetic-ws")
+        self.repo.initialize()
+
+    def test_append_is_idempotent_and_binds_exact_versioned_source(self):
+        with patch("sqlite3.connect", side_effect=AssertionError("SQLite forbidden")):
+            first = self.repo.append("evidence-1", content="synthetic evidence", source="doc://a",
+                                     provenance={"source_hash": "h1", "source_version": "v1"},
+                                     source_id="memory-1", request_id="append-1")
+            replay = self.repo.append("evidence-1", content="synthetic evidence", source="doc://a",
+                                      provenance={"source_hash": "h1", "source_version": "v1"},
+                                      source_id="memory-1", request_id="append-1")
+        self.assertEqual(first, replay)
+        with self.assertRaises(AggregateConflict):
+            self.repo.append("evidence-1", content="synthetic evidence", source="doc://a",
+                             provenance={"source_hash": "h2", "source_version": "v2"},
+                             source_id="memory-1", request_id="append-1")
+        self.assertTrue(self.repo.verify()["valid"])
+
+    def test_read_rejects_authoritative_source_mismatch_and_is_scoped(self):
+        self.repo.append("evidence-1", content="secret text", source="private://loc",
+                         provenance={"source_hash": "h1", "source_version": "v1"},
+                         source_id="memory-1", request_id="append-1")
+        self.assertEqual(self.repo.read("evidence-1", authoritative_source={"source_id": "memory-1", "source_hash": "h1", "source_version": "v1"})["id"], "evidence-1")
+        with self.assertRaises(AggregateConflict):
+            self.repo.read("evidence-1", authoritative_source={"source_id": "memory-1", "source_hash": "changed", "source_version": "v1"})
+        other = OpenSearchProvenanceService(self.backend, "other-ns", "synthetic-ws")
+        with self.assertRaises(ValueError):
+            other.read("evidence-1")
+
+    def test_indexed_enumeration_is_stable_verified_and_privacy_bounded(self):
+        for n in range(4):
+            self.repo.append(f"ev-{n}", content=f"secret-{n}", source=f"secret-ref-{n}",
+                             provenance={"source_version": f"v{n}"}, request_id=f"req-{n}")
+        page1 = self.repo.list(limit=2)
+        page2 = self.repo.list(limit=2, after=page1["next_after"])
+        self.assertEqual([r["id"] for r in page1["results"] + page2["results"]], ["ev-0", "ev-1", "ev-2", "ev-3"])
+        self.assertNotIn("secret-", repr(page1["results"]))
+        self.assertNotIn("secret-ref", repr(page1["results"]))
+        self.assertTrue(self.repo.verify()["valid"])
+
+    def test_stale_revalidation_stays_suppressed_on_mismatch_and_replays(self):
+        self.repo.append("ev", content="evidence", source="ref", provenance={"source_hash": "good", "source_version": "v1"}, request_id="append")
+        stale = self.repo.stale_revalidate("ev", source_hash="bad", source_version="v2", request_id="check-1")
+        self.assertEqual(stale["outcome"], "superseded")
+        self.assertFalse(stale["eligible"])
+        self.assertEqual(self.repo.list()["results"], [])
+        self.assertEqual(self.repo.stale_revalidate("ev", source_hash="bad", source_version="v2", request_id="check-1"), stale)
+        valid = self.repo.stale_revalidate("ev", source_hash="good", source_version="v1", request_id="check-2")
+        self.assertEqual(valid["outcome"], "revalidated")
+        conflicting_version = self.repo.stale_revalidate("ev", source_hash="good", source_version="v2", request_id="check-3")
+        self.assertEqual(conflicting_version["outcome"], "superseded")
+        self.assertFalse(conflicting_version["eligible"])
+
+    def test_concurrent_identical_revalidation_replays_one_event(self):
+        self.repo.append("ev-race", content="evidence", source="ref",
+                         provenance={"source_hash": "h", "source_version": "v"}, request_id="append-race")
+        barrier = threading.Barrier(2)
+        def attempt():
+            barrier.wait(timeout=5)
+            return self.repo.stale_revalidate("ev-race", source_hash="h", source_version="v",
+                                              request_id="same-check")
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            outcomes = list(pool.map(lambda _: attempt(), range(2)))
+        self.assertEqual(outcomes[0], outcomes[1])
+        self.assertEqual(len(self.repo.read("ev-race")["events"]), 1)
+
+    def test_concurrent_distinct_appends_and_lifecycle_close(self):
+        barrier = threading.Barrier(2)
+        def append(i):
+            barrier.wait(timeout=5)
+            return self.repo.append(f"ev-{i}", content=f"body-{i}", source=f"ref-{i}", request_id=f"r-{i}")
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            rows = list(pool.map(append, range(2)))
+        self.assertEqual(len({row["id"] for row in rows}), 2)
+        self.assertEqual(self.repo.close("ev-0", request_id="close-0")["status"], "closed")
+        with self.assertRaises(AggregateConflict):
+            self.repo.stale_revalidate("ev-0", source_hash="h", request_id="after-close")
+        self.assertTrue(self.repo.verify()["valid"])
+
+_PORT = os.environ.get("PALIMPSEST_TEST_OPENSEARCH_PORT")
+
+
+@unittest.skipUnless(_PORT, "requires disposable loopback OpenSearch")
+class LiveProvenanceTests(unittest.TestCase):
+    def setUp(self):
+        if not _PORT or not _PORT.isascii() or not _PORT.isdecimal() or not 1 <= int(_PORT) <= 65535:
+            self.fail("PALIMPSEST_TEST_OPENSEARCH_PORT must be a TCP port")
+        self.index = "palimpsest-provenance-contract-" + uuid.uuid4().hex
+        self.backend = NativeOpenSearchVectorStore(f"http://127.0.0.1:{int(_PORT)}", self.index, 2)
+        root = self.backend._request("GET", "/", root=True)
+        self.assertEqual(root["cluster_name"], "palimpsest-authority-contract-test")
+        template = "/_index_template/" + self.index
+        self.addCleanup(self.backend._request, "DELETE", template, root=True, allow_not_found=True)
+        self.assertIs(self.backend._request("PUT", template, {
+            "index_patterns": [self.index], "template": {"settings": {"number_of_replicas": 0}},
+        }, root=True).get("acknowledged"), True)
+        self.addCleanup(self.backend._request, "DELETE", "", allow_not_found=True)
+        self.repo = OpenSearchProvenanceService(self.backend, "synthetic-ns", "synthetic-ws")
+        with patch("sqlite3.connect", side_effect=AssertionError("SQLite forbidden")):
+            self.repo.initialize()
+
+    def test_live_append_verify_revalidate_and_scoped_read(self):
+        with patch("sqlite3.connect", side_effect=AssertionError("SQLite forbidden")):
+            self.repo.append("live-evidence", content="synthetic body", source="synthetic://source",
+                             source_id="memory-1", provenance={"source_hash": "hash-1", "source_version": "rev-1"},
+                             request_id="append-1")
+            self.assertEqual(self.repo.list()["results"][0]["id"], "live-evidence")
+            self.assertTrue(self.repo.verify()["valid"])
+            self.assertTrue(self.repo.stale_revalidate("live-evidence", source_hash="hash-1",
+                                                       source_version="rev-1", request_id="check-1")["eligible"])
+            self.assertEqual(self.repo.read("live-evidence")["content"], "synthetic body")
+
+
+if __name__ == "__main__":
+    unittest.main()
