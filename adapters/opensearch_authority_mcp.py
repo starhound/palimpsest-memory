@@ -184,6 +184,9 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
         return await run(store.forget, id, expected_revision, write=True, operation='forget')
 
     app = server.streamable_http_app()
+    # Expose the exact registered server for local schema inventory; this does
+    # not start the server or alter request handling.
+    app.state.authority_mcp_server = server
     app.add_middleware(McpBodyAdmissionMiddleware, max_body_bytes=max_body_bytes, body_timeout=body_timeout)
     app.add_middleware(RegistryAuthMiddleware, service=service)
     app.add_middleware(McpHttpAdmissionMiddleware, max_requests=max_requests, shutdown_event=shutdown_event)

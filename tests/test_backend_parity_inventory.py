@@ -1,64 +1,81 @@
-"""Acceptance inventory for the deliberately narrower OpenSearch authority."""
-
-from scripts.backend_parity_inventory import build_inventory, full_parity_claim_blockers
+"""Runtime registered-schema inventory tests; not behavioral parity tests."""
 import unittest
 
-
-def test_inventory_uses_registered_surfaces_and_reports_name_overlap_nuance():
-    inventory = build_inventory(
-        public_tools=[
-            {"name": "memory_search_hybrid", "inputSchema": {"properties": {"query": {}, "as_of": {}}}},
-            {"name": "memory_remember", "inputSchema": {"properties": {"content": {}, "source": {}}}},
-        ],
-        authority_tools=[
-            {"name": "memory_search_hybrid", "inputSchema": {"properties": {"query": {}, "limit": {}, "prefetch": {}}}},
-            {"name": "memory_remember", "inputSchema": {"properties": {"content": {}, "source": {}, "category": {}, "request_id": {}}}},
-        ],
-        unverified_capabilities=["revision_history", "background_capture"],
-    )
-
-    assert inventory["public_tool_names"] == ["memory_remember", "memory_search_hybrid"]
-    assert inventory["authority_tool_names"] == ["memory_remember", "memory_search_hybrid"]
-    assert inventory["authority_only_tools"] == []
-    assert inventory["public_only_tools"] == []
-    assert {row["name"] for row in inventory["shared_name_contract_differences"]} == {
-        "memory_remember", "memory_search_hybrid"
-    }
-    assert full_parity_claim_blockers(inventory) == [
-        "same-name contract differs: memory_remember",
-        "same-name contract differs: memory_search_hybrid",
-        "unverified capability: background_capture",
-        "unverified capability: revision_history",
-    ]
+from scripts.backend_parity_inventory import (
+    build_inventory,
+    full_parity_claim_blockers,
+)
 
 
-def test_inventory_exposes_claim_gate_state():
-    inventory = build_inventory(
-        public_tools=[], authority_tools=[],
-        unverified_capabilities=["candidate_review"],
-    )
-    assert inventory["full_parity_claim_allowed"] is False
+class BackendParityInventoryTests(unittest.TestCase):
+    def test_same_name_schema_differences_include_types_defaults_and_required(self):
+        public = [{"name": "memory_search", "inputSchema": {
+            "type": "object", "required": ["query"], "properties": {
+                "query": {"type": "string", "description": "SQLite query"},
+                "limit": {"type": "integer", "default": 10},
+            }}}]
+        authority = [{"name": "memory_search", "inputSchema": {
+            "type": "object", "required": ["query", "limit"], "properties": {
+                "query": {"type": "string"},
+                "limit": {"type": "integer", "default": 5},
+            }}}]
+        report = build_inventory(public_tools=public, authority_tools=authority,
+                                 unverified_capabilities=[])
+        difference = report["shared_name_contract_differences"][0]
+        self.assertEqual(difference["name"], "memory_search")
+        self.assertIn("required", difference["differences"])
+        self.assertIn("properties.limit.default", difference["differences"])
+        self.assertEqual(report["counts"], {
+            "public": 1, "authority": 1, "shared": 1,
+            "public_only": 0, "authority_only": 0, "contract_differences": 1,
+        })
 
+    def test_description_only_difference_is_normalized_away(self):
+        report = build_inventory(
+            public_tools=[{"name": "same", "inputSchema": {"properties": {
+                "x": {"type": "string", "description": "SQLite"}}}}],
+            authority_tools=[{"name": "same", "inputSchema": {"properties": {
+                "x": {"type": "string", "description": "OpenSearch"}}}}],
+            unverified_capabilities=[],
+        )
+        self.assertEqual(report["shared_name_contract_differences"], [])
 
-def test_full_parity_claim_is_blocked_by_unverified_capabilities():
-    inventory = build_inventory(
-        public_tools=[], authority_tools=[],
-        unverified_capabilities=["candidate_review"],
-    )
-    assert full_parity_claim_blockers(inventory) == ["unverified capability: candidate_review"]
+    def test_empty_surfaces_fail_closed(self):
+        with self.assertRaisesRegex(ValueError, "empty"):
+            build_inventory(public_tools=[], authority_tools=[{"name": "x", "inputSchema": {}}],
+                            unverified_capabilities=[])
+        with self.assertRaisesRegex(ValueError, "empty"):
+            build_inventory(public_tools=[{"name": "x", "inputSchema": {}}], authority_tools=[],
+                            unverified_capabilities=[])
 
+    def test_duplicate_and_invalid_registration_fail_closed(self):
+        duplicate = [{"name": "x", "inputSchema": {}}, {"name": "x", "inputSchema": {}}]
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            build_inventory(public_tools=duplicate, authority_tools=[{"name": "y", "inputSchema": {}}],
+                            unverified_capabilities=[])
+        with self.assertRaises(ValueError):
+            build_inventory(public_tools=[{"name": "x", "inputSchema": {}}],
+                            authority_tools=[{"name": "y"}], unverified_capabilities=[])
 
-def test_verified_inventory_has_no_full_parity_blockers():
-    inventory = build_inventory(
-        public_tools=[], authority_tools=[], unverified_capabilities=[],
-    )
-    assert full_parity_claim_blockers(inventory) == []
+    def test_real_registered_surfaces_are_reported(self):
+        from scripts.backend_parity_inventory import collect_inventory
+        report = collect_inventory()
+        self.assertGreater(report["inventory"]["counts"]["public"], 0)
+        self.assertGreater(report["inventory"]["counts"]["authority"], 0)
+        self.assertTrue(report["inventory"]["public_tool_names"])
+        self.assertTrue(report["inventory"]["authority_tool_names"])
+        self.assertTrue(report["test_matrix"])
+        self.assertFalse(report["full_parity_claim_allowed"])
+
+    def test_behavior_claim_remains_blocked(self):
+        report = build_inventory(
+            public_tools=[{"name": "x", "inputSchema": {}}],
+            authority_tools=[{"name": "x", "inputSchema": {}}],
+            unverified_capabilities=["runtime_behavior"],
+        )
+        self.assertFalse(report["full_parity_claim_allowed"])
+        self.assertIn("unverified capability: runtime_behavior", full_parity_claim_blockers(report))
 
 
 def load_tests(_loader, _tests, _pattern):
-    return unittest.TestSuite(unittest.FunctionTestCase(test) for test in (
-        test_inventory_uses_registered_surfaces_and_reports_name_overlap_nuance,
-        test_inventory_exposes_claim_gate_state,
-        test_full_parity_claim_is_blocked_by_unverified_capabilities,
-        test_verified_inventory_has_no_full_parity_blockers,
-    ))
+    return unittest.defaultTestLoader.loadTestsFromTestCase(BackendParityInventoryTests)
