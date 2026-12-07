@@ -12,6 +12,8 @@ Before enabling any gateway capture, a supported host API must deliver a confirm
 
 Run `python -m unittest tests.test_hermes_gateway_receipt_boundary` from the repository root. Set `PALIMPSEST_HERMES_RECEIPT_FIXTURE` to the isolated host checkout to also inspect the fixture's field contract. That check reads source without executing it or contacting an authority; the CLI callback compatibility check runs without the host fixture.
 
+The synthetic proposal in `tests/test_hermes_gateway_callback_contract.py` is a tests-only fixture, not a supported host API or registered hook. It defaults off and models confirmed completion checked against independently supplied owner and admission values. It checks the SHA-256 digest of the exact UTF-8 input without trimming or normalization and separately requires an explicit `Remember that ` directive. The returned `(profile_id, admission_id, receipt)` identity is stable on exact replay and changes with the admission or receipt; the fixture does not deduplicate writes or establish provenance, delivery, consent, or write authorization. Run it from the repository root with `python -m unittest tests.test_hermes_gateway_callback_contract`.
+
 ## Automatic turn capture
 
 On a fresh primary CLI session, the installed provider binds Hermes's completed-turn callback to its profile-scoped OpenSearch authority. This is not enabled for gateway, cron, forks, or subagents. Installation and `auto_approve_background` do not grant capture consent.
