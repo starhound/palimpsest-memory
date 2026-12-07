@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 from palimpsest.native_search_backends import NativeOpenSearchVectorStore
 from palimpsest.opensearch_authority import OpenSearchAuthority
+from palimpsest.opensearch_revision import select_retained_revision
 from tests.test_opensearch_authority import Embeddings, OpenSearchFixture
 
 
@@ -192,6 +193,25 @@ class LiveOpenSearchAuthorityTemporalTests(unittest.TestCase):
         self.addCleanup(self.sqlite.stop)
         self.store = OpenSearchAuthority(self.backend, Embeddings(), 'temporal-test', 'synthetic')
         self.store.initialize()
+
+    def test_exact_audit_snapshot_survives_same_instant_correction_but_not_forget(self):
+        boundary = '2026-02-01T00:00:00Z'
+        text = 'Copper Orchid audit charter'
+        ident = self.store.remember(text, 'fixture:first', t_valid=boundary)['id']
+        self.store.correct(ident, text, 'fixture:second', 1, t_valid=boundary)
+        reader = OpenSearchAuthority(self.backend, Embeddings(), 'temporal-test', 'synthetic')
+        closed = select_retained_revision(reader, ident, 1)
+        tip = select_retained_revision(reader, ident, 2)
+        self.assertEqual((closed['revision'], closed['status'], closed['t_valid'], closed['t_invalid']),
+                         (1, 'superseded', boundary, boundary))
+        self.assertEqual((tip['revision'], tip['status'], tip['t_invalid']), (2, 'active', None))
+        for snapshot in (closed, tip):
+            self.assertNotIn('content', snapshot)
+            self.assertEqual(snapshot['content_sha256'], hashlib.sha256(text.encode()).hexdigest())
+        self.assertEqual([row['revision'] for row in reader.search(text, as_of=boundary)], [2])
+        self.store.forget(ident, 2)
+        with self.assertRaisesRegex(ValueError, 'memory not available'):
+            select_retained_revision(reader, ident, 1)
 
     def test_live_nested_revision_vectors_obey_half_open_boundaries(self):
         record = self.store.remember('Copper Orchid project charter', 'fixture',

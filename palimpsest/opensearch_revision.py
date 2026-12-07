@@ -73,6 +73,20 @@ def _revisions(row):
     return revisions
 
 
+def select_retained_revision(authority, ident, revision):
+    """Select one audit snapshot by exact revision, without temporal eligibility or bodies."""
+    if type(revision) is not int or revision < 1:
+        raise ValueError('revision must be a positive integer')
+    authority.verify()
+    doc = _read_retained(authority, ident)
+    selected = next((item for item in _revisions(doc['_source']) if item['revision'] == revision), None)
+    if selected is None:
+        raise ValueError('memory not available')
+    digest = hashlib.sha256(selected.pop('content').encode('utf-8')).hexdigest()
+    _confirm_retained(authority, ident, doc)
+    return {'id': ident, **selected, 'content_sha256': digest}
+
+
 def correction_history(authority, ident, limit=50):
     """Return committed events only; legacy snapshots do not invent events."""
     if type(limit) is not int or not 1 <= limit <= 500:
