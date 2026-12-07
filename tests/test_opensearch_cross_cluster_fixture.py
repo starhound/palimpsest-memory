@@ -121,6 +121,31 @@ class CrossClusterFixtureTests(unittest.TestCase):
             fixture._cleanup()
         fixture.source.cleanup.assert_not_called()
 
+    def test_target_index_cleanup_failure_still_attempts_sibling(self):
+        for sibling_fails in (False, True):
+            with self.subTest(sibling_fails=sibling_fails):
+                fixture = self.fixture()
+                fixture._cleanup_steps = [
+                    (fixture.source, '/source-index-evidence', 'index_not_found_exception'),
+                    (fixture.source, fixture.repo_path, 'repository_missing_exception'),
+                    (fixture.source, fixture.snapshot_path, 'snapshot_missing_exception'),
+                    (fixture.target, fixture.repo_path, 'repository_missing_exception'),
+                    (fixture.target, '/target-index', 'index_not_found_exception'),
+                    (fixture.target, '/target-index-evidence', 'index_not_found_exception'),
+                ]
+                primary = RuntimeError('target evidence absence not verified')
+                fixture.target.cleanup.side_effect = [
+                    primary, RuntimeError('target index absence not verified') if sibling_fails else None,
+                ]
+                with self.assertRaises(RuntimeError) as raised:
+                    fixture._cleanup()
+                self.assertIs(raised.exception, primary)
+                self.assertEqual(fixture.target.cleanup.call_args_list, [
+                    call('/target-index-evidence', 'index_not_found_exception'),
+                    call('/target-index', 'index_not_found_exception'),
+                ])
+                self.assertEqual(fixture.source.mock_calls, [])
+
     def test_cleanup_stops_if_source_snapshot_identity_changed(self):
         fixture = self.fixture()
         fixture.completed_snapshot = {'snapshot': 'point-in-time', 'uuid': 'original'}

@@ -84,15 +84,33 @@ class ImportTests(unittest.TestCase):
     def test_isolated_root_interval_is_preserved_in_destination_readback(self):
         with closing(sqlite3.connect(self.source)) as db:
             db.execute("UPDATE memories SET t_valid=?, t_invalid=? WHERE id='m1'",
-                       ('2026-01-02T00:00:00Z', '2026-02-01T00:00:00Z'))
+                       ('2026-01-02T00:00:00.123456Z', '2026-02-01T00:00:00.654321Z'))
+            db.execute("UPDATE memories SET created_at='2026-01-01T01:00:00.123000+01:00' WHERE id='m1'")
             db.commit()
         ident = deterministic_id('source-fixture-1', 'n', 'w', 'm1')
         report = self.run_import()
         saved = self.backend.documents[ident]['_source']
         self.assertEqual(report['verified_count'], 2)
-        self.assertEqual(saved['valid_from'], '2026-01-02T00:00:00Z')
-        self.assertEqual(saved['valid_to'], '2026-02-01T00:00:00Z')
+        self.assertEqual(saved['updated_at'], '2026-01-01T01:00:00.123000+01:00')
+        self.assertEqual(saved['valid_from'], '2026-01-02T00:00:00.123456Z')
+        self.assertEqual(saved['valid_to'], '2026-02-01T00:00:00.654321Z')
         self.assertEqual(self.run_import()['verified_count'], 2)
+
+    def test_active_created_at_precision_refuses_before_side_effects(self):
+        with closing(sqlite3.connect(self.source)) as db:
+            db.execute("UPDATE memories SET created_at=? WHERE id='m2'", ('2026-01-01T00:00:00.000001Z',))
+            db.commit()
+        before = self.source.read_bytes()
+        self.authority.embedder = ChangingEmbeddings()
+        for dry_run in (True, False):
+            with self.subTest(dry_run=dry_run), patch.object(self.backend, '_request', wraps=self.backend._request) as request:
+                with self.assertRaisesRegex(MigrationRefused, r'^active created_at has sub-millisecond precision in indexed updated_at$'):
+                    self.run_import(dry_run=dry_run)
+                request.assert_not_called()
+                self.assertEqual(self.authority.embedder.calls, 0)
+                self.assertEqual(self.backend.documents, {})
+                self.assertFalse(self.checkpoint.exists())
+                self.assertEqual(self.source.read_bytes(), before)
 
     def test_invalid_or_linked_lineage_is_refused_without_writes(self):
         with closing(sqlite3.connect(self.source)) as db:

@@ -98,7 +98,11 @@ def _check_record(row):
             or row['preference_state'] is not None or row['source'] == 'canary'
             or row['status'] not in ('active', 'superseded')):
         _outside_scope()
-    _time(row['created_at'])
+    created = _time(row['created_at'])
+    # Only the active leaf's created_at becomes the millisecond sort key
+    # updated_at. Historical timestamps are read at full precision from _source.
+    if row['status'] == 'active' and created % 1000:
+        raise MigrationRefused('active created_at has sub-millisecond precision in indexed updated_at')
     start = _time(row['t_valid']) if row['t_valid'] is not None else None
     end = _time(row['t_invalid']) if row['t_invalid'] is not None else None
     if end is not None and (start is None or end < start or (end == start and row['status'] == 'active')):

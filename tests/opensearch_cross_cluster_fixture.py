@@ -72,14 +72,26 @@ class CrossClusterFixture:
         case.addCleanup(self._cleanup)
 
     def _cleanup(self):
-        # Keep the source snapshot until destination custody is verified absent.
-        # A failure intentionally stops this callback before any later deletion.
+        # Target indices are independent, but repository and source cleanup
+        # must not proceed while any target index's absence is unverified.
+        first_error = None
         for node, path, error_type in reversed(self._cleanup_steps):
+            if node is self.target and error_type == 'index_not_found_exception':
+                try:
+                    node.cleanup(path, error_type)
+                except Exception as exc:
+                    if first_error is None:
+                        first_error = exc
+                continue
+            if first_error is not None:
+                raise first_error
             if node is self.source and path == self.snapshot_path and self.completed_snapshot is not None:
                 node.assert_cluster()
                 self.case.assertEqual(node.request('GET', path)['snapshots'], [self.completed_snapshot],
                                       'source snapshot changed before cleanup')
             node.cleanup(path, error_type)
+        if first_error is not None:
+            raise first_error
 
     def preflight(self):
         self.case.assertNotEqual(self.source.cluster_uuid, self.target.cluster_uuid, 'require distinct UUIDs')
