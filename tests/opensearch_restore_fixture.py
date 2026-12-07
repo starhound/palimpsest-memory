@@ -11,6 +11,9 @@ class RestoreFixture:
         case.assertEqual(port, '19273', 'restore tests require exactly port 19273')
         node_names = {'127.0.0.1': 'disposable-contract-node', '127.0.0.2': 'disposable-restore-node'}
         case.assertIn(host, node_names, 'restore tests require an approved loopback address')
+        isolated = os.environ.get('PALIMPSEST_REQUIRE_ISOLATED_RESTORE') == '1'
+        if isolated:
+            case.assertEqual(host, '127.0.0.2', 'strict acceptance requires a separate restore node')
         self.case = case
         self.node_name = node_names[host]
         prefix = 'palimpsest-restore-' + uuid.uuid4().hex
@@ -35,7 +38,19 @@ class RestoreFixture:
         case.assertEqual(root['cluster_name'], 'palimpsest-authority-contract-test')
         case.assertEqual(root['version']['distribution'], 'opensearch')
         self.cluster_uuid = root['cluster_uuid']
-        case.assertTrue(self.cluster_uuid and self.cluster_uuid != '_na_')
+        case.assertIsInstance(self.cluster_uuid, str)
+        case.assertNotIn(self.cluster_uuid, ('', '_na_'))
+        if isolated:
+            crud = NativeOpenSearchVectorStore(f'http://127.0.0.1:{port}', self.source.index, 2,
+                                              auth_mode='none', timeout=10)
+            crud_root = crud._request('GET', '/', root=True)
+            case.assertEqual(crud_root['name'], node_names['127.0.0.1'])
+            case.assertEqual(crud_root['cluster_name'], root['cluster_name'])
+            case.assertEqual(crud_root['version']['distribution'], 'opensearch')
+            crud_uuid = crud_root['cluster_uuid']
+            case.assertIsInstance(crud_uuid, str)
+            case.assertNotIn(crud_uuid, ('', '_na_'))
+            case.assertNotEqual(crud_uuid, self.cluster_uuid, 'restore and CRUD clusters must have distinct UUIDs')
         nodes = self.request('GET', '/_nodes/settings?filter_path=nodes.*.name,nodes.*.settings.path.repo')['nodes']
         case.assertEqual(len(nodes), 1, 'snapshot test requires a disposable single node')
         expected_repo = os.environ.get('PALIMPSEST_TEST_OPENSEARCH_REPOSITORY', '')

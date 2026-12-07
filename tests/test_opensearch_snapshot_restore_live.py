@@ -5,6 +5,8 @@ PALIMPSEST_TEST_OPENSEARCH_RESTORE_HOST=127.0.0.2 selects a separate local
 disposable node. Each snapshot and restore runs on the selected node. Set
 PALIMPSEST_TEST_OPENSEARCH_REPOSITORY to its exact private path.repo root;
 these tests do not configure or restart nodes.
+Hosted acceptance also sets PALIMPSEST_REQUIRE_ISOLATED_RESTORE=1, which
+requires the separate restore address and verifies a different cluster UUID.
 """
 import hashlib
 import json

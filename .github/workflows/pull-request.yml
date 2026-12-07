@@ -31,6 +31,8 @@ jobs:
           PALIMPSEST_TEST_OPENSEARCH_PORT: '19273'
           PALIMPSEST_REQUIRE_LIVE_OPENSEARCH: '1'
           PALIMPSEST_TEST_NATIVE_SERVICE_LIVE: '1'
+          PALIMPSEST_REQUIRE_ISOLATED_RESTORE: '1'
+          PALIMPSEST_TEST_OPENSEARCH_RESTORE_HOST: '127.0.0.2'
           OPENSEARCH_JAVA_OPTS: '-Xms512m -Xmx512m'
         run: |
           set -euo pipefail
@@ -45,29 +47,45 @@ jobs:
           mkdir -m 700 "$runtime/repository"
           export PALIMPSEST_TEST_OPENSEARCH_REPOSITORY="$runtime/repository"
           sudo sysctl -w vm.max_map_count=262144
-          "$runtime/opensearch-3.9.0/bin/opensearch" \
-            -Ecluster.name=palimpsest-authority-contract-test -Enode.name=disposable-contract-node \
-            -Enetwork.host=127.0.0.1 -Ehttp.port="$PALIMPSEST_TEST_OPENSEARCH_PORT" \
-            -Etransport.port=19373 -Ediscovery.type=single-node \
-            -Eplugins.security.disabled=true -Epath.data="$runtime/data" \
-            -Epath.logs="$runtime/logs" -Epath.repo="$runtime/repository" > "$runtime/startup.log" 2>&1 &
-          node_pid=$!
+          pids=()
           cleanup() {
-            if kill -0 "$node_pid" 2>/dev/null; then kill "$node_pid"; fi
-            wait "$node_pid" || true
+            local pid
+            for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done
+            for pid in "${pids[@]}"; do wait "$pid" || true; done
             rm -rf -- "$runtime/repository"
           }
           trap cleanup EXIT
-          ready=http://127.0.0.1:$PALIMPSEST_TEST_OPENSEARCH_PORT/
-          for attempt in {1..60}; do
-            if curl --fail --silent --max-time 2 "$ready" > /dev/null; then break; fi
-            if ! kill -0 "$node_pid" 2>/dev/null; then break; fi
-            sleep 2
-          done
-          if ! curl --fail --silent --show-error --max-time 2 "$ready" > /dev/null; then
-            tail -n 80 "$runtime/startup.log"
-            exit 1
-          fi
+          start_node() {
+            local role=$1 host=$2 transport=$3
+            shift 3
+            "$runtime/opensearch-3.9.0/bin/opensearch" \
+              -Ecluster.name=palimpsest-authority-contract-test -Enode.name="disposable-$role-node" \
+              -Enetwork.host="$host" -Ehttp.port="$PALIMPSEST_TEST_OPENSEARCH_PORT" \
+              -Etransport.port="$transport" -Ediscovery.type=single-node \
+              -Eplugins.security.disabled=true -Epath.data="$runtime/$role-data" \
+              -Epath.logs="$runtime/$role-logs" "$@" > "$runtime/$role-startup.log" 2>&1 &
+            pids+=("$!")
+          }
+          wait_node() {
+            local role=$1 host=$2 pid=$3 attempt root
+            for attempt in {1..60}; do
+              if root=$(curl --noproxy '*' --fail --silent --max-time 2 "http://$host:$PALIMPSEST_TEST_OPENSEARCH_PORT/") &&
+                jq -e --arg node "disposable-$role-node" \
+                  '.name == $node and .cluster_name == "palimpsest-authority-contract-test" and
+                   .version.distribution == "opensearch" and .version.number == "3.9.0" and
+                   (.cluster_uuid | type == "string" and length > 0 and . != "_na_")' <<< "$root" > /dev/null; then
+                return 0
+              fi
+              if ! kill -0 "$pid" 2>/dev/null; then break; fi
+              sleep 2
+            done
+            tail -n 80 "$runtime/$role-startup.log"
+            return 1
+          }
+          start_node contract 127.0.0.1 19373
+          start_node restore "$PALIMPSEST_TEST_OPENSEARCH_RESTORE_HOST" 19374 -Epath.repo="$runtime/repository"
+          wait_node contract 127.0.0.1 "${pids[0]}"
+          wait_node restore "$PALIMPSEST_TEST_OPENSEARCH_RESTORE_HOST" "${pids[1]}"
           python - tests.test_opensearch_authority_live \
             tests.test_opensearch_authority_temporal tests.test_opensearch_aggregate_live \
             tests.test_opensearch_candidates tests.test_opensearch_hms_live \
@@ -80,7 +98,7 @@ jobs:
             tests.test_opensearch_revision_mcp tests.test_opensearch_attribution \
             tests.test_opensearch_audit_cli tests.test_opensearch_audit_cli_live \
             tests.test_opensearch_document_mcp tests.test_hermes_turn_capture \
-            tests.test_opensearch_snapshot_restore_live tests.test_shared_backend_contract \
+            tests.test_opensearch_restore_fixture tests.test_opensearch_snapshot_restore_live tests.test_shared_backend_contract \
             tests.test_authority_retrieval_bench tests.test_opensearch_query_support_gate \
             tests.test_opensearch_retrieval_controls tests.test_opensearch_service \
             tests.test_opensearch_durable_correction tests.test_opensearch_candidate_mcp \
