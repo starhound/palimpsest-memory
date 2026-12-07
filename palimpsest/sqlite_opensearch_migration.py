@@ -32,6 +32,7 @@ _UNREPRESENTED_TABLES = (
     "embeddings", "vector_materializations", "documents", "memory_entities", "entities",
     "episodes", "working_memory", "forget_cleanup_jobs", "forget_cleanup_pending",
     "capture_consent_events", "audit_scope", "backup_metadata",
+    "immutable_evidence", "evidence_memory_links", "evidence_revision_attestations",
 )
 _CATEGORIES = {"general", "fact", "preference", "episodic", "procedural", "semantic"}
 
@@ -78,8 +79,10 @@ def _source(path, namespace, workspace, *, inspect=None):
             rows, digest = inspect(db, namespace, workspace, tables, meta)
             return db, identity, rows, digest
         _check_current_layout(db)
+        # SQLite resolves these names case-insensitively; sqlite_master preserves case.
+        legacy_tables = {name.lower() for name in tables}
         for table in _UNREPRESENTED_TABLES:
-            if table in tables and db.execute(f'SELECT 1 FROM "{table}" LIMIT 1').fetchone():
+            if table in legacy_tables and db.execute(f'SELECT 1 FROM "{table}" LIMIT 1').fetchone():
                 raise MigrationRefused("source contains state outside current-record migration scope")
         rows = []
         query = ("SELECT id,namespace,workspace,content,source,category,status,created_at,"

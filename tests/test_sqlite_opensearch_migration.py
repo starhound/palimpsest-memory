@@ -5,7 +5,9 @@ import unittest
 from pathlib import Path
 
 from palimpsest.sqlite_opensearch_migration import (
-    MigrationRefused, deterministic_id, migrate_current_records,
+    MigrationRefused,
+    deterministic_id,
+    migrate_current_records,
 )
 
 
@@ -118,6 +120,41 @@ class MigrationTests(unittest.TestCase):
                 migrate_current_records(src, target, namespace="n", workspace="w",
                                        checkpoint_path=Path(tmp) / "checkpoint.json")
             self.assertEqual(target.writes, 0)
+
+    def test_evidence_tables_allow_empty_schema_but_refuse_rows_before_writing(self):
+        schemas = {
+            "immutable_evidence": "id TEXT PRIMARY KEY, namespace TEXT, workspace TEXT",
+            "evidence_memory_links": "evidence_id TEXT, memory_id TEXT, relation TEXT, "
+                                     "PRIMARY KEY(evidence_id,memory_id,relation)",
+            "evidence_revision_attestations": "evidence_id TEXT, memory_id TEXT, relation TEXT, "
+                                              "content_sha256 TEXT, PRIMARY KEY(evidence_id,memory_id,relation)",
+        }
+        for table, columns in schemas.items():
+            with self.subTest(table=table), tempfile.TemporaryDirectory() as tmp:
+                src, checkpoint = Path(tmp) / "source.db", Path(tmp) / "checkpoint.json"
+                source_db(src, [("m1", "n", "w", "hello", "test", "general", "active", "2026-01-01T00:00:00Z")])
+                with sqlite3.connect(src) as db:
+                    db.execute(f'CREATE TABLE "{table}" ({columns})')
+                target = MemoryTarget()
+                result = migrate_current_records(src, target, namespace="n", workspace="w",
+                                                 checkpoint_path=checkpoint)
+                self.assertEqual(result["verified_count"], 1)
+                saved = checkpoint.read_bytes()
+                with sqlite3.connect(src) as db:
+                    db.execute(f'INSERT INTO "{table}" DEFAULT VALUES')
+                fresh = Path(tmp) / "fresh" / "checkpoint.json"
+                fresh_target = MemoryTarget()
+                for path, destination, dry_run in ((fresh, fresh_target, False),
+                                                   (fresh, fresh_target, True),
+                                                   (checkpoint, target, False)):
+                    with self.subTest(path=path, dry_run=dry_run):
+                        with self.assertRaisesRegex(MigrationRefused, "outside current-record migration scope"):
+                            migrate_current_records(src, destination, namespace="n", workspace="w",
+                                                    checkpoint_path=path, dry_run=dry_run)
+                self.assertFalse(fresh.parent.exists())
+                self.assertEqual(fresh_target.writes, 0)
+                self.assertEqual(checkpoint.read_bytes(), saved)
+                self.assertEqual(target.writes, 1)
 
     def test_refuses_changed_source_checkpoint(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -202,6 +202,7 @@ def _inventory(db, expected_database_id):
     committed_tables = {
         "bsc_projections", "bsc_source_bindings_v1", "native_bsc_projection",
         "native_bsa_projection", "native_bsq_projection", "requests", "audit_events",
+        "evidence_revision_attestations",
     }
     for table in tables:
         ident = _identifier(table)

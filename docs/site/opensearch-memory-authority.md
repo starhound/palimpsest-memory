@@ -615,14 +615,21 @@ that an evidence reference exists. The MCP regression
 `test_mcp_withholds_exact_retained_evidence_without_visibility_policy` covers
 both point and interval recall, even when the internal join finds an exact match.
 
-SQLite has no equivalent authoritative evidence-to-revision binding.
+SQLite's public evidence append still stores ID-only links.
 `contracts/operations.py` accepts temporal selectors for recall but only
 memory IDs and a relation for evidence links, alongside caller-supplied
-provenance. SQLite's `MemoryImprovements.evidence_append` stores links keyed by
-`(evidence_id, memory_id, relation)`, with no bound revision or content digest.
-A correction does not make an ID-only link proof of a predecessor binding, and
-caller metadata cannot supply that proof. SQLite's temporal search paths do not
-establish evidence visibility either.
+provenance. An internal SQLite opt-in can bind a newly inserted link to the
+exact revision ID and a digest of its persisted content in the owning write
+transaction. Replaying a legacy link does not upgrade it, and caller metadata
+cannot supply the binding. The private exact lookup withholds receipts after
+expiry or forget, even when the underlying rows remain. Linked evidence still
+places the revision on a retention purge hold; withholding is not erasure.
+
+The SQLite recovery drill includes the attestation table in its ordered row
+commitments and checks those commitments before publishing a recovered copy.
+This does not establish public historical visibility, evidence revocation
+policy, reverse discovery, or cross-backend recovery for these receipts. Do not
+use the private lookup as an authorization decision.
 
 A shared contract needs an authority-attested revision binding at write time
 and a read policy for reference visibility, including who can see an ID after

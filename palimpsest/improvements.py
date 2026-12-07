@@ -102,8 +102,13 @@ class MemoryImprovements:
             db.execute('UPDATE prospective_memory SET status=?,completed_at=? WHERE id=?',(status,done,id))
             return self._row(db.execute('SELECT * FROM prospective_memory WHERE id=?',(id,)).fetchone())
     def evidence_append(self,content,source,provenance=None,memory_ids=None,relation='supports'):
+        return self._append_evidence(content,source,provenance,memory_ids,relation)
+
+    def _append_evidence(self,content,source,provenance=None,memory_ids=None,relation='supports',*,_attest_revisions=False):
         if not isinstance(content,str) or not content.strip() or not isinstance(source,str) or not source.strip(): raise ValueError('content and source required')
         provenance=provenance or {}; memory_ids=memory_ids or []
+        if _attest_revisions and (not isinstance(memory_ids, (list, tuple)) or len(memory_ids) > 100):
+            raise ValueError('revision attestations require a list or tuple of at most 100 memory IDs')
         digest=hashlib.sha256((self.store.namespace+'\0'+self.store.workspace+'\0'+source+'\0'+content).encode()).hexdigest(); ident=str(uuid.uuid4())
         with self.store._connection(write=True) as db:
             old=db.execute('SELECT * FROM immutable_evidence WHERE namespace=? AND workspace=? AND digest=?',(*self._scope(),digest)).fetchone()
@@ -114,10 +119,46 @@ class MemoryImprovements:
                 db.execute('INSERT INTO immutable_evidence (id,namespace,workspace,content,source,digest,prev_hash,chain_hash,provenance_json,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)',(ident,*self._scope(),content,source,digest,prev_hash,chain,json.dumps(provenance,sort_keys=True),self.store._now()))
                 row=db.execute('SELECT * FROM immutable_evidence WHERE id=?',(ident,)).fetchone()
             for mid in memory_ids:
-                self.store._get(db,mid,owning=True)
-                db.execute('INSERT OR IGNORE INTO evidence_memory_links VALUES(?,?,?)',(row['id'],mid,relation))
+                target = self.store._get(db,mid,owning=True)
+                inserted = db.execute('INSERT OR IGNORE INTO evidence_memory_links VALUES(?,?,?)',(row['id'],mid,relation))
+                if _attest_revisions and inserted.rowcount == 1:
+                    expiry = db.execute('''SELECT 1 FROM retention WHERE fact_id=? AND expires_at IS NOT NULL
+                        AND (palimpsest_instant(expires_at) IS NULL
+                          OR palimpsest_instant(expires_at)<=palimpsest_instant(?))''',
+                        (mid, self.store._now(db))).fetchone()
+                    if (target['status'] != 'active' or target['superseded_by']
+                            or target['conflict_status'] in ('forgotten', 'retention_purged') or expiry is not None):
+                        raise ValueError('evidence attestation requires a retained active revision')
+                    # SQLite corrections assign a new memory ID to each revision.
+                    # No migration or replay can attest a pre-existing ID-only link.
+                    db.execute('''CREATE TABLE IF NOT EXISTS evidence_revision_attestations (
+                        evidence_id TEXT NOT NULL, memory_id TEXT NOT NULL, relation TEXT NOT NULL,
+                        content_sha256 TEXT NOT NULL, PRIMARY KEY(evidence_id,memory_id,relation)
+                    ) WITHOUT ROWID''')
+                    db.execute('INSERT INTO evidence_revision_attestations VALUES(?,?,?,?)',
+                               (row['id'],mid,relation,hashlib.sha256(target['content'].encode('utf-8')).hexdigest()))
             links=[dict(x) for x in db.execute('SELECT memory_id,relation FROM evidence_memory_links WHERE evidence_id=?',(row['id'],))]
             return self._evidence_row(row,links)
+    def _read_evidence_attestation(self, evidence_id, memory_id, relation='supports'):
+        """Read an exact internal receipt, withholding expired and forgotten revisions."""
+        with self.store._connection() as db:
+            if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='evidence_revision_attestations'").fetchone():
+                return None
+            row = db.execute('''SELECT a.content_sha256 FROM evidence_revision_attestations a
+                JOIN evidence_memory_links l USING (evidence_id,memory_id,relation)
+                JOIN immutable_evidence e ON e.id=a.evidence_id
+                JOIN memories m ON m.id=a.memory_id AND m.namespace=e.namespace AND m.workspace=e.workspace
+                WHERE a.evidence_id=? AND a.memory_id=? AND a.relation=?
+                  AND e.namespace=? AND e.workspace=?
+                  AND m.status IN ('active','superseded')
+                  AND m.conflict_status IS NOT 'forgotten'
+                  AND m.conflict_status IS NOT 'retention_purged'
+                  AND NOT EXISTS (SELECT 1 FROM retention r WHERE r.fact_id=m.id
+                    AND r.expires_at IS NOT NULL AND (palimpsest_instant(r.expires_at) IS NULL
+                      OR palimpsest_instant(r.expires_at)<=palimpsest_instant(?)))''',
+                (evidence_id, memory_id, relation, *self._scope(), self.store._now(db))).fetchone()
+            return row[0] if row else None
+
     def _evidence_row(self,row,links=None):
         out=self._row(row); out['provenance']=json.loads(out.pop('provenance_json') or '{}'); out['memory_links']=links if links is not None else [] ; out['immutable']=True; out['chain_verified']=True; return out
     def evidence_list(self,limit=50,verify=True):
