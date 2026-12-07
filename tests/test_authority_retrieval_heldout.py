@@ -2,6 +2,7 @@
 
 The authority fixture delivers candidates, not OpenSearch analyzer or kNN rankings.
 """
+import hashlib
 import json
 import tempfile
 import unittest
@@ -131,6 +132,33 @@ class HeldoutRetrievalTests(unittest.TestCase):
                     self.assertEqual(docs, [current_hit])
                     self.assertEqual([(hit['id'], hit['revision'], hit['content']) for hit in hits],
                                      [(row['id'], row['revision'], documents[new]) for row in expected])
+
+    def test_independent_fixture_scores_only_with_matching_frozen_bytes(self):
+        @contextmanager
+        def authority_fixture(*, expected_version):
+            store = OpenSearchAuthority(RefreshLagFixture(), bench.TokenHashEmbedder(), bench.NAMESPACE, 'heldout')
+            store.initialize()
+            yield store, {}
+
+        with tempfile.TemporaryDirectory(prefix='.heldout-', dir=bench.ROOT) as tmp:
+            path = Path(tmp) / 'independent.json'
+            fixture = {**self.fixture, 'version': 'independent-test'}
+            frozen = json.dumps(fixture).encode()
+            path.write_bytes(frozen)
+            digest = hashlib.sha256(frozen).hexdigest()
+            with patch.object(bench, 'disposable_authority', side_effect=authority_fixture) as authority:
+                report = heldout.run_live(fixture_path=path, fixture_sha256=digest)
+                self.assertEqual(report['fixture'], {
+                    'file': path.name, 'version': 'independent-test', 'sha256': digest,
+                })
+                self.assert_quality(report['sqlite']['common'])
+                self.assert_quality(report['authority']['common'])
+                with self.assertRaisesRegex(ValueError, 'unavailable for the stale probe'):
+                    heldout.run_live(stale_probe=True, fixture_path=path, fixture_sha256=digest)
+                path.write_bytes(frozen + b'\n')
+                with self.assertRaisesRegex(ValueError, 'fixture SHA-256 mismatch'):
+                    heldout.run_live(fixture_path=path, fixture_sha256=digest)
+                authority.assert_called_once_with(expected_version=heldout.OPENSEARCH_VERSION)
 
     def test_authority_with_stale_candidates_and_live_controls(self):
         backend = RefreshLagFixture()

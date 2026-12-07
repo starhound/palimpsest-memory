@@ -5,6 +5,7 @@ Uses the same fixed loopback endpoint, index settings and ownership checks as v1
 Default scoring compares SQLite with OpenSearch after refresh; it does not
 demonstrate stale delivery.
 Use --stale-probe to measure real search/readback divergence separately.
+Use --fixture and --fixture-sha256 together to score an independently frozen set.
 """
 import argparse
 import hashlib
@@ -104,10 +105,18 @@ def verify_stale_delivery(store, fixture):
     return {'cases': evidence, 'refreshed_replacement_id': targets[0]}
 
 
-def run_live(*, stale_probe=False):
+def run_live(*, stale_probe=False, fixture_path: Path | None = None, fixture_sha256: str | None = None):
     if 'PALIMPSEST_AUDIT_SIGNING_KEY' in os.environ:
         raise RuntimeError('refusing to use an operator audit signing key; run with a clean environment')
-    frozen = FIXTURE.read_bytes()
+    if stale_probe and (fixture_path is not None or fixture_sha256 is not None):
+        raise ValueError('custom fixtures are unavailable for the stale probe')
+    if (fixture_path is None) != (fixture_sha256 is None):
+        raise ValueError('custom fixtures require both --fixture and --fixture-sha256')
+    path = FIXTURE if fixture_path is None else fixture_path
+    frozen = path.read_bytes()
+    digest = hashlib.sha256(frozen).hexdigest()
+    if fixture_sha256 is not None and fixture_sha256 != digest:
+        raise ValueError('fixture SHA-256 mismatch')
     fixture = json.loads(frozen)
     by_content = {content: key for key, content in fixture['documents'].items()}
     revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=bench.ROOT, text=True).strip()
@@ -120,8 +129,7 @@ def run_live(*, stale_probe=False):
             authority_result = {'common': bench.evaluate_common(store, fixture, by_content, K, REPEATS,
                                                                  authority=True)}
     report = {
-        'fixture': {'file': FIXTURE.name, 'version': fixture['version'],
-                    'sha256': hashlib.sha256(frozen).hexdigest()},
+        'fixture': {'file': path.name, 'version': fixture['version'], 'sha256': digest},
         'base_revision': revision,
 
         'authority': {'status': 'live', **identity, 'index_cleanup_verified': True, **authority_result},
@@ -145,8 +153,14 @@ def main():
                         help=f'opt in to {bench.CLUSTER} at {bench.ENDPOINT}')
     parser.add_argument('--stale-probe', action='store_true',
                         help='run the isolated refresh-lag acceptance probe instead of scoring')
+    parser.add_argument('--fixture', type=Path, help='independently frozen scoring fixture in the bundled format')
+    parser.add_argument('--fixture-sha256', help='expected lowercase SHA-256 of the exact fixture bytes')
     args = parser.parse_args()
-    print(json.dumps(run_live(stale_probe=args.stale_probe), indent=2))
+    try:
+        report = run_live(stale_probe=args.stale_probe, fixture_path=args.fixture, fixture_sha256=args.fixture_sha256)
+    except ValueError as exc:
+        parser.error(str(exc))
+    print(json.dumps(report, indent=2))
 
 
 if __name__ == '__main__':
