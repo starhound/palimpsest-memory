@@ -18,6 +18,7 @@ from .embedding_provider import RemoteGPUEmbeddingProvider
 from .native_hms import score_candidates
 from .native_search_backends import NativeOpenSearchVectorStore, WriteConflict, _canonical_field_mapping, native_vector_backend_from_environment
 from .store import extract_entities
+from .temporal import aware_timestamp, instant_value, overlap_bounds
 from .vector_identity import batch_vectors, unit_vector
 
 SCHEMA = 'palimpsest-authority-v1'
@@ -66,6 +67,11 @@ def _digest(*values):
 
 def _now():
     return datetime.now(timezone.utc).isoformat()
+
+
+def _temporal_value(value, name):
+    parsed = aware_timestamp(value, name)
+    return parsed.isoformat().replace('+00:00', 'Z')
 
 
 class OpenSearchAuthority:
@@ -119,7 +125,14 @@ class OpenSearchAuthority:
         fields = {key: {'type': 'keyword'} for key in ('namespace', 'workspace', 'entity_keys',
                   'state', 'category', 'model', 'source', 'creation_digest')}
         fields.update(content={'type': 'text'}, revision={'type': 'integer'},
-                      updated_at={'type': 'date'}, history={'type': 'object', 'enabled': False},
+                      updated_at={'type': 'date'},
+                      valid_from={'type': 'date'}, valid_to={'type': 'date'},
+                      history={'type': 'object', 'enabled': False},
+                      temporal_history={'type': 'nested', 'properties': {
+                          'revision': {'type': 'integer'}, 'valid_from': {'type': 'date'},
+                          'valid_to': {'type': 'date'}, 'vector': {
+                              'type': 'knn_vector', 'dimension': self.backend.dimension,
+                              'method': {'name': 'hnsw', 'engine': 'lucene', 'space_type': 'cosinesimil'}}}},
                       vector={'type': 'knn_vector', 'dimension': self.backend.dimension,
                               'method': {'name': 'hnsw', 'engine': 'lucene', 'space_type': 'cosinesimil'}})
         return {'dynamic': 'strict', '_meta': {'schema': SCHEMA, 'model': self.model, **self.scope},
@@ -135,8 +148,19 @@ class OpenSearchAuthority:
         fields = dict(mapping.get('properties', {}))
         if 'vector' in fields:
             fields['vector'] = _canonical_field_mapping(fields['vector'])
+        if isinstance(fields.get('temporal_history'), dict):
+            history_field = dict(fields['temporal_history'])
+            history_properties = dict(history_field.get('properties', {}))
+            if 'vector' in history_properties:
+                history_properties['vector'] = _canonical_field_mapping(history_properties['vector'])
+            history_field['properties'] = history_properties
+            fields['temporal_history'] = history_field
         legacy_fields = {key: value for key, value in expected['properties'].items() if key != 'history'}
-        legacy = fields == legacy_fields
+        legacy_without_temporal = {key: value for key, value in expected['properties'].items()
+                                   if key not in {'history', 'temporal_history', 'valid_from', 'valid_to'}}
+        legacy_with_history = {key: value for key, value in expected['properties'].items()
+                               if key not in {'temporal_history', 'valid_from', 'valid_to'}}
+        legacy = fields in (legacy_fields, legacy_without_temporal, legacy_with_history)
         if (mapping.get('_meta') != expected['_meta'] or mapping.get('dynamic') != 'strict'
                 or not (fields == expected['properties'] or legacy)):
             raise ValueError('OpenSearch authority index schema, model or scope does not match')
@@ -180,8 +204,11 @@ class OpenSearchAuthority:
         else:
             _, legacy = self._check_mapping(result, allow_legacy=True)
             if legacy:
+                existing_fields = result[self.backend.index].get('mappings', {}).get('properties', {})
                 reply = self.backend._request('PUT', '/_mapping',
-                                              {'properties': {'history': self._mapping()['properties']['history']}})
+                    {'properties': {key: self._mapping()['properties'][key]
+                                    for key in ('history', 'temporal_history', 'valid_from', 'valid_to')
+                                    if key not in existing_fields}})
                 if not isinstance(reply, dict) or reply.get('acknowledged') is not True:
                     raise RuntimeError('OpenSearch did not acknowledge authority history mapping upgrade')
             self.verify()
@@ -189,14 +216,15 @@ class OpenSearchAuthority:
     def _vector(self, text):
         return list(batch_vectors(self.embedder.embed([text]), 1, self.model, self.backend.dimension)[0])
 
-    def _active(self, content, source, category, revision, creation_digest, history=None):
+    def _active(self, content, source, category, revision, creation_digest, history=None, valid_from=None, valid_to=None):
         _string(content, 'content', _MAX_TEXT)
         _string(source, 'source', 256)
         if category not in _CATEGORIES:
             raise ValueError('unsupported authoritative memory category')
         return {**self.scope, 'state': 'active', 'revision': revision, 'updated_at': _now(),
+                'valid_from': valid_from or _now(), 'valid_to': valid_to,
                 'creation_digest': creation_digest, 'content': content, 'source': source,
-                'category': category, 'history': list(history or []),
+                'category': category, 'history': list(history or []), 'temporal_history': [],
                 'entity_keys': [e.casefold() for e in extract_entities(content)],
                 'model': self.model, 'vector': self._vector(content)}
 
@@ -227,6 +255,9 @@ class OpenSearchAuthority:
                 and len(row['entity_keys']) <= 16 and all(isinstance(e, str) for e in row['entity_keys'])
                 and isinstance(row.get('source'), str) and 0 < len(row['source']) <= 256
                 and isinstance(row.get('updated_at'), str) and 0 < len(row['updated_at']) <= 64
+                and (row.get('valid_from') is None or
+                     isinstance(row.get('valid_from'), str) and 0 < len(row['valid_from']) <= 64)
+                and (row.get('valid_to') is None or isinstance(row.get('valid_to'), str))
                 and isinstance(row.get('creation_digest'), str) and _ID.fullmatch(row['creation_digest'])):
             return False
         history = row.get('history', [])
@@ -240,8 +271,23 @@ class OpenSearchAuthority:
                        or not isinstance(item.get('source'), str) or not 0 < len(item['source']) <= 256
                        or item.get('category') not in _CATEGORIES for item in history)):
             return False
+        temporal_history = row.get('temporal_history', [])
+        history_revisions = {item['revision'] for item in history}
+        temporal_revisions = [item.get('revision') for item in temporal_history if isinstance(item, dict)] if isinstance(temporal_history, list) else []
+        if (not isinstance(temporal_history, list) or len(temporal_history) > len(history)
+                or len(temporal_revisions) != len(temporal_history)
+                or any(type(revision) is not int for revision in temporal_revisions)
+                or len(temporal_revisions) != len(set(temporal_revisions))
+                or any(not isinstance(item, dict) or set(item) != {'revision', 'valid_from', 'valid_to', 'vector'}
+                       or item.get('revision') not in history_revisions
+                       or not isinstance(item.get('valid_from'), str)
+                       or (item.get('valid_to') is not None and not isinstance(item.get('valid_to'), str))
+                       for item in temporal_history)):
+            return False
         try:
             unit_vector(row.get('vector'), self.backend.dimension)
+            for item in temporal_history:
+                unit_vector(item['vector'], self.backend.dimension)
         except ValueError:
             return False
         return True
@@ -267,7 +313,7 @@ class OpenSearchAuthority:
         if persisted is None or any(persisted[k] != response[k] for k in ('_seq_no', '_primary_term')) or persisted['_source'] != row:
             raise RuntimeError('OpenSearch write could not be confirmed by readback; inspect before retrying')
 
-    def remember(self, content, source, category='general', request_id=None):
+    def remember(self, content, source, category='general', request_id=None, *, t_valid=None):
         _string(content, 'content', _MAX_TEXT)
         _string(source, 'source', 256)
         _string(category, 'category', 32)
@@ -280,7 +326,8 @@ class OpenSearchAuthority:
             current = self._read(ident)
             if current is not None:
                 return self._replay(ident, digest, current)
-        row = self._active(content, source, category, 1, digest)
+        valid_from = _temporal_value(t_valid, 't_valid') if t_valid is not None else _now()
+        row = self._active(content, source, category, 1, digest, valid_from=valid_from)
         try:
             self._write(ident, row)
         except WriteConflict:
@@ -306,17 +353,30 @@ class OpenSearchAuthority:
             raise WriteConflict('memory revision changed; inspect before retrying')
         return current
 
-    def correct(self, ident, content, source, expected_revision):
+    def correct(self, ident, content, source, expected_revision, *, t_valid=None):
+        """Correct with optional explicit effective instant; default is current UTC."""
         current = self._at_revision(ident, expected_revision)
         old = current['_source']
+        if not old.get('valid_from'):
+            raise ValueError('legacy revision lacks temporal metadata; re-ingest with an explicit t_valid')
+        effective = _temporal_value(t_valid, 't_valid') if t_valid is not None else _now()
+        effective_value, old_start = instant_value(effective), instant_value(old['valid_from'])
+        old_end = instant_value(old['valid_to']) if old.get('valid_to') is not None else None
+        if old_start is None or effective_value is None or effective_value < old_start or (
+                old_end is not None and effective_value >= old_end):
+            raise ValueError('correction effective time must fall within the current validity interval')
         history = [*old.get('history', []), {
             'revision': old['revision'], 'updated_at': old['updated_at'], 'content': old['content'],
             'source': old['source'], 'category': old['category'],
         }]
-        if len(json.dumps(history, ensure_ascii=False).encode('utf-8')) > _MAX_HISTORY_BYTES:
+        temporal_history = [*old.get('temporal_history', []), {
+            'revision': old['revision'], 'valid_from': old['valid_from'],
+            'valid_to': effective, 'vector': old['vector']}]
+        if len(json.dumps([history, temporal_history], ensure_ascii=False).encode('utf-8')) > _MAX_HISTORY_BYTES:
             raise ValueError('memory history capacity exceeded')
         row = self._active(content, source, old['category'], expected_revision + 1,
-                           old['creation_digest'], history)
+                           old['creation_digest'], history, effective, old.get('valid_to'))
+        row['temporal_history'] = temporal_history
         self._write(ident, row, current)
         return self._public(ident, row)
 
@@ -347,7 +407,7 @@ class OpenSearchAuthority:
         ids = list(ranks)[:limit]
         rows = []
         if ids:
-            response = self.backend._request('POST', '/_mget?realtime=true&_source_excludes=history', {'ids': ids})
+            response = self.backend._request('POST', '/_mget?realtime=true&_source_excludes=history,temporal_history', {'ids': ids})
             docs = response.get('docs') if isinstance(response, dict) else None
             if not isinstance(docs, list) or [d.get('_id') for d in docs] != ids or any('error' in d for d in docs):
                 raise RuntimeError('OpenSearch library readback was incomplete')
@@ -377,10 +437,21 @@ class OpenSearchAuthority:
             ranks[ident] = (position, hit['_seq_no'], hit['_primary_term'])
         return ranks
 
-    def search(self, query, limit=5):
+    def search(self, query, limit=5, *, as_of=None, overlap_start=None, overlap_end=None):
+        """Search current revisions normally, or retained revisions at a point/interval.
+
+        Temporal timestamps require explicit UTC offsets. ``as_of`` is mutually
+        exclusive with overlap bounds; intervals use SQLite's half-open
+        ``[valid_from, valid_to)`` rule. Only records written with temporal
+        metadata and retained revision vectors participate.
+        """
         _string(query, 'query', _MAX_QUERY_SIZE)
         if type(limit) is not int or not 1 <= limit <= 20:
             raise ValueError('limit must be 1 through 20')
+        bounds = overlap_bounds(overlap_start, overlap_end, as_of)
+        point = aware_timestamp(as_of, 'as_of') if as_of is not None else None
+        if bounds is not None or point is not None:
+            return self._search_temporal(query, limit, point, bounds)
         chunks = _query_chunks(query)
         if len(chunks) == 1:
             return [row for row, _ in self._search_chunk(chunks[0], limit)[:limit]]
@@ -404,10 +475,72 @@ class OpenSearchAuthority:
         self.verify()
         return sorted(rows, key=lambda row: (-row['score'], row['id']))[:limit]
 
-    def _recall_docs(self, ids):
+    def _search_temporal(self, query, limit, point, bounds):
+        """Search indexed vectors for retained revisions; current CAS state is authoritative."""
+        self.verify()
+        vector = self._vector(query)
+        filters = [{'term': {key: value}} for key, value in
+                   {**self.scope, 'state': 'active', 'model': self.model}.items()]
+        size = min(24, limit * 3)
+        semantic = self._hits({'bool': {'should': [
+            {'knn': {'vector': {'vector': vector, 'k': size,
+                                'filter': {'bool': {'filter': filters}}}}},
+            {'nested': {'path': 'temporal_history', 'query': {'knn': {'temporal_history.vector': {
+                'vector': vector, 'k': size, 'filter': {'bool': {'filter': filters}}}}}}}],
+            'minimum_should_match': 1}}, size)
+        lexical = self._hits({'bool': {'filter': filters, 'must': [{'match': {'content': {
+            'query': query, 'minimum_should_match': '2<65%'}}}]}}, size)
+        candidates = dict(semantic)
+        candidates.update(lexical)
+        ids = list(candidates)
+        docs = self._recall_docs(ids, include_history=True)
+        start_bound = instant_value(bounds[0]) if bounds and bounds[0] else None
+        end_bound = instant_value(bounds[1]) if bounds and bounds[1] else None
+        point_bound = instant_value(point.isoformat()) if point is not None else None
+        rows = []
+        for ident, doc in zip(ids, docs, strict=True):
+            if not self._current(doc, ident) or candidates[ident][1:] != (doc['_seq_no'], doc['_primary_term']):
+                continue
+            row = doc['_source']
+            temporal_by_revision = {item['revision']: item for item in row.get('temporal_history', [])}
+            revisions = [{**item, **temporal_by_revision[item['revision']]}
+                         for item in row.get('history', []) if item['revision'] in temporal_by_revision] + [{
+                'revision': row['revision'], 'updated_at': row['updated_at'], 'content': row['content'],
+                'source': row['source'], 'category': row['category'], 'vector': row['vector'],
+                'valid_from': row.get('valid_from'), 'valid_to': row.get('valid_to')}]
+            for revision in revisions:
+                first = instant_value(revision.get('valid_from'))
+                last = instant_value(revision.get('valid_to')) if revision.get('valid_to') is not None else None
+                if first is None or (revision.get('valid_to') is not None and last is None):
+                    continue
+                if point_bound is not None:
+                    eligible = first <= point_bound and (last is None or point_bound < last)
+                else:
+                    eligible = ((end_bound is None or first < end_bound)
+                                and (start_bound is None or last is None or last > start_bound))
+                if not eligible:
+                    continue
+                try:
+                    stored = unit_vector(revision['vector'], self.backend.dimension)
+                except ValueError:
+                    continue
+                cosine = sum(a * b for a, b in zip(vector, stored, strict=True))
+                if cosine < _MIN_COSINE:
+                    continue
+                rows.append({'id': ident, **{key: row[key] for key in ('namespace', 'workspace')},
+                    'revision': revision['revision'], 'updated_at': revision['updated_at'],
+                    'content': revision['content'], 'source': revision['source'],
+                    'category': revision['category'], 'entities': [e.casefold() for e in extract_entities(revision['content'])],
+                    'status': 'active', 'embedding_score': round(cosine, 8), 'score': round(cosine, 8),
+                    'retrieval_method': 'opensearch-temporal-revision-vector-v1'})
+        self.verify()
+        return sorted(rows, key=lambda item: (-item['score'], item['id'], -item['revision']))[:limit]
+
+    def _recall_docs(self, ids, *, include_history=False):
         if not ids:
             return []
-        response = self.backend._request('POST', '/_mget?realtime=true&_source_excludes=history', {'ids': ids})
+        excludes = '' if include_history else '&_source_excludes=history,temporal_history'
+        response = self.backend._request('POST', '/_mget?realtime=true' + excludes, {'ids': ids})
         docs = response.get('docs') if isinstance(response, dict) else None
         if (not isinstance(docs, list) or any(not isinstance(d, dict) or 'error' in d for d in docs)
                 or [d.get('_id') for d in docs] != ids):
