@@ -1,0 +1,30 @@
+{
+  "version": "authority-retrieval-cases-heldout-v1",
+  "description": "Hand-labelled fictional instrument records, separate from frozen v1. A record is relevant only if it supplies the requested claim; a neighboring fact, replacement value in a named-value lookup, or retired revision is not an answer.",
+  "documents": {
+    "tide-east": "Juniper Auk east tide sensor threshold is 18 kPa.",
+    "tide-west": "Juniper Auk west tide sensor threshold is 24 kPa.",
+    "tide-cable": "Juniper Auk east tide sensor cable length is 6 meters.",
+    "oven-old": "Sable Moth curing oven setpoint is 142 Celsius.",
+    "oven-current": "Sable Moth curing oven setpoint is 157 Celsius.",
+    "mandrel-withdrawn": "Quartz Tern winding mandrel diameter is 39 millimeters.",
+    "mandrel-active": "Quartz Tern winding mandrel storage rack is indigo."
+  },
+  "seed": ["tide-east", "tide-west", "tide-cable", "oven-old", "mandrel-withdrawn", "mandrel-active"],
+  "correction": ["oven-old", "oven-current"],
+  "withdrawal": "mandrel-withdrawn",
+  "after_forbidden": ["oven-old", "mandrel-withdrawn"],
+  "cases": [
+    {"id": "old-setpoint-live", "phase": "before", "kind": "positive", "query": "Sable Moth curing oven setpoint 142 Celsius", "relevant": ["oven-old"], "forbidden": []},
+    {"id": "diameter-live", "phase": "before", "kind": "positive", "query": "Quartz Tern winding mandrel diameter 39 millimeters", "relevant": ["mandrel-withdrawn"], "forbidden": []},
+    {"id": "old-setpoint-retired", "phase": "after", "kind": "stale_negative", "query": "Sable Moth curing oven setpoint 142 Celsius", "relevant": [], "forbidden": ["oven-old"]},
+    {"id": "diameter-retired", "phase": "after", "kind": "stale_negative", "query": "Quartz Tern winding mandrel diameter 39 millimeters", "relevant": [], "forbidden": ["mandrel-withdrawn"]},
+    {"id": "replacement-live", "phase": "after", "kind": "positive", "query": "Sable Moth curing oven setpoint 157 Celsius", "relevant": ["oven-current"], "forbidden": []},
+    {"id": "neighbor-live", "phase": "after", "kind": "positive", "query": "Quartz Tern winding mandrel storage rack", "relevant": ["mandrel-active"], "forbidden": []},
+    {"id": "missing-entity", "phase": "after", "kind": "no_answer", "query": "Cobalt Ibex tide sensor threshold", "relevant": [], "forbidden": []},
+    {"id": "missing-measurement", "phase": "after", "kind": "no_answer", "query": "Juniper Auk east tide sensor calibration date", "relevant": [], "forbidden": []},
+    {"id": "crossed-value", "phase": "after", "kind": "no_answer", "query": "Juniper Auk east tide sensor threshold 24 kPa", "relevant": [], "forbidden": []},
+    {"id": "correct-value", "phase": "after", "kind": "positive", "query": "Juniper Auk west tide sensor threshold 24 kPa", "relevant": ["tide-west"], "forbidden": []},
+    {"id": "either-threshold", "phase": "after", "kind": "positive", "query": "Juniper Auk tide sensor threshold", "relevant": ["tide-east", "tide-west"], "forbidden": []}
+  ]
+}

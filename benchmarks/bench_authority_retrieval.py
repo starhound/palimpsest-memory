@@ -135,12 +135,14 @@ def cleanup_index(backend, cluster_uuid, meta, index_uuid):
 
 
 @contextmanager
-def disposable_authority():
+def disposable_authority(*, expected_version=None):
     index = PREFIX + uuid.uuid4().hex
     embedder = TokenHashEmbedder()
     backend = NativeOpenSearchVectorStore(ENDPOINT, index, embedder.dimension, auth_mode='none')
     # The native client's default transport already disables proxies and redirects.
     root = verify_cluster(backend)
+    if expected_version is not None and root['version']['number'] != expected_version:
+        raise RuntimeError(f'expected disposable OpenSearch {expected_version}')
     if not is_missing(backend._request('GET', '', allow_not_found=True), index):
         raise RuntimeError(f'expected unused index: {index}')
     authority = OpenSearchAuthority(backend, embedder, NAMESPACE, index)
@@ -156,9 +158,12 @@ def disposable_authority():
             raise RuntimeError(f'index creation not acknowledged: {index}')
         index_uuid = owned_index_uuid(backend._request('GET', ''), index, meta)
         authority.initialize()
-        yield authority, {'endpoint': ENDPOINT, 'cluster': CLUSTER, 'cluster_uuid': root['cluster_uuid'],
-                          'version': root['version']['number'], 'index': index, 'index_uuid': index_uuid,
-                          'embedding_model': embedder.model_id, 'embedding_dimension': embedder.dimension}
+        identity = {'endpoint': ENDPOINT, 'cluster': CLUSTER, 'cluster_uuid': root['cluster_uuid'],
+                    'version': root['version']['number'], 'index': index, 'index_uuid': index_uuid,
+                    'embedding_model': embedder.model_id, 'embedding_dimension': embedder.dimension}
+        if expected_version is not None:
+            identity['build_hash'] = root['version']['build_hash']
+        yield authority, identity
     finally:
         cleanup_index(backend, root['cluster_uuid'], meta, index_uuid)
 
