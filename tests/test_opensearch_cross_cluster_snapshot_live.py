@@ -32,7 +32,7 @@ from adapters.opensearch_credential_integration import (
 from palimpsest.opensearch_authority import OpenSearchAuthority, WriteConflict
 from palimpsest.opensearch_credentials import OpenSearchCredentialRegistry
 from palimpsest.opensearch_provenance import OpenSearchProvenanceService
-from palimpsest.opensearch_revision import correction_history
+from palimpsest.opensearch_revision import correction_history, select_correction_edge
 from tests.opensearch_cross_cluster_fixture import CrossClusterFixture
 from tests.test_opensearch_authority import Embeddings, OpenSearchFixture
 
@@ -355,6 +355,21 @@ class CrossClusterSnapshotTests(unittest.TestCase):
         expected_history = correction_history(source, ident)
         self.assertEqual(expected_history['event_count'], 2)
         self.assertEqual([event['request_id'] for event in expected_history['events']], ['first-edit', 'second-edit'])
+        first_event, second_event = (event['event_id'] for event in expected_history['events'])
+        self.assertNotEqual(first_event, second_event)
+
+        def assert_correction_edges(authority):
+            # Use the original event IDs even after restore, and check both a
+            # historical-to-historical edge and a historical-to-tip edge.
+            for event_id, before, after in ((first_event, 1, 2), (second_event, 2, 3)):
+                with self.subTest(index=authority.backend.index, event_id=event_id):
+                    self.assertEqual(select_correction_edge(authority, ident, event_id), {
+                        'contract_version': 'correction-edge-v1', 'event_id': event_id,
+                        'before': {'id': ident, 'revision': before},
+                        'after': {'id': ident, 'revision': after},
+                    })
+
+        assert_correction_edges(source)
         expected = fixture.source.documents(source.backend)
         self.assertEqual(set(expected), {ident, forgotten, expired})
         for row in expected.values():
@@ -377,6 +392,7 @@ class CrossClusterSnapshotTests(unittest.TestCase):
         self.assertNotEqual(settings['uuid'], fixture.source.index_settings(source.backend)['uuid'])
         self.assertEqual(restored.inspect(ident), expected_row)
         self.assertEqual(correction_history(restored, ident), expected_history)
+        assert_correction_edges(restored)
         self.assertEqual(restored.browse()['results'], [acknowledged])
         # Isolate candidate discovery from temporal reranking: neither the
         # tip vector nor lexical matching can satisfy this nested-only query.
