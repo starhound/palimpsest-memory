@@ -26,7 +26,7 @@ import json
 import logging
 import threading
 from pathlib import Path
-from typing import Any, Optional
+from typing import Any
 
 from agent.memory_provider import MemoryProvider
 
@@ -53,21 +53,36 @@ except ImportError:  # pragma: no cover - legacy host
 
 if not __package__:  # Historical bare-module load (no sibling package on sys.path).
     from hermes_authority_store import (
-        AuthorityConfigError, AuthoritySettings, PalimpsestMemoryStore,
-        authority_config_path, build_authority_client, load_authority_settings)
+        AuthorityConfigError,
+        AuthoritySettings,
+        PalimpsestMemoryStore,
+        authority_config_path,
+        build_authority_client,
+        load_authority_settings,
+    )
 else:
     try:  # Source package: ``integrations.hermes.authority_store``.
         from .authority_store import (
-            AuthorityConfigError, AuthoritySettings, PalimpsestMemoryStore,
-            authority_config_path, build_authority_client, load_authority_settings)
+            AuthorityConfigError,
+            AuthoritySettings,
+            PalimpsestMemoryStore,
+            authority_config_path,
+            build_authority_client,
+            load_authority_settings,
+        )
     except ModuleNotFoundError as _missing:  # Deployed plugin: this file is ``__init__.py``
         if getattr(_missing, 'name', '') != f'{__package__}.authority_store':
             raise
         # The installer keeps the historical sibling name beside ``__init__.py``; the
         # relative import keeps the deployed classes owned by the loaded plugin package.
         from .hermes_authority_store import (
-            AuthorityConfigError, AuthoritySettings, PalimpsestMemoryStore,
-            authority_config_path, build_authority_client, load_authority_settings)
+            AuthorityConfigError,
+            AuthoritySettings,
+            PalimpsestMemoryStore,
+            authority_config_path,
+            build_authority_client,
+            load_authority_settings,
+        )
 
 log = logging.getLogger(__name__)
 
@@ -88,9 +103,10 @@ TRANSPORT_ERRORS = (AuthorityConfigError, OSError, ValueError, RuntimeError)
 class PalimpsestProvider(MemoryProvider):
     """Hermes memory provider backed by the profile's Palimpsest authority."""
 
-    def __init__(self) -> None:
-        self._home: Optional[Path] = None
-        self._settings: Optional[AuthoritySettings] = None
+    def __init__(self, *, turn_capture_hook=None) -> None:
+        self._turn_capture_hook = turn_capture_hook
+        self._home: Path | None = None
+        self._settings: AuthoritySettings | None = None
         self._settings_error = ""
         self._available = False
         self._client = None
@@ -105,7 +121,7 @@ class PalimpsestProvider(MemoryProvider):
 
     # -- availability -------------------------------------------------------
 
-    def _probe(self, hermes_home: Optional[str | Path] = None):
+    def _probe(self, hermes_home: str | Path | None = None):
         """``(settings, reason)``; validated configuration and readable credentials only.
 
         No network call: this gates activation and runs during plugin discovery.
@@ -116,7 +132,7 @@ class PalimpsestProvider(MemoryProvider):
                 from hermes_constants import get_hermes_home
 
                 home = get_hermes_home()
-            except Exception:  # noqa: BLE001 - discovery must never raise
+            except Exception:
                 return None, "the Hermes profile home could not be resolved"
         try:
             settings = load_authority_settings(home)
@@ -127,7 +143,7 @@ class PalimpsestProvider(MemoryProvider):
             return settings, ""
         except AuthorityConfigError as exc:
             return None, str(exc)
-        except Exception as exc:  # noqa: BLE001 - refuse rather than guess
+        except Exception as exc:
             return None, ("the Palimpsest authority configuration could not be validated "
                           f"({type(exc).__name__})")
 
@@ -164,7 +180,7 @@ class PalimpsestProvider(MemoryProvider):
 
     def create_memory_store(self, *, hermes_home: str, memory_char_limit: int,
                             user_char_limit: int, memory_enabled: bool,
-                            user_profile_enabled: bool) -> Optional[PalimpsestMemoryStore]:
+                            user_profile_enabled: bool) -> PalimpsestMemoryStore | None:
         """Own this profile's built-in memory when it is an authority install.
 
         Built only from the passed ``hermes_home`` (the host may call this before
@@ -350,18 +366,24 @@ class PalimpsestProvider(MemoryProvider):
                           ensure_ascii=False)
 
     def sync_turn(self, user_content: str, assistant_content: str, *, session_id: str = "",
-                  messages: Optional[list[dict[str, Any]]] = None,
-                  turn_author: Optional[dict[str, Any]] = None) -> None:
-        """Curated only: a turn is never auto-distilled into the authority.
+                  messages: list[dict[str, Any]] | None = None,
+                  turn_author: dict[str, Any] | None = None) -> None:
+        """Route to an explicitly configured consent-gated candidate capture hook.
 
-        Durable memory is written through the ``memory`` tool (which this provider's store
-        owns) and through explicit corrections, so an unattended turn cannot silently add
-        records the user never approved.
+        The default is inert. Hook implementations must verify explicit scoped consent and
+        may only create pending proposals; this provider never promotes a captured turn.
         """
+        hook = self._turn_capture_hook
+        if hook is None:
+            return None
+        try:
+            hook(session_id, user_content, assistant_content)
+        except Exception as exc:  # Background provider hooks must not disrupt the turn.
+            log.debug("Palimpsest turn capture unavailable (%s)", type(exc).__name__)
         return None
 
     def on_memory_write(self, action: str, target: str, content: str,
-                        metadata: Optional[dict[str, Any]] = None) -> None:
+                        metadata: dict[str, Any] | None = None) -> None:
         """No mirror: the built-in write already landed in the authority through the store."""
         return None
 
@@ -384,4 +406,4 @@ def register(ctx) -> None:
     ctx.register_memory_provider(PalimpsestProvider())
 
 
-__all__ = ["PalimpsestProvider", "register", "PROVIDER_NAME", "RECALL_TOOL"]
+__all__ = ["PROVIDER_NAME", "RECALL_TOOL", "PalimpsestProvider", "register"]

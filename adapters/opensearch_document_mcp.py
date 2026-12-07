@@ -1,0 +1,98 @@
+"""Registration contract for authenticated OpenSearch source/document MCP reads."""
+from __future__ import annotations
+
+from typing import Any
+
+
+def _source_id(value):
+    if (not isinstance(value, str) or not value or len(value) > 256
+            or "\x00" in value or any(ord(char) < 32 for char in value)):
+        raise ValueError("invalid configured source id")
+    return value
+
+
+def _document_id(value):
+    if (not isinstance(value, str) or not value or len(value) > 1024
+            or "\x00" in value or any(ord(char) < 32 for char in value)):
+        raise ValueError("invalid document id")
+    return value
+
+
+class OpenSearchDocumentMCPRegistration:
+    """Register ACL-checked document reads against operator-configured sources.
+
+    ``resolve_source(principal, source_id)`` is an application-owned grant check.
+    It must return an opaque configured source handle (or raise PermissionError),
+    never caller-provided paths, refs, credentials, or ACLs. ``read_documents`` and
+    ``read_document`` are the application's current ACL-aware reader and must
+    enforce visibility and withdrawal against authoritative OpenSearch state.
+    """
+
+    def __init__(self, resolve_source, read_documents, read_document, current_principal):
+        for callback, label in (
+            (resolve_source, "source grant resolver"),
+            (read_documents, "document list reader"),
+            (read_document, "document reader"),
+            (current_principal, "current-principal resolver"),
+        ):
+            if not callable(callback):
+                raise TypeError(f"{label} must be callable")
+        self.resolve_source = resolve_source
+        self.read_documents = read_documents
+        self.read_document = read_document
+        self.current_principal = current_principal
+
+    def _authorized_source(self, source_id):
+        principal = self.current_principal()
+        if principal is None:
+            raise PermissionError("authenticated principal required")
+        source_id = _source_id(source_id)
+        source = self.resolve_source(principal, source_id)
+        if source is None:
+            raise PermissionError("source is not configured or granted")
+        return principal, source
+
+    def register(self, server):
+        """Register ``source_documents`` and ``source_document`` on an MCP server.
+
+        The authenticated principal is obtained per invocation, not captured at
+        registration. Both handlers authorize the configured source before the
+        ACL reader is called. The tool schemas intentionally expose no path, ref,
+        credential, principal, workspace, or ACL arguments.
+        """
+        @server.tool()
+        def source_documents(source_id: str) -> dict[str, Any]:
+            """List current, visible documents for an authorized source."""
+            principal, source = self._authorized_source(source_id)
+            result = self.read_documents(principal, source)
+            if not isinstance(result, dict) or not isinstance(result.get("documents"), list):
+                raise RuntimeError("invalid ACL document-list response")
+            return result
+
+        @server.tool()
+        def source_document(source_id: str, document_id: str) -> dict[str, Any]:
+            """Read one current document after source and document ACL checks."""
+            principal, source = self._authorized_source(source_id)
+            result = self.read_document(principal, source, _document_id(document_id))
+            if not isinstance(result, dict):
+                raise RuntimeError("invalid ACL document response")
+            return result
+
+        return {"source_documents": source_documents, "source_document": source_document}
+
+
+def register_opensearch_document_tools(
+    server, *, resolve_source, read_documents, read_document, current_principal
+):
+    """Explicit app/CLI integration hook for authenticated OpenSearch readers.
+
+    The application and CLI are separate registration surfaces: each must call
+    this function with its own request-scoped ``current_principal`` resolver,
+    source-grant resolver, and authoritative ACL readers. This module deliberately
+    does not discover either surface, authenticate tokens itself, open SQLite, or
+    access OpenSearch directly. The supplied reader must perform current-state
+    filtering so withdrawn documents disappear on the next request.
+    """
+    return OpenSearchDocumentMCPRegistration(
+        resolve_source, read_documents, read_document, current_principal
+    ).register(server)

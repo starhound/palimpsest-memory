@@ -4,6 +4,7 @@ import argparse
 import ctypes
 import os
 import signal
+import stat
 import subprocess
 import sys
 import threading
@@ -366,6 +367,64 @@ def _authority_evidence(store, index, candidates):
     return OpenSearchProvenanceService(backend, store.namespace, store.workspace)
 
 
+def _authority_audit(store, index, candidates, evidence, registry):
+    if index is None:
+        return None
+    from copy import copy
+
+    from palimpsest.native_search_backends import _index_name
+    from palimpsest.opensearch_audit import OpenSearchAuditChain
+
+    backend = copy(store.backend)
+    backend.index = _index_name(index)
+    reserved = {store.backend.index, store.backend.index + '-bsc'}
+    if candidates is not None:
+        reserved.add(candidates.aggregates.backend.index)
+    if evidence is not None:
+        reserved.add(evidence.backend.index)
+    if registry is not None:
+        reserved.add(registry.backend.index)
+    if backend.index in reserved:
+        raise ValueError('configure a distinct audit index')
+    return OpenSearchAuditChain(backend, store.namespace, store.workspace)
+
+
+def _read_audit_key_file(path, *, private=False):
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+    with os.fdopen(os.open(path, flags), 'rb') as stream:
+        info = os.fstat(stream.fileno())
+        if (not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= 8192
+                or (private and (info.st_uid != os.geteuid() or info.st_mode & 0o077))):
+            raise ValueError('invalid audit key file')
+        data = stream.read(8193)
+        if len(data) != info.st_size:
+            raise ValueError('audit key file changed during read')
+        return data
+
+
+def _audit_callbacks(chain):
+    """Load operator-owned keys from files, never from arguments or requests."""
+    from cryptography.hazmat.primitives import serialization
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import (
+        Ed25519PrivateKey,
+        Ed25519PublicKey,
+    )
+    try:
+        private = _read_audit_key_file(os.environ['PALIMPSEST_AUDIT_SIGNING_KEY'], private=True)
+        public = _read_audit_key_file(os.environ['PALIMPSEST_AUDIT_VERIFY_KEY'])
+        signing = serialization.load_pem_private_key(private, password=None)
+        trusted = serialization.load_pem_public_key(public)
+        if not isinstance(signing, Ed25519PrivateKey) or not isinstance(trusted, Ed25519PublicKey):
+            raise ValueError()
+        def raw(key):
+            return key.public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw)
+        if raw(signing.public_key()) != raw(trusted):
+            raise ValueError()
+    except (KeyError, OSError, ValueError, TypeError):
+        raise ValueError('audit requires matching operator-owned Ed25519 key files') from None
+    return lambda: chain.checkpoint(private), lambda checkpoint: chain.verify(checkpoint, public)
+
+
 def main():
     ap = argparse.ArgumentParser(prog="palimpsest-mcp-http")
     ap.add_argument("--storage-backend", choices=('sqlite', 'opensearch'), default='sqlite',
@@ -397,6 +456,8 @@ def main():
                     help='enable writer-only candidate review against a dedicated scoped OpenSearch index')
     ap.add_argument('--authority-evidence-index',
                     help='enable provenance tools against a dedicated scoped OpenSearch index')
+    ap.add_argument('--authority-audit-index',
+                    help='opt in to a dedicated scoped OpenSearch audit index')
     ap.add_argument('--credential-registry-index', default=os.environ.get(
         'PALIMPSEST_OPENSEARCH_AUTHORITY_CREDENTIAL_INDEX'),
         help='opt in to native OpenSearch credentials using a dedicated registry index')
@@ -416,6 +477,8 @@ def main():
         ap.error('--authority-candidate-index requires --storage-backend opensearch')
     if args.authority_evidence_index is not None and not authority:
         ap.error('--authority-evidence-index requires --storage-backend opensearch')
+    if args.authority_audit_index is not None and not authority:
+        ap.error('--authority-audit-index requires --storage-backend opensearch')
     if args.initialize_authority and not authority:
         ap.error('--initialize-authority requires --storage-backend opensearch')
     if (args.credential_registry_index is not None or args.bootstrap_admin) and not authority:
@@ -444,6 +507,7 @@ def main():
             candidates = _authority_candidates(store, args.authority_candidate_index)
             evidence = _authority_evidence(store, args.authority_evidence_index, candidates)
             registry = _credential_registry(store, args.credential_registry_index, candidates, evidence)
+            audit = _authority_audit(store, args.authority_audit_index, candidates, evidence, registry)
             if registry is not None:
                 registry.initialize()
             store.initialize()
@@ -451,6 +515,8 @@ def main():
                 candidates.aggregates.initialize()
             if evidence is not None:
                 evidence.initialize()
+            if audit is not None:
+                audit.initialize()
         except (RuntimeError, ValueError) as exc:
             ap.error(str(exc))
         print('OpenSearch authority index verified')
@@ -464,6 +530,7 @@ def main():
             candidates = _authority_candidates(store, args.authority_candidate_index)
             evidence = _authority_evidence(store, args.authority_evidence_index, candidates)
             registry = _credential_registry(store, args.credential_registry_index, candidates, evidence)
+            _authority_audit(store, args.authority_audit_index, candidates, evidence, registry)
             registry.initialize()
             created = registry.provision(args.admin_agent, args.admin_deployment,
                                          args.workspace, role='admin')
@@ -490,14 +557,18 @@ def main():
         from palimpsest.opensearch_authority import PREFIX, OpenSearchAuthority
         try:
             store = OpenSearchAuthority.from_environment(os.environ, args.namespace, args.workspace)
-            store.verify()
             candidates = _authority_candidates(store, args.authority_candidate_index)
             evidence = _authority_evidence(store, args.authority_evidence_index, candidates)
             registry = _credential_registry(store, args.credential_registry_index, candidates, evidence)
+            audit = _authority_audit(store, args.authority_audit_index, candidates, evidence, registry)
+            signer, verifier = _audit_callbacks(audit) if audit is not None else (None, None)
+            store.verify()
             if candidates is not None:
                 candidates.aggregates.verify()
             if evidence is not None:
                 evidence.aggregates.verify()
+            if audit is not None:
+                audit.repository.verify()
             if registry is not None:
                 registry.verify()
                 from adapters.opensearch_credential_integration import (
@@ -512,7 +583,9 @@ def main():
             ap.error(str(exc))
         def app_factory(**kwargs):
             return create_authority_app(store, credentials, candidate_service=candidates,
-                                        provenance_service=evidence, **kwargs)
+                                        provenance_service=evidence, audit_chain=audit,
+                                        audit_checkpoint_signer=signer,
+                                        audit_checkpoint_verifier=verifier, **kwargs)
     else:
         service = Service.open_database(args.db, namespace=args.namespace,
                                         workspace=args.workspace, require_principal=True)

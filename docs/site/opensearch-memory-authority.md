@@ -521,7 +521,7 @@ a bug and rotate the exposed credential.
 | Retrieval attribution | Yes | Custom apps can opt into scoped, content-free receipts for current evidence with native writer credentials. No stock CLI configuration, feedback, or historical attribution. |
 | Retention preview/execute and expiry | Yes | Bounded preview and per-record conditional writes; partial batches are reported, not rolled back |
 | Source connectors and `memory_doc_sync` | Yes | Library-only local Git snapshot sync and ACL-checked document reads; no equivalent `memory_doc_sync` or ordinary recall integration |
-| Scoped audit chain and checkpoints | Yes | Opt-in custom authority app appends scoped events and supports verification and admin signing with server-owned keys; not atomic with memory writes |
+| Scoped audit chain and checkpoints | Yes | Opt in with `--authority-audit-index`. For signing and anchored verification, configure matching Ed25519 PEM files with `PALIMPSEST_AUDIT_SIGNING_KEY` and `PALIMPSEST_AUDIT_VERIFY_KEY`. The signing file must be owned by the server user and not accessible to group or others. Signing requires a native registry admin; audit appends are not atomic with memory writes. |
 | SQLite schema migrations | Yes | Not applicable; mapping is fixed |
 | Credential provisioning/rotation API | Yes | Opt-in native registry via `--credential-registry-index`; offline `--bootstrap-admin` requires `--admin-agent` and `--admin-deployment` and returns a credential once on stdout. Protect that output. Static tokens remain the default. |
 | JSON HTTP `/v1/dispatch` and full viewer backend | Yes | No; separate read-only MCP viewer bridge only |
