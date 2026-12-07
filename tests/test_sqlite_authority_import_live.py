@@ -1,4 +1,5 @@
 """Opt-in import into a unique index on the identified disposable node."""
+import json
 import os
 import sqlite3
 import tempfile
@@ -20,9 +21,9 @@ PORT = os.environ.get('PALIMPSEST_TEST_OPENSEARCH_PORT', '')
 
 @unittest.skipUnless(PORT, 'disposable OpenSearch opt-in required')
 class LiveImportTests(unittest.TestCase):
-    def test_fresh_apply_refuses_a_committed_but_unrefreshed_destination_row(self):
+    def _disposable_import_authority(self, label, *, refresh_interval):
         self.assertTrue(PORT.isascii() and PORT.isdecimal() and 1 <= int(PORT) <= 65535)
-        index = 'palimpsest-import-unrefreshed-' + uuid.uuid4().hex
+        index = f'palimpsest-import-{label}-' + uuid.uuid4().hex
         backend = NativeOpenSearchVectorStore(f'http://127.0.0.1:{int(PORT)}', index, 2)
         root = backend._request('GET', '/', root=True)
         self.assertEqual((root['cluster_name'], root['name'], root['version']['distribution']),
@@ -31,7 +32,7 @@ class LiveImportTests(unittest.TestCase):
         authority = OpenSearchAuthority(backend, provider, 'synthetic-n', 'synthetic-w')
         self.assertEqual(backend._request('GET', '', allow_not_found=True)['status'], 404)
         self.assertIs(backend._request('PUT', '', {'settings': {'index': {'knn': True,
-            'knn.derived_source.enabled': False, 'number_of_replicas': 0, 'refresh_interval': '-1'}},
+            'knn.derived_source.enabled': False, 'number_of_replicas': 0, 'refresh_interval': refresh_interval}},
             'mappings': authority._mapping()})['acknowledged'], True)
         identity = backend._request('GET', '')[index]['settings']['index']['uuid']
 
@@ -42,6 +43,10 @@ class LiveImportTests(unittest.TestCase):
             self.assertEqual(backend._request('GET', '', allow_not_found=True)['status'], 404)
 
         self.addCleanup(cleanup)
+        return backend, authority, provider
+
+    def test_fresh_apply_refuses_a_committed_but_unrefreshed_destination_row(self):
+        backend, authority, provider = self._disposable_import_authority('unrefreshed', refresh_interval='-1')
         with tempfile.TemporaryDirectory() as tmp:
             source, checkpoint = Path(tmp) / 'source.db', Path(tmp) / 'checkpoint.json'
             source_db(source, [('m1', 'synthetic-n', 'synthetic-w', 'Copper Orchid', 'fixture',
@@ -69,6 +74,86 @@ class LiveImportTests(unittest.TestCase):
             self.assertEqual(source.read_bytes(), source_bytes)
             self.assertFalse(checkpoint.exists())
             self.assertEqual(provider.calls, 0)
+
+    def test_resume_apply_refuses_unrefreshed_unrelated_row_before_filling_pending_hole(self):
+        backend, authority, provider = self._disposable_import_authority('resume-unrefreshed', refresh_interval='1s')
+        first, second = (deterministic_id('source-fixture-1', 'synthetic-n', 'synthetic-w', key)
+                         for key in ('m1', 'm2'))
+        with tempfile.TemporaryDirectory() as tmp:
+            source, checkpoint = Path(tmp) / 'source.db', Path(tmp) / 'checkpoint.json'
+            source_db(source, [(key, 'synthetic-n', 'synthetic-w', content, 'fixture',
+                                'fact', 'active', '2026-01-01T00:00:00Z')
+                               for key, content in [('m1', 'Copper Orchid'), ('m2', 'Silver Juniper')]])
+            source_bytes = source.read_bytes()
+            kwargs = {'checkpoint_path': checkpoint, 'batch_size': 2}
+            request = backend._request
+
+            def lose_create_response(method, path, *args, **options):
+                response = request(method, path, *args, **options)
+                if method == 'PUT' and path.startswith(f'/_create/{first}?'):
+                    self.assertEqual(response['result'], 'created')
+                    raise OSError('lost create response')
+                return response
+
+            with patch.object(backend, '_request', side_effect=lose_create_response):
+                with self.assertRaisesRegex(OSError, '^lost create response$'):
+                    import_current_records(source, authority, **kwargs)
+            saved = checkpoint.read_bytes()
+            state = json.loads(saved)
+            self.assertEqual((state['cursor'], len(state['pending'])), (0, 2))
+            committed = authority._read(first)
+            assert committed is not None
+            self.assertEqual(committed['_source'], state['pending'][0])
+            self.assertIsNone(authority._read(second))
+            self.assertEqual(provider.calls, 2)
+
+            # Disable periodic refresh only while staging the unrelated row. The native
+            # import writes on either side of this use their normal wait-for-refresh path.
+            self.assertIs(request('PUT', '/_settings', {'index': {'refresh_interval': '-1'}})['acknowledged'], True)
+            unrelated = 'a' * 64
+            self.assertNotIn(unrelated, (first, second))
+            path = '/_doc/' + unrelated
+            row = authority._active('Synthetic unrelated record', 'fixture', 'fact', 1, 'b' * 64)
+            self.assertEqual(request('PUT', path + '?refresh=false', row)['result'], 'created')
+            existing = request('GET', path)
+            self.assertEqual(existing['_source'], row)
+            self.assertEqual(request('GET', '/_count')['count'], 1)
+
+            resumed = OpenSearchAuthority(backend, provider, 'synthetic-n', 'synthetic-w')
+            with (patch.object(provider, 'embed', side_effect=AssertionError('no re-embedding')) as embed,
+                  patch.object(resumed, '_write', wraps=resumed._write) as write):
+                with (patch.object(backend, '_request', wraps=request) as refusal_requests,
+                      patch('palimpsest.sqlite_authority_import._save') as save):
+                    with self.assertRaisesRegex(MigrationRefused, '^destination count does not match reconciled import rows$'):
+                        import_current_records(source, resumed, **kwargs)
+                save.assert_not_called()
+                write.assert_not_called()
+                self.assertEqual([c.args[:2] for c in refusal_requests.call_args_list if c.args[0] != 'GET'],
+                                 [('POST', '/_refresh')])
+                self.assertEqual(checkpoint.read_bytes(), saved)
+                self.assertEqual(source.read_bytes(), source_bytes)
+                self.assertEqual(request('GET', '/_count')['count'], 2)
+                self.assertEqual(request('GET', path), existing)
+                self.assertEqual(resumed._read(first), committed)
+                self.assertIsNone(resumed._read(second))
+
+                # Test-only removal, pinned to this index and the exact fixture row.
+                resumed.verify()
+                delete = f'{path}?refresh=true&if_seq_no={existing["_seq_no"]}&if_primary_term={existing["_primary_term"]}'
+                self.assertEqual(request('DELETE', delete)['result'], 'deleted')
+                self.assertIsNone(resumed._read(unrelated))
+                self.assertEqual(request('GET', '/_count')['count'], 1)
+                self.assertIs(request('PUT', '/_settings', {'index': {'refresh_interval': '1s'}})['acknowledged'], True)
+                report = import_current_records(source, resumed, **kwargs)
+                write.assert_called_once_with(second, state['pending'][1])
+                embed.assert_not_called()
+            self.assertEqual((report['status'], report['verified_count'], report['remote_count']), ('verified', 2, 2))
+            self.assertEqual(json.loads(checkpoint.read_bytes()), {**state, 'cursor': 2, 'pending': []})
+            self.assertEqual(resumed._read(first), committed)
+            filled = resumed._read(second)
+            assert filled is not None
+            self.assertEqual(filled['_source'], state['pending'][1])
+            self.assertEqual(source.read_bytes(), source_bytes)
 
     def test_import_preserves_correction_events_and_interval_queries(self):
         from adapters.opensearch_revision_mcp import correction_history
