@@ -1,10 +1,12 @@
 """Opt-in native snapshot/restore against a disposable loopback OpenSearch node.
 
 Set PALIMPSEST_TEST_OPENSEARCH_PORT=19273. The default host is 127.0.0.1;
-PALIMPSEST_TEST_OPENSEARCH_RESTORE_HOST=127.0.0.2 selects a separately
-started node on the same port. The node must have its own writable path.repo
-before startup; this test does not configure or restart any node.
+PALIMPSEST_TEST_OPENSEARCH_RESTORE_HOST=127.0.0.2 selects a separate local
+disposable node. Each snapshot and restore runs on the selected node. Set
+PALIMPSEST_TEST_OPENSEARCH_REPOSITORY to its exact private path.repo root;
+these tests do not configure or restart nodes.
 """
+import hashlib
 import json
 import os
 import secrets
@@ -36,6 +38,115 @@ class OpenSearchSnapshotRestoreTests(unittest.TestCase):
             'index': {'number_of_replicas': 0},
         })['acknowledged'], True)
         return fixture, source
+
+    def test_restored_authority_and_evidence_preserve_current_reference(self):
+        from palimpsest.opensearch_provenance import OpenSearchProvenanceService
+
+        fixture = RestoreFixture(self, _PORT, os.environ.get(
+            'PALIMPSEST_TEST_OPENSEARCH_RESTORE_HOST', '127.0.0.1'), with_evidence=True)
+        guard = patch('sqlite3.connect', side_effect=AssertionError('no SQLite'))
+        guard.start()
+        self.addCleanup(guard.stop)
+        namespace, workspace = 'restore-test', 'synthetic'
+        authority = OpenSearchAuthority(fixture.source, Embeddings(), namespace, workspace)
+        evidence = OpenSearchProvenanceService(fixture.evidence_source, namespace, workspace)
+        fixture.initialize(authority)
+        fixture.initialize(evidence)
+
+        content = 'Copper Orchid recovery charter'
+        source_ref = 'fixture://evidence'
+        original = authority.remember(content, 'fixture:original', t_valid=_START)
+        ident = original['id']
+        digest = hashlib.sha256(content.encode()).hexdigest()
+
+        def append(evidence_id, version):
+            body = 'Synthetic evidence: ' + evidence_id
+            evidence.append(evidence_id, content=body, source=source_ref, source_id=ident,
+                            provenance={'source_hash': digest, 'source_version': version}, request_id=evidence_id)
+            return body
+
+        append('old-revision', '1')
+        # Same content and hash: only the revision distinguishes the older binding.
+        current = authority.correct(ident, content, 'fixture:corrected', 1, t_valid=_EDIT)
+        self.assertEqual(current['revision'], 2)
+        body = append('current', '2')
+        append('marked-stale', '2')
+        stale = evidence.stale_revalidate('marked-stale', source_hash='0' * 64, request_id='mark-stale')
+        self.assertIs(stale['eligible'], False)
+
+        expected_authority = fixture.documents(fixture.source)
+        expected_evidence = fixture.documents(fixture.evidence_source)
+        self.assertEqual(len(expected_evidence), 3)
+        # Quiescent inputs, not a claim that native snapshots are atomic across indices.
+        fixture.snapshot()
+        forgotten = authority.forget(ident, 2)
+        self.assertEqual((forgotten['revision'], forgotten['status']), (3, 'deleted'))
+        closed = evidence.close('current', request_id='close-after-snapshot')
+        self.assertEqual((closed['revision'], closed['status']), (2, 'closed'))
+        divergent_authority = fixture.documents(fixture.source)
+        divergent_evidence = fixture.documents(fixture.evidence_source)
+        self.assertNotEqual(divergent_authority, expected_authority)
+        self.assertNotEqual(divergent_evidence, expected_evidence)
+
+        fixture.restore()
+        fixture.assert_distinct_indices()
+        restored = OpenSearchAuthority(fixture.destination, Embeddings(), namespace, workspace)
+        restored.verify()  # Never initialize or repair either destination.
+        restored_evidence = OpenSearchProvenanceService(fixture.evidence_destination, namespace, workspace)
+        # A different workspace cannot reopen the restored evidence index even
+        # when it knows the exact physical destination name and evidence ID.
+        foreign = OpenSearchProvenanceService(fixture.evidence_destination, namespace, 'other-workspace')
+        with self.assertRaises(ValueError):
+            foreign.read('current')
+        reader, writer = (secrets.token_urlsafe(32) for _ in range(2))
+        app = create_authority_app(restored, AuthorityCredentials(reader, writer, workspace),
+                                   provenance_service=restored_evidence)
+        binding = {'source_id': ident, 'source_hash': digest, 'source_version': '2'}
+        current_ref = {'id': 'current', **binding}
+        with TestClient(app, base_url='http://127.0.0.1:15301', client=('127.0.0.1', 12345)) as client:
+            def call(tool, arguments, token, **headers):
+                return client.post('/mcp', headers={
+                    'Accept': 'application/json, text/event-stream', 'Authorization': 'Bearer ' + token,
+                    **headers,
+                }, json={'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call',
+                         'params': {'name': tool, 'arguments': arguments}})
+
+            def result(response):
+                self.assertEqual(response.status_code, 200)
+                return response.json()['result']
+
+            def success(response):
+                reply = result(response)
+                self.assertFalse(reply['isError'], reply)
+                return reply.get('structuredContent') or json.loads(reply['content'][0]['text'])
+
+            recall = success(call('memory_search_hybrid', {'query': 'Copper Orchid', 'limit': 1}, reader))
+            self.assertEqual([(row['id'], row['revision']) for row in recall['results']], [(ident, 2)])
+            self.assertFalse(recall['source_provenance']['truncated'])
+            self.assertEqual(recall['source_provenance']['edges'], [{'relation': 'evidence_for',
+                'record': {'id': ident, 'revision': 2, 'content_sha256': digest},
+                'evidence': {'id': 'current', 'revision': 1, 'stale_status': 'current', 'review_status': 'unreviewed'},
+            }])
+            read = success(call('memory_evidence_read', current_ref, writer))
+            self.assertEqual((read['id'], read['source_id'], read['content'], read['source']),
+                             ('current', ident, body, source_ref))
+            self.assertEqual((read['revision'], read['provenance']['source_hash'],
+                              read['provenance']['source_version']), (1, digest, '2'))
+            self.assertEqual(call('memory_evidence_read', current_ref, writer,
+                                  **{'x-palimpsest-workspace': 'other-workspace'}).status_code, 403)
+            for stale_ref in ({**binding, 'id': 'old-revision', 'source_version': '1'},
+                              {**binding, 'id': 'old-revision'},
+                              {**binding, 'id': 'marked-stale'}):
+                with self.subTest(stale_ref=stale_ref):
+                    denied = result(call('memory_evidence_read', stale_ref, writer))
+                    self.assertIs(denied['isError'], True)
+                    self.assertNotIn('Synthetic evidence:', json.dumps(denied))
+                    self.assertNotIn(source_ref, json.dumps(denied))
+
+        self.assertEqual(fixture.documents(fixture.destination), expected_authority)
+        self.assertEqual(fixture.documents(fixture.evidence_destination), expected_evidence)
+        self.assertEqual(fixture.documents(fixture.source), divergent_authority)
+        self.assertEqual(fixture.documents(fixture.evidence_source), divergent_evidence)
 
     def test_restored_review_queue_preserves_approval_and_pending_isolation(self):
         from palimpsest.opensearch_aggregate import OpenSearchAggregate

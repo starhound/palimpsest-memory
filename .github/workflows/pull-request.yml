@@ -43,6 +43,7 @@ jobs:
           printf '%s  %s\n' "$checksum" "$runtime/$archive" | sha512sum --check
           tar -xzf "$runtime/$archive" -C "$runtime"
           mkdir -m 700 "$runtime/repository"
+          export PALIMPSEST_TEST_OPENSEARCH_REPOSITORY="$runtime/repository"
           sudo sysctl -w vm.max_map_count=262144
           "$runtime/opensearch-3.9.0/bin/opensearch" \
             -Ecluster.name=palimpsest-authority-contract-test -Enode.name=disposable-contract-node \
@@ -54,6 +55,7 @@ jobs:
           cleanup() {
             if kill -0 "$node_pid" 2>/dev/null; then kill "$node_pid"; fi
             wait "$node_pid" || true
+            rm -rf -- "$runtime/repository"
           }
           trap cleanup EXIT
           ready=http://127.0.0.1:$PALIMPSEST_TEST_OPENSEARCH_PORT/
