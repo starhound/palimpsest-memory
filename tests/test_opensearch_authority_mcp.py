@@ -98,6 +98,56 @@ class NativeMcpTests(unittest.TestCase):
                     wrong_scope.bsc_sequence_recall('Cedar')
             self.assertEqual(calls, [('Bearer ' + read, {'name': 'memory_health', 'arguments': {}})])
 
+    def test_authority_client_puts_sequence_only_on_opted_in_exact_scope(self):
+        from palimpsest.authority_client import AuthorityClient, AuthorityClientError
+        from palimpsest.opensearch_aggregate import OpenSearchAggregate
+        from palimpsest.opensearch_literal_bsc import OpenSearchLiteralBSC
+        from tests.test_opensearch_literal_bsc import SearchFixture
+
+        url = 'http://127.0.0.1:15301/mcp'
+        read, write = 'r' * 32, 'w' * 32
+        store = OpenSearchAuthority(OpenSearchFixture(), Embeddings(), 'vm', 'default')
+        store.initialize()
+        repo = OpenSearchAggregate(SearchFixture(), 'vm', 'default')
+        repo.initialize()
+        bsc = OpenSearchLiteralBSC(repo, store)
+        tool = 'memory_bsc_put_sequence'
+        options = {'dimensions': 256, 'request_id': 'synthetic-sequence'}
+        for enabled, workspace, token in ((False, 'default', write), (True, 'other', write),
+                                          (True, 'default', None), (True, 'default', write)):
+            with self.subTest(enabled=enabled, workspace=workspace, writable=token is not None):
+                app = create_authority_app(store, AuthorityCredentials(read, write, 'default'),
+                                           literal_bsc=bsc if enabled else None)
+                client = AuthorityClient(url, 'vm', workspace, read, token)
+                calls = []
+                with TestClient(app, base_url=url, client=('127.0.0.1', 12345)) as transport:
+                    def open_in_process(request, *, timeout, calls=calls):
+                        headers = dict(request.header_items())
+                        calls.append((headers['Authorization'], json.loads(request.data)['params']['name']))
+                        response = transport.post(request.full_url, headers=headers, content=request.data)
+                        response_headers = Message()
+                        response_headers['Content-Type'] = response.headers['content-type']
+                        return addinfourl(BytesIO(response.content), response_headers, url, response.status_code)
+
+                    with patch.object(client._opener, 'open', side_effect=open_in_process):
+                        if enabled and workspace == 'default' and token:
+                            with self.assertRaises(AuthorityClientError):
+                                client.bsc_put_sequence(['one'] * 257, **options)
+                            self.assertEqual(repo.backend.docs, {})
+                            record = client.bsc_put_sequence(['one', 'two'], **options)
+                            replay = client.bsc_put_sequence(['one', 'two'], **options)
+                            self.assertEqual(record['id'], replay['id'])
+                            self.assertEqual(bsc.bsc_query_sequence(['one', 'two'], dimensions=256)[0]['id'],
+                                             record['id'])
+                            expected = ['memory_health', tool] * 3
+                        else:
+                            with self.assertRaises(AuthorityClientError):
+                                client.bsc_put_sequence(['one', 'two'], **options)
+                            self.assertEqual(repo.backend.docs, {})
+                            expected = ([] if token is None else ['memory_health'] if enabled
+                                        else ['memory_health', tool])
+                    self.assertEqual(calls, [('Bearer ' + write, name) for name in expected])
+
     def test_middleware_and_tool_authorization_offload_to_worker(self):
         import anyio
 

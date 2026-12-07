@@ -116,6 +116,15 @@ class AuthorityClient:
             'episode': episode, 'limit': limit, 'prefetch': prefetch, 'from_position': from_position,
         })
 
+    def bsc_put_sequence(self, items: list[str], *, memory_id: str | None = None,
+                         dimensions: int = 8192, expires_at: str | None = None,
+                         request_id: str | None = None) -> dict:
+        """Store a literal sequence when enabled on the configured authority."""
+        return self.call('memory_bsc_put_sequence', {
+            'items': items, 'memory_id': memory_id, 'dimensions': dimensions,
+            'expires_at': expires_at, 'request_id': request_id,
+        })
+
     def browse(self, *, limit: int = 20, offset: int = 0) -> dict:
         """List active memories in the configured authority scope."""
         return self.call('memory_browse', {'limit': limit, 'offset': offset})
