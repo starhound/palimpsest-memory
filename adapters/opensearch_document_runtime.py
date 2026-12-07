@@ -395,7 +395,7 @@ class OpenSearchDocumentRuntime:
 
     def _sync_locked(self, source, journal, binding):
         base = source.checkpoint
-        saved = journal.read()
+        saved = journal.read(durable_confirmation=True)
         replay = None
         if saved is None:
             if base is None and self._hits(source, 1, []):

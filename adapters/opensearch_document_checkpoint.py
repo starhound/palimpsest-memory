@@ -136,8 +136,16 @@ class _Journal:
             os.fsync(self.directory)
         return completed
 
-    def read(self):
+    def read(self, *, durable_confirmation=False):
         data = self._read_slot()
+        record = self._decode_active(data)
+        if durable_confirmation and record is not None and record.phase == "confirmed":
+            # A failed directory fsync can leave the confirmed rename visible.
+            # Do not let a retry replace it until that rename is durable.
+            os.fsync(self.directory)
+        return record
+
+    def _decode_active(self, data):
         if data is None:
             return None
         if self.history:

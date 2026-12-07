@@ -547,12 +547,23 @@ class DocumentRuntimeTests(GitFixture):
             with self.assertRaisesRegex(OSError, failure):
                 receipt()
             self.assertEqual(durable_phases, ["pending"])
+
+            # A restart must not replace the visible confirmation with pending
+            # before it can make that confirmation durable.
+            self.backend.calls.clear()
+            with self.assertRaisesRegex(OSError, failure):
+                self.runtime().sync_source(ACTOR, SOURCE)
+            self.assertEqual(json.loads(slot.read_text()), confirmed)
+            self.assertFalse(any(method == "PUT" for _, method, _, _ in self.backend.calls))
+
             fsync_available = True
             recovered = receipt()
             assert recovered is not None
             self.assertEqual(durable_phases, ["pending", "confirmed"])
             self.assertEqual((recovered.binding, recovered.base, recovered.target, recovered.plan),
                              tuple(confirmed[key] for key in ("binding", "base", "target", "plan")))
+            self.assertEqual(json.loads(slot.read_text()), confirmed)
+            self.assertEqual(self.runtime().sync_source(ACTOR, SOURCE)["target_commit"], target)
             self.assertEqual(json.loads(slot.read_text()), confirmed)
 
     def test_cli_checkpoint_history_is_offline_and_opt_in(self):
