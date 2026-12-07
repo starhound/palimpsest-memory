@@ -71,7 +71,7 @@ class NativeMcpTests(unittest.TestCase):
                              'memory_remember', 'memory_correct', 'memory_forget', 'memory_bsc_project_source',
                              'memory_bsc_association_recall', 'memory_bsc_sequence_recall',
                              'memory_set_retention', 'memory_retention_preview', 'memory_retention_execute',
-                             'memory_retention_receipt'})
+                             'memory_retention_receipt', 'memory_correction_history'})
             self.assertTrue(call('memory_health')['structuredContent']['authoritative'])
             receipt = call('memory_retention_receipt', {'request_id': 'unseen-request'})['structuredContent']
             self.assertEqual(receipt['status'], 'not_found')

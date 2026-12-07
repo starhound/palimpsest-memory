@@ -16,7 +16,6 @@ from palimpsest.native_search_backends import NativeOpenSearchVectorStore
 from palimpsest.opensearch_authority import OpenSearchAuthority, WriteConflict
 from tests.test_opensearch_authority import Embeddings
 
-
 _PORT = os.environ.get('PALIMPSEST_TEST_OPENSEARCH_PORT')
 
 
@@ -113,6 +112,38 @@ class LiveOpenSearchAuthorityTests(unittest.TestCase):
         self.assertEqual(persisted['revision'], 2)
         self.assertEqual(persisted['content'], winners[0]['content'])
         self.assertIn(persisted['content'], competing)
+
+    def test_live_mcp_correction_history_is_revoked_at_expiry(self):
+        from starlette.testclient import TestClient
+
+        from adapters.opensearch_authority_mcp import (
+            AuthorityCredentials,
+            create_authority_app,
+        )
+
+        reader, writer = 'r' * 32, 'w' * 32
+        app = create_authority_app(self.store, AuthorityCredentials(reader, writer, self.store.workspace))
+        ident = self.store.remember('Copper Orchid before correction.', 'synthetic')['id']
+        self.store.correct(ident, 'Copper Orchid after correction.', 'synthetic-update', 1)
+
+        with TestClient(app, base_url='http://127.0.0.1:15301', client=('127.0.0.1', 45100)) as client:
+            def call(name, token):
+                headers = {'Accept': 'application/json, text/event-stream'}
+                if token is not None:
+                    headers['Authorization'] = 'Bearer ' + token
+                return client.post('/mcp', headers=headers, json={'jsonrpc': '2.0', 'id': 1,
+                                   'method': 'tools/call', 'params': {'name': name, 'arguments': {'id': ident}}})
+
+            self.assertEqual(call('memory_correction_history', None).status_code, 401)
+            response = call('memory_correction_history', reader).json()['result']['structuredContent']
+            self.assertEqual(response['event_count'], 1)
+            self.assertEqual(response['events'][0]['source_ref'], 'synthetic-update')
+            self.store.set_retention(ident, '2020-01-01T00:00:00Z', expected_revision=2)
+            self.assertEqual(self.backend._request('GET', '/_doc/' + ident)['_source']['state'], 'active')
+            for name in ('memory_correction_history', 'memory_inspect'):
+                response = call(name, reader).json()['result']
+                self.assertTrue(response['isError'])
+                self.assertNotIn('Copper Orchid', json.dumps(response))
 
     def test_retained_revisions_are_inspectable_but_not_searchable_and_forget_removes_them(self):
         original = 'Copper Orchid was paused.'

@@ -70,7 +70,8 @@ jobs:
             tests.test_opensearch_document_sync_live tests.test_opensearch_audit_live \
             tests.test_sqlite_authority_import_live tests.test_opensearch_candidate_list_mcp \
             tests.test_opensearch_local_git_document_live tests.test_opensearch_retention_receipt \
-            tests.test_opensearch_credential_cli_live tests.test_opensearch_audit_mcp -v
+            tests.test_opensearch_credential_cli_live tests.test_opensearch_audit_mcp \
+            tests.test_opensearch_revision_mcp tests.test_opensearch_attribution -v
 
   benchmark-reproducibility:
     runs-on: ${{ vars.PALIMPSEST_CI_RUNNER || 'ubuntu-24.04' }}

@@ -1,0 +1,246 @@
+"""Synthetic authenticated MCP and SQLite correction-history contract tests."""
+import copy
+import json
+import os
+import tempfile
+import unittest
+from contextlib import ExitStack
+from pathlib import Path
+from unittest.mock import patch
+
+from starlette.testclient import TestClient
+
+from adapters.opensearch_authority_mcp import AuthorityCredentials, create_authority_app
+from adapters.opensearch_revision_mcp import inspect_retained
+from palimpsest.opensearch_authority import OpenSearchAuthority
+from palimpsest.store import Store
+from tests.retention_fixtures import remember_verified
+from tests.test_opensearch_authority import Embeddings, OpenSearchFixture
+
+START = '2026-01-01T00:00:00Z'
+EDIT = '2026-02-01T00:00:00Z'
+EXPIRY = '2026-03-01T00:00:00Z'
+BEFORE_EXPIRY = '2026-02-28T23:59:59.999999Z'
+READER = 'synthetic-reader-' + 'r' * 32
+WRITER = 'synthetic-writer-' + 'w' * 32
+TOOL = 'memory_correction_history'
+
+
+class RevisionMcpTests(unittest.TestCase):
+    def setUp(self):
+        self.backend = OpenSearchFixture()
+        self.store = OpenSearchAuthority(self.backend, Embeddings(), 'contract', 'revision')
+        self.store.initialize()
+        app = create_authority_app(self.store, AuthorityCredentials(READER, WRITER, 'revision'))
+        self.resources = ExitStack()
+        self.addCleanup(self.resources.close)
+        self.client = self.resources.enter_context(TestClient(app, base_url='http://127.0.0.1:15321',
+                                                             client=('127.0.0.1', 12345)))
+
+    def rpc(self, method, params, token: str | None = READER, **headers):
+        if token is not None:
+            headers['Authorization'] = 'Bearer ' + token
+        return self.client.post('/mcp', headers={'Accept': 'application/json, text/event-stream', **headers},
+                                json={'jsonrpc': '2.0', 'id': 1, 'method': method, 'params': params})
+
+    def call(self, name, arguments, token=READER):
+        return self.rpc('tools/call', {'name': name, 'arguments': arguments}, token).json()['result']
+
+    def payload(self, result):
+        self.assertFalse(result['isError'], result)
+        if 'structuredContent' in result:
+            return result['structuredContent']
+        return json.loads(result['content'][0]['text'])
+
+    def history(self, ident, **arguments):
+        result = self.call(TOOL, {'id': ident, **arguments})
+        self.assertFalse(result['isError'], result)
+        return result['structuredContent']
+
+    def remember(self, content='Orchid phase copper'):
+        return self.store.remember(content, 'fixture:initial', category='fact', t_valid=START)['id']
+
+    def correct(self, ident, expected_revision=1):
+        return self.store.correct(ident, 'Orchid phase silver', 'fixture:corrected',
+                                  expected_revision, t_valid=EDIT)
+
+    def assert_unavailable(self, ident):
+        result = self.call(TOOL, {'id': ident})
+        self.assertTrue(result['isError'], result)
+        self.assertNotIn('structuredContent', result)
+        self.assertNotIn('Orchid', json.dumps(result))
+        self.assertNotIn('fixture:', json.dumps(result))
+
+    def test_authenticated_closed_read_schema_and_empty_history(self):
+        ident = self.remember()
+        params = {'name': TOOL, 'arguments': {'id': ident}}
+        with patch.object(self.store, '_read', wraps=self.store._read) as read:
+            for token in (None, 'invalid'):
+                self.assertEqual(self.rpc('tools/call', params, token).status_code, 401)
+            self.assertEqual(self.rpc('tools/call', params, **{'x-palimpsest-workspace': 'spoof'}).status_code, 403)
+            for extra in ({'workspace': 'spoof'}, {'namespace': 'spoof'}, {'limit': 0},
+                          {'limit': 501}, {'limit': True}, {'limit': '2'}, {'limit': 1.0}):
+                self.assertTrue(self.call(TOOL, {'id': ident, **extra})['isError'])
+            read.assert_not_called()
+        tools = self.rpc('tools/list', {}).json()['result']['tools']
+        tool = next(t for t in tools if t['name'] == TOOL)
+        schema = tool['inputSchema']
+        self.assertIs(tool['annotations']['readOnlyHint'], True)
+        self.assertIs(schema['additionalProperties'], False)
+        self.assertEqual(schema['required'], ['id'])
+        self.assertEqual(set(schema['properties']), {'id', 'limit'})
+        self.assertEqual({k: schema['properties']['limit'][k] for k in ('type', 'default', 'minimum', 'maximum')},
+                         {'type': 'integer', 'default': 50, 'minimum': 1, 'maximum': 500})
+        empty = self.history(ident, limit=500)
+        self.assertEqual(empty['events'], [])
+        self.assertEqual(empty['event_count'], 0)
+        self.assertFalse(empty['truncated'])
+        self.assertEqual(self.payload(self.call(TOOL, {'id': ident}, WRITER)), empty)
+
+    def test_exact_public_keys_and_diff_parity_with_sqlite(self):
+        with patch.dict(os.environ, {'PALIMPSEST_MEMORY_BACKEND': 'deterministic',
+                                     'PALIMPSEST_EMBEDDING_ENABLED': '0', 'LANGFUSE_ENABLED': '0'}):
+            tmp = self.resources.enter_context(tempfile.TemporaryDirectory())
+            sql = Store(Path(tmp) / 'revision.sqlite3', namespace='contract', workspace='revision')
+            initial = 'Orchid ' + '€' * 180 + ' canopy'
+            changed = 'Orchid ' + 'é' * 280 + ' canopy'
+            first = remember_verified(sql, initial, 'fixture:initial', category='fact', t_valid=START)
+            second = sql.correct(first['id'], changed, 'fixture:corrected', t_valid=EDIT, request_id='first')
+            # Same effective instant and a source-only correction: causal order
+            # must follow the revision list, not timestamps or content inequality.
+            third = sql.correct(second['id'], changed, 'fixture:second', t_valid=EDIT, request_id='second')
+            expected = sql.correction_history(third['id'])
+            sql.forget(third['id'])
+            forgotten = sql.correction_history(first['id'])
+
+        ident = self.remember(initial)
+        self.store.correct(ident, changed, 'fixture:corrected', 1, t_valid=EDIT)
+        self.store.correct(ident, changed, 'fixture:second', 2, t_valid=EDIT)
+        saved = copy.deepcopy(self.backend.documents[ident])
+        actual = self.history(ident)
+        self.assertEqual(set(actual), set(expected))
+        self.assertEqual({k: actual[k] for k in ('contract_version', 'scope', 'event_count', 'truncated')},
+                         {k: expected[k] for k in ('contract_version', 'scope', 'event_count', 'truncated')})
+        self.assertEqual((actual['fact_id'], actual['chain_root']), (ident, ident))
+        for i, (edge, sql_edge) in enumerate(zip(actual['events'], expected['events'], strict=True), 1):
+            self.assertEqual(set(edge), set(sql_edge))
+            equal_keys = set(edge) - {'old_fact_id', 'new_fact_id', 'event_id', 'actor', 'request_id',
+                                      'policy_version', 'created_at'}
+            self.assertEqual({k: edge[k] for k in equal_keys}, {k: sql_edge[k] for k in equal_keys})
+            self.assertEqual((edge['old_fact_id'], edge['new_fact_id']), (ident, ident))
+            self.assertNotEqual(sql_edge['old_fact_id'], sql_edge['new_fact_id'])
+            self.assertEqual(edge['policy_version'], 'opensearch-correction-readback-v1')
+            self.assertIsNone(edge['actor'])
+            self.assertIsNone(edge['request_id'])
+            revisions = [*saved['_source']['history'], saved['_source']]
+            self.assertEqual(edge['created_at'], revisions[i]['updated_at'])
+        self.assertTrue(actual['events'][0]['field_diff']['fields']['content']['truncated'])
+        self.assertNotIn('content', actual['events'][1]['field_diff']['fields'])
+        self.assertEqual(len({edge['event_id'] for edge in actual['events']}), 2)
+        bounded = self.history(ident, limit=1)
+        self.assertEqual(bounded['event_count'], 2)
+        self.assertTrue(bounded['truncated'])
+        self.assertEqual(bounded['events'], actual['events'][:1])
+        self.assertEqual(self.backend.documents[ident], saved)
+        self.assertEqual(forgotten['event_count'], 2)
+        self.assertTrue(all(e['field_diff']['status'] == 'unavailable' for e in forgotten['events']))
+        self.store.forget(ident, 3)
+        self.assert_unavailable(ident)
+        row = self.backend.documents[ident]['_source']
+        self.assertEqual(set(row), {'namespace', 'workspace', 'state', 'revision', 'updated_at'})
+        with self.assertRaises(ValueError):
+            inspect_retained(self.store, ident)
+
+    def test_legacy_edge_does_not_invent_a_complete_diff(self):
+        ident = self.remember()
+        # Legacy documents did not have a validity interval to carry forward.
+        self.backend.documents[ident]['_source'].pop('valid_from')
+        self.correct(ident)
+        self.assertEqual(self.backend.documents[ident]['_source']['temporal_history'], [])
+        with patch.object(self.store.embedder, 'embed', side_effect=AssertionError('history must not embed')):
+            history = self.history(ident)
+        self.assertEqual(history['event_count'], 1)
+        edge = history['events'][0]
+        self.assertEqual(edge['effective_at'], EDIT)
+        self.assertEqual(edge['field_diff'], {'version': 'correction-field-diff-v1',
+                                             'basis': 'current-stored-revisions',
+                                             'status': 'unavailable', 'fields': {}})
+
+    def test_retention_version_gaps_soft_expiry_and_hard_expiry(self):
+        ident = self.remember()
+        clock = 'palimpsest.opensearch_authority._now'
+        with patch(clock, return_value=BEFORE_EXPIRY):
+            self.store.set_retention(ident, EXPIRY, expected_revision=1)
+            self.correct(ident, 2)
+            before = self.history(ident)['events'][0]
+            self.assertIsNotNone(before['created_at'])
+            self.store.set_retention(ident, EXPIRY, expected_revision=3)
+            after = self.history(ident)
+            self.assertEqual(after['event_count'], 1)
+            self.assertEqual(after['events'][0], {**before, 'created_at': None})
+            self.assertEqual(inspect_retained(self.store, ident), self.store.inspect(ident))
+        with patch(clock, return_value=EXPIRY):
+            self.assert_unavailable(ident)
+            with self.assertRaises(ValueError):
+                inspect_retained(self.store, ident)
+            row = self.backend.documents[ident]['_source']
+            self.assertEqual(row['state'], 'active')
+            self.assertIn('content', row['history'][0])
+            preview = self.store.retention_preview(EXPIRY)
+            result = self.store.retention_execute(EXPIRY, preview['policy_version'],
+                                                  preview['preview_hash'], True, 'fixture-retention')
+            self.assertEqual(result['counts'], {'tombstoned': 1})
+            self.assert_unavailable(ident)
+            with self.assertRaises(ValueError):
+                inspect_retained(self.store, ident)
+        row = self.backend.documents[ident]['_source']
+        self.assertEqual(row['state'], 'expired')
+        self.assertEqual(set(row), {'namespace', 'workspace', 'state', 'revision', 'updated_at',
+                                    'expires_at', 'retention_request_id', 'retention_receipt'})
+
+    def test_expiry_between_readback_and_release_withholds_prepared_result(self):
+        ident = self.remember()
+        self.correct(ident)
+        clock = 'palimpsest.opensearch_authority._now'
+        with patch(clock, return_value=BEFORE_EXPIRY):
+            self.store.set_retention(ident, EXPIRY, expected_revision=2)
+        for read in (lambda: self.assert_unavailable(ident),
+                     lambda: self.assertRaises(ValueError, inspect_retained, self.store, ident)):
+            with patch(clock, side_effect=[BEFORE_EXPIRY, BEFORE_EXPIRY, EXPIRY]):
+                read()
+
+    def test_malformed_readback_and_lost_scope_fail_closed(self):
+        ident = self.remember()
+        self.correct(ident)
+        valid = copy.deepcopy(self.backend.documents[ident])
+        for key, value in (('_index', 'wrong-index'), ('_id', 'a' * 32), ('_seq_no', True),
+                           ('_shards', {'failed': 1})):
+            with self.subTest(key=key):
+                self.backend.documents[ident] = {**valid, key: value}
+                self.assert_unavailable(ident)
+        for key, value in (('workspace', 'wrong-scope'), ('namespace', 'wrong-scope'),
+                           ('history', valid['_source']['history'] * 2), ('valid_from', START)):
+            with self.subTest(key=key):
+                self.backend.documents[ident] = {**valid, '_source': {**valid['_source'], key: value}}
+                self.assert_unavailable(ident)
+        self.assert_unavailable('a' * 32)
+        self.backend.documents[ident] = valid
+        self.backend.index_uuid = 'replaced'
+        self.assert_unavailable(ident)
+
+    def test_superseding_readback_withholds_prepared_result(self):
+        ident = self.remember()
+        self.correct(ident)
+        original = self.store._read
+        calls = 0
+
+        def forget_between_reads(key):
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                self.store.forget(ident, 2)
+            return original(key)
+
+        with patch.object(self.store, '_read', side_effect=forget_between_reads):
+            self.assert_unavailable(ident)
+        self.assertEqual(self.backend.documents[ident]['_source']['state'], 'forgotten')

@@ -9,6 +9,7 @@ import re
 import time
 from functools import partial
 from ipaddress import ip_address
+from typing import Any
 from uuid import uuid4
 
 import anyio
@@ -93,7 +94,8 @@ class AuthorityToolServer(FastMCP):
 def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=1048576,
                          body_timeout=10., shutdown_event=None, candidate_service=None,
                          provenance_service=None, audit_chain=None,
-                         audit_checkpoint_signer=None, audit_checkpoint_verifier=None):
+                         audit_checkpoint_signer=None, audit_checkpoint_verifier=None,
+                         attribution_service=None):
     from .palimpsest_mcp_http import RegistryAuthMiddleware, _request_authorization
 
     validate_worker_limit(max_requests, 'max_requests')
@@ -220,7 +222,7 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
     @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
     async def memory_inspect(id: str) -> dict:
         """Read an active memory and its current revision."""
-        return await run(store.inspect, id, operation='inspect')
+        return await run(inspect_retained, store, id, operation='inspect')
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=False))
     async def memory_remember(content: str, source: str, category: str = 'general', request_id: str | None = None,
@@ -321,6 +323,9 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
                 raise ToolError('checkpoint signer not configured')
             return await run(audit_checkpoint_signer)
 
+    from .opensearch_revision_mcp import inspect_retained, register_revision_tools
+
+    register_revision_tools(server, store, invoke=run)
     if candidate_service is not None:
         from .opensearch_candidate_mcp import register_candidate_tools
         register_candidate_tools(server, candidate_service, aggregate_store=candidate_service.aggregates,
@@ -344,6 +349,25 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
             return credentials.authenticate_principal(context[1], store.workspace)
 
         register_credential_management_tools(server, registry, current_principal, workspace=store.workspace)
+
+    if attribution_service is not None:
+        from palimpsest.identity import Identity
+
+        if not isinstance(credentials, OpenSearchAuthorityCredentialAdapter) or attribution_service.authority is not store:
+            raise ValueError('attribution requires matching authority and native credentials')
+
+        @server.tool(annotations=ToolAnnotations.model_validate({'readOnlyHint': False}))
+        async def memory_retrieve_with_attribution(query: str, limit: StrictInt = 5,
+                                                   negative: list[str] | None = None,
+                                                   event: str = 'supplied') -> dict[str, Any]:
+            """Retrieve current evidence and record scoped, content-free attribution receipts."""
+            actor = current_principal()
+            if actor.role not in ('admin', 'read-write'):
+                raise ToolError('write credential required')
+            principal = Identity(actor.agent, actor.deployment, actor.workspace)
+            return await run(partial(attribution_service.retrieve, principal=principal,
+                                     negative=negative, event=event), query, limit,
+                             write=True, operation='retrieve_attribution')
 
     app = server.streamable_http_app()
     # Expose the exact registered server for local schema inventory; this does

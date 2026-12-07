@@ -516,9 +516,9 @@ a bug and rotate the exposed credential.
 | Request-ID replay for creation | Yes | Yes, for creation only |
 | Capture turns and review candidates | Yes | Explicit candidate tools with a separate index; reviewed items promote into ordinary hybrid recall; no automatic capture, consent workflow, or principal ownership |
 | Evidence records, provenance graph, stale revalidation | Yes | Scoped evidence storage and bound revalidation are available; no provenance graph in ordinary recall |
-| Revision history | Yes | Retained for new corrections; no backfill for previously overwritten values |
+| Revision history | Yes | `memory_correction_history` derives correction edges from retained revisions. It does not persist actor/request IDs or a separate ledger, and withholds history after expiry or forget. No backfill for overwritten values. |
 | Temporal recall | SQLite eligibility and ranking policies | Bounded vector-candidate recall via `as_of`, `overlap_start`, or `overlap_end` for revisions with stored validity and embeddings |
-| Retrieval attribution | Yes | No |
+| Retrieval attribution | Yes | Custom apps can opt into scoped, content-free receipts for current evidence with native writer credentials. No stock CLI configuration, feedback, or historical attribution. |
 | Retention preview/execute and expiry | Yes | Bounded preview and per-record conditional writes; partial batches are reported, not rolled back |
 | Source connectors and `memory_doc_sync` | Yes | Library-only local Git snapshot sync and ACL-checked document reads; no equivalent `memory_doc_sync` or ordinary recall integration |
 | Scoped audit chain and checkpoints | Yes | Opt-in custom authority app appends scoped events and supports verification and admin signing with server-owned keys; not atomic with memory writes |
