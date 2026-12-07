@@ -1,5 +1,6 @@
 """In-process native JSON contract; no listener or cluster."""
 import asyncio
+import hashlib
 import threading
 import unittest
 from unittest.mock import Mock, call, patch
@@ -7,6 +8,7 @@ from unittest.mock import Mock, call, patch
 import httpx
 
 from adapters.opensearch_json import create_app
+from palimpsest.authority_client import AuthorityClientError
 from palimpsest.opensearch_authority import OpenSearchAuthority
 from palimpsest.opensearch_credentials import OpenSearchCredentialRegistry
 from palimpsest.opensearch_service import AuthorityPrincipal, OpenSearchService
@@ -15,6 +17,89 @@ from tests.test_opensearch_authority import Embeddings, OpenSearchFixture
 
 
 class NativeJsonTests(unittest.IsolatedAsyncioTestCase):
+    async def test_typed_exact_revision_uses_native_json_and_never_falls_back(self):
+        from adapters.opensearch_json_client import OpenSearchJsonClient
+
+        _, fixture_service, registry, credential = self.boundary_fixture()
+        authority = fixture_service._authority
+        service = OpenSearchService(authority, enable_exact_revision_metadata=True)
+        writer = AuthorityPrincipal(*service.scope, 'write', 'writer')
+        ident = service.dispatch('remember', {'content': 'original body', 'source': 'original'}, writer)['id']
+        service.dispatch('correct', {'id': ident, 'content': 'new body', 'source': 'changed',
+                                     'expected_revision': 1}, writer)
+        async with OpenSearchJsonClient(service, registry, 'synthetic-token') as client:
+            old = await client.select_retained_revision(ident, revision=1)
+            tip = await client.select_retained_revision(ident, revision=2)
+            self.assertEqual(old.keys(), {'id', 'revision', 'updated_at', 'source', 'category',
+                                          'status', 't_valid', 't_invalid', 'content_sha256'})
+            self.assertEqual((old['id'], old['revision'], old['source'], old['status']),
+                             (ident, 1, 'original', 'superseded'))
+            self.assertEqual((tip['revision'], tip['source'], tip['status']), (2, 'changed', 'active'))
+            self.assertEqual(old['content_sha256'], hashlib.sha256(b'original body').hexdigest())
+            assert isinstance(registry._enumerate, Mock)
+            self.assertEqual(registry._enumerate.call_args_list, [call(authentication=True)] * 2)
+            with patch.object(authority.backend, '_request', side_effect=RuntimeError('fixture detail')):
+                with self.assertRaisesRegex(AuthorityClientError, 'refused or unconfirmed'):
+                    await client.select_retained_revision(ident, revision=1)
+            for revision in (True, 3):
+                with self.assertRaises(AuthorityClientError):
+                    await client.select_retained_revision(ident, revision=revision)
+            credential['revoked_at'] = '2025-01-01T00:00:00Z'
+            with self.assertRaises(AuthorityClientError):
+                await client.select_retained_revision(ident, revision=1)
+            credential['revoked_at'] = None
+            registry.namespace = 'other'
+            with self.assertRaises(AuthorityClientError):
+                await client.select_retained_revision(ident, revision=1)
+            registry.namespace = service.scope[0]
+
+        async with OpenSearchJsonClient(OpenSearchService(authority), registry, 'synthetic-token') as client:
+            with self.assertRaises(AuthorityClientError):
+                await client.select_retained_revision(ident, revision=1)
+
+    async def test_typed_exact_revision_rejects_malformed_http_responses(self):
+        from starlette.responses import JSONResponse, Response
+
+        from adapters.opensearch_json_client import OpenSearchJsonClient
+
+        _, fixture_service, registry, _ = self.boundary_fixture()
+        service = OpenSearchService(fixture_service._authority, enable_exact_revision_metadata=True)
+        ident = service.dispatch('remember', {'content': 'fixture', 'source': 'fixture'},
+                                 AuthorityPrincipal(*service.scope, 'write'))['id']
+        result = service.dispatch('select_retained_revision', {'id': ident, 'revision': 1},
+                                  AuthorityPrincipal(*service.scope, 'read'))
+        cases = {
+            'mixed envelope': {'result': result, 'error': {}},
+            'extra envelope key': {'result': result, 'extra': None},
+            'missing field': {'result': {k: v for k, v in result.items() if k != 'source'}},
+            'extra field': {'result': {**result, 'content': 'fixture'}},
+            'non-object envelope': [result],
+            'non-object result': {'result': [result]},
+        }
+        for field, value in [('id', None), ('id', 'other'), ('revision', True), ('revision', 1.0),
+                             ('revision', 2), ('updated_at', None), ('source', 42), ('category', []),
+                             ('status', []), ('status', 'deleted'), ('t_valid', False),
+                             ('t_invalid', {}), ('content_sha256', None), ('content_sha256', 'a' * 63),
+                             ('content_sha256', 'A' * 64), ('content_sha256', 'g' * 64)]:
+            cases[f'{field}={value!r}'] = {'result': {**result, field: value}}
+        responses: dict[str, Response] = {label: JSONResponse(body) for label, body in cases.items()}
+        responses['wrong status'] = JSONResponse({'result': result}, status_code=201)
+        responses['wrong media type'] = Response(JSONResponse({'result': result}).body, media_type='text/plain')
+        responses['duplicate result'] = Response(b'{"result":null,' + JSONResponse({'result': result}).body[1:],
+                                                 media_type='application/json')
+        responses['invalid JSON'] = Response(b'{', media_type='application/json')
+
+        pending = iter(responses.values())
+
+        async def app(scope, receive, send):
+            await next(pending)(scope, receive, send)
+
+        with patch('adapters.opensearch_json_client.create_app', return_value=app):
+            async with OpenSearchJsonClient(service, registry, 'synthetic-token') as client:
+                for label in responses:
+                    with self.subTest(label=label), self.assertRaisesRegex(AuthorityClientError, 'refused or unconfirmed'):
+                        await client.select_retained_revision(ident, revision=1)
+
     async def test_scoped_metadata_only_dispatch(self):
         scope = ('synthetic', 'workspace')
         authority = OpenSearchAuthority(OpenSearchFixture(), Embeddings(), *scope)

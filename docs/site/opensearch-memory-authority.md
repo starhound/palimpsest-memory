@@ -47,7 +47,16 @@ The base install does not load the adapter, and the factory opens no listener.
   `id` and positive integer `revision`. This operation stays off unless the
   service is configured with `enable_exact_revision_metadata=True`.
 
-Both require exactly one valid bearer Authorization header of at most 4096
+For typed in-process access, use `async with OpenSearchJsonClient(service,
+registry, token) as client` from `adapters.opensearch_json_client`, then await
+`client.select_retained_revision(id, revision=1)`. It uses the same ASGI
+route and authenticates on every call. There is no URL to configure, listener,
+or fallback. It returns only verified metadata for the requested revision,
+including the content digest but not the body. SQLite has no equivalent exact
+revision operation: its `inspect` follows linked fact IDs and returns bodies
+in the history. The client does not translate between the two contracts.
+
+Both operations require exactly one valid bearer Authorization header of at most 4096
 characters, not a general header limit.
 Authentication is fresh on every dispatch. `/v1/dispatch/` is not redirected.
 

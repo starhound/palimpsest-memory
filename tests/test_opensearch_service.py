@@ -418,7 +418,11 @@ class OpenSearchServiceTests(unittest.TestCase):
             self.assertEqual(remote_next['id'], remote['id'])
             self.assertIn('correction_event_id', local_next)
             self.assertEqual(remote_next['revision'], 2)
-            self.assertEqual(len(sqlite.dispatch('inspect', {'id': local_next['id']})['history']), 2)
+            local_history = sqlite.dispatch('inspect', {'id': local_next['id']})['history']
+            self.assertEqual([row['id'] for row in local_history], [local['id'], local_next['id']])
+            self.assertEqual(local_history[0]['content'], _CREATE['content'])
+            with self.assertRaises(UnknownOperation):
+                sqlite.dispatch('select_retained_revision', {'id': local['id'], 'revision': 1})
             self.assertEqual(len(native.dispatch('inspect', {'id': remote['id']}, _READ)['history']), 1)
             self.assertIn('affected_ids', sqlite.dispatch('forget', {'id': local_next['id']}))
             self.assertEqual(native.dispatch('forget', {'id': remote['id'], 'expected_revision': 2}, _WRITE),
