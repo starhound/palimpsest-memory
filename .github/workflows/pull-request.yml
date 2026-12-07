@@ -106,7 +106,7 @@ jobs:
           start_node restore "$PALIMPSEST_TEST_OPENSEARCH_RESTORE_HOST" 19374 -Epath.repo="$runtime/repository"
           wait_node restore "$PALIMPSEST_TEST_OPENSEARCH_RESTORE_HOST" "${pids[1]}"
           wait_node contract 127.0.0.1 "${pids[0]}"
-          python - tests.test_opensearch_authority_live \
+          python - tests.test_opensearch_authority_live tests.test_current_canary_eligibility \
             tests.test_opensearch_authority_temporal tests.test_opensearch_aggregate_live \
             tests.test_opensearch_candidates tests.test_opensearch_hms_live \
             tests.test_opensearch_provenance tests.test_opensearch_credentials_live \

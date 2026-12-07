@@ -109,10 +109,10 @@ class AuthorityTests(unittest.TestCase):
 
     def test_prefetch_filters_each_channel_before_its_candidate_window(self):
         documents = self.backend.documents
-        for number, (source, category) in enumerate(
-                [('canary', 'general'), ('test', 'operational')] * 3):
-            ident = self.store.remember(f'Copper Orchid fixture {number}.', source)['id']
-            documents[ident]['_source']['category'] = category
+        for number in range(5):
+            self.store.remember(f'Copper Orchid canary fixture {number}.', 'canary')
+        operational = self.store.remember('Copper Orchid operational fixture.', 'test')['id']
+        documents[operational]['_source']['category'] = 'operational'
         eligible = self.store.remember('Copper Orchid eligible fixture.', 'test')['id']
         request = self.backend._request
         channels = []
@@ -140,14 +140,15 @@ class AuthorityTests(unittest.TestCase):
                         field, value = next(iter(exclusion['term'].items()))
                         hits = [hit for hit in hits if hit['_source'].get(field) != value]
             hits = hits[:size]
-            if checking_prefetch:
-                self.assertEqual([hit['_id'] for hit in hits], [eligible], channels[-1])
+            self.assertNotIn('canary', [hit['_source']['source'] for hit in hits], channels[-1])
+            self.assertEqual([hit['_id'] for hit in hits], [eligible] if checking_prefetch else
+                             [operational, eligible], channels[-1])
             return {'timed_out': False, '_shards': {'failed': 0}, 'hits': {'hits': hits}}
 
         checking_prefetch = False
         with patch.object(self.backend, '_request', side_effect=bounded):
-            ordinary = self.store.search('Copper Orchid', 1)
-            self.assertEqual(ordinary[0]['source'], 'canary')
+            self.assertEqual([row['id'] for row in self.store.search('Copper Orchid', 1)], [eligible])
+            self.assertEqual(channels, ['match', 'semantic', 'terms'])
             channels.clear()
             checking_prefetch = True
             rows = self.store.search('Copper Orchid', 1, prefetch=True)

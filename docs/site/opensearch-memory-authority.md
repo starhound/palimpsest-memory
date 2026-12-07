@@ -339,7 +339,7 @@ not an OpenSearch `DELETE`.
 | Tool | Role | Important bounds and behavior |
 | --- | --- | --- |
 | `memory_health` | read | Verifies mapping, model, scope and cluster/index identity |
-| `memory_search_hybrid` | read | `limit` 1–20; `prefetch` caps at 8. For current recall, prefetch also excludes exact `source=canary` and categories not eligible for prefetch, before candidate collection and at readback. Temporal eligibility is unchanged. Query ≤ 4096 characters; queries over 1024 characters use up to five bounded chunks; abstains when nothing is eligible |
+| `memory_search_hybrid` | read | `limit` 1–20; `prefetch` caps at 8. Behavior change: ordinary current recall now excludes exact `source=canary`, as prefetch already did, before candidate collection and at readback. Prefetch additionally restricts categories. Direct inspection, retention, and temporal eligibility are unchanged. Query ≤ 4096 characters; queries over 1024 characters use up to five bounded chunks; abstains when nothing is eligible |
 | `memory_usage` | read | Content-free counters for recall, searches, reads and writes; rolling hour/day and since restart. |
 | `memory_browse` | read | `limit` 1–25; `offset` 0–1000; newest-first active records only |
 | `memory_inspect` | read | Returns the current active revision; a forgotten record refuses |

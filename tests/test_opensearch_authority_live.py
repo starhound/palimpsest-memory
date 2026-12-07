@@ -69,6 +69,18 @@ class LiveOpenSearchAuthorityTests(unittest.TestCase):
         self.assertEqual(set(tombstone), {'namespace', 'workspace', 'state', 'revision', 'updated_at'})
         self.assertNotIn(content, json.dumps(tombstone))
 
+    def test_current_recall_excludes_canary_without_starving_eligible_hit(self):
+        canaries = [self.store.remember(f'Copper Orchid exact probe {i}.', 'canary') for i in range(5)]
+        reopened = self.open_store()
+        with self.subTest(dataset='canary only'):
+            self.assertEqual(reopened.search('Copper Orchid', 5), [])
+        eligible = self.store.remember('Copper Orchid ordinary fixture.', 'canary-control')
+        for prefetch in (False, True):
+            with self.subTest(prefetch=prefetch):
+                self.assertEqual([row['id'] for row in reopened.search('Copper Orchid', 1, prefetch=prefetch)],
+                                 [eligible['id']])
+        self.assertEqual(reopened.inspect(canaries[0]['id'])['source'], 'canary')
+
     def test_live_retention_expiry_preview_and_cas_tombstone(self):
         record = self.store.remember('Copper Orchid retention fixture.', 'synthetic',
                                      request_id='retention-live-create')

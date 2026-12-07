@@ -651,7 +651,7 @@ class OpenSearchAuthority:
         if not self._current(doc, ident) or not self._not_expired(doc['_source']):
             return False
         row = doc['_source']
-        return not prefetch or (row['source'] != 'canary' and row['category'] in _PREFETCH_CATEGORIES)
+        return row['source'] != 'canary' and (not prefetch or row['category'] in _PREFETCH_CATEGORIES)
 
     def search(self, query, limit=5, *, prefetch=False, as_of=None, overlap_start=None, overlap_end=None):
         """Search current revisions normally, or retained revisions at a point/interval.
@@ -802,12 +802,10 @@ class OpenSearchAuthority:
         self.verify()
         vector = self._vector(query)
         entities = {e.casefold() for e in extract_entities(query)}
-        filters = self._active_filters()
+        filters: list[dict] = [*self._active_filters(),
+                               {'bool': {'must_not': [{'term': {'source': 'canary'}}]}}]
         if prefetch:
-            filters += [
-                {'terms': {'category': sorted(_PREFETCH_CATEGORIES)}},
-                {'bool': {'must_not': [{'term': {'source': 'canary'}}]}},
-            ]
+            filters.append({'terms': {'category': sorted(_PREFETCH_CATEGORIES)}})
         size = min(24, limit * 3)
         lexical = self._hits({'bool': {'filter': filters, 'must': [{'match': {'content': {
             'query': query, 'minimum_should_match': '2<65%'}}}]}}, size)
