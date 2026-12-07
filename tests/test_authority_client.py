@@ -74,7 +74,7 @@ class AuthorityClientTests(unittest.TestCase):
                               {'credential_role': 'read'}, {'credential_role': None}):
             with self.subTest(configuration=configuration), authority_fixture(configuration) as (url, calls):
                 with self.assertRaises(AuthorityClientError):
-                    self.client(url).call('memory_forget', {'id': 'x', 'expected_revision': 1})
+                    self.client(url).forget('x', expected_revision=1)
                 self.assertEqual([call[2] for call in calls], ['memory_health'])
 
     def test_read_only_client_cannot_dispatch_a_write(self):
@@ -137,9 +137,14 @@ class AuthorityClientTests(unittest.TestCase):
                 self.assertEqual(client.health()['credential_role'], 'read')
                 self.assertEqual(client.health(write=True)['credential_role'], 'write')
                 self.assertEqual(client.retention_receipt('missing-fixture-request')['status'], 'not_found')
-                created = client.call('memory_remember', {'content': 'Tin Petal is a fixture project.',
-                                      'source': 'host-integration-test', 'request_id': 'native-http-fixture',
-                                      't_valid': '2026-01-01T00:00:00Z'})
+                created = client.remember('Tin Petal is a fixture project.', 'host-integration-test',
+                                          request_id='native-http-fixture', t_valid='2026-01-01T00:00:00Z')
+                disposable = client.remember('Disposable fixture.', 'host-integration-test')
+                with self.assertRaises(AuthorityClientError):
+                    client.forget(disposable['id'], expected_revision=2)
+                self.assertEqual(client.inspect(disposable['id'])['revision'], 1)
+                client.forget(disposable['id'], expected_revision=1)
+                self.assertNotIn(disposable['id'], [row['id'] for row in client.browse()['results']])
                 record = created['id']
                 self.assertEqual(created['revision'], 1)
                 browsed = client.browse(limit=7, offset=0)
@@ -152,13 +157,13 @@ class AuthorityClientTests(unittest.TestCase):
                 self.assertEqual([row['id'] for row in point_in_time['results']], [record])
                 self.assertIn(record, [row['id'] for row in client.call('memory_search_hybrid', {
                     'query': 'Tin Petal', 'prefetch': True})['results']])
-                correction = {'id': record, 'expected_revision': 1, 'content': 'Tin Petal is an isolated fixture.',
+                correction = {'expected_revision': 1, 'content': 'Tin Petal is an isolated fixture.',
                               'source': 'host-integration-test', 'request_id': 'correction-http-fixture'}
-                corrected = client.call('memory_correct', correction)
+                corrected = client.correct(record, **correction)
                 self.assertEqual(corrected['revision'], 2)
-                self.assertEqual(client.call('memory_correct', correction), corrected)
+                self.assertEqual(client.correct(record, **correction), corrected)
                 with self.assertRaises(AuthorityClientError):
-                    client.call('memory_correct', {**correction, 'content': 'different'})
+                    client.correct(record, **{**correction, 'content': 'different'})
                 history = client.correction_history(record)
                 self.assertEqual([(e['request_id'], e['actor']) for e in history['events']],
                                  [('correction-http-fixture', 'authority-writer')])

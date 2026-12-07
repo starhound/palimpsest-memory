@@ -118,6 +118,26 @@ class AuthorityClient:
         """Read committed correction events for a retained memory."""
         return self.call('memory_correction_history', {'id': ident, 'limit': limit})
 
+    def remember(self, content: str, source: str, *, category: str = 'general',
+                 request_id: str | None = None, t_valid: str | None = None) -> dict:
+        """Commit a memory to the configured authority."""
+        return self.call('memory_remember', {
+            'content': content, 'source': source, 'category': category,
+            'request_id': request_id, 't_valid': t_valid,
+        })
+
+    def correct(self, ident: str, content: str, source: str, *, expected_revision: int,
+                t_valid: str | None = None, request_id: str | None = None) -> dict:
+        """Replace a memory only if its current revision matches."""
+        return self.call('memory_correct', {
+            'id': ident, 'content': content, 'source': source,
+            'expected_revision': expected_revision, 't_valid': t_valid, 'request_id': request_id,
+        })
+
+    def forget(self, ident: str, *, expected_revision: int) -> dict:
+        """Tombstone a memory only if its current revision matches."""
+        return self.call('memory_forget', {'id': ident, 'expected_revision': expected_revision})
+
     def set_retention(self, ident: str, *, expires_at: str, expected_revision: int) -> dict:
         """Set soft expiry on the exact current revision."""
         return self.call('memory_set_retention', {
