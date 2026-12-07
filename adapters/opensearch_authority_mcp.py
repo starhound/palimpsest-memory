@@ -95,7 +95,7 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
                          body_timeout=10., shutdown_event=None, candidate_service=None,
                          provenance_service=None, audit_chain=None,
                          audit_checkpoint_signer=None, audit_checkpoint_verifier=None,
-                         attribution_service=None):
+                         attribution_service=None, literal_bsc=None):
     from .palimpsest_mcp_http import RegistryAuthMiddleware, _request_authorization
 
     validate_worker_limit(max_requests, 'max_requests')
@@ -328,6 +328,43 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
     from .opensearch_revision_mcp import inspect_retained, register_revision_tools
 
     register_revision_tools(server, store, invoke=run)
+    if literal_bsc is not None:
+        if (literal_bsc.authority is not store or literal_bsc.repo.scope != store.scope
+                or literal_bsc.repo.backend.index in (store.backend.index, store.backend.index + '-bsc')):
+            raise ValueError('literal BSC requires a separate scoped index and matching authority')
+
+        def projection_actor():
+            context = _request_authorization.get()
+            if context is None or context[0] is not service:
+                raise ToolError('unauthorized')
+            return (credentials.authenticate_principal(context[1], store.workspace)
+                    if hasattr(credentials, 'authenticate_principal') else None)
+
+        @server.tool(annotations=ToolAnnotations.model_validate({'readOnlyHint': False}))
+        async def memory_bsc_put_association(subject: str, relation: str, value: str, role: str | None = None,
+                                             memory_id: str | None = None, dimensions: StrictInt = 8192,
+                                             expires_at: str | None = None, request_id: str | None = None) -> dict[str, Any]:
+            return await run(partial(literal_bsc.bsc_put_association, principal=projection_actor()),
+                             subject, relation, value, role, memory_id, dimensions, expires_at, request_id,
+                             write=True, operation='bsc_put_association')
+
+        @server.tool(annotations=ToolAnnotations.model_validate({'readOnlyHint': False}))
+        async def memory_bsc_put_sequence(items: list[str], memory_id: str | None = None,
+                                          dimensions: StrictInt = 8192, expires_at: str | None = None,
+                                          request_id: str | None = None) -> dict[str, Any]:
+            return await run(partial(literal_bsc.bsc_put_sequence, principal=projection_actor()),
+                             items, memory_id, dimensions, expires_at, request_id,
+                             write=True, operation='bsc_put_sequence')
+
+        @server.tool(annotations=ToolAnnotations.model_validate({'readOnlyHint': True}))
+        async def memory_bsc_query_association(subject: str, relation: str, candidates: list[str],
+                                               role: str | None = None, dimensions: StrictInt = 8192) -> list[tuple[str, float]]:
+            return await run(partial(literal_bsc.bsc_query_association, principal=projection_actor()),
+                             subject, relation, candidates, role, dimensions)
+
+        @server.tool(annotations=ToolAnnotations.model_validate({'readOnlyHint': True}))
+        async def memory_bsc_query_sequence(sequence: list[str], dimensions: StrictInt = 8192) -> list[dict[str, Any]]:
+            return await run(partial(literal_bsc.bsc_query_sequence, principal=projection_actor()), sequence, dimensions)
     if candidate_service is not None:
         from .opensearch_candidate_mcp import register_candidate_tools
 

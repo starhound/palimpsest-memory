@@ -389,6 +389,26 @@ def _authority_audit(store, index, candidates, evidence, registry):
     return OpenSearchAuditChain(backend, store.namespace, store.workspace)
 
 
+def _authority_literal_bsc(store, index, candidates, evidence, registry, audit):
+    if index is None:
+        return None
+    from copy import copy
+
+    from palimpsest.native_search_backends import _index_name
+    from palimpsest.opensearch_aggregate import OpenSearchAggregate
+    from palimpsest.opensearch_literal_bsc import OpenSearchLiteralBSC
+
+    backend = copy(store.backend)
+    backend.index = _index_name(index)
+    reserved = {store.backend.index, store.backend.index + '-bsc'}
+    if candidates is not None:
+        reserved.add(candidates.aggregates.backend.index)
+    reserved.update(component.backend.index for component in (evidence, registry, audit) if component is not None)
+    if backend.index in reserved:
+        raise ValueError('configure a distinct literal BSC index')
+    return OpenSearchLiteralBSC(OpenSearchAggregate(backend, store.namespace, store.workspace), store)
+
+
 def _read_audit_key_file(path, *, private=False):
     flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
     with os.fdopen(os.open(path, flags), 'rb') as stream:
@@ -458,6 +478,8 @@ def main():
                     help='enable provenance tools against a dedicated scoped OpenSearch index')
     ap.add_argument('--authority-audit-index',
                     help='opt in to a dedicated scoped OpenSearch audit index')
+    ap.add_argument('--authority-literal-bsc-index',
+                    help='enable literal BSC operations using a dedicated scoped index')
     ap.add_argument('--credential-registry-index', default=os.environ.get(
         'PALIMPSEST_OPENSEARCH_AUTHORITY_CREDENTIAL_INDEX'),
         help='opt in to native OpenSearch credentials using a dedicated registry index')
@@ -479,6 +501,8 @@ def main():
         ap.error('--authority-evidence-index requires --storage-backend opensearch')
     if args.authority_audit_index is not None and not authority:
         ap.error('--authority-audit-index requires --storage-backend opensearch')
+    if args.authority_literal_bsc_index is not None and not authority:
+        ap.error('--authority-literal-bsc-index requires --storage-backend opensearch')
     if args.initialize_authority and not authority:
         ap.error('--initialize-authority requires --storage-backend opensearch')
     if (args.credential_registry_index is not None or args.bootstrap_admin) and not authority:
@@ -508,6 +532,7 @@ def main():
             evidence = _authority_evidence(store, args.authority_evidence_index, candidates)
             registry = _credential_registry(store, args.credential_registry_index, candidates, evidence)
             audit = _authority_audit(store, args.authority_audit_index, candidates, evidence, registry)
+            literal_bsc = _authority_literal_bsc(store, args.authority_literal_bsc_index, candidates, evidence, registry, audit)
             if registry is not None:
                 registry.initialize()
             store.initialize()
@@ -517,6 +542,8 @@ def main():
                 evidence.initialize()
             if audit is not None:
                 audit.initialize()
+            if literal_bsc is not None:
+                literal_bsc.repo.initialize()
         except (RuntimeError, ValueError) as exc:
             ap.error(str(exc))
         print('OpenSearch authority index verified')
@@ -530,7 +557,8 @@ def main():
             candidates = _authority_candidates(store, args.authority_candidate_index)
             evidence = _authority_evidence(store, args.authority_evidence_index, candidates)
             registry = _credential_registry(store, args.credential_registry_index, candidates, evidence)
-            _authority_audit(store, args.authority_audit_index, candidates, evidence, registry)
+            audit = _authority_audit(store, args.authority_audit_index, candidates, evidence, registry)
+            _authority_literal_bsc(store, args.authority_literal_bsc_index, candidates, evidence, registry, audit)
             registry.initialize()
             created = registry.provision(args.admin_agent, args.admin_deployment,
                                          args.workspace, role='admin')
@@ -562,7 +590,10 @@ def main():
             registry = _credential_registry(store, args.credential_registry_index, candidates, evidence)
             audit = _authority_audit(store, args.authority_audit_index, candidates, evidence, registry)
             signer, verifier = _audit_callbacks(audit) if audit is not None else (None, None)
+            literal_bsc = _authority_literal_bsc(store, args.authority_literal_bsc_index, candidates, evidence, registry, audit)
             store.verify()
+            if literal_bsc is not None:
+                literal_bsc.repo.verify()
             if candidates is not None:
                 candidates.aggregates.verify()
             if evidence is not None:
@@ -585,7 +616,7 @@ def main():
             return create_authority_app(store, credentials, candidate_service=candidates,
                                         provenance_service=evidence, audit_chain=audit,
                                         audit_checkpoint_signer=signer,
-                                        audit_checkpoint_verifier=verifier, **kwargs)
+                                        audit_checkpoint_verifier=verifier, literal_bsc=literal_bsc, **kwargs)
     else:
         service = Service.open_database(args.db, namespace=args.namespace,
                                         workspace=args.workspace, require_principal=True)
