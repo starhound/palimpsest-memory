@@ -150,6 +150,12 @@ def _import(authority, identity, snapshot, source_digest, checkpoint, dry_run, b
         _save(checkpoint, state)
 
     cursor, digests, pending = state['cursor'], state['digests'], state['pending']
+    # An incomplete checkpoint is not permission to extend a divergent import.
+    if cursor < count:
+        for i in range(cursor):
+            ident = ids[i]
+            if _row_digest(ident, _read(authority, ident)) != digests[i]:
+                raise MigrationRefused('destination checkpoint prefix readback mismatch')
     # The readback proof lives in the local checkpoint, never in OpenSearch.
     # Persist a batch's exact rows before any create; discard those rows only
     # after verification, retaining just the hashes for subsequent replays.

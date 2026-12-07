@@ -338,6 +338,39 @@ class ImportTests(unittest.TestCase):
         self.assertEqual(self.backend.next_sequence, 1)
         self.assertEqual(json.loads(self.checkpoint.read_text())['cursor'], 0)
 
+    def test_resume_checks_committed_prefix_before_writing_pending_rows(self):
+        write = self.authority._write
+
+        def interrupt_second(ident, row):
+            if self.backend.documents:
+                raise OSError('second create interrupted')
+            return write(ident, row)
+
+        with patch.object(self.authority, '_write', side_effect=interrupt_second):
+            with self.assertRaisesRegex(OSError, 'second create interrupted'):
+                self.run_import(batch_size=1)
+        checkpoint = self.checkpoint.read_bytes()
+        state = json.loads(checkpoint)
+        self.assertEqual(state['cursor'], 1)
+        self.assertEqual(len(state['pending']), 1)
+        ident, doc = next(iter(self.backend.documents.items()))
+        original = doc['_source']['content']
+        doc['_source']['content'] = 'changed after checkpoint'
+
+        self.authority = OpenSearchAuthority(self.backend, Embeddings(), 'n', 'w')
+        with patch.object(self.authority, '_write', wraps=self.authority._write) as resumed_write:
+            with self.assertRaisesRegex(MigrationRefused, 'readback mismatch'):
+                self.run_import()
+            resumed_write.assert_not_called()
+        self.assertEqual(self.checkpoint.read_bytes(), checkpoint)
+        self.assertEqual(list(self.backend.documents), [ident])
+
+        doc['_source']['content'] = original
+        report = self.run_import()
+        self.assertEqual(report['source_digest'], state['source_digest'])
+        self.assertEqual(report['destination'], state['destination'])
+        self.assertEqual(report['verified_count'], 2)
+
     def test_modified_destination_refuses_exact_readback(self):
         self.run_import()
         ident = deterministic_id('source-fixture-1', 'n', 'w', 'm1')
