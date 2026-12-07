@@ -6,17 +6,22 @@ bounded core, not an emulation of the larger SQLite Store API.
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
 import hashlib
 import json
 import re
+import uuid
+from datetime import datetime, timezone
 from threading import Lock
 from urllib.parse import urlsplit
-import uuid
 
 from .embedding_provider import RemoteGPUEmbeddingProvider
 from .native_hms import score_candidates
-from .native_search_backends import NativeOpenSearchVectorStore, WriteConflict, _canonical_field_mapping, native_vector_backend_from_environment
+from .native_search_backends import (
+    NativeOpenSearchVectorStore,
+    WriteConflict,
+    _canonical_field_mapping,
+    native_vector_backend_from_environment,
+)
 from .store import extract_entities
 from .temporal import aware_timestamp, instant_value, overlap_bounds
 from .vector_identity import batch_vectors, unit_vector
@@ -272,10 +277,10 @@ class OpenSearchAuthority:
                 and isinstance(row.get('source'), str) and 0 < len(row['source']) <= 256
                 and isinstance(row.get('updated_at'), str) and 0 < len(row['updated_at']) <= 64
                 and (row.get('valid_from') is None or
-                     isinstance(row.get('valid_from'), str) and 0 < len(row['valid_from']) <= 64)
+                     (isinstance(row.get('valid_from'), str) and 0 < len(row['valid_from']) <= 64))
                 and (row.get('valid_to') is None or isinstance(row.get('valid_to'), str))
                 and (row.get('expires_at') is None or
-                     isinstance(row.get('expires_at'), str) and instant_value(row['expires_at']) is not None)
+                     (isinstance(row.get('expires_at'), str) and instant_value(row['expires_at']) is not None))
                 and isinstance(row.get('creation_digest'), str) and _ID.fullmatch(row['creation_digest'])):
             return False
         history = row.get('history', [])
@@ -655,6 +660,8 @@ class OpenSearchAuthority:
                 last = instant_value(revision.get('valid_to')) if revision.get('valid_to') is not None else None
                 if first is None or (revision.get('valid_to') is not None and last is None):
                     continue
+                if last is not None and first >= last:
+                    continue  # Empty validity intervals remain inspectable but are never recallable.
                 if point_bound is not None:
                     eligible = first <= point_bound and (last is None or point_bound < last)
                 else:
