@@ -78,8 +78,10 @@ def _decode_history(data, binding):
         _validate_identity(active)
         for receipt in completed:
             _validate_identity(receipt)
+        # Confirmation appends the active receipt at the tail. Membership alone
+        # would let an older retained receipt masquerade as the current plan.
         if (active.phase not in ("pending", "confirmed") or len(set(completed)) != len(completed)
-                or (active.phase == "confirmed" and _receipt(active) not in completed)):
+                or (active.phase == "confirmed" and (not completed or completed[-1] != _receipt(active)))):
             raise ValueError()
     except (TypeError, ValueError, RecursionError):
         raise ValueError("invalid Git sync checkpoint; operator reconciliation required") from None

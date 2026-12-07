@@ -93,9 +93,10 @@ class GitJournalHistoryTest(unittest.TestCase):
 
     def test_four_full_receipts_round_trip_without_reordering(self):
         receipts = (self.receipt, *(replace(self.receipt, plan=c * 64) for c in 'ef0'))
-        raw = checkpoint._encode_history(self.active, receipts)
+        active = replace(self.active, plan=receipts[-1].plan)
+        raw = checkpoint._encode_history(active, receipts)
         self.assertLessEqual(len(raw), 2048)
-        self.assertEqual(checkpoint._decode_history(raw, self.binding), (self.active, receipts))
+        self.assertEqual(checkpoint._decode_history(raw, self.binding), (active, receipts))
 
     def test_history_decoder_accepts_exact_byte_limit_only(self):
         raw = checkpoint._encode_history(self.active, (self.receipt,))

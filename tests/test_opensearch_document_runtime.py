@@ -209,6 +209,31 @@ class DocumentRuntimeTests(GitFixture):
                              {'source_id': SOURCE, 'confirmed_target_commit': second})
             self.assertTrue(call('source_document', 'granted', source_id=SOURCE, document_id=ident)['isError'])
 
+            # A retained older receipt must not be accepted as the current confirmation.
+            confirmed = slot.read_bytes()
+            envelope = json.loads(confirmed)
+            older, latest = envelope['completed']
+            self.assertEqual((older['target'], latest['target']), (first, second))
+            envelope['active'] = {**older, 'phase': 'confirmed'}
+            inconsistent = json.dumps(envelope).encode('ascii')
+            slot.write_bytes(inconsistent)
+            calls = len(self.backend.calls)
+            result = call(status, 'writer', source_id=SOURCE)
+            self.assertTrue(result['isError'], result)
+            self.assertNotIn('structuredContent', result)
+            with self.assertRaisesRegex(ValueError, 'invalid Git sync checkpoint'):
+                maintainer.read_sync_history(ACTOR, SOURCE)
+            with patch.object(maintainer._repositories, 'refresh', side_effect=AssertionError('unexpected Git read')):
+                with self.assertRaisesRegex(ValueError, 'invalid Git sync checkpoint'):
+                    maintainer.sync_source(ACTOR, SOURCE, checkpoint_history=True)
+            self.assertEqual(slot.read_bytes(), inconsistent)
+            self.assertTrue(all(method == 'GET' and path in ('/', '')
+                                for _, method, path, _ in self.backend.calls[calls:]))
+
+            slot.write_bytes(confirmed)
+            self.assertEqual(call(status, 'writer', source_id=SOURCE)['structuredContent'],
+                             {'source_id': SOURCE, 'confirmed_target_commit': second})
+
     def test_cli_requires_native_registry_for_document_config(self):
         result = subprocess.run([sys.executable, '-m', 'adapters.palimpsest_mcp_http',
                                  '--storage-backend', 'opensearch', '--authority-document-config', 'unused.json'],
