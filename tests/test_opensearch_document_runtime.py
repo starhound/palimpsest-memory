@@ -566,6 +566,63 @@ class DocumentRuntimeTests(GitFixture):
             self.assertEqual(self.runtime().sync_source(ACTOR, SOURCE)["target_commit"], target)
             self.assertEqual(json.loads(slot.read_text()), confirmed)
 
+    def test_history_confirmation_must_be_durable_before_new_plan(self):
+        import stat
+        from dataclasses import asdict
+
+        runtime = self.runtime()
+        runtime.initialize()
+        (self.repo / "a.txt").write_text("First synthetic document", encoding="utf-8")
+        first = self.snapshot()
+        runtime.sync_source(ACTOR, SOURCE, checkpoint_history=True)
+        (slot,) = self.sync_state.glob("*.json")
+        prior, = map(asdict, runtime.read_sync_history(ACTOR, SOURCE))
+        self.assertEqual(prior["target"], first)
+
+        (self.repo / "b.txt").write_text("Second synthetic document", encoding="utf-8")
+        second = self.snapshot(first)
+        real_fsync = os.fsync
+        failure = "synthetic history confirmation directory fsync failure"
+
+        # Allow the first confirmation's durability check and pending saves;
+        # fail only once a later confirmed envelope is visible on disk.
+        def fail_latest_confirmation(fd):
+            if stat.S_ISDIR(os.fstat(fd).st_mode):
+                active = json.loads(slot.read_bytes())["active"]
+                if active["target"] != first and active["phase"] == "confirmed":
+                    raise OSError(failure)
+            real_fsync(fd)
+
+        maintainer = self.runtime(self.config(self.index, indexed_commit=first))
+        with patch("adapters.opensearch_document_checkpoint.os.fsync", side_effect=fail_latest_confirmation):
+            with self.assertRaisesRegex(OSError, failure):
+                maintainer.sync_source(ACTOR, SOURCE, checkpoint_history=True)
+            confirmed = slot.read_bytes()
+            envelope = json.loads(confirmed)
+            latest = envelope["active"].copy()
+            self.assertEqual(latest.pop("phase"), "confirmed")
+            self.assertEqual((latest["base"], latest["target"]), (first, second))
+            self.assertEqual(envelope["completed"], [prior, latest])
+
+            (self.repo / "c.txt").write_text("Third synthetic document", encoding="utf-8")
+            third = self.snapshot(second)
+            config = self.config(self.index, indexed_commit=second)
+            self.backend.calls.clear()
+            with self.assertRaisesRegex(OSError, failure):
+                self.runtime(config).sync_source(ACTOR, SOURCE, checkpoint_history=True)
+            self.assertEqual(slot.read_bytes(), confirmed)
+            self.assertFalse(any(method == "PUT" for _, method, _, _ in self.backend.calls))
+
+        recovered = self.runtime(config)
+        self.assertEqual(tuple(map(asdict, recovered.read_sync_history(ACTOR, SOURCE))), (prior, latest))
+        self.backend.calls.clear()
+        result = recovered.sync_source(ACTOR, SOURCE, checkpoint_history=True)
+        self.assertEqual((result["target_commit"], result["created"]), (third, 1))
+        self.assertEqual(sum(method == "PUT" for _, method, _, _ in self.backend.calls), 1)
+        receipts = tuple(map(asdict, recovered.read_sync_history(ACTOR, SOURCE)))
+        self.assertEqual(receipts[:2], (prior, latest))
+        self.assertEqual(tuple(receipt["target"] for receipt in receipts), (first, second, third))
+
     def test_cli_checkpoint_history_is_offline_and_opt_in(self):
         from contextlib import redirect_stderr, redirect_stdout
         from io import StringIO
