@@ -113,6 +113,66 @@ class LiveImportTests(unittest.TestCase):
                                       overlap_end='2026-02-01T00:00:00Z')
             self.assertEqual([(r['id'], r['revision']) for r in interval], [(ident, 1)])
 
+    def test_resume_refuses_real_unprepared_row_before_repairing_pending_hole(self):
+        self.assertEqual(PORT, '19273')
+        index = 'palimpsest-import-resume-' + uuid.uuid4().hex
+        backend = NativeOpenSearchVectorStore('http://127.0.0.1:19273', index, 2)
+        root = backend._request('GET', '/', root=True)
+        self.assertEqual((root['cluster_name'], root['name'], root['version']['distribution']),
+                         ('palimpsest-authority-contract-test', 'disposable-contract-node', 'opensearch'))
+        self.assertEqual(backend._request('GET', '', allow_not_found=True)['status'], 404)
+        provider = ChangingEmbeddings()
+        authority = OpenSearchAuthority(backend, provider, 'synthetic-n', 'synthetic-w')
+        identity = None
+
+        def cleanup():
+            self.assertEqual(backend._request('GET', '/', root=True)['cluster_uuid'], root['cluster_uuid'])
+            row = backend._request('GET', '', allow_not_found=True)
+            if row.get('status') == 404:
+                return
+            actual, _ = authority._check_mapping(row)
+            self.assertIsNotNone(identity, 'cleanup refused: fixture index identity was never pinned')
+            self.assertEqual(actual, identity)
+            self.assertIs(backend._request('DELETE', '')['acknowledged'], True)
+            self.assertEqual(backend._request('GET', '', allow_not_found=True)['status'], 404)
+
+        self.addCleanup(cleanup)
+        self.assertIs(backend._request('PUT', '', {'settings': {'index': {'knn': True,
+            'knn.derived_source.enabled': False, 'number_of_replicas': 0}},
+            'mappings': authority._mapping()})['acknowledged'], True)
+        identity, _ = authority._check_mapping(backend._request('GET', ''))
+        first, second = (deterministic_id('source-fixture-1', 'synthetic-n', 'synthetic-w', key)
+                         for key in ('m1', 'm2'))
+        with tempfile.TemporaryDirectory() as tmp:
+            source, checkpoint = Path(tmp) / 'source.db', Path(tmp) / 'checkpoint.json'
+            source_db(source, [(key, 'synthetic-n', 'synthetic-w', content, 'fixture',
+                                'fact', 'active', '2026-01-01T00:00:00Z')
+                               for key, content in [('m1', 'Copper Orchid'), ('m2', 'Silver Juniper')]])
+            source_bytes = source.read_bytes()
+            kwargs = {'checkpoint_path': checkpoint, 'batch_size': 1}
+            with patch.object(authority, '_write', side_effect=OSError('interrupted before first write')):
+                with self.assertRaisesRegex(OSError, 'interrupted before first write'):
+                    import_current_records(source, authority, **kwargs)
+            saved = checkpoint.read_bytes()
+            self.assertIsNone(authority._read(first))
+            conflict = authority._active('Synthetic unprepared record', 'fixture', 'fact', 1, 'b' * 64)
+            authority._write(second, conflict)
+            existing = authority._read(second)
+            self.assertIsNotNone(existing)
+            provider.failed = True
+            previous_calls = provider.calls
+            for dry_run in (True, False):
+                with self.subTest(dry_run=dry_run), \
+                        patch.object(backend, '_request', wraps=backend._request) as request:
+                    with self.assertRaisesRegex(MigrationRefused, 'record has no prepared import row'):
+                        import_current_records(source, authority, dry_run=dry_run, **kwargs)
+                    self.assertTrue(all(call.args[0] == 'GET' for call in request.call_args_list))
+                self.assertEqual(checkpoint.read_bytes(), saved)
+                self.assertIsNone(authority._read(first))
+                self.assertEqual(authority._read(second), existing)
+                self.assertEqual(provider.calls, previous_calls)
+            self.assertEqual(source.read_bytes(), source_bytes)
+
     def test_import_replay_and_authority_read(self):
         self.assertTrue(PORT.isascii() and PORT.isdecimal() and 1 <= int(PORT) <= 65535)
         index = 'palimpsest-import-' + uuid.uuid4().hex
