@@ -238,6 +238,19 @@ class MemoryImprovements:
                               expansion_policy=None,as_of=None,prefetch=False):
         if not isinstance(event,str) or event not in {'supplied','used','cited','contradicted'}:
             raise ValueError('event must be one of supplied, used, cited, contradicted')
+        selector = None
+        if as_of is not None:
+            from .freshness import FreshnessPolicy
+            from .store import validate_time
+            from .temporal import iso
+
+            try:
+                validate_time(as_of, 'as_of')
+                selector = iso(FreshnessPolicy._timestamp(as_of))
+            except (ValueError, OverflowError):
+                raise ValueError('as_of must be a valid ISO 8601 timestamp') from None
+            if selector is None:
+                raise ValueError('as_of must be a valid ISO 8601 timestamp')
         negative={str(x).lower() for x in (negative or [])}; at=[]
         # Attribution is a write, not a read-only search. Keep policy admission
         # and events in one snapshot, including when joining a caller transaction.
@@ -246,11 +259,12 @@ class MemoryImprovements:
                                       expansion_policy=expansion_policy,as_of=as_of,prefetch=prefetch)
             from .attribution_key import query_commitment
             query_hash=query_commitment(self.store,query,principal) if results else None
-            metadata=json.dumps({'policy_version':'retrieval-attribution-v2',
-                                 'query_hash':query_hash,'result_count':len(results),
-                                 'retention_policy':'explicit-scoped-purge-v1',
-                                 'threshold_version':str(self.store.threshold_version)[:64]},
-                                sort_keys=True,separators=(',',':'))
+            metadata_fields = {'policy_version':'retrieval-attribution-v2',
+                               'query_hash':query_hash,'result_count':len(results),
+                               'retention_policy':'explicit-scoped-purge-v1',
+                               'threshold_version':str(self.store.threshold_version)[:64]}
+            selector_fields = {'as_of': selector} if selector is not None else {}
+            metadata=json.dumps({**metadata_fields, **selector_fields}, sort_keys=True,separators=(',',':'))
             for r in results:
                 current = self.store._get(db, r['id'], owning=False, principal=principal)
                 if current['status'] in {'deleted', 'tombstoned'}:
@@ -259,26 +273,38 @@ class MemoryImprovements:
                 if not decision.supported: continue
                 if negative_match(r.get('content',''), negative): continue
                 # New IDs must not become an unkeyed query-guessing oracle.
-                aid=attribution_id or str(uuid.uuid5(uuid.NAMESPACE_URL,query_hash+'/'+r['id']+'/'+event)); key=aid+':'+event
-                legacy=str(uuid.uuid5(uuid.NAMESPACE_URL,self.store.namespace+'/'+self.store.workspace+'/'+query+'/'+r['id']+'/'+event))
-                # Raw legacy rows have no trustworthy caller binding. Only the
-                # principal-less operator path can replay these unbound receipts.
-                if principal is None and attribution_id is None and db.execute('SELECT 1 FROM attribution_events WHERE id=? AND namespace=? AND workspace=?',(legacy,*self._scope())).fetchone():
-                    aid=legacy; key=aid+':'+event
+                identity = query_hash+'/'+r['id']+'/'+event
+                if selector is not None:
+                    identity += '/as_of/'+selector
+                aid=attribution_id or str(uuid.uuid5(uuid.NAMESPACE_URL,identity)); key=aid+':'+event
+                # Raw legacy rows have no trustworthy caller or selector binding.
+                # Only the current, principal-less operator path can replay them.
+                if selector is None and principal is None and attribution_id is None:
+                    legacy=str(uuid.uuid5(uuid.NAMESPACE_URL,self.store.namespace+'/'+self.store.workspace+'/'+query+'/'+r['id']+'/'+event))
+                    if db.execute('SELECT 1 FROM attribution_events WHERE id=? AND namespace=? AND workspace=?',(legacy,*self._scope())).fetchone():
+                        aid=legacy; key=aid+':'+event
                 old=db.execute('SELECT namespace,workspace,memory_id,query,event FROM attribution_events WHERE id=? OR request_key=?',(aid,key)).fetchone()
-                same_query=not old or principal is None and old['query']==query
-                if old and not same_query:
-                    try: same_query=json.loads(old['query']).get('query_hash')==query_hash
-                    except (ValueError,AttributeError): same_query=False
-                if old and (tuple(old[:3]) != (*self._scope(),r['id']) or old['event'] != event
-                            or not same_query):
-                    raise ValueError('attribution replay conflict')
+                if old:
+                    try:
+                        old_fields = json.loads(old['query'])
+                    except (ValueError, TypeError):
+                        old_fields = {}
+                    if not isinstance(old_fields, dict):
+                        old_fields = {}
+                    same_query = old_fields.get('query_hash') == query_hash or (
+                        selector is None and principal is None and old['query'] == query)
+                    old_selector = (old_fields.get('as_of')
+                                    if old_fields.get('policy_version') == metadata_fields['policy_version']
+                                    else None)
+                    if (tuple(old[:3]) != (*self._scope(),r['id']) or old['event'] != event
+                            or not same_query or old_selector != selector):
+                        raise ValueError('attribution replay conflict')
                 # Keep the legacy column/layout for retention joins and existing
                 # databases. Its new value is finite versioned metadata only.
                 # Explicit columns also tolerate retention-owner additions.
                 db.execute('INSERT OR IGNORE INTO attribution_events(id,namespace,workspace,memory_id,query,event,usefulness,factuality,request_key,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)',
                            (aid,*self._scope(),r['id'],metadata,event,None,None,key,self.store._now()))
-                at.append({'id':r['id'],'content':r['content'],'source':r.get('source'),'category':r.get('category'),'score':r.get('score',0),'citation':r['citation'],'attribution':{'id':aid,'event':event,'namespace':self.store.namespace,'workspace':self.store.workspace,'memory_id':r['id']}})
+                at.append({'id':r['id'],'content':r['content'],'source':r.get('source'),'category':r.get('category'),'score':r.get('score',0),'citation':r['citation'],'attribution':{'id':aid,'event':event,'namespace':self.store.namespace,'workspace':self.store.workspace,'memory_id':r['id'], **selector_fields}})
                 if expansion_policy is not None and principal is not None:
                     # Only delivered, authorized evidence gets finite rule
                     # diagnostics. Never export candidate/work counters: they
