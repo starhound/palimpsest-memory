@@ -44,10 +44,10 @@ class TurnCaptureTests(unittest.TestCase):
     def setUp(self):
         self.service = Mock()
         self.service.aggregates = Mock(scope={"namespace": "synthetic", "workspace": "profile"})
-        self.service.capture.return_value = {"turn_id": "s:1", "candidates": [{"status": "pending"}]}
+        self.service.capture_automatic.return_value = {"turn_id": "s:1", "candidates": [{"status": "pending"}]}
         self.consent = Mock(return_value={
-            "explicit": True, "state": "active", "retention": "durable",
-            "denied_categories": [], "version": 1,
+            "policy_version": "capture-consent-v1", "explicit": True, "state": "active", "retention": "durable",
+            "denied_categories": [], "actor": "synthetic-writer", "version": 1,
             "namespace": "synthetic", "workspace": "profile",
         })
         self.extract = Mock(return_value=["The user prefers synthetic tea."])
@@ -57,70 +57,68 @@ class TurnCaptureTests(unittest.TestCase):
     def test_disabled_provider_does_not_capture_turn(self):
         provider = self.provider_module.PalimpsestProvider()
         provider.sync_turn("synthetic user turn", "synthetic assistant", session_id="s")
-        self.service.capture.assert_not_called()
+        self.service.capture_automatic.assert_not_called()
 
     def test_explicit_opt_in_routes_turn_to_native_pending_candidates(self):
         provider = self.provider_module.PalimpsestProvider(turn_capture_hook=self.capture)
         provider.sync_turn("synthetic user turn", "synthetic assistant", session_id="s")
         self.consent.assert_called_once_with("s")
         self.extract.assert_called_once_with("synthetic user turn", "synthetic assistant")
-        self.service.capture.assert_called_once()
-        args, kwargs = self.service.capture.call_args
+        self.service.capture_automatic.assert_called_once()
+        args, kwargs = self.service.capture_automatic.call_args
         self.assertTrue(args[0].startswith("session-"))
         self.assertRegex(args[1], r"^hermes-turn-sha256:[0-9a-f]{64}$")
         self.assertEqual(args[2], ["The user prefers synthetic tea."])
         self.assertTrue(kwargs["request_id"].startswith("hermes-turn:"))
+        self.assertEqual(kwargs["expected_consent_actor"], "synthetic-writer")
+        self.assertEqual(kwargs["expected_consent_version"], 1)
+        self.service.capture.assert_not_called()
 
     def test_hook_is_optional_in_existing_provider_constructor(self):
         self.assertIsNotNone(load_provider().PalimpsestProvider())
 
     def test_missing_or_non_explicit_consent_fails_closed(self):
-        for policy in (None, {"explicit": False, "state": "active", "retention": "durable", "denied_categories": []},
-                       {"explicit": True, "state": "paused", "retention": "durable", "denied_categories": []},
-                       {"explicit": True, "state": "active", "retention": "no_capture", "denied_categories": []},
-                       {"explicit": True, "state": "active", "retention": "durable", "denied_categories": ["preference"]}):
+        grant = self.consent.return_value
+        for policy in (None, {**grant, "explicit": False}, {**grant, "state": "paused"},
+                       {**grant, "retention": "no_capture"}, {**grant, "denied_categories": ["preference"]}):
             with self.subTest(policy=policy):
-                self.service.reset_mock()
                 self.consent.return_value = policy
                 self.assertIsNone(self.capture("s", "user", "assistant"))
-                self.service.capture.assert_not_called()
+        self.extract.assert_not_called()
+        self.service.capture_automatic.assert_not_called()
 
-    def test_wrong_or_missing_scope_consent_fails_closed(self):
-        for scope in ({}, {"namespace": "other", "workspace": "profile"},
-                      {"namespace": "synthetic", "workspace": "other"}):
-            with self.subTest(scope=scope):
-                self.service.reset_mock()
-                self.consent.return_value = {
-                    "explicit": True, "state": "active", "retention": "durable",
-                    "denied_categories": [], "version": 1, **scope,
-                }
-                self.assertIsNone(self.capture("s", "user", "assistant"))
-                self.extract.assert_not_called()
-                self.service.capture.assert_not_called()
+    def test_wrong_or_missing_consent_binding_fails_before_extraction(self):
+        grant = self.consent.return_value
+        for key, value in (("namespace", "other"), ("workspace", "other"),
+                           ("actor", " "), ("version", True), ("version", "1"),
+                           ("version", 0), ("policy_version", "unknown")):
+            with self.subTest(key=key, value=value):
+                for policy in ({**grant, key: value}, {name: val for name, val in grant.items() if name != key}):
+                    self.consent.return_value = policy
+                    self.assertIsNone(self.capture("s", "user", "assistant"))
+        self.extract.assert_not_called()
+        self.service.capture_automatic.assert_not_called()
+        self.service.capture.assert_not_called()
 
     def test_malformed_extraction_and_consent_errors_fail_closed(self):
         self.consent.side_effect = RuntimeError("unavailable")
         self.assertIsNone(self.capture("s", "user", "assistant"))
-        self.service.capture.assert_not_called()
+        self.service.capture_automatic.assert_not_called()
         self.consent.side_effect = None
-        self.consent.return_value = {
-            "explicit": True, "state": "active", "retention": "durable",
-            "denied_categories": [], "version": 1,
-            "namespace": "synthetic", "workspace": "profile",
-        }
         self.extract.return_value = ["", 17]
         self.assertIsNone(self.capture("s", "user", "assistant"))
-        self.service.capture.assert_not_called()
+        self.extract.assert_called_once()
+        self.service.capture_automatic.assert_not_called()
 
     def test_sensitive_source_is_rejected_before_extraction(self):
         self.assertIsNone(self.capture("s", "password=synthetic-value", "assistant"))
         self.extract.assert_not_called()
-        self.service.capture.assert_not_called()
+        self.service.capture_automatic.assert_not_called()
 
     def test_sensitive_extracted_fact_is_rejected_before_native_write(self):
         self.extract.return_value = ["password=synthetic-value"]
         self.assertIsNone(self.capture("s", "ordinary user text", "assistant"))
-        self.service.capture.assert_not_called()
+        self.service.capture_automatic.assert_not_called()
 
     def test_mcp_route_verifies_write_role_before_consent_and_capture(self):
         client = Mock(namespace="synthetic", workspace="profile")
@@ -141,16 +139,13 @@ class TurnCaptureTests(unittest.TestCase):
             with self.subTest(marker=marker):
                 self.assertIsNone(self.capture("s", f"ordinary input {marker}", "assistant"))
         self.extract.assert_not_called()
-        self.service.capture.assert_not_called()
+        self.service.capture_automatic.assert_not_called()
 
     def test_capture_backend_error_is_swallowed_without_promotion(self):
-        self.service.capture.side_effect = RuntimeError("unavailable")
-        self.consent.return_value = {
-            "explicit": True, "state": "active", "retention": "durable",
-            "denied_categories": [], "version": 1,
-            "namespace": "synthetic", "workspace": "profile",
-        }
+        self.service.capture_automatic.side_effect = RuntimeError("unavailable")
         self.assertIsNone(self.capture("s", "user", "assistant"))
+        self.service.capture_automatic.assert_called_once()
+        self.service.capture.assert_not_called()
 
 
 if __name__ == "__main__":

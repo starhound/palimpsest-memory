@@ -12,7 +12,11 @@ import json
 import re
 from typing import Any, Literal
 
-from .opensearch_aggregate import AggregateConflict, OpenSearchAggregate
+from .opensearch_aggregate import (
+    AggregateConflict,
+    AggregateNotFound,
+    OpenSearchAggregate,
+)
 
 CandidateState = Literal["pending", "approved", "rejected", "all"]
 _CANDIDATE_ID = re.compile(r"candidate-[0-9a-f]{64}")
@@ -69,13 +73,15 @@ class OpenSearchCandidateService:
         results = []
         # Consent receipts are append-only aggregates. Stop at the first absent
         # version; never infer a grant from a missing receipt.
-        for version in range(1, 501):
+        # Version 501 is reserved for terminal revocation of a v500 grant.
+        for version in range(1, 502):
             try:
                 row = self.aggregates.get(self._consent_id(actor, version))
-            except ValueError:
+            except AggregateNotFound:
                 break
             payload = row["payload"]
-            if payload.get("actor") != actor or payload.get("version") != version:
+            if (payload.get("actor") != actor or type(payload.get("version")) is not int
+                    or payload["version"] != version):
                 raise RuntimeError("invalid consent receipt binding")
             results.append(payload)
         return {"results": list(reversed(results[-limit:]))}
@@ -95,8 +101,10 @@ class OpenSearchCandidateService:
                 or any(not isinstance(item, str) or not re.fullmatch(r"[a-z][a-z0-9_-]{0,63}", item)
                        for item in denied_categories)):
             raise ValueError("invalid denied categories")
-        if type(expected_version) is not int or not 0 <= expected_version < 500:
-            raise ValueError("expected_version must be between 0 and 499")
+        if type(expected_version) is not int or not 0 <= expected_version <= 500:
+            raise ValueError("expected_version must be between 0 and 500")
+        if expected_version == 500 and state != "revoked":
+            raise ValueError("final consent version is reserved for revocation")
         if not isinstance(source, str) or not source.strip() or len(source) > 200 or "\x00" in source:
             raise ValueError("invalid consent source")
         current = self.capture_consent_inspect(actor=actor)
@@ -124,9 +132,24 @@ class OpenSearchCandidateService:
 
     def capture(self, turn_id: str, content: str, facts: list[str] | tuple[str, ...], *, request_id: str,
                 owner_actor: str = "anonymous") -> dict[str, Any]:
+        if isinstance(request_id, str) and request_id.startswith("hermes-turn:"):
+            raise PermissionError("Hermes automatic capture requires explicit consent binding")
+        return self._capture(turn_id, content, facts, request_id=request_id, owner_actor=owner_actor)
+
+    def capture_automatic(self, turn_id: str, content: str, facts: list[str] | tuple[str, ...], *,
+                          request_id: str, owner_actor: str, expected_consent_actor: str,
+                          expected_consent_version: int) -> dict[str, Any]:
+        if expected_consent_actor != owner_actor:
+            raise PermissionError("capture consent actor mismatch")
+        if type(expected_consent_version) is not int or not 1 <= expected_consent_version <= 500:
+            raise ValueError("invalid expected consent version")
+        return self._capture(turn_id, content, facts, request_id=request_id, owner_actor=owner_actor,
+                             consent_version=expected_consent_version)
+
+    def _capture(self, turn_id: str, content: str, facts: list[str] | tuple[str, ...], *, request_id: str,
+                 owner_actor: str, consent_version: int | None = None) -> dict[str, Any]:
         if not isinstance(owner_actor, str) or not owner_actor.strip() or len(owner_actor) > 200:
             raise ValueError("invalid candidate owner")
-        self._require_capture_allowed(owner_actor)
         if not isinstance(turn_id, str) or not turn_id.strip() or len(turn_id) > 200:
             raise ValueError("invalid turn_id")
         if not isinstance(content, str) or not content.strip() or len(content) > 32768:
@@ -136,9 +159,24 @@ class OpenSearchCandidateService:
         if any(not isinstance(f, str) or not f.strip() or len(f) > 32768 for f in facts):
             raise ValueError("each fact must be nonempty bounded text")
         turn_key = "turn-" + hashlib.sha256(turn_id.encode()).hexdigest()
-        turn = self.aggregates.create(turn_key, {"turn_id": turn_id, "content": content,
-                                      "content_sha256": _sha(content),
-                                      "candidate_digests": [_sha(fact) for fact in facts]}, request_id=request_id)
+        source = {"turn_id": turn_id, "content": content, "content_sha256": _sha(content),
+                  "candidate_digests": [_sha(fact) for fact in facts]}
+        binding = {}
+        # Admission is a real-time consent read, not a transaction across consent,
+        # turn and candidate documents. A request admitted before a concurrent
+        # policy change may finish; every new attempt must pass this check again.
+        policy = self._require_capture_allowed(owner_actor)
+        if consent_version is not None:
+            if (policy.get("explicit") is not True or policy.get("version") != consent_version
+                    or policy.get("policy_version") != "capture-consent-v1"
+                    or policy.get("actor") != owner_actor or policy.get("state") != "active"
+                    or policy.get("retention") != "durable" or policy.get("denied_categories") != []
+                    or any(policy.get(key) != value for key, value in self.aggregates.scope.items())):
+                raise PermissionError("current explicit capture consent required")
+            # Include the binding in the immutable create digest so a replay
+            # cannot adopt a different actor, consent version, or capture mode.
+            binding = {"automatic_consent": {"actor": owner_actor, "version": consent_version}}
+        turn = self.aggregates.create(turn_key, {**source, **binding}, request_id=request_id)
         result = []
         for ordinal, fact in enumerate(facts):
             ident = self._candidate_id(turn_id, ordinal, fact)
@@ -151,6 +189,7 @@ class OpenSearchCandidateService:
                 "memory_id": self._memory_id(ident),
                 "owner_actor": owner_actor,
                 "review_actor": None,
+                **binding,
             }, request_id="enqueue-" + hashlib.sha256((request_id + ":" + ident).encode()).hexdigest())
             result.append(self._candidate(row))
         return {"turn_id": turn_id, "source_sha256": turn["payload"]["content_sha256"], "candidates": result}

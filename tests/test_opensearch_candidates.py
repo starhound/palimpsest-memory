@@ -20,6 +20,30 @@ class OpenSearchCandidateServiceTests(unittest.TestCase):
         self.repo.initialize()
         self.service = OpenSearchCandidateService(self.repo)
 
+    def test_final_active_consent_version_can_be_revoked_without_reopening(self):
+        actor = 'synthetic-writer'
+        def set_policy(version, state='active'):
+            return self.service.capture_consent_set(actor=actor, expected_version=version, state=state,
+                                                    denied_categories=[], retention='durable',
+                                                    existing_history='retain', source='fixture')
+
+        for version in range(1, 500):
+            receipt = self.service._consent_default(actor, self.repo.namespace, self.repo.workspace)
+            self.repo.create(self.service._consent_id(actor, version), {**receipt, 'version': version, 'explicit': True},
+                             request_id=f'fixture-consent-{version}')
+        grant = set_policy(499)
+        self.assertEqual(grant['version'], 500)
+        with self.assertRaises(ValueError):
+            set_policy(500)
+        revoked = set_policy(500, 'revoked')
+        self.assertEqual((revoked['version'], revoked['state']), (501, 'revoked'))
+        self.assertEqual(self.service.capture_consent_inspect(actor=actor), revoked)
+        with self.assertRaises(PermissionError):
+            self.service.capture_automatic('turn', 'synthetic', ['synthetic'], request_id='capture',
+                                           owner_actor=actor, expected_consent_actor=actor, expected_consent_version=500)
+        with self.assertRaises(ValueError):
+            set_policy(501)
+
     def test_capture_replay_inspection_and_confirmation_bound_approval(self):
         with patch("sqlite3.connect", side_effect=AssertionError("SQLite forbidden")):
             captured = self.service.capture("turn-1", "source text", ["A reviewed claim"], request_id="cap-1")

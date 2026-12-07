@@ -6,10 +6,10 @@ entries live in one strict-mapped document so CAS commits them atomically.
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
 import hashlib
 import json
 import re
+from datetime import datetime, timezone
 from threading import Lock
 from typing import Any
 
@@ -19,6 +19,10 @@ from .temporal import instant_value
 
 class AggregateConflict(WriteConflict):
     """A replay mismatch, stale revision, or lost OpenSearch CAS race."""
+
+
+class AggregateNotFound(ValueError):
+    """The scoped aggregate is absent, rather than unreadable."""
 
 
 _SCHEMA = "palimpsest-scoped-aggregate-v1"
@@ -177,9 +181,9 @@ class OpenSearchAggregate:
     def get(self, resource_id: str) -> dict[str, Any]:
         self.verify()
         doc = self._read(resource_id)
-        if doc is None:
-            raise ValueError("aggregate not available")
         self.verify()
+        if doc is None:
+            raise AggregateNotFound("aggregate not available")
         return self._public(doc["_source"])
 
     def _write(self, resource_id: str, row: dict[str, Any], previous: dict[str, Any] | None) -> None:
@@ -228,7 +232,7 @@ class OpenSearchAggregate:
                 raise
             saved = current["_source"]
             if saved.get("create_request_id") != request_id or saved.get("create_digest") != digest:
-                raise AggregateConflict("create request is already bound")
+                raise AggregateConflict("create request is already bound") from None
             return self._public(saved)
         return self._public(row)
 

@@ -145,8 +145,10 @@ class OpenSearchTurnCapture:
             source = user_content + ("\n" + assistant_content if assistant_content else "")
             if len(source) > _MAX_TURN_CHARS:
                 return None
-            if not self._consented(self._consent_reader(session_id)) or _contains_sensitive_text(source):
+            policy = self._consent_reader(session_id)
+            if not self._consented(policy) or _contains_sensitive_text(source):
                 return None
+            actor, version = policy["actor"], policy["version"]
             facts = self._extractor(user_content, assistant_content)
             if (not isinstance(facts, (list, tuple)) or not facts or len(facts) > _MAX_FACTS
                     or any(not isinstance(fact, str) or not fact.strip()
@@ -159,8 +161,9 @@ class OpenSearchTurnCapture:
             turn_id = f"session-{session_digest}:{turn_digest}"
             request_id = "hermes-turn:" + hashlib.sha256(turn_id.encode("utf-8")).hexdigest()
             # Native candidates require a source string. Send the digest, not the turn.
-            return self._candidate_service.capture(
-                turn_id, f"hermes-turn-sha256:{turn_digest}", list(facts), request_id=request_id)
+            return self._candidate_service.capture_automatic(
+                turn_id, f"hermes-turn-sha256:{turn_digest}", list(facts), request_id=request_id,
+                expected_consent_actor=actor, expected_consent_version=version)
         except Exception as exc:  # Consent, extraction, and native write failures fail closed.
             log.debug("Palimpsest automatic turn capture unavailable (%s)", type(exc).__name__)
             return None
@@ -168,8 +171,8 @@ class OpenSearchTurnCapture:
     def _consented(self, policy: Any) -> bool:
         if not isinstance(policy, dict):
             return False
-        if (policy.get("explicit") is not True or policy.get("state") != "active"
-                or policy.get("retention") != "durable"):
+        if (policy.get("policy_version") != "capture-consent-v1" or policy.get("explicit") is not True
+                or policy.get("state") != "active" or policy.get("retention") != "durable"):
             return False
         # Automatic extraction is unclassified; any category denial blocks it.
         denied = policy.get("denied_categories")
@@ -182,24 +185,28 @@ class OpenSearchTurnCapture:
             return False
         if policy.get("namespace") != namespace or policy.get("workspace") != workspace:
             return False
-        version = policy.get("version")
-        return type(version) is int and version >= 1
+        actor, version = policy.get("actor"), policy.get("version")
+        return (isinstance(actor, str) and bool(actor.strip()) and len(actor) <= 200
+                and type(version) is int and 1 <= version <= 500)
 
 
 def _build_turn_capture(client: Any) -> Callable[..., Any]:
-    """Bind exactly two native candidate operations to the profile writer.
+    """Bind consent inspection and automatic capture to the profile writer.
 
-    Both tools resolve the actor server-side from the same verified credential;
-    the candidate service also checks current capture policy when enqueuing.
+    The authority checks the inspected actor and version against the authenticated
+    writer's current grant. A rejected enqueue is not retried through manual capture.
     """
     def write_rpc(tool, arguments):
         client.health(write=True)
         return client._rpc(tool, arguments, client._write_token)
 
     class CandidateQueue:
-        def capture(self, turn_id, source, facts, *, request_id):
-            return write_rpc("candidate_capture", {
+        def capture_automatic(self, turn_id, source, facts, *, request_id,
+                              expected_consent_actor, expected_consent_version):
+            return write_rpc("candidate_capture_automatic", {
                 "turn_id": turn_id, "content": source, "facts": facts, "request_id": request_id,
+                "expected_consent_actor": expected_consent_actor,
+                "expected_consent_version": expected_consent_version,
             })
 
     def extract(user_content, _assistant_content):

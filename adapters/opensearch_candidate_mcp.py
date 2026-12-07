@@ -62,20 +62,34 @@ def register_candidate_tools(server: Any, candidate_service: Any = None, *,
     def current_actor():
         return actor() if callable(actor) else actor
 
-    def capture_for_audit(turn_id: str, content: str, facts: list[str], request_id: str, owner: str) -> dict[str, Any]:
-        result = candidate_service.capture(turn_id, content, facts, request_id=request_id, owner_actor=owner)
-        # The existing authority runner's confirmed-write audit expects one
-        # resource id/revision. The outward handler still returns all candidate IDs.
-        first = result["candidates"][0]
-        return {**result, "id": first["id"], "revision": first["revision"]}
+    async def enqueue(method: Callable[..., Any], turn_id: str, content: str, facts: list[str],
+                      request_id: str, **consent: Any) -> dict[str, Any]:
+        owner = current_actor()
+
+        def capture_for_audit():
+            result = method(turn_id, content, facts, request_id=request_id, owner_actor=owner, **consent)
+            # The authority runner's confirmed-write audit expects one resource
+            # id/revision. The outward handler still returns all candidate IDs.
+            first = result["candidates"][0]
+            return {**result, "id": first["id"], "revision": first["revision"]}
+
+        result = await call(capture_for_audit, operation="candidate_capture")
+        return {"turn_id": result["turn_id"], "source_sha256": result["source_sha256"],
+                "candidates": [_summary(row) for row in result["candidates"]]}
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=False))
     async def candidate_capture(turn_id: str, content: str, facts: list[str], request_id: str) -> dict:
-        """Capture proposed facts in the separately configured review queue."""
-        result = await call(partial(capture_for_audit, turn_id, content, facts, request_id, current_actor()),
-                            operation="candidate_capture")
-        return {"turn_id": result["turn_id"], "source_sha256": result["source_sha256"],
-                "candidates": [_summary(row) for row in result["candidates"]]}
+        """Manually capture proposed facts in the separately configured review queue."""
+        return await enqueue(candidate_service.capture, turn_id, content, facts, request_id)
+
+    @server.tool(annotations=ToolAnnotations.model_validate({"readOnlyHint": False}))
+    async def candidate_capture_automatic(turn_id: str, content: str, facts: list[str], request_id: str,
+                                          expected_consent_actor: str,
+                                          expected_consent_version: Annotated[StrictInt, Field(ge=1, le=500)]) -> dict:
+        """Capture proposals only under the authenticated writer's exact current explicit grant."""
+        return await enqueue(candidate_service.capture_automatic, turn_id, content, facts, request_id,
+                             expected_consent_actor=expected_consent_actor,
+                             expected_consent_version=expected_consent_version)
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=False))
     async def candidate_inspect(candidate_id: str) -> dict:
