@@ -70,6 +70,23 @@ class LiveOpenSearchAuthorityTests(unittest.TestCase):
         self.assertEqual(set(tombstone), {'namespace', 'workspace', 'state', 'revision', 'updated_at'})
         self.assertNotIn(content, json.dumps(tombstone))
 
+    def test_live_retention_expiry_preview_and_cas_tombstone(self):
+        record = self.store.remember('Copper Orchid retention fixture.', 'synthetic',
+                                     request_id='retention-live-create')
+        self.store.set_retention(record['id'], '2020-01-01T00:00:00Z', expected_revision=1)
+        preview = self.store.retention_preview('2021-01-01T00:00:00Z')
+        self.assertEqual(preview['counts']['eligible'], 1)
+        result = self.store.retention_execute(
+            preview['now'], preview['policy_version'], preview['preview_hash'], True, 'retention-live-apply')
+        self.assertEqual(result['counts']['tombstoned'], 1)
+        tombstone = self.backend._request('GET', '/_doc/' + record['id'])['_source']
+        self.assertEqual(tombstone['state'], 'expired')
+        self.assertEqual(set(tombstone), {'namespace', 'workspace', 'state', 'revision',
+                                         'updated_at', 'expires_at', 'retention_request_id'})
+        self.assertEqual(self.store.retention_execute(
+            preview['now'], preview['policy_version'], preview['preview_hash'], True,
+            'retention-live-apply'), result)
+
     def test_two_writers_cannot_both_replace_the_same_revision(self):
         ident = self.store.remember('Copper Orchid starts here.', 'synthetic')['id']
         ready = Barrier(2)

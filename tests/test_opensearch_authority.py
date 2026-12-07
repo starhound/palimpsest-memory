@@ -51,7 +51,7 @@ class OpenSearchFixture:
             if body and 'sort' in body:
                 filters = body['query']['bool']['filter']
                 hits = sorted((hit for hit in hits if all(
-                    hit['_source'].get(key) == value for f in filters for key, value in f['term'].items())),
+                    hit['_source'].get(key) == value for f in filters if 'term' in f for key, value in f['term'].items())),
                     key=lambda hit: hit['_source']['updated_at'], reverse=True)
                 hits = hits[body['from']:body['from'] + body['size']]
             return {'timed_out': False, '_shards': {'failed': 0}, 'hits': {'hits': copy.deepcopy(hits)}}
@@ -211,6 +211,43 @@ class AuthorityTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.remember()
 
+    def test_expiry_is_scoped_and_excludes_browse_search_and_temporal_recall(self):
+        record = self.store.remember('Copper Orchid project charter', 'test',
+                                     request_id='expiry-create', t_valid='2026-01-01T00:00:00Z')
+        expiring = self.store.set_retention(
+            record['id'], '2026-01-02T00:00:00Z', expected_revision=1)
+        self.assertEqual(expiring['expires_at'], '2026-01-02T00:00:00Z')
+        with patch('palimpsest.opensearch_authority._now', return_value='2026-01-03T00:00:00+00:00'):
+            self.assertEqual(self.store.search('Copper Orchid'), [])
+            self.assertEqual(self.store.browse()['results'], [])
+            self.assertEqual(self.store.search('Copper Orchid', as_of='2026-01-01T12:00:00Z'), [])
+        with self.assertRaisesRegex(ValueError, 'already bound|expired'):
+            self.store.remember('Copper Orchid project charter', 'test', request_id='expiry-create',
+                                t_valid='2026-01-01T00:00:00Z')
+
+    def test_retention_preview_is_bounded_and_apply_uses_revision_guarded_tombstones(self):
+        expired = self.store.remember('Copper Orchid record', 'test')['id']
+        self.store.set_retention(expired, '2026-01-01T00:00:00Z', expected_revision=1)
+        preview = self.store.retention_preview('2026-01-02T00:00:00Z')
+        self.assertEqual(preview['counts']['eligible'], 1)
+        self.assertNotIn('content', repr(preview))
+        result = self.store.retention_execute(
+            preview['now'], preview['policy_version'], preview['preview_hash'], True, 'expire-batch')
+        self.assertEqual(result['counts']['tombstoned'], 1)
+        self.assertEqual(self.backend.documents[expired]['_source']['state'], 'expired')
+        self.assertNotIn('content', self.backend.documents[expired]['_source'])
+        self.assertEqual(self.store.retention_execute(
+            preview['now'], preview['policy_version'], preview['preview_hash'], True, 'expire-batch'), result)
+
+    def test_retention_apply_detects_concurrent_revision_change(self):
+        ident = self.store.remember('Copper Orchid record', 'test')['id']
+        self.store.set_retention(ident, '2026-01-01T00:00:00Z', expected_revision=1)
+        preview = self.store.retention_preview('2026-01-02T00:00:00Z')
+        self.store.correct(ident, 'Silver Orchid record', 'test', 2)
+        with self.assertRaisesRegex(ValueError, 'preview changed'):
+            self.store.retention_execute(preview['now'], preview['policy_version'],
+                                         preview['preview_hash'], True, 'expire-race')
+
     def test_scope_and_legacy_mapping_rejected(self):
         with self.assertRaises(ValueError):
             OpenSearchAuthority(self.backend, self.provider, 'other', 'default').verify()
@@ -220,7 +257,8 @@ class AuthorityTests(unittest.TestCase):
 
     def test_initialize_upgrades_legacy_mapping_for_history(self):
         legacy = copy.deepcopy(self.backend.mapping)
-        legacy['properties'].pop('history', None)
+        for field in ('history', 'expires_at', 'retention_request_id'):
+            legacy['properties'].pop(field, None)
         self.backend.mapping = legacy
 
         self.store.initialize()
