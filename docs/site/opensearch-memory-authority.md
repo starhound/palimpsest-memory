@@ -709,8 +709,15 @@ atomic rename, and file and directory `fsync`. Use the same directory and user
 for every invocation. Preserve the journal and lock files across restarts.
 
 The journal records the exact base, target, and plan before the first document
-write. If sync fails or returns no receipt, retry with the original config and
-state directory, keeping both Git commits available locally. Only after a
+write. Sync requires `index.translog.durability=request` (the OpenSearch default).
+Do not change index settings during sync or while a checkpoint is pending. The
+runtime checks durability before arming a checkpoint, before document writes,
+and before confirmation; these checks do not lock index settings or prove that
+an earlier asynchronous write reached disk. If settings changed during a sync,
+reconcile the index and checkpoint before retrying.
+
+Otherwise, if sync fails or returns no receipt, retry with the original config
+and state directory, keeping both Git commits available locally. Only after a
 receipt is confirmed should you set `indexed_commit` to the returned
 `target_commit` to admit a newer snapshot. The CLI never edits the config. If
 the journal or required commits are lost, stop and reconcile the index or

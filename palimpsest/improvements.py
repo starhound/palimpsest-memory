@@ -200,7 +200,7 @@ class MemoryImprovements:
         with self.store._connection() as db:
             if not self._has_revision_attestations(db):
                 return None
-            row = db.execute('''SELECT a.content_sha256 FROM evidence_revision_attestations a
+            row = db.execute('''SELECT a.content_sha256, m.content FROM evidence_revision_attestations a
                 JOIN evidence_memory_links l USING (evidence_id,memory_id,relation)
                 JOIN immutable_evidence e ON e.id=a.evidence_id
                 JOIN memories m ON m.id=a.memory_id AND m.namespace=e.namespace AND m.workspace=e.workspace
@@ -213,7 +213,10 @@ class MemoryImprovements:
                     AND r.expires_at IS NOT NULL AND (palimpsest_instant(r.expires_at) IS NULL
                       OR palimpsest_instant(r.expires_at)<=palimpsest_instant(?)))''',
                 (evidence_id, memory_id, relation, *self._scope(), self.store._now(db))).fetchone()
-            return row[0] if row else None
+            if not row or not isinstance(row[1], str):
+                return None
+            digest = hashlib.sha256(row[1].encode('utf-8')).hexdigest()
+            return digest if row[0] == digest else None
 
     def _evidence_row(self,row,links=None):
         out=self._row(row); out['provenance']=json.loads(out.pop('provenance_json') or '{}'); out['memory_links']=links if links is not None else [] ; out['immutable']=True; out['chain_verified']=True; return out

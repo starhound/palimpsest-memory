@@ -531,6 +531,38 @@ class DocumentRuntimeTests(GitFixture):
                           "b.txt": (second, "Synthetic added document")})
         self.assertEqual((slot.read_bytes(), remote.read_bytes()), before)
 
+    def test_pending_replay_rejects_async_translog_durability(self):
+        runtime = self.runtime()
+        runtime.initialize()
+        (self.repo / "a.txt").write_text("Synthetic document", encoding="utf-8")
+        target = self.snapshot()
+        with patch("adapters.opensearch_document_runtime._DocumentAuthority.sync",
+                   side_effect=RuntimeError("interrupted before ingest")):
+            with self.assertRaisesRegex(RuntimeError, "interrupted before ingest"):
+                runtime.sync_source(ACTOR, SOURCE, checkpoint_history=True)
+        (slot,) = self.sync_state.glob("*.json")
+        pending = slot.read_bytes()
+        self.assertEqual(json.loads(pending)["active"]["phase"], "pending")
+        fixture = self.backend.indexes[self.index]
+        request = fixture._request
+
+        def async_settings(method, path, *args, **kwargs):
+            response = request(method, path, *args, **kwargs)
+            if method == "GET" and path == "":
+                response[self.index]["settings"]["index"]["translog"] = {"durability": "async"}
+            return response
+
+        self.backend.calls.clear()
+        with patch.object(fixture, "_request", side_effect=async_settings):
+            with self.assertRaisesRegex(ValueError, "requires request translog durability"):
+                self.runtime().sync_source(ACTOR, SOURCE, checkpoint_history=True)
+        self.assertEqual(slot.read_bytes(), pending)
+        self.assertFalse(any(method == "PUT" for _, method, _, _ in self.backend.calls))
+        self.assertEqual(self.runtime().read_sync_history(ACTOR, SOURCE), ())
+        recovered = self.runtime().sync_source(ACTOR, SOURCE, checkpoint_history=True)
+        self.assertEqual((recovered["target_commit"], recovered["created"]), (target, 1))
+        self.assertEqual([receipt.target for receipt in self.runtime().read_sync_history(ACTOR, SOURCE)], [target])
+
     def test_checkpoint_durability_failure_precedes_any_document_write(self):
         runtime = self.runtime()
         runtime.initialize()

@@ -85,7 +85,7 @@ class _DocumentAuthority(OpenSearchDocumentSync):
         mapping["_meta"]["operator_binding"] = self._binding_hash
         return mapping
 
-    def verify(self, *, allow_missing=False):
+    def verify(self, *, allow_missing=False, require_durable_writes=False):
         root = self.backend._request("GET", "/", root=True)
         cluster = root.get("cluster_uuid") if isinstance(root, dict) else None
         version = root.get("version") if isinstance(root, dict) else None
@@ -106,18 +106,25 @@ class _DocumentAuthority(OpenSearchDocumentSync):
         settings = index.get("settings") if isinstance(index, dict) else None
         index_settings = settings.get("index") if isinstance(settings, dict) else None
         uuid = index_settings.get("uuid") if isinstance(index_settings, dict) else None
-        if (not isinstance(index, dict) or index.get("mappings") != self._mapping()
+        if (not isinstance(index, dict) or not isinstance(index_settings, dict)
+                or index.get("mappings") != self._mapping()
                 or index.get("aliases") != {} or not isinstance(uuid, str) or not uuid):
             raise ValueError("document authority schema, scope or index identity mismatch")
         identity = cluster, uuid
         if self._identity is not None and identity != self._identity:
             raise RuntimeError("OpenSearch document authority identity changed")
+        if require_durable_writes:
+            # OpenSearch defaults to request durability. With async, even an
+            # acknowledged write and successful readback can precede translog fsync.
+            translog = index_settings.get("translog", {})
+            if not isinstance(translog, dict) or translog.get("durability", "request") != "request":
+                raise ValueError("document sync requires request translog durability")
         self._identity = identity
         return cluster, True
 
     def initialize(self):
         # The inherited per-document writer calls initialize; never auto-create.
-        self.verify()
+        self.verify(require_durable_writes=True)
 
     def sync(self, items, *, principal):
         self.verify()
@@ -427,6 +434,7 @@ class OpenSearchDocumentRuntime:
             if replay is not None and plan != replay.plan:
                 raise ValueError("recorded Git sync plan changed; operator reconciliation required")
             armed = GitSyncCheckpoint(binding, base, target, plan, "pending")
+            source.authority.verify(require_durable_writes=True)
             # Atomic journal replacement, fsync and readback precede any document PUT.
             journal.save(armed)
 
@@ -437,6 +445,6 @@ class OpenSearchDocumentRuntime:
         counts = connector.sync(principal=principal, ref=source.ref, indexed_commit=base)
         if armed is None:
             raise RuntimeError("Git sync checkpoint was not armed")
-        source.authority.verify()
+        source.authority.verify(require_durable_writes=True)
         journal.save(replace(armed, phase="confirmed"))
         return {"source_id": source.handle.source_id, "target_commit": armed.target, **counts}

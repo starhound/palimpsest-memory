@@ -4,7 +4,8 @@ import ast
 import os
 import unittest
 from pathlib import Path
-from unittest.mock import Mock
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 from tests.test_hermes_turn_capture import load_provider
 
@@ -32,6 +33,28 @@ class GatewayReceiptBoundaryTests(unittest.TestCase):
         self.assertEqual(replay, {'profile_id', 'admission_id', 'receipt'})
         self.assertEqual(completion, {'receipt', 'session_id', 'session_key', 'run_generation',
                                       'admission_id', 'owner_epoch', 'claim_generation', 'profile_id'})
+
+    def test_installed_provider_keeps_gateway_and_tui_capture_ineligible(self):
+        module = load_provider()
+        registry, client = Mock(), Mock()
+        module.register(registry)
+        provider, = registry.register_memory_provider.call_args.args
+        settings = SimpleNamespace(write_token_file=Path('synthetic-writer'))
+        with (patch.object(provider, '_probe', return_value=(settings, '')),
+              patch.object(module, 'build_authority_client', return_value=client),
+              patch.object(module, '_build_turn_capture', wraps=module._build_turn_capture) as build):
+            for platform in ('gateway', 'telegram', 'tui', None):
+                with self.subTest(platform=platform):
+                    provider.initialize('session', hermes_home='synthetic-profile',
+                                        platform=platform, agent_context='primary')
+                    provider.sync_turn('Remember that I prefer synthetic tea.',
+                                       'Synthetic final reply.', session_id='session')
+                    build.assert_not_called()
+                    self.assertEqual(client.mock_calls, [])
+            # Positive control: the same configuration can arm the existing CLI path.
+            provider.initialize('session', hermes_home='synthetic-profile',
+                                platform='cli', agent_context='primary')
+            build.assert_called_once_with(client)
 
     def test_cli_capture_hooks_do_not_accept_a_sole_gateway_completion_argument(self):
         provider_module = load_provider()
