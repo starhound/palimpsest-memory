@@ -205,6 +205,51 @@ class ImportTests(unittest.TestCase):
                 self.assertFalse(self.checkpoint.exists())
                 self.assertEqual(self.source.read_bytes(), before)
 
+    def assert_deadline_only_mismatch(self, store, fact, ident, revision, policy, reason):
+        deadline = '2099-01-02T01:00:00+01:00'
+        before_due = '2099-01-01T23:59:59Z'
+        at_due = '2099-01-02T00:00:00Z'
+        ResearchLayer(store).set_retention(fact['id'], deadline, policy=policy)
+        # Model the unsafe translation via the native API, not the importer.
+        self.authority.set_retention(ident, deadline, expected_revision=revision)
+
+        self.assertEqual(store.retention_preview(now=before_due)['reasons']['not_due'], 1)
+        self.assertEqual(self.authority.retention_preview(before_due)['items'], [])
+        sql = store.retention_preview(now=at_due)
+        self.assertEqual(sql['counts'], {'scoped': 1, 'eligible': 0, 'blocked': 1})
+        self.assertEqual(sql['reasons'][reason], 1)
+        native = self.authority.retention_preview(at_due)
+        self.assertEqual(native['counts'], {'scoped': 1, 'eligible': 1})
+        self.assertEqual([item['id'] for item in native['items']], [ident])
+
+    def test_deadline_only_translation_loses_hold_without_lineage(self):
+        self.source.unlink()
+        store = Store(self.source, namespace='n', workspace='w')
+        fact = remember_verified(store, 'held orchid', 'source', category='fact')
+        # Independent synthetic native record, not imported lineage.
+        native = self.authority.remember(fact['content'], 'source', category='fact')
+        self.assert_deadline_only_mismatch(store, fact, native['id'], 1, 'hold', 'policy_hold')
+        # Same standalone SQLite fact and instant, changing only the policy.
+        deadline = '2099-01-02T01:00:00+01:00'
+        ResearchLayer(store).set_retention(fact['id'], deadline, policy='delete')
+        self.assertEqual(store.retention_preview(now='2099-01-02T00:00:00Z')['reasons']['expired_delete'], 1)
+
+    def test_deadline_only_translation_ignores_imported_correction_lineage(self):
+        self.source.unlink()
+        store = Store(self.source, namespace='n', workspace='w')
+        root = remember_verified(store, 'copper orchid version one', 'source 1', category='fact',
+                                 t_valid='2026-01-01T00:00:00Z')
+        leaf = store.correct(root['id'], 'copper orchid version two', 'source 2',
+                             t_valid='2026-02-01T00:00:00Z', event_request_id='correction 1')
+        report = self.run_import(allow_source_vector_cleanup=True)
+        self.assertEqual((report['verified_count'], report['verified_revision_count']), (1, 2))
+        self.assertEqual(report['source_only_cleanup_count'], 1)
+        ident = deterministic_id(store.health()['database_identity'], 'n', 'w', root['id'])
+        native = self.authority.inspect(ident)
+        self.assertEqual((native['revision'], native['content']), (2, leaf['content']))
+        self.assertEqual([row['content'] for row in native['history']], [root['content']])
+        self.assert_deadline_only_mismatch(store, leaf, ident, 2, 'delete', 'retained_material')
+
     def test_operational_category_does_not_widen_sqlite_import_scope(self):
         with closing(sqlite3.connect(self.source)) as db, db:
             db.execute("UPDATE memories SET category='operational' WHERE id='m1'")
