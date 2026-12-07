@@ -1,10 +1,17 @@
+import hashlib
 import os
+import tempfile
 import unittest
 import uuid
+from pathlib import Path
 
 from palimpsest.native_search_backends import NativeOpenSearchVectorStore
 from palimpsest.opensearch_aggregate import AggregateConflict, OpenSearchAggregate
+from palimpsest.opensearch_authority import OpenSearchAuthority
+from palimpsest.opensearch_literal_bsc import OpenSearchLiteralBSC
+from tests.retention_fixtures import remember_verified
 from tests.test_opensearch_aggregate import Fixture
+from tests.test_opensearch_authority import Embeddings, OpenSearchFixture
 
 
 class SearchFixture(Fixture):
@@ -23,7 +30,94 @@ class SearchFixture(Fixture):
         return super()._request(method, path, body, **kwargs)
 
 
+def assert_canary_source_excluded(test, bsc, remember, put_canary):
+    control = remember('Synthetic control', 'fixture')
+    canary = remember('Synthetic probe', 'canary')
+    bsc.bsc_put_association('Cedar', 'owner', 'Mira', memory_id=control['id'], dimensions=512)
+    sequence = bsc.bsc_put_sequence(['review', 'approve'], memory_id=control['id'], dimensions=512)
+    put_canary(sequence, canary)
+    test.assertEqual(bsc.bsc_query_association('Cedar', 'owner', ['Mira'], dimensions=512), [('Mira', 1.0)])
+    with test.subTest(kind='association'):
+        test.assertEqual(bsc.bsc_query_association('Orchid', 'owner', ['Mira'], dimensions=512), [])
+    with test.subTest(kind='sequence'):
+        results = bsc.bsc_query_sequence(['review', 'approve'], dimensions=512)
+        test.assertEqual([(r['id'], r['memory_id'], r['score']) for r in results], [(sequence['id'], control['id'], 1.0)])
+
+
+def put_legacy_canary(bsc, sequence, canary):
+    # Pre-gate OpenSearch could persist correctly bound canary projections.
+    # Copy real projection payloads with only the source link changed.
+    orphan = bsc.bsc_put_association('Orchid', 'owner', 'Mira', dimensions=512)
+    association_payload = bsc.repo._read(orphan['id'])['_source']['payload']
+    bsc.repo.update(orphan['id'], expected_revision=1, changes={'retired': True}, request_id='retire-standalone')
+    sequence_payload = bsc.repo._read(sequence['id'])['_source']['payload']
+    binding = {'authority': list(bsc.authority._pin), 'revision': canary['revision'],
+               'content_sha256': hashlib.sha256(canary['content'].encode()).hexdigest()}
+    for payload in (association_payload, sequence_payload):
+        args = dict(payload['args'], memory_id=canary['id'])
+        key = 'legacy-canary-' + payload['kind']
+        bsc.repo.create('bsc-' + key, dict(payload, args=args, binding=binding), request_id=key)
+
+
+class SQLiteLiteralBSCBehaviorTests(unittest.TestCase):
+    def test_canary_source_is_excluded_from_both_query_kinds(self):
+        from palimpsest.store import Store
+        with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[1]) as directory:
+            store = Store(Path(directory) / 'synthetic.sqlite3')
+
+            def put_canary(_sequence, canary):
+                store.bsc_put_association('Orchid', 'owner', 'Mira', memory_id=canary['id'], dimensions=512)
+                store.bsc_put_sequence(['review', 'approve'], memory_id=canary['id'], dimensions=512)
+
+            def remember(content, source):
+                row = remember_verified(store, content, 'fixture')
+                if source == 'canary':
+                    # Repair refuses canaries. Isolate the read gate by starting
+                    # with verified evidence, then labelling it a canary.
+                    with store._connection(write=True) as db:
+                        db.execute('UPDATE memories SET source=? WHERE id=?', (source, row['id']))
+                return row
+
+            assert_canary_source_excluded(self, store, remember, put_canary)
+
+
 class LiteralBSCTests(unittest.TestCase):
+    def test_canary_source_is_excluded_from_both_query_kinds(self):
+        source = OpenSearchAuthority(OpenSearchFixture(), Embeddings(), 'synthetic', 'workspace')
+        source.initialize()
+        repo = OpenSearchAggregate(SearchFixture(), 'synthetic', 'workspace')
+        repo.initialize()
+        bsc = OpenSearchLiteralBSC(repo, source)
+        assert_canary_source_excluded(self, bsc, source.remember,
+                                      lambda *args: put_legacy_canary(bsc, *args))
+
+    def test_new_canary_links_are_rejected(self):
+        source = OpenSearchAuthority(OpenSearchFixture(), Embeddings(), 'synthetic', 'workspace')
+        source.initialize()
+        canary = source.remember('Synthetic probe', 'canary')
+        repo = OpenSearchAggregate(SearchFixture(), 'synthetic', 'workspace')
+        repo.initialize()
+        bsc = OpenSearchLiteralBSC(repo, source)
+        with self.assertRaisesRegex(ValueError, 'linked memory not available'):
+            bsc.bsc_put_association('Orchid', 'owner', 'Mira', memory_id=canary['id'], dimensions=256)
+        with self.assertRaisesRegex(ValueError, 'linked memory not available'):
+            bsc.bsc_put_sequence(['review', 'approve'], memory_id=canary['id'], dimensions=256)
+        self.assertEqual(repo.backend.docs, {})
+
+    def test_linked_source_without_a_validity_start_is_not_returned(self):
+        source = OpenSearchAuthority(OpenSearchFixture(), Embeddings(), 'synthetic', 'workspace')
+        source.initialize()
+        memory = source.remember('Synthetic control', 'fixture')
+        repo = OpenSearchAggregate(SearchFixture(), 'synthetic', 'workspace')
+        repo.initialize()
+        bsc = OpenSearchLiteralBSC(repo, source)
+        bsc.bsc_put_sequence(['review'], memory_id=memory['id'], dimensions=256)
+        self.assertEqual(len(bsc.bsc_query_sequence(['review'], dimensions=256)), 1)
+        current = source._read(memory['id'])
+        assert current is not None
+        source._write(memory['id'], dict(current['_source'], valid_from=None), current)
+        self.assertEqual(bsc.bsc_query_sequence(['review'], dimensions=256), [])
+
     def test_authenticated_mcp_association_lifecycle(self):
         from starlette.testclient import TestClient
 
@@ -276,3 +370,5 @@ class LiveLiteralBSCTests(unittest.TestCase):
         self.assertIn(projection['id'], [r['id'] for r in linked.bsc_query_sequence(['linked'], dimensions=256)])
         authority.forget(memory['id'], 1)
         self.assertNotIn(projection['id'], [r['id'] for r in linked.bsc_query_sequence(['linked'], dimensions=256)])
+        assert_canary_source_excluded(self, linked, authority.remember,
+                                      lambda *args: put_legacy_canary(linked, *args))

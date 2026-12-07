@@ -2,9 +2,10 @@
 
 Linked writes require a currently eligible source, unlike SQLite's permissive
 unbound write. They bind its revision as well as content: any source revision
-change retires the projection, even if the content is unchanged. OpenSearch
-memory authority has no SQLite support-threshold/ACL fields; its native active,
-expiry and scope policy applies. Enumeration uses search_after, not a snapshot:
+change retires the projection, even if the content is unchanged. Linked reads
+exclude canaries and require a current validity window, like SQLite. OpenSearch
+memory authority has no SQLite support-threshold/ACL fields; its native scope
+and active-source policy applies. Enumeration uses search_after, not a snapshot:
 concurrent insertions before the cursor may be missed, never silently truncated.
 """
 from __future__ import annotations
@@ -78,15 +79,21 @@ class OpenSearchLiteralBSC:
         authority.verify()
         doc = authority._read(memory_id)
         authority.verify()
-        if not authority._current(doc, memory_id) or not authority._not_expired(doc['_source']):
+        if doc is None or not authority._current(doc, memory_id):
             raise ValueError('linked memory not available')
         source = doc['_source']
-        now = instant_value(datetime.now(timezone.utc).isoformat())
-        for field, lower in (('valid_from', True), ('valid_to', False)):
-            if source.get(field) is not None:
-                point = instant_value(source[field])
-                if point is None or (lower and point > now) or (not lower and point <= now):
-                    raise ValueError('linked memory not currently valid')
+        now = datetime.now(timezone.utc).isoformat()
+        # SQLite candidate policy excludes the exact canary source even when
+        # a projection was already bound to its content.
+        if source['source'] == 'canary' or not authority._not_expired(source, now=now):
+            raise ValueError('linked memory not available')
+        clock = instant_value(now)
+        start = instant_value(source.get('valid_from'))
+        end = source.get('valid_to')
+        stop = instant_value(end)
+        if (clock is None or start is None or start > clock
+                or (end is not None and (stop is None or stop <= clock))):
+            raise ValueError('linked memory not currently valid')
         return {'authority': list(authority._pin), 'revision': source['revision'],
                 'content_sha256': hashlib.sha256(source['content'].encode()).hexdigest()}
 
