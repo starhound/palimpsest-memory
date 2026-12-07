@@ -1,40 +1,58 @@
-"""Import the narrow SQLite current-fact subset into an existing authority.
+"""Import verified SQLite facts and linear correction chains into an existing authority.
 
-This is not a full migration: histories and other unsupported state are refused.
-The operator must fence source and destination writers for the entire import,
-run just one importer, and retain the private, operator-owned checkpoint.
+This is not a cutover or full migration. The operator must fence source and
+ destination writers, run just one importer, and retain the private checkpoint.
 """
-import hashlib
 import json
 import os
 import re
+from functools import partial
 from pathlib import Path
 
 from .native_search_backends import WriteConflict
-from .opensearch_authority import _CATEGORIES, OpenSearchAuthority, _string
+from .opensearch_authority import _MAX_HISTORY_BYTES, OpenSearchAuthority
+from .sqlite_authority_source import digest as _digest
+from .sqlite_authority_source import event_id, inspect_snapshot
 from .sqlite_opensearch_migration import (
     MigrationRefused,
-    _canonical,
     _source,
     _write_checkpoint,
     deterministic_id,
 )
-from .temporal import instant_value
-
-
-def _digest(value):
-    return hashlib.sha256(_canonical(value).encode()).hexdigest()
 
 
 def _row_digest(ident, row):
     return _digest(['sqlite-authority-import-row-v2', ident, row])
 
 
-def _new_row(authority, item):
-    digest = _digest(['sqlite-authority-import-v1', {'source_record_id': item['id'], **item}])
-    row = authority._active(item['content'], item['source'], item['category'], 1, digest,
-                            valid_from=item['t_valid'], valid_to=item['t_invalid'])
-    row['updated_at'] = item['created_at']
+def _history(chain, events):
+    history = [dict(revision=i, updated_at=row['created_at'], content=row['content'],
+                    source=row['source'], category=row['category']) for i, row in enumerate(chain[:-1], 1)]
+    temporal = [dict(revision=i, valid_from=row['t_valid'], valid_to=row['t_invalid'])
+                for i, row in enumerate(chain[:-1], 1)]
+    lineage = [dict(event_id=event_id(event['event_id']), old_revision=i, new_revision=i + 1,
+                    actor=event['actor'], request_id=event['request_id'],
+                    request_digest=_digest(['sqlite-correction-event-v1', event]),
+                    effective_at=event['effective_at'], created_at=event['created_at'],
+                    old_source=event['old_source'], source_ref=event['source_ref'],
+                    old_content_sha256=event['old_content_sha256'], new_content_sha256=event['new_content_sha256'])
+               for i, event in enumerate(events, 1)]
+    return history, temporal, lineage
+
+
+def _new_row(authority, ident, chain, events, history, temporal, lineage):
+    leaf = chain[-1]
+    if events:
+        digest = _digest(['sqlite-authority-import-chain-v1', ident, chain, events])
+    else:
+        digest = _digest(['sqlite-authority-import-v1', {'source_record_id': leaf['id'], **leaf}])
+    row = authority._active(leaf['content'], leaf['source'], leaf['category'], len(chain), digest,
+                            history, valid_from=leaf['t_valid'], valid_to=leaf['t_invalid'])
+    row.update(updated_at=leaf['created_at'], valid_from=leaf['t_valid'])
+    if events:
+        row['temporal_history'] = [{**interval, 'vector': authority._vector(prior['content'])}
+                                   for interval, prior in zip(temporal, chain[:-1], strict=True)]
+        row['correction_events'] = lineage
     return row
 
 
@@ -93,32 +111,41 @@ def _load(checkpoint, binding, ids):
     return state
 
 
-def _import(authority, identity, rows, source_digest, checkpoint, dry_run, batch_size):
+def _import(authority, identity, snapshot, source_digest, checkpoint, dry_run, batch_size):
     namespace, workspace = authority.namespace, authority.workspace
-    ids = []
-    for item in rows:
-        try:
-            _string(item['content'], 'content', 4096)
-            _string(item['source'], 'source', 256)
-            _string(item['created_at'], 'created_at', 64)
-            if item['category'] not in _CATEGORIES or instant_value(item['created_at']) is None:
-                raise ValueError('unsupported category or timestamp')
-        except (ValueError, TypeError) as exc:
-            raise MigrationRefused('source record cannot be represented by authority') from exc
-        ids.append(deterministic_id(identity['database_id'], namespace, workspace, item['id']))
+    ids, histories, lineage = [], [], {}
+    for chain, events in snapshot.chains:
+        ident = deterministic_id(identity['database_id'], namespace, workspace, chain[0]['id'])
+        ids.append(ident)
+        history, temporal, native_events = _history(chain, events)
+        histories.append((history, temporal, native_events))
+        if events:
+            # Bound the native payload before *any* writes, including on dry run.
+            # Allow 24 bytes per JSON float plus a comma/space per dimension.
+            payload_size = len(json.dumps([history, temporal, native_events], ensure_ascii=False).encode())
+            if payload_size + len(temporal) * (len(', "vector": []') + 26 * authority.backend.dimension) > _MAX_HISTORY_BYTES:
+                raise MigrationRefused('source correction history exceeds native capacity')
+            lineage[ident] = {'revision_ids': [item['id'] for item in chain],
+                              'event_ids': [event['event_id'] for event in events],
+                              'policy_version': events[0]['policy_version']}
+    count = len(ids)
+    revision_count = sum(len(chain) for chain, _ in snapshot.chains)
 
     authority.verify()
     cluster, index_uuid = authority._pin
     scope = {'namespace': namespace, 'workspace': workspace}
     destination = {'cluster_uuid': cluster, 'index_uuid': index_uuid, 'index': authority.backend.index,
                    **scope, 'model': authority.model, 'dimension': authority.backend.dimension,
-                   'contract': 'authority-current-fact-v2'}
-    binding = {'format': 'palimpsest-sqlite-authority-current-v2', 'source': identity,
-               'source_digest': source_digest, **scope, 'destination': destination, 'planned_count': len(rows)}
+                   'contract': 'authority-fact-chain-v1' if lineage else 'authority-current-fact-v2'}
+    binding = {'format': 'palimpsest-sqlite-authority-chain-v1' if lineage else 'palimpsest-sqlite-authority-current-v2',
+               'source': identity, 'source_digest': source_digest, **scope, 'destination': destination, 'planned_count': count}
+    if lineage:
+        binding['lineage'] = lineage
     state = _load(checkpoint, binding, ids)
-    report = {'planned_count': len(rows), 'source_digest': source_digest, 'destination': destination, 'scope': scope}
+    report = {'planned_count': count, 'planned_revision_count': revision_count, 'source_digest': source_digest,
+              'destination': destination, 'scope': scope, 'source_only_cleanup_count': snapshot.cleanup_count}
     if dry_run:
-        return {**report, 'status': 'dry_run', 'verified_count': 0}
+        return {**report, 'status': 'dry_run', 'verified_count': 0, 'verified_revision_count': 0}
     if not checkpoint.exists():
         _save(checkpoint, state)
 
@@ -126,13 +153,13 @@ def _import(authority, identity, rows, source_digest, checkpoint, dry_run, batch
     # The readback proof lives in the local checkpoint, never in OpenSearch.
     # Persist a batch's exact rows before any create; discard those rows only
     # after verification, retaining just the hashes for subsequent replays.
-    while cursor < len(rows):
+    while cursor < count:
         if not pending:
-            end = min(cursor + batch_size, len(rows))
+            end = min(cursor + batch_size, count)
             for ident in ids[cursor:end]:
                 if _read(authority, ident) is not None:
                     raise MigrationRefused('destination readback mismatch: record has no prepared import row')
-            pending = [_new_row(authority, item) for item in rows[cursor:end]]
+            pending = [_new_row(authority, ids[i], *snapshot.chains[i], *histories[i]) for i in range(cursor, end)]
             digests.extend(_row_digest(ids[i], row) for i, row in enumerate(pending, cursor))
             _save(checkpoint, {**binding, 'cursor': cursor, 'digests': digests, 'pending': pending})
         for i, row in enumerate(pending, cursor):
@@ -154,18 +181,23 @@ def _import(authority, identity, rows, source_digest, checkpoint, dry_run, batch
         if _row_digest(ident, _read(authority, ident)) != digest:
             raise MigrationRefused('destination final readback mismatch')
     remote_count = _count(authority)
-    if remote_count != len(rows):
+    if remote_count != count:
         raise MigrationRefused('destination count does not match source scope')
-    return {**report, 'status': 'verified', 'verified_count': len(rows), 'remote_count': remote_count, 'cursor': cursor}
+    return {**report, 'status': 'verified', 'verified_count': count, 'verified_revision_count': revision_count,
+            'remote_count': remote_count, 'cursor': cursor}
 
 
-def import_current_records(source_path, authority, *, checkpoint_path, dry_run=False, batch_size=100):
-    """Import active, unlinked fact roots and their validity intervals only.
+def import_current_records(source_path, authority, *, checkpoint_path, dry_run=False, batch_size=100,
+                           allow_source_vector_cleanup=False):
+    """Import a bounded fact subset into a dedicated native authority index.
 
-    Correction edges and all other unrepresented state are refused; this is
-    not a history migration or cutover. The private checkpoint is required for
-    replay. Older checkpoints lack independent vector evidence and are refused,
-    not upgraded in place.
+    A verified linear chain becomes one document keyed by its SQLite root,
+    with revision snapshots, validity intervals, vectors, and correction events.
+    The private checkpoint maps SQLite fact/event IDs to native revisions and
+    is required for replay. SQLite request receipts are not native retries.
+    Unsupported state is refused. The opt-in leaves only eligible pending
+    SQLite vector cleanup work intact on the source and reports its count;
+    it does not discharge that work or authorize retiring the source.
     """
     if not isinstance(authority, OpenSearchAuthority):
         raise MigrationRefused('an OpenSearch authority is required')
@@ -176,11 +208,18 @@ def import_current_records(source_path, authority, *, checkpoint_path, dry_run=F
     protected = [source, *(Path(str(source) + suffix) for suffix in ('-wal', '-shm', '-journal'))]
     if checkpoint in protected or any(p.exists() and checkpoint.exists() and checkpoint.samefile(p) for p in protected):
         raise MigrationRefused('checkpoint must not alias the source database or its sidecars')
-    db, identity, rows, source_digest = _source(source, authority.namespace, authority.workspace)
+    if type(allow_source_vector_cleanup) is not bool:
+        raise MigrationRefused('invalid source vector cleanup option')
+    inspect = partial(inspect_snapshot, allow_source_vector_cleanup=allow_source_vector_cleanup)
+    db, identity, snapshot, source_digest = _source(source, authority.namespace, authority.workspace, inspect=inspect)
     try:
-        result = _import(authority, identity, rows, source_digest, checkpoint, dry_run, batch_size)
+        result = _import(authority, identity, snapshot, source_digest, checkpoint, dry_run, batch_size)
         if not dry_run:
-            readback, current_identity, _, current_digest = _source(source, authority.namespace, authority.workspace)
+            try:
+                readback, current_identity, _, current_digest = _source(
+                    source, authority.namespace, authority.workspace, inspect=inspect)
+            except MigrationRefused as exc:
+                raise MigrationRefused('SQLite source changed during import or could not be reverified') from exc
             try:
                 if (current_identity, current_digest) != (identity, source_digest):
                     raise MigrationRefused('SQLite source changed during import')

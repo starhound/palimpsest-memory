@@ -10,6 +10,8 @@ from palimpsest.embedding_provider import EmbeddingBatch
 from palimpsest.opensearch_authority import OpenSearchAuthority
 from palimpsest.sqlite_authority_import import import_current_records
 from palimpsest.sqlite_opensearch_migration import MigrationRefused, deterministic_id
+from palimpsest.store import Store
+from tests.retention_fixtures import remember_verified
 from tests.test_opensearch_authority import Embeddings, OpenSearchFixture
 from tests.test_sqlite_opensearch_migration import source_db
 
@@ -31,6 +33,17 @@ class ImportBackend(OpenSearchFixture):
         if path == '/_count':
             return {'count': len(self.documents), '_shards': {'failed': 0}}
         return super()._request(method, path, body, **kwargs)
+
+
+def corrected_store(path, namespace='n', workspace='w'):
+    store = Store(path, namespace=namespace, workspace=workspace)
+    root = remember_verified(store, 'copper orchid version one', 'source 1', category='fact',
+                             t_valid='2026-01-01T00:00:00Z')
+    middle = store.correct(root['id'], 'copper orchid version two', 'source 2',
+                           t_valid='2026-02-01T00:00:00Z', event_request_id='correction 1')
+    leaf = store.correct(middle['id'], 'copper orchid version three', 'source 3',
+                         t_valid='2026-03-01T00:00:00Z', event_request_id='correction 2')
+    return store, root, middle, leaf
 
 
 class ImportTests(unittest.TestCase):
@@ -87,6 +100,71 @@ class ImportTests(unittest.TestCase):
             db.execute("UPDATE memories SET parent_id='m1', chain_root='m1' WHERE id='m2'")
             db.commit()
         with self.assertRaises(MigrationRefused):
+            self.run_import()
+        self.assertEqual(self.backend.documents, {})
+        self.assertFalse(self.checkpoint.exists())
+
+    def test_store_correction_chain_imports_atomically_with_native_lineage(self):
+        self.source.unlink()
+        store, root, middle, leaf = corrected_store(self.source)
+        before = self.source.read_bytes()
+        ident = deterministic_id(store.health()['database_identity'], 'n', 'w', root['id'])
+        self.authority.embedder = ChangingEmbeddings()
+        with self.assertRaisesRegex(MigrationRefused, 'cleanup obligations'):
+            self.run_import()
+        self.assertFalse(self.checkpoint.exists())
+        def run_chain(**kwargs):
+            return self.run_import(allow_source_vector_cleanup=True, **kwargs)
+        dry = run_chain(dry_run=True)
+        self.assertEqual((dry['planned_count'], dry['planned_revision_count']), (1, 3))
+        self.assertFalse(self.checkpoint.exists())
+        self.assertEqual(self.authority.embedder.calls, 0)
+
+        write = self.authority._write
+        def interrupt(*args):
+            write(*args)
+            raise OSError('lost correction acknowledgment')
+        with patch.object(self.authority, '_write', side_effect=interrupt):
+            with self.assertRaisesRegex(OSError, 'lost correction acknowledgment'):
+                run_chain(batch_size=1)
+        self.assertEqual(json.loads(self.checkpoint.read_text())['cursor'], 0)
+        self.assertEqual(set(self.backend.documents), {ident})
+
+        provider = ChangingEmbeddings()
+        provider.failed = True
+        self.authority = OpenSearchAuthority(self.backend, provider, 'n', 'w')
+        report = run_chain()
+        self.assertEqual((report['verified_count'], report['verified_revision_count'], report['remote_count']), (1, 3, 1))
+        self.assertEqual(report['source_only_cleanup_count'], 2)
+        self.assertEqual(self.backend.next_sequence, 1)
+        self.assertEqual(provider.calls, 0)
+        public = self.authority.inspect(ident)
+        self.assertEqual((public['revision'], public['content']), (3, leaf['content']))
+        self.assertEqual([row['content'] for row in public['history']], [root['content'], middle['content']])
+        doc = self.authority._read(ident)
+        assert doc is not None
+        native = doc['_source']
+        self.assertEqual(native['valid_from'], leaf['t_valid'])
+        self.assertEqual([(h['valid_from'], h['valid_to']) for h in native['temporal_history']],
+                         [(root['t_valid'], middle['t_valid']), (middle['t_valid'], leaf['t_valid'])])
+        self.assertEqual([e['event_id'] for e in native['correction_events']],
+                         [r['correction_event_id'].replace('-', '') for r in (middle, leaf)])
+        self.assertEqual([e['request_id'] for e in native['correction_events']], ['correction 1', 'correction 2'])
+        self.assertEqual(json.loads(self.checkpoint.read_text())['lineage'][ident]['revision_ids'],
+                         [root['id'], middle['id'], leaf['id']])
+        self.assertEqual(self.source.read_bytes(), before)
+        self.assertEqual(run_chain()['verified_revision_count'], 3)
+        self.backend.documents[ident]['_source']['correction_events'][0]['actor'] = 'different actor'
+        with self.assertRaisesRegex(MigrationRefused, 'final readback mismatch'):
+            run_chain()
+
+    def test_store_unrepresented_state_refused_before_any_writes(self):
+        self.source.unlink()
+        corrected_store(self.source)
+        with closing(sqlite3.connect(self.source, isolation_level=None)) as db:
+            db.execute('CREATE TABLE extra_state(id TEXT)')
+            db.execute("INSERT INTO extra_state VALUES ('extra')")
+        with self.assertRaisesRegex(MigrationRefused, 'outside.*migration scope'):
             self.run_import()
         self.assertEqual(self.backend.documents, {})
         self.assertFalse(self.checkpoint.exists())

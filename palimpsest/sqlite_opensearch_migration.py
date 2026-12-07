@@ -31,7 +31,7 @@ _UNREPRESENTED_TABLES = (
     "stale_revalidation_events", "retention", "retention_receipts", "citations",
     "embeddings", "vector_materializations", "documents", "memory_entities", "entities",
     "episodes", "working_memory", "forget_cleanup_jobs", "forget_cleanup_pending",
-    "capture_consent_events", "conflict_events", "audit_scope", "backup_metadata",
+    "capture_consent_events", "audit_scope", "backup_metadata",
 )
 _CATEGORIES = {"general", "fact", "preference", "episodic", "procedural", "semantic"}
 
@@ -48,7 +48,7 @@ def deterministic_id(database_id: str, namespace: str, workspace: str, record_id
     return hashlib.sha256(material.encode()).hexdigest()
 
 
-def _source(path, namespace, workspace):
+def _source(path, namespace, workspace, *, inspect=None):
     path = Path(path)
     if not path.is_file():
         raise MigrationRefused("source database is missing")
@@ -72,13 +72,12 @@ def _source(path, namespace, workspace):
         database_id = meta.get("database_id")
         if not isinstance(database_id, str) or not database_id:
             raise MigrationRefused("source database identity is missing")
-        columns = {r[1] for r in db.execute("PRAGMA table_info(memories)")}
-        info = {r[1]: r for r in db.execute("PRAGMA table_info(memories)")}
-        expected_not_null = {"namespace", "workspace", "content", "source", "category", "status", "created_at", "memory_type"}
-        if (columns != _REQUIRED_COLUMNS or info["id"][5] != 1
-                or any(info[name][3] != 1 for name in expected_not_null)
-                or any(info[name][2].upper() != "TEXT" for name in _REQUIRED_COLUMNS)):
-            raise MigrationRefused("source current-record layout is unsupported")
+        identity = {"database_id": database_id, "schema_version": meta["schema_version"],
+                    "migration_id": meta["migration_id"]}
+        if inspect is not None:
+            rows, digest = inspect(db, namespace, workspace, tables, meta)
+            return db, identity, rows, digest
+        _check_current_layout(db)
         for table in _UNREPRESENTED_TABLES:
             if table in tables and db.execute(f'SELECT 1 FROM "{table}" LIMIT 1').fetchone():
                 raise MigrationRefused("source contains state outside current-record migration scope")
@@ -105,8 +104,6 @@ def _source(path, namespace, workspace):
                 raise MigrationRefused("source contains an unrepresentable current record or interval")
             rows.append(item)
         digest = hashlib.sha256(_canonical(rows).encode()).hexdigest()
-        identity = {"database_id": database_id, "schema_version": meta["schema_version"],
-                    "migration_id": meta["migration_id"]}
         return db, identity, rows, digest
     except MigrationRefused:
         try:
@@ -120,6 +117,15 @@ def _source(path, namespace, workspace):
         except Exception:
             pass
         raise MigrationRefused("source could not be safely inspected") from exc
+
+
+def _check_current_layout(db):
+    info = {r[1]: r for r in db.execute("PRAGMA table_xinfo(memories)")}
+    expected_not_null = {"namespace", "workspace", "content", "source", "category", "status", "created_at", "memory_type"}
+    if (set(info) != _REQUIRED_COLUMNS or info["id"][5] != 1
+            or any(info[name][3] != 1 for name in expected_not_null)
+            or any(info[name][2].upper() != "TEXT" or info[name][6] for name in _REQUIRED_COLUMNS)):
+        raise MigrationRefused("source current-record layout is unsupported")
 
 
 def _write_checkpoint(path: Path, state):

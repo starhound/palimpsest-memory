@@ -10,7 +10,7 @@ from palimpsest.native_search_backends import NativeOpenSearchVectorStore
 from palimpsest.opensearch_authority import OpenSearchAuthority
 from palimpsest.sqlite_authority_import import import_current_records
 from palimpsest.sqlite_opensearch_migration import MigrationRefused, deterministic_id
-from tests.test_sqlite_authority_import import ChangingEmbeddings
+from tests.test_sqlite_authority_import import ChangingEmbeddings, corrected_store
 from tests.test_sqlite_opensearch_migration import source_db
 
 PORT = os.environ.get('PALIMPSEST_TEST_OPENSEARCH_PORT', '')
@@ -18,6 +18,51 @@ PORT = os.environ.get('PALIMPSEST_TEST_OPENSEARCH_PORT', '')
 
 @unittest.skipUnless(PORT, 'disposable OpenSearch opt-in required')
 class LiveImportTests(unittest.TestCase):
+    def test_import_preserves_correction_events_and_interval_queries(self):
+        from adapters.opensearch_revision_mcp import correction_history
+        from tests.test_opensearch_authority import Embeddings
+
+        self.assertEqual(PORT, '19273')
+        backend = NativeOpenSearchVectorStore('http://127.0.0.1:19273', 'palimpsest-import-chain-' + uuid.uuid4().hex, 2)
+        cluster = backend._request('GET', '/', root=True)
+        self.assertEqual((cluster['cluster_name'], cluster['name'], cluster['version']['distribution']),
+                         ('palimpsest-authority-contract-test', 'disposable-contract-node', 'opensearch'))
+        authority = OpenSearchAuthority(backend, Embeddings(), 'n', 'w')
+        self.assertEqual(backend._request('GET', '', allow_not_found=True)['status'], 404)
+        self.assertIs(backend._request('PUT', '', {'settings': {'index': {'knn': True,
+            'knn.derived_source.enabled': False, 'number_of_replicas': 0}}, 'mappings': authority._mapping()})['acknowledged'], True)
+
+        def cleanup():
+            self.assertEqual(backend._request('GET', '/', root=True)['cluster_uuid'], cluster['cluster_uuid'])
+            self.assertIs(backend._request('DELETE', '')['acknowledged'], True)
+            self.assertEqual(backend._request('GET', '', allow_not_found=True)['status'], 404)
+
+        self.addCleanup(cleanup)
+        with tempfile.TemporaryDirectory() as tmp:
+            source, checkpoint = Path(tmp) / 'source.db', Path(tmp) / 'checkpoint.json'
+            store, root, middle, leaf = corrected_store(source)
+            ident = deterministic_id(store.health()['database_identity'], 'n', 'w', root['id'])
+            frozen = source.read_bytes()
+            kwargs = {'checkpoint_path': checkpoint, 'allow_source_vector_cleanup': True}
+            dry = import_current_records(source, authority, dry_run=True, **kwargs)
+            self.assertEqual((dry['planned_count'], dry['planned_revision_count']), (1, 3))
+            self.assertFalse(checkpoint.exists())
+            apply = import_current_records(source, authority, **kwargs)
+            self.assertEqual((apply['verified_count'], apply['verified_revision_count'], apply['remote_count']), (1, 3, 1))
+            reopened = OpenSearchAuthority(backend, Embeddings(), 'n', 'w')
+            self.assertEqual(import_current_records(source, reopened, **kwargs), apply)
+            self.assertEqual(source.read_bytes(), frozen)
+            self.assertEqual(reopened.inspect(ident)['content'], leaf['content'])
+            events = correction_history(reopened, ident)['events']
+            self.assertEqual([event['request_id'] for event in events], ['correction 1', 'correction 2'])
+            self.assertEqual([event['event_id'] for event in events],
+                             [row['correction_event_id'].replace('-', '') for row in (middle, leaf)])
+            point = reopened.search('copper orchid', as_of='2026-02-01T00:00:00Z')
+            self.assertEqual([(r['id'], r['revision']) for r in point], [(ident, 2)])
+            interval = reopened.search('copper orchid', overlap_start='2026-01-02T00:00:00Z',
+                                      overlap_end='2026-02-01T00:00:00Z')
+            self.assertEqual([(r['id'], r['revision']) for r in interval], [(ident, 1)])
+
     def test_import_replay_and_authority_read(self):
         self.assertTrue(PORT.isascii() and PORT.isdecimal() and 1 <= int(PORT) <= 65535)
         index = 'palimpsest-import-' + uuid.uuid4().hex
