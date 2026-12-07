@@ -5,9 +5,12 @@ The authority fixture delivers candidates, not OpenSearch analyzer or kNN rankin
 import json
 import tempfile
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
+from unittest.mock import patch
 
 from benchmarks import bench_authority_retrieval as bench
+from benchmarks import bench_authority_retrieval_heldout as heldout
 from benchmarks.bench_authority_retrieval_heldout import FIXTURE, REPEATS, K
 from palimpsest.opensearch_authority import OpenSearchAuthority
 from tests.test_opensearch_authority import OpenSearchFixture
@@ -77,6 +80,24 @@ class HeldoutRetrievalTests(unittest.TestCase):
         store.initialize()
         self.assert_quality(bench.evaluate_common(store, self.fixture, self.by_content, K, REPEATS,
                                                 authority=True))
+
+    def test_heldout_scoring_reports_both_backends_without_claiming_stale_delivery(self):
+        @contextmanager
+        def authority_fixture(*, expected_version):
+            self.assertEqual(expected_version, heldout.OPENSEARCH_VERSION)
+            store = OpenSearchAuthority(RefreshLagFixture(), bench.TokenHashEmbedder(), bench.NAMESPACE, 'heldout')
+            store.initialize()
+            yield store, {}
+
+        with patch.object(bench, 'disposable_authority', authority_fixture):
+            report = heldout.run_live()
+        self.assert_quality(report['sqlite']['common'])
+        self.assert_quality(report['authority']['common'])
+        self.assertEqual(report['configuration']['sqlite'], 'Store.search_hybrid')
+        self.assertEqual(report['configuration']['authority'], 'OpenSearchAuthority.search')
+        self.assertEqual([case['id'] for case in report['sqlite']['common']['cases']],
+                         [case['id'] for case in report['authority']['common']['cases']])
+        self.assertIs(report['stale_candidate_delivery_verified'], False)
 
     def test_replacement_requires_current_candidate_sequence(self):
         backend = RefreshLagFixture()

@@ -2,7 +2,8 @@
 
 Run from the repo: python -m benchmarks.bench_authority_retrieval_heldout --live
 Uses the same fixed loopback endpoint, index settings and ownership checks as v1.
-Default scoring waits for refresh and does not demonstrate stale delivery.
+Default scoring compares SQLite with OpenSearch after refresh; it does not
+demonstrate stale delivery.
 Use --stale-probe to measure real search/readback divergence separately.
 """
 import argparse
@@ -10,6 +11,8 @@ import hashlib
 import json
 import os
 import subprocess
+import tempfile
+from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
@@ -120,14 +123,19 @@ def run_live(*, stale_probe=False):
         'fixture': {'file': FIXTURE.name, 'version': fixture['version'],
                     'sha256': hashlib.sha256(frozen).hexdigest()},
         'base_revision': revision,
-        'configuration': {'k': K, 'repeats': REPEATS, 'authority': 'OpenSearchAuthority.search'},
-        'method': 'First ranking per case is scored; all rankings and search-call timings are retained.',
+
         'authority': {'status': 'live', **identity, 'index_cleanup_verified': True, **authority_result},
         'stale_candidate_delivery_verified': stale_probe,
         **evidence,
     }
-    if stale_probe:
-        del report['configuration'], report['method']
+    if not stale_probe:
+        with tempfile.TemporaryDirectory(prefix='.heldout-live-', dir=bench.ROOT) as tmp:
+            sqlite_store = bench.sqlite_store(Path(tmp) / 'heldout.sqlite3', 'heldout')
+            sqlite = bench.evaluate_common(sqlite_store, fixture, by_content, K, REPEATS)
+        report['sqlite'] = {'common': sqlite}
+        report['configuration'] = {'k': K, 'repeats': REPEATS, 'sqlite': 'Store.search_hybrid',
+                                   'authority': 'OpenSearchAuthority.search'}
+        report['method'] = 'First ranking per case is scored; all rankings and search-call timings are retained.'
     return report
 
 
