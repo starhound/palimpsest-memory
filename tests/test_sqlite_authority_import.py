@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 from palimpsest.embedding_provider import EmbeddingBatch
 from palimpsest.opensearch_authority import OpenSearchAuthority
+from palimpsest.research import ResearchLayer
 from palimpsest.sqlite_authority_import import import_current_records
 from palimpsest.sqlite_opensearch_migration import MigrationRefused, deterministic_id
 from palimpsest.store import Store
@@ -157,6 +158,30 @@ class ImportTests(unittest.TestCase):
         self.backend.documents[ident]['_source']['correction_events'][0]['actor'] = 'different actor'
         with self.assertRaisesRegex(MigrationRefused, 'final readback mismatch'):
             run_chain()
+
+    def test_store_due_retention_hold_refuses_dry_run_and_apply(self):
+        self.source.unlink()
+        store, _, _, fact = corrected_store(self.source)
+        self.assertEqual(fact['provenance_status'], 'verified')
+
+        def run_store_import(**kwargs):
+            return self.run_import(allow_source_vector_cleanup=True, **kwargs)
+
+        # The same verified fact and scope are admissible before adding retention.
+        self.assertEqual(run_store_import(dry_run=True)['planned_count'], 1)
+        self.assertFalse(self.checkpoint.exists())
+        sequence = self.backend.next_sequence
+        expires_at = '2026-01-02T00:00:00Z'
+        self.assertEqual(ResearchLayer(store).set_retention(fact['id'], expires_at, policy='hold'),
+                         {'fact_id': fact['id'], 'expires_at': expires_at, 'policy': 'hold'})
+
+        for dry_run in (True, False):
+            with self.subTest(dry_run=dry_run):
+                with self.assertRaisesRegex(MigrationRefused, 'outside.*migration scope'):
+                    run_store_import(dry_run=dry_run)
+                self.assertEqual(self.backend.documents, {})
+                self.assertEqual(self.backend.next_sequence, sequence)
+                self.assertFalse(self.checkpoint.exists())
 
     def test_store_unrepresented_state_refused_before_any_writes(self):
         self.source.unlink()
