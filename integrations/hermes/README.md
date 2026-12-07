@@ -4,6 +4,14 @@ This directory owns the native Palimpsest memory provider and its host setup. `p
 
 The provider is bundled in the Palimpsest wheel; this directory is not advertised as a separately published Hermes package. Never distribute profile state or credentials with provider files.
 
+## Gateway receipt compatibility boundary
+
+The isolated host fixture's settlement observer is test-only. It receives a `LaunchCandidate` with a replay identity (owner profile, admission, original DM receipt), but the receipt contains only a text digest, not the original input. The observer is not a provider callback and cannot drive the CLI capture hook. Do not substitute the current event or the session transcript for the original input.
+
+Before enabling any gateway capture, a supported host API must deliver a confirmed completion bound to the owning profile and the exact original DM text (verified against the receipt digest). An integration must reject non-explicit requests, use the exact replay identity rather than an attempt generation for deduplication, and keep automatic consent off unless the scoped writer has an explicit current grant. No gateway capture is installed or enabled here.
+
+Run `python -m unittest tests.test_hermes_gateway_receipt_boundary` from the repository root. Set `PALIMPSEST_HERMES_RECEIPT_FIXTURE` to the isolated host checkout to also inspect the fixture's field contract. That check reads source without executing it or contacting an authority; the CLI callback compatibility check runs without the host fixture.
+
 ## Automatic turn capture
 
 On a fresh primary CLI session, the installed provider binds Hermes's completed-turn callback to its profile-scoped OpenSearch authority. This is not enabled for gateway, cron, forks, or subagents. Installation and `auto_approve_background` do not grant capture consent.
