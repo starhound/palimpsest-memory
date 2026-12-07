@@ -37,6 +37,7 @@ from __future__ import annotations
 import json
 import re
 from collections.abc import Mapping
+from contextlib import contextmanager
 from copy import copy
 from dataclasses import dataclass, replace
 from hashlib import sha256
@@ -361,8 +362,8 @@ class OpenSearchDocumentRuntime:
             raise LookupError("document is not visible")
         return {"source_id": handle.source_id, **self._summary(document_id, rows[0]), "content": rows[0]["content"]}
 
-    def sync_source(self, principal, source_id, *, checkpoint_history=False):
-        """Run one bounded Git refresh; only a granted native writer may invoke it."""
+    @contextmanager
+    def _locked_sync_journal(self, principal, source_id, *, checkpoint_history=False):
         handle = self.resolve_source(principal, source_id)
         source = self._resolve_handle(principal, handle)
         if principal.role not in {"read-write", "admin"}:
@@ -374,7 +375,23 @@ class OpenSearchDocumentRuntime:
             binding = _hash(source.config_identity, source.authority._identity)
             with maintain_git_sync(self._sync_state_dir, source.authority.backend.index, binding,
                                    history=checkpoint_history) as journal:
-                return self._sync_locked(source, journal, binding)
+                yield source, journal, binding
+
+    def read_sync_history(self, principal, source_id):
+        """Return bounded verified plan receipts, not runs or live index contents.
+
+        Trusted Python callers must pass a Principal authenticated by the native
+        credential registry for this workspace, not one built from request data.
+        """
+        with self._locked_sync_journal(principal, source_id) as (source, journal, _):
+            completed = journal.completed_history()
+            source.authority.verify()
+            return completed
+
+    def sync_source(self, principal, source_id, *, checkpoint_history=False):
+        """Run one bounded Git refresh; only a granted native writer may invoke it."""
+        with self._locked_sync_journal(principal, source_id, checkpoint_history=checkpoint_history) as locked:
+            return self._sync_locked(*locked)
 
     def _sync_locked(self, source, journal, binding):
         base = source.checkpoint

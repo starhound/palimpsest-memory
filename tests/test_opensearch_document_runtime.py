@@ -590,6 +590,87 @@ class DocumentRuntimeTests(GitFixture):
             runtime.sync_source(ACTOR, SOURCE)
         self.assertEqual(json.loads(slot.read_text()), envelope)
 
+    def test_operator_history_reads_legacy_and_retains_only_verified_plans(self):
+        from dataclasses import asdict
+
+        runtime = self.runtime()
+        runtime.initialize()
+        (self.repo / "a.txt").write_text("Synthetic document", encoding="utf-8")
+        first = self.snapshot()
+        runtime.sync_source(ACTOR, SOURCE)
+        (slot,) = self.sync_state.glob("*.json")
+        expected = json.loads(slot.read_bytes())
+        self.assertEqual(expected.pop("phase"), "confirmed")
+
+        def check_history(operator):
+            before = slot.read_bytes()
+            self.backend.calls.clear()
+            with patch("subprocess.Popen", side_effect=AssertionError("history invoked Git")):
+                receipts = operator.read_sync_history(ACTOR, SOURCE)
+            self.assertEqual(tuple(map(asdict, receipts)), (expected,))
+            self.assertEqual(slot.read_bytes(), before)
+            self.assertTrue(self.backend.calls)
+            self.assertTrue(all(method == "GET" and path in ("/", "")
+                                for _, method, path, _ in self.backend.calls))
+
+        check_history(runtime)
+        with runtime._locked_sync_journal(ACTOR, SOURCE):
+            with self.assertRaisesRegex(RuntimeError, "another maintainer holds the Git sync lock"):
+                self.runtime().read_sync_history(ACTOR, SOURCE)
+        (self.repo / "a.txt").write_text("Second synthetic document", encoding="utf-8")
+        second = self.snapshot(first)
+        maintainer = self.runtime(self.config(self.index, indexed_commit=first))
+        with patch("adapters.opensearch_document_runtime._DocumentAuthority.sync",
+                   side_effect=RuntimeError("interrupted before ingest")):
+            with self.assertRaisesRegex(RuntimeError, "interrupted before ingest"):
+                maintainer.sync_source(ACTOR, SOURCE, checkpoint_history=True)
+        active = json.loads(slot.read_bytes())["active"]
+        self.assertEqual((active["phase"], active["target"]), ("pending", second))
+        check_history(maintainer)
+
+    def test_operator_history_denial_precedes_index_and_journal_access(self):
+        runtime = self.runtime()
+        with patch("adapters.opensearch_document_runtime.maintain_git_sync") as journal:
+            for principal, source in ((ACTOR, "unknown"), (replace(ACTOR, deployment="other"), SOURCE),
+                                      (replace(ACTOR, role="agent"), SOURCE)):
+                with self.subTest(source=source, principal=principal), self.assertRaises(PermissionError):
+                    runtime.read_sync_history(principal, source)
+            journal.assert_not_called()
+        self.assertEqual(self.backend.calls, [])
+
+    def test_operator_history_refuses_index_replacement_after_decoding(self):
+        from adapters.opensearch_document_checkpoint import _Journal
+
+        runtime = self.runtime()
+        runtime.initialize()
+        (self.repo / 'a.txt').write_text('Synthetic document', encoding='utf-8')
+        self.snapshot()
+        runtime.sync_source(ACTOR, SOURCE)
+        self.assertEqual(len(runtime.read_sync_history(ACTOR, SOURCE)), 1)
+        fixture = self.backend.indexes[self.index]
+        request = fixture._request
+        read_history = _Journal.completed_history
+        decoded = False
+
+        def after_decode(journal):
+            nonlocal decoded
+            receipts = read_history(journal)
+            self.assertEqual(len(receipts), 1)
+            decoded = True
+            return receipts
+
+        def replacement(method, path, *args, **kwargs):
+            response = request(method, path, *args, **kwargs)
+            if decoded and method == 'GET' and path == '':
+                response[self.index]['settings']['index']['uuid'] = 'new-index-uuid'
+            return response
+
+        with (patch.object(fixture, '_request', side_effect=replacement),
+              patch.object(_Journal, 'completed_history', after_decode)):
+            with self.assertRaisesRegex(RuntimeError, 'identity changed'):
+                runtime.read_sync_history(ACTOR, SOURCE)
+        self.assertTrue(decoded)
+
     def test_restarted_maintainer_rejects_different_index_uuid_and_source_config(self):
         runtime = self.runtime()
         runtime.initialize()
@@ -615,6 +696,10 @@ class DocumentRuntimeTests(GitFixture):
         with patch.object(fixture, "_request", side_effect=replacement):
             with self.assertRaisesRegex(ValueError, "does not match the configured source or index identity"):
                 self.runtime(config).sync_source(ACTOR, SOURCE)
+            with self.assertRaisesRegex(ValueError, "does not match the configured source or index identity"):
+                self.runtime(config).read_sync_history(ACTOR, SOURCE)
+            with self.assertRaisesRegex(RuntimeError, "identity changed"):
+                runtime.read_sync_history(ACTOR, SOURCE)
         self.assertTrue(all(method == "GET" for _, method, _, _ in self.backend.calls))
 
     def test_late_revision_collision_does_not_write_earlier_documents(self):

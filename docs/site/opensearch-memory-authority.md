@@ -633,6 +633,13 @@ writers without history enabled (including older maintainers) refuse it. Keep
 passing the flag on retries and future CLI syncs for that slot, and do not upgrade
 slots that must remain writable by legacy maintainers. Preserve the same state
 directory and lock. There is no remote history tool or automatic downgrade.
+Trusted Python operators can call `OpenSearchDocumentRuntime.read_sync_history(principal, source_id)`
+with a principal authenticated by the native credential registry. This uses
+exact source grants and a write-capable role, verifies the configured index
+identity, and reads either journal format under the same maintainer lock. It
+returns only confirmed plan receipts, not document content or refresh metrics,
+and does not invoke Git or ingest documents. It may create the local lock file
+and sync the state directory; it does not rewrite the journal or mutate OpenSearch.
 
 When serving, the granted principal can call `source_documents` and
 `source_document`. Neither tool accepts filesystem paths or Git refs. Reads
