@@ -1,8 +1,4 @@
-"""Native, scoped evidence and source-revalidation records for OpenSearch.
-
-This is a standalone parity primitive. It does not update memory adapters or
-claim a transaction across evidence and authoritative memory documents.
-"""
+"""Native scoped evidence, source revalidation, and recall provenance for OpenSearch."""
 from __future__ import annotations
 
 import hashlib
@@ -10,6 +6,24 @@ import json
 from typing import Any
 
 from .opensearch_aggregate import AggregateConflict, OpenSearchAggregate
+
+_RECALL_SCAN_LIMIT = 100
+
+
+def source_binding(row: dict[str, Any], source_id: str, namespace: str, workspace: str) -> dict[str, Any]:
+    content, revision = row.get("content"), row.get("revision")
+    if (not isinstance(source_id, str) or not source_id
+            or not isinstance(content, str) or type(revision) is not int or revision < 1
+            or row.get("status") != "active" or row.get("id") != source_id
+            or row.get("namespace") != namespace or row.get("workspace") != workspace):
+        raise ValueError("authoritative source unavailable")
+    return {"source_id": source_id, "source_hash": hashlib.sha256(content.encode("utf-8")).hexdigest(),
+            "source_version": str(revision)}
+
+
+def _saved_binding(payload: dict[str, Any]) -> dict[str, Any]:
+    return {"source_id": payload.get("source_id"), "source_hash": payload["provenance"].get("source_hash"),
+            "source_version": payload["provenance"].get("source_version")}
 
 
 def _canonical(value: Any) -> str:
@@ -59,7 +73,9 @@ class OpenSearchProvenanceService:
                 "immutable": True, "digest_verified": True}
 
     def _verified_row(self, evidence_id: str) -> dict[str, Any]:
-        row = self.aggregates.get(evidence_id)
+        return self._verify_evidence(self.aggregates.get(evidence_id))
+
+    def _verify_evidence(self, row: dict[str, Any]) -> dict[str, Any]:
         payload = row['payload']
         if (payload.get('kind') != 'evidence' or not isinstance(payload.get('provenance'), dict)
                 or not isinstance(payload.get('events'), list)
@@ -78,14 +94,99 @@ class OpenSearchProvenanceService:
         if authoritative_source is not None:
             if not isinstance(authoritative_source, dict):
                 raise ValueError("authoritative source must be an object")
-            source_binding = {"source_id": payload.get("source_id"),
-                              "source_hash": payload.get("provenance", {}).get("source_hash"),
-                              "source_version": payload.get("provenance", {}).get("source_version")}
-            if source_binding != {key: authoritative_source.get(key) for key in source_binding}:
+            binding = _saved_binding(payload)
+            if binding != {key: authoritative_source.get(key) for key in binding}:
                 raise AggregateConflict("authoritative source binding mismatch")
         return {**self._public(row), "content": payload["content"], "source": payload["source"],
                 "source_id": payload.get("source_id"), "provenance": payload["provenance"],
                 "events": payload["events"]}
+
+    def _recall_candidates(self, bindings):
+        # The existing aggregate payload is not indexed. Scan one bounded,
+        # deterministic page without projecting evidence bodies into search hits.
+        size = _RECALL_SCAN_LIMIT + 1
+        query = {"size": size, "track_total_hits": False, "query": {"bool": {"filter": [
+            {"term": {key: value}} for key, value in self.aggregates.scope.items()]}},
+            "sort": [{"resource_id": "asc"}],
+            "_source": ["namespace", "workspace", "resource_id", "payload.source_id"]}
+        result = self.backend._request("POST", "/_search?allow_partial_search_results=false", query)
+        shards = result.get("_shards") if isinstance(result, dict) else None
+        if not isinstance(shards, dict) or shards.get("failed") != 0 or result.get("timed_out") is not False:
+            raise RuntimeError("OpenSearch evidence search was incomplete")
+        envelope = result.get("hits")
+        hits = envelope.get("hits") if isinstance(envelope, dict) else None
+        if not isinstance(hits, list) or len(hits) > size:
+            raise RuntimeError("invalid evidence search hits")
+        candidates = {}
+        previous = None
+        for position, hit in enumerate(hits):
+            src = hit.get("_source") if isinstance(hit, dict) else None
+            if not isinstance(src, dict):
+                raise RuntimeError("invalid evidence search identity")
+            ident = src.get("resource_id")
+            if (hit.get("_index") != self.backend.index or any(src.get(k) != v for k, v in self.aggregates.scope.items())
+                    or not isinstance(ident, str) or hit.get("_id") != self.aggregates._doc_id(ident)
+                    or (previous is not None and ident <= previous)):
+                raise RuntimeError("invalid evidence search identity")
+            previous = ident
+            payload = src.get("payload", {})
+            if not isinstance(payload, dict):
+                raise RuntimeError("invalid evidence search projection")
+            source_id = payload.get("source_id")
+            if position < _RECALL_SCAN_LIMIT and isinstance(source_id, str) and source_id in bindings:
+                candidates[hit["_id"]] = (ident, source_id)
+        return candidates, len(hits) == size
+
+    def _recall_evidence(self, candidates):
+        if not candidates:
+            return
+        result = self.backend._request("POST", "/_mget?realtime=true", {"ids": list(candidates)})
+        docs = result.get("docs") if isinstance(result, dict) else None
+        if (not isinstance(docs, list) or len(docs) != len(candidates)
+                or any(not isinstance(doc, dict) for doc in docs)):
+            raise RuntimeError("OpenSearch evidence readback was incomplete")
+        for (doc_id, (ident, source_id)), doc in zip(candidates.items(), docs, strict=True):
+            if doc.get("_id") != doc_id or doc.get("_index") != self.backend.index or "error" in doc:
+                raise RuntimeError("invalid evidence readback identity")
+            if doc.get("found") is False:
+                continue
+            if not self.aggregates._valid(doc, ident):
+                raise RuntimeError("invalid scoped evidence readback")
+            yield self._verify_evidence(doc["_source"]), source_id
+
+    def recall_graph(self, authority, rows: list[dict[str, Any]]) -> dict[str, Any]:
+        """Return review references, not evidence bodies, verdicts, or ranking signals."""
+        if (authority.namespace, authority.workspace) != (self.namespace, self.workspace):
+            raise ValueError("provenance and authority scopes must match")
+        bindings = {row["id"]: source_binding(row, row["id"], self.namespace, self.workspace) for row in rows}
+        graph = {"version": "opensearch-source-provenance-v1", "edges": [], "truncated": False}
+        if not bindings:
+            return graph
+        self.aggregates.verify()
+        candidates, graph["truncated"] = self._recall_candidates(bindings)
+        current_sources = {}
+        edges = []
+        for evidence, source_id in self._recall_evidence(candidates):
+            payload = evidence["payload"]
+            binding = bindings[source_id]
+            if (payload["status"] != "active" or payload["stale_status"] not in ("current", "revalidated")
+                    or _saved_binding(payload) != binding):
+                continue
+            if source_id not in current_sources:
+                try:
+                    current = authority.inspect(source_id)
+                    current_sources[source_id] = source_binding(current, source_id, self.namespace, self.workspace)
+                except ValueError:
+                    current_sources[source_id] = None
+            if current_sources[source_id] != binding:
+                continue
+            edges.append({"relation": "evidence_for",
+                          "record": {"id": source_id, "revision": int(binding["source_version"]),
+                                     "content_sha256": binding["source_hash"]},
+                          "evidence": {"id": evidence["resource_id"], "revision": evidence["revision"],
+                                       "stale_status": payload["stale_status"], "review_status": "unreviewed"}})
+        self.aggregates.verify()
+        return {**graph, "edges": edges}
 
     def list(self, *, limit: int = 50, after: str | None = None,
              include_ineligible: bool = False) -> dict[str, Any]:

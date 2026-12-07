@@ -168,7 +168,8 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
                         'outcome': 'confirmed', 'details': {}}, limiter=limiter)
                 except Exception:
                     raise ToolError('write confirmed but audit append failed or unconfirmed; inspect before retrying') from None
-            outcome = 'empty' if operation in ('prefetch','search') and not result else 'ok'
+            results = result.get('results') if isinstance(result, dict) else result
+            outcome = 'empty' if operation in ('prefetch','search') and not results else 'ok'
             if audit is not None:
                 confirmed = {**audit, 'phase': 'confirmed'}
                 # Attribution result IDs are private receipt handles, not audit record IDs.
@@ -211,16 +212,21 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
     async def memory_search_hybrid(query: str, limit: StrictInt = 5, prefetch: bool = False,
                                    as_of: str | None = None, overlap_start: str | None = None,
                                    overlap_end: str | None = None) -> dict:
-        """Recall current memories or select retained revisions by an instant or interval."""
+        """Recall memories; current recall includes evidence references if configured."""
         if not 1 <= limit <= 20:
             raise ToolError('limit must be 1 through 20')
         if prefetch:
             limit = min(8, limit)
-        search = partial(store.search, as_of=as_of, overlap_start=overlap_start, overlap_end=overlap_end)
-        rows = await run(search, query, limit, operation='prefetch' if prefetch else 'search')
-        return {'results': rows, 'retrieval_status': 'supported' if rows else 'insufficient_evidence',
-                'abstention_reason': None if rows else 'no_eligible_evidence',
-                'retrieval_metadata_version': 'opensearch-authority-v1', 'as_of': as_of}
+        def recall():
+            rows = store.search(query, limit, as_of=as_of, overlap_start=overlap_start, overlap_end=overlap_end)
+            response = {'results': rows, 'retrieval_status': 'supported' if rows else 'insufficient_evidence',
+                        'abstention_reason': None if rows else 'no_eligible_evidence',
+                        'retrieval_metadata_version': 'opensearch-authority-v1', 'as_of': as_of}
+            if provenance_service is not None and as_of is None and overlap_start is None and overlap_end is None:
+                response['source_provenance'] = provenance_service.recall_graph(store, rows)
+            return response
+
+        return await run(recall, operation='prefetch' if prefetch else 'search')
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
     async def memory_browse(limit: StrictInt = 20, offset: StrictInt = 0) -> dict:

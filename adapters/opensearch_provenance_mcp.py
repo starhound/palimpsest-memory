@@ -1,27 +1,17 @@
 """Authenticated MCP registration for scoped OpenSearch evidence operations."""
 from __future__ import annotations
 
-import hashlib
 from functools import partial
 
 from mcp.types import ToolAnnotations
 from pydantic import StrictInt
 
+from palimpsest.opensearch_provenance import source_binding
+
 
 def _binding(authority, source_id: str) -> dict:
     """Resolve an active source from authority; never trust caller-supplied state."""
-    row = authority.inspect(source_id)
-
-    content = row.get("content")
-    revision = row.get("revision")
-    if (not isinstance(content, str) or type(revision) is not int or revision < 1
-            or row.get("status") != "active" or row.get("id") != source_id
-            or row.get("namespace") != authority.namespace
-            or row.get("workspace") != authority.workspace):
-        raise ValueError("authoritative source unavailable")
-    return {"source_id": source_id,
-            "source_hash": hashlib.sha256(content.encode("utf-8")).hexdigest(),
-            "source_version": str(revision)}
+    return source_binding(authority.inspect(source_id), source_id, authority.namespace, authority.workspace)
 
 
 def _require_current(authority, source_id, source_hash, source_version):
