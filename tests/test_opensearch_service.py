@@ -17,7 +17,9 @@ from contracts.operations import (
     UnsupportedArgument,
 )
 from palimpsest.native_search_backends import NativeOpenSearchVectorStore
+from palimpsest.opensearch_aggregate import OpenSearchAggregate
 from palimpsest.opensearch_authority import OpenSearchAuthority
+from palimpsest.opensearch_literal_bsc import OpenSearchLiteralBSC
 from palimpsest.opensearch_service import (
     AuthorityPrincipal,
     AuthorityUnavailable,
@@ -25,10 +27,12 @@ from palimpsest.opensearch_service import (
     RevisionConflict,
 )
 from tests.test_opensearch_authority import Embeddings, OpenSearchFixture
+from tests.test_opensearch_literal_bsc import SearchFixture
+from tests.test_opensearch_retention_receipt import ReceiptFixture
 
 _NAMESPACE, _WORKSPACE = 'service-contract', 'synthetic'
 _READ = AuthorityPrincipal(_NAMESPACE, _WORKSPACE, 'read')
-_WRITE = AuthorityPrincipal(_NAMESPACE, _WORKSPACE, 'write')
+_WRITE = AuthorityPrincipal(_NAMESPACE, _WORKSPACE, 'write', principal_id='fixture-writer')
 _CREATE = {'content': 'Copper Orchid is a synthetic project.', 'source': 'fixture',
            'request_id': 'fixture-create', 't_valid': '2024-01-01T00:00:00Z'}
 
@@ -84,6 +88,58 @@ def _exercise_lifecycle(test, service, reopen):
     return ident
 
 
+def _exercise_correction(test, service, reopen):
+    ident = service.dispatch('remember', {**_CREATE, 'request_id': 'correction-create'}, _WRITE)['id']
+    args = {'id': ident, 'content': 'Copper Orchid changed.', 'source': 'correction',
+            'expected_revision': 1, 'request_id': ' synthetic/correction ', 't_valid': '2024-02-01T00:00:00Z'}
+    writer = AuthorityPrincipal(_NAMESPACE, _WORKSPACE, 'write', principal_id='synthetic-writer')
+    other = AuthorityPrincipal(_NAMESPACE, _WORKSPACE, 'write', principal_id='other-writer')
+    corrected = service.dispatch('memory_correct', args, writer)
+    fresh = reopen()
+    test.assertEqual(fresh.dispatch('correct', args, writer), corrected)
+    with test.assertRaises(RevisionConflict):
+        fresh.dispatch('correct', args, other)
+    with test.assertRaises(RevisionConflict):
+        fresh.dispatch('correct', {**args, 'content': 'different'}, writer)
+    history = fresh.dispatch('memory_correction_history', {'id': ident, 'limit': 1}, _READ)
+    test.assertEqual((history['contract_version'], history['fact_id'], history['chain_root']),
+                     ('correction-lineage-v1', ident, ident))
+    test.assertEqual((history['event_count'], history['truncated']), (1, False))
+    event, = history['events']
+    test.assertEqual((event['actor'], event['request_id']), ('synthetic-writer', args['request_id']))
+    fresh.dispatch('correct', {**args, 'content': 'Copper Orchid changed again.', 'expected_revision': 2,
+                               'request_id': 'second-correction', 't_valid': '2024-03-01T00:00:00Z'}, writer)
+    with test.assertRaises(RevisionConflict):
+        fresh.dispatch('correct', args, writer)
+    bounded = fresh.dispatch('correction_history', {'id': ident, 'limit': 1}, _READ)
+    test.assertEqual((bounded['event_count'], bounded['truncated']), (2, True))
+    test.assertEqual([item['event_id'] for item in bounded['events']], [event['event_id']])
+    fresh.dispatch('forget', {'id': ident, 'expected_revision': 3}, writer)
+    with test.assertRaises(ContractError):
+        fresh.dispatch('correction_history', {'id': ident}, _READ)
+
+
+def _exercise_retention(test, service, reopen):
+    args = {**_CREATE, 'request_id': 'retention-create'}
+    ident = service.dispatch('remember', args, _WRITE)['id']
+    expiry = '2024-03-01T00:00:00Z'
+    test.assertEqual(service.dispatch('memory_set_retention', {'id': ident, 'expires_at': expiry,
+                                                               'expected_revision': 1}, _WRITE),
+                     {'id': ident, 'expires_at': expiry, 'revision': 2})
+    preview = service.dispatch('memory_retention_preview', {'now': '2024-03-02T00:00:00Z'}, _READ)
+    test.assertEqual(preview['items'], [{'id': ident, 'expires_at': expiry, 'revision': 2}])
+    execute = {key: preview[key] for key in ('now', 'policy_version', 'preview_hash')}
+    execute.update(confirmed=True, request_id=' synthetic/retention ')
+    applied = {'status': 'applied', 'request_id': execute['request_id'], 'counts': {'tombstoned': 1}}
+    test.assertEqual(service.dispatch('memory_retention_execute', execute, _WRITE), applied)
+    fresh = reopen()
+    test.assertEqual(fresh.dispatch('retention_execute', execute, _WRITE), applied)
+    receipt = fresh.dispatch('memory_retention_receipt', {'request_id': execute['request_id']}, _READ)
+    test.assertEqual((receipt['status'], receipt['counts'], receipt['receipts']),
+                     ('applied', {'tombstoned': 1, 'expected': 1}, [{'id': ident, 'expires_at': expiry, 'revision': 3}]))
+    test.assertNotIn(args['content'], json.dumps(receipt))
+
+
 class OpenSearchServiceTests(unittest.TestCase):
     def setUp(self):
         self.backend, self.embedder = OpenSearchFixture(), Embeddings()
@@ -101,6 +157,63 @@ class OpenSearchServiceTests(unittest.TestCase):
             self.assertEqual(set(self.backend.documents[ident]['_source']),
                              {'namespace', 'workspace', 'state', 'revision', 'updated_at'})
 
+    def test_correction_replay_and_history_survive_reopen(self):
+        with patch('sqlite3.connect', side_effect=AssertionError('must not open SQLite')):
+            _exercise_correction(self, self.service, lambda: OpenSearchService(self.make_authority()))
+
+    def test_correction_history_does_not_require_mcp_adapter(self):
+        record = self.service.dispatch('remember', _CREATE, _WRITE)
+        with patch.dict('sys.modules', {'adapters.opensearch_revision_mcp': None}):
+            result = self.service.dispatch('correction_history', {'id': record['id']}, _READ)
+        self.assertEqual(result['events'], [])
+
+    def test_retention_preview_execute_and_receipt_survive_reopen(self):
+        self.backend = ReceiptFixture()
+        self.authority = self.make_authority()
+        self.authority.initialize()
+        with patch('sqlite3.connect', side_effect=AssertionError('must not open SQLite')):
+            def reopen():
+                return OpenSearchService(self.make_authority())
+
+            _exercise_retention(self, reopen(), reopen)
+
+    def test_literal_bsc_is_explicit_and_uses_the_transport_result_shape(self):
+        with patch('sqlite3.connect', side_effect=AssertionError('must not open SQLite')):
+            repo = OpenSearchAggregate(SearchFixture(), _NAMESPACE, _WORKSPACE)
+            repo.initialize()
+            bsc = OpenSearchLiteralBSC(repo, self.authority)
+            with self.assertRaises(ValueError):
+                OpenSearchService(self.make_authority(), literal_bsc=bsc)
+            service = OpenSearchService(self.authority, literal_bsc=bsc)
+            ident = service.dispatch('remember', _CREATE, _WRITE)['id']
+            put = {'subject': 'Orchid', 'relation': 'owner', 'value': 'Mira', 'dimensions': 256,
+                   'memory_id': ident, 'request_id': 'fixture-bsc'}
+            query = {'subject': 'Orchid', 'relation': 'owner', 'candidates': ['Mira'], 'dimensions': 256}
+            with (patch.object(self.backend, '_request') as source, patch.object(repo.backend, '_request') as aggregate):
+                with self.assertRaises(AuthorizationError):
+                    service.dispatch('memory_bsc_put_association', put, _READ)
+                with self.assertRaises(ContractError):
+                    service.dispatch('memory_bsc_query_association', {**query, 'candidates': [True]}, _READ)
+                with self.assertRaises(UnknownOperation):
+                    self.service.dispatch('memory_bsc_query_association', query, _READ)
+                repo.scope['workspace'] = 'other'
+                try:
+                    with self.assertRaises(AuthorizationError):
+                        service.dispatch('memory_bsc_query_association', query, _READ)
+                finally:
+                    repo.scope['workspace'] = _WORKSPACE
+                source.assert_not_called()
+                aggregate.assert_not_called()
+            first = service.dispatch('memory_bsc_put_association', put, _WRITE)
+            self.assertEqual(service.dispatch('memory_bsc_put_association', put, _WRITE), first)
+            self.assertEqual(service.dispatch('memory_bsc_query_association', query, _READ),
+                             {'result': [['Mira', 1.0]]})
+            seq = service.dispatch('bsc_put_sequence', {'items': ['one', 'two'], 'dimensions': 256}, _WRITE)
+            result = service.dispatch('bsc_query_sequence', {'sequence': ['one', 'two'], 'dimensions': 256}, _READ)
+            self.assertEqual(result['result'][0]['id'], seq['id'])
+            service.dispatch('forget', {'id': ident, 'expected_revision': 1}, _WRITE)
+            self.assertEqual(service.dispatch('memory_bsc_query_association', query, _READ), {'result': []})
+
     def test_refusals_never_reach_backend_or_embedder(self):
         dispatch = self.service.dispatch
         cases = [
@@ -110,6 +223,16 @@ class OpenSearchServiceTests(unittest.TestCase):
             (AuthorizationError, 'usage', {}, AuthorityPrincipal(_NAMESPACE, 'global', 'read')),
             (AuthorizationError, 'inspect', {'id': 'a' * 32}, AuthorityPrincipal(_NAMESPACE, _WORKSPACE, 'admin')),
             (AuthorizationError, 'remember', _CREATE, _READ),
+            (AuthorizationError, 'set_retention', {}, _READ),
+            (AuthorizationError, 'retention_execute', {}, _READ),
+            (AuthorizationError, 'correct', {'id': 'a' * 32, 'source': 'fixture', 'content': 'fixture',
+                                             'expected_revision': 1}, AuthorityPrincipal(_NAMESPACE, _WORKSPACE, 'write')),
+            (UnsupportedArgument, 'correct', {'actor': 'request-supplied'}, _WRITE),
+            (UnsupportedArgument, 'correction_history', {'id': 'a' * 32, 'workspace': 'other'}, _READ),
+            (ContractError, 'correction_history', {'id': 'a' * 32, 'limit': True}, _READ),
+            (ContractError, 'retention_execute', {'now': '2024-03-02T00:00:00Z',
+                                                'policy_version': 'opensearch-retention-v1', 'preview_hash': 'a' * 64,
+                                                'confirmed': False, 'request_id': 'retention-denied'}, _WRITE),
             (UnknownOperation, 'backup', {}, _WRITE),
             (UnknownOperation, 'memory_list_facts', {}, _READ),
             (UnknownOperation, [], {}, _READ),
@@ -232,28 +355,51 @@ class OpenSearchServiceTests(unittest.TestCase):
 class LiveOpenSearchServiceTests(unittest.TestCase):
     def test_core_lifecycle_and_payload_free_readback(self):
         index = 'palimpsest-service-contract-' + uuid4().hex
-        backend = NativeOpenSearchVectorStore('http://127.0.0.1:19273', index, 2)
-        root = backend._request('GET', '/', root=True)
-        self.assertEqual(root.get('cluster_name'), 'palimpsest-authority-contract-test')
-        self.assertEqual(root.get('version', {}).get('distribution'), 'opensearch')
-        template = '/_index_template/' + index
+        def disposable_backend(index):
+            backend = NativeOpenSearchVectorStore('http://127.0.0.1:19273', index, 2)
+            root = backend._request('GET', '/', root=True)
+            self.assertEqual(root.get('cluster_name'), 'palimpsest-authority-contract-test')
+            self.assertEqual(root.get('version', {}).get('distribution'), 'opensearch')
+            template = '/_index_template/' + index
 
-        def cleanup(path, *, root=False):
-            backend._request('DELETE', path, root=root, allow_not_found=True)
-            self.assertEqual(backend._request('GET', path, root=root, allow_not_found=True)['status'], 404)
+            def cleanup(path, *, root=False):
+                backend._request('DELETE', path, root=root, allow_not_found=True)
+                self.assertEqual(backend._request('GET', path, root=root, allow_not_found=True)['status'], 404)
 
-        self.addCleanup(cleanup, template, root=True)
-        self.assertIs(backend._request('PUT', template, {
-            'index_patterns': [index], 'template': {'settings': {'number_of_replicas': 0}},
-        }, root=True)['acknowledged'], True)
-        self.addCleanup(cleanup, '')
+            self.addCleanup(cleanup, template, root=True)
+            self.assertIs(backend._request('PUT', template, {
+                'index_patterns': [index], 'template': {'settings': {'number_of_replicas': 0}},
+            }, root=True)['acknowledged'], True)
+            self.addCleanup(cleanup, '')
+            return backend
+
+        backend = disposable_backend(index)
 
         def authority():
             return OpenSearchAuthority(backend, Embeddings(), _NAMESPACE, _WORKSPACE)
 
+        def reopen():
+            return OpenSearchService(authority())
+
         with patch('sqlite3.connect', side_effect=AssertionError('must not open SQLite')):
             authority().initialize()
-            ident = _exercise_lifecycle(self, OpenSearchService(authority()), lambda: OpenSearchService(authority()))
+            service = reopen()
+            ident = _exercise_lifecycle(self, service, reopen)
+            _exercise_correction(self, service, reopen)
+            _exercise_retention(self, service, reopen)
             persisted = backend._request('GET', '/_doc/' + ident)['_source']
             self.assertEqual(set(persisted), {'namespace', 'workspace', 'state', 'revision', 'updated_at'})
             self.assertEqual((persisted['state'], persisted['revision']), ('forgotten', 3))
+            source = authority()
+            repo = OpenSearchAggregate(disposable_backend(index + '-literal'), _NAMESPACE, _WORKSPACE)
+            repo.initialize()
+            literal = OpenSearchService(source, literal_bsc=OpenSearchLiteralBSC(repo, source))
+            record = literal.dispatch('remember', {**_CREATE, 'request_id': 'bsc-source'}, _WRITE)['id']
+            put = {'subject': 'Orchid', 'relation': 'owner', 'value': 'Mira', 'memory_id': record,
+                   'dimensions': 256, 'request_id': 'live-bsc'}
+            query = {'subject': 'Orchid', 'relation': 'owner', 'candidates': ['Mira'], 'dimensions': 256}
+            first = literal.dispatch('bsc_put_association', put, _WRITE)
+            self.assertEqual(literal.dispatch('bsc_put_association', put, _WRITE), first)
+            self.assertEqual(literal.dispatch('bsc_query_association', query, _READ), {'result': [['Mira', 1.0]]})
+            literal.dispatch('forget', {'id': record, 'expected_revision': 1}, _WRITE)
+            self.assertEqual(literal.dispatch('bsc_query_association', query, _READ), {'result': []})

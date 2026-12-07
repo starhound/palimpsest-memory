@@ -79,8 +79,11 @@ class AuthorityClientTests(unittest.TestCase):
 
     def test_read_only_client_cannot_dispatch_a_write(self):
         with authority_fixture() as (url, calls):
-            with self.assertRaises(AuthorityClientError):
-                self.client(url, write=None).call('memory_forget', {'id': 'x', 'expected_revision': 1})
+            client = self.client(url, write=None)
+            for tool in ('memory_forget', 'memory_set_retention', 'memory_retention_execute',
+                         'memory_bsc_put_association', 'memory_bsc_put_sequence', 'memory_bsc_rebuild'):
+                with self.subTest(tool=tool), self.assertRaises(AuthorityClientError):
+                    client.call(tool, {})
             self.assertFalse(calls)
 
     def test_redirect_is_refused_without_forwarding_secret(self):
@@ -102,13 +105,20 @@ class AuthorityClientTests(unittest.TestCase):
             if error.name in {'mcp', 'uvicorn'}:
                 self.skipTest('install the MCP extra to exercise the real HTTP envelope')
             raise
+        from palimpsest.opensearch_aggregate import OpenSearchAggregate
         from palimpsest.opensearch_authority import OpenSearchAuthority
-        from tests.test_opensearch_authority import Embeddings, OpenSearchFixture
+        from palimpsest.opensearch_literal_bsc import OpenSearchLiteralBSC
+        from tests.test_opensearch_authority import Embeddings
+        from tests.test_opensearch_literal_bsc import SearchFixture
+        from tests.test_opensearch_retention_receipt import ReceiptFixture
 
         scope = ('agent/default', 'profile')
-        store = OpenSearchAuthority(OpenSearchFixture(), Embeddings(), *scope)
+        store = OpenSearchAuthority(ReceiptFixture(), Embeddings(), *scope)
         store.initialize()
-        app = create_authority_app(store, AuthorityCredentials('r' * 32, 'w' * 32, scope[1]))
+        repo = OpenSearchAggregate(SearchFixture(), *scope)
+        repo.initialize()
+        app = create_authority_app(store, AuthorityCredentials('r' * 32, 'w' * 32, scope[1]),
+                                   literal_bsc=OpenSearchLiteralBSC(repo, store))
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as listener:
             listener.bind(('127.0.0.1', 0))
             host, port = listener.getsockname()
@@ -143,11 +153,31 @@ class AuthorityClientTests(unittest.TestCase):
                 self.assertIn(record, [row['id'] for row in client.call('memory_search_hybrid', {
                     'query': 'Tin Petal', 'prefetch': True})['results']])
                 correction = {'id': record, 'expected_revision': 1, 'content': 'Tin Petal is an isolated fixture.',
-                              'source': 'host-integration-test'}
-                self.assertEqual(client.call('memory_correct', correction)['revision'], 2)
+                              'source': 'host-integration-test', 'request_id': 'correction-http-fixture'}
+                corrected = client.call('memory_correct', correction)
+                self.assertEqual(corrected['revision'], 2)
+                self.assertEqual(client.call('memory_correct', correction), corrected)
                 with self.assertRaises(AuthorityClientError):
-                    client.call('memory_correct', correction)
-                self.assertEqual(client.call('memory_forget', {'id': record, 'expected_revision': 2})['status'], 'deleted')
+                    client.call('memory_correct', {**correction, 'content': 'different'})
+                history = client.correction_history(record)
+                self.assertEqual([(e['request_id'], e['actor']) for e in history['events']],
+                                 [('correction-http-fixture', 'authority-writer')])
+                put = {'subject': 'Tin Petal', 'relation': 'owner', 'value': 'Mira',
+                       'dimensions': 256, 'memory_id': record, 'request_id': 'http-bsc'}
+                projection = client.call('memory_bsc_put_association', put)
+                self.assertEqual(client.call('memory_bsc_put_association', put), projection)
+                query = {'subject': 'Tin Petal', 'relation': 'owner', 'candidates': ['Mira'], 'dimensions': 256}
+                self.assertEqual(client.call('memory_bsc_query_association', query), {'result': [['Mira', 1.0]]})
+                seq = client.call('memory_bsc_put_sequence', {'items': ['one', 'two'], 'dimensions': 256})
+                matched = client.call('memory_bsc_query_sequence', {'sequence': ['one', 'two'], 'dimensions': 256})
+                self.assertEqual(matched['result'][0]['id'], seq['id'])
+                client.set_retention(record, expires_at='2024-01-01T00:00:00Z', expected_revision=2)
+                self.assertEqual(client.call('memory_bsc_query_association', query), {'result': []})
+                preview = client.retention_preview(now='2024-01-02T00:00:00Z')
+                execution = {key: preview[key] for key in ('now', 'policy_version', 'preview_hash')}
+                execution.update(confirmed=True, request_id='retention-http-fixture')
+                self.assertEqual(client.retention_execute(**execution)['counts'], {'tombstoned': 1})
+                self.assertEqual(client.retention_receipt(execution['request_id'])['status'], 'applied')
                 self.assertFalse(client.call('memory_search_hybrid', {'query': 'Tin Petal'})['results'])
             finally:
                 if sqlite_guard:

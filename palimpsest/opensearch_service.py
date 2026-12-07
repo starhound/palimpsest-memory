@@ -19,15 +19,19 @@ from contracts.operations import (
 
 from .authority_usage import AuthorityUsage
 from .opensearch_authority import SCHEMA, OpenSearchAuthority, WriteConflict
+from .opensearch_literal_bsc import OpenSearchLiteralBSC
+from .opensearch_retention_receipt import retention_receipt
+from .opensearch_revision import correction_history, inspect_retained
 
 
 @dataclass(frozen=True)
 class AuthorityPrincipal:
-    """Authenticated invocation context supplied by a trusted host, not a credential."""
+    """Trusted host context; principal_id is a stable label, never a bearer token."""
 
     namespace: str
     workspace: str
     role: str  # 'read' or 'write'; native credential adapters normalize to these roles.
+    principal_id: str | None = None
 
 
 class RevisionConflict(ContractError):
@@ -54,16 +58,34 @@ _ARGUMENTS = {
     'remember': ({'content': str, 'source': str}, {'category': str, 'request_id': _NULLABLE_TEXT,
                                                   't_valid': _NULLABLE_TEXT}),
     'correct': ({'id': str, 'content': str, 'source': str, 'expected_revision': int},
-                {'t_valid': _NULLABLE_TEXT}),
+                {'t_valid': _NULLABLE_TEXT, 'request_id': _NULLABLE_TEXT}),
+    'correction_history': ({'id': str}, {'limit': int}),
     'forget': ({'id': str, 'expected_revision': int}, {}),
+    'set_retention': ({'id': str, 'expires_at': str, 'expected_revision': int}, {}),
+    'retention_preview': ({}, {'now': _NULLABLE_TEXT, 'policy_version': str}),
+    'retention_execute': ({'now': str, 'policy_version': str, 'preview_hash': str,
+                           'confirmed': bool, 'request_id': str}, {}),
+    'retention_receipt': ({'request_id': str}, {}),
 }
-_WRITES = frozenset({'remember', 'correct', 'forget'})
+_BSC_WRITE_OPTIONS = {'memory_id': _NULLABLE_TEXT, 'dimensions': int,
+                      'expires_at': _NULLABLE_TEXT, 'request_id': _NULLABLE_TEXT}
+_LITERAL_BSC_ARGUMENTS = {
+    'bsc_put_association': ({'subject': str, 'relation': str, 'value': str},
+                            {'role': _NULLABLE_TEXT, **_BSC_WRITE_OPTIONS}),
+    'bsc_put_sequence': ({'items': list}, _BSC_WRITE_OPTIONS),
+    'bsc_query_association': ({'subject': str, 'relation': str, 'candidates': list},
+                              {'role': _NULLABLE_TEXT, 'dimensions': int}),
+    'bsc_query_sequence': ({'sequence': list}, {'dimensions': int}),
+}
+_WRITES = frozenset({'remember', 'correct', 'forget', 'set_retention', 'retention_execute',
+                     'bsc_put_association', 'bsc_put_sequence'})
+_UNMETERED = frozenset({'correction_history', 'bsc_query_association', 'bsc_query_sequence'})
 
 
-def _arguments(operation, args):
+def _arguments(schema, args):
     if not isinstance(args, dict):
         raise ContractError('args must be an object', code='invalid_args')
-    required, optional = _ARGUMENTS[operation]
+    required, optional = schema
     fields = required | optional
     if args.keys() - fields.keys():
         raise UnsupportedArgument('unsupported argument in OpenSearch authority mode')
@@ -71,7 +93,8 @@ def _arguments(operation, args):
         raise MissingArgument('missing required argument in OpenSearch authority mode')
     for key, value in args.items():
         accepted = fields[key]
-        if type(value) not in (accepted if isinstance(accepted, tuple) else (accepted,)):
+        if (type(value) not in (accepted if isinstance(accepted, tuple) else (accepted,))
+                or (accepted is list and any(type(item) is not str for item in value))):
             raise ContractError('invalid authority argument type', code='invalid_args')
     call_args = dict(args)
     if 'id' in call_args:
@@ -87,14 +110,25 @@ class OpenSearchService:
     Any other operation is refused without consulting a secondary backend.
     """
 
-    def __init__(self, authority: OpenSearchAuthority):
+    def __init__(self, authority: OpenSearchAuthority, *, literal_bsc: OpenSearchLiteralBSC | None = None):
         if not isinstance(authority, OpenSearchAuthority):
             raise TypeError('OpenSearchService requires an OpenSearchAuthority')
         self._authority = authority
         self._scope = (authority.namespace, authority.workspace)
+        self._literal_bsc = literal_bsc
         self._usage = AuthorityUsage()
         self._check_scope_binding()
+        if literal_bsc is not None:
+            if not isinstance(literal_bsc, OpenSearchLiteralBSC) or not self._literal_bsc_matches(literal_bsc):
+                raise ValueError('literal BSC requires a separate scoped index and matching authority')
+            self._literal_bsc_binding = (literal_bsc.repo, literal_bsc.repo.backend, literal_bsc.repo.backend.index)
         self._verify()
+
+    def _literal_bsc_matches(self, bsc):
+        repo = bsc.repo
+        index = self._authority.backend.index
+        return (bsc.authority is self._authority and (repo.namespace, repo.workspace) == self._scope
+                and repo.scope == self._authority.scope and repo.backend.index not in (index, index + '-bsc'))
 
     def _check_scope_binding(self):
         namespace, workspace = self._scope
@@ -108,7 +142,7 @@ class OpenSearchService:
         except (RuntimeError, ValueError, OSError):
             raise AuthorityUnavailable('OpenSearch authority verification failed') from None
 
-    def dispatch(self, operation, args, principal: AuthorityPrincipal | None = None):
+    def dispatch(self, operation, args, principal: AuthorityPrincipal | None = None) -> dict:
         if not isinstance(principal, AuthorityPrincipal):
             raise ContractPermissionError('authenticated authority principal required')
         self._check_scope_binding()
@@ -117,11 +151,24 @@ class OpenSearchService:
         if not isinstance(operation, str):
             raise UnknownOperation('unknown OpenSearch authority operation')
         operation = operation.removeprefix('memory_')
-        if operation not in _ARGUMENTS:
+        schema = _ARGUMENTS.get(operation)
+        bsc = self._literal_bsc
+        if schema is None and bsc is not None:
+            schema = _LITERAL_BSC_ARGUMENTS.get(operation)
+        if schema is None:
             raise UnknownOperation('unknown OpenSearch authority operation')
         if operation in _WRITES and principal.role != 'write':
             raise AuthorizationError('write credential required')
-        call_args = _arguments(operation, args)
+        call_args = _arguments(schema, args)
+        if operation == 'correct':
+            actor = principal.principal_id
+            if type(actor) is not str or not actor.strip() or len(actor) > 256 or '\x00' in actor:
+                raise AuthorizationError('stable authenticated principal ID required for correction')
+            call_args['actor'] = actor
+        if bsc is not None and operation in _LITERAL_BSC_ARGUMENTS:
+            if (not self._literal_bsc_matches(bsc)
+                    or (bsc.repo, bsc.repo.backend, bsc.repo.backend.index) != self._literal_bsc_binding):
+                raise AuthorizationError('literal BSC binding changed')
 
         if operation == 'usage':
             return self._usage.report()
@@ -141,9 +188,22 @@ class OpenSearchService:
             if operation == 'search_hybrid':
                 result = self._search(**call_args)
                 outcome = 'ok' if result['results'] else 'empty'
+            elif operation == 'correction_history':
+                result = correction_history(self._authority, **call_args)
+            elif operation == 'inspect':
+                result = inspect_retained(self._authority, **call_args)
+            elif operation == 'retention_receipt':
+                result = retention_receipt(self._authority, **call_args)
+            elif bsc is not None and operation in _LITERAL_BSC_ARGUMENTS:
+                result = getattr(bsc, operation)(**call_args)
+                # Match the MCP structured-content envelope for non-object returns.
+                if operation == 'bsc_query_association':
+                    result = {'result': [list(pair) for pair in result]}
+                elif operation == 'bsc_query_sequence':
+                    result = {'result': result}
             else:
-                # The explicit allowlist above bounds this to the native core.
                 result = getattr(self._authority, operation)(**call_args)
+            if operation != 'search_hybrid':
                 outcome = 'ok'
             return result
         except WriteConflict:
@@ -156,7 +216,8 @@ class OpenSearchService:
                 message += ' or outcome unconfirmed; inspect before retrying'
             raise AuthorityUnavailable(message) from None
         finally:
-            self._usage.record(metric, outcome, int((time.monotonic() - started) * 1000))
+            if operation not in _UNMETERED:
+                self._usage.record(metric, outcome, int((time.monotonic() - started) * 1000))
 
     def _search(self, query, limit=5, prefetch=False, as_of=None, overlap_start=None, overlap_end=None):
         if not 1 <= limit <= 20:

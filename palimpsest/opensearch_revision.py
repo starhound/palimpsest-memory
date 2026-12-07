@@ -1,0 +1,117 @@
+"""Read correction events committed atomically with retained revisions."""
+from __future__ import annotations
+
+import hashlib
+from itertools import pairwise
+
+from .correction_diff import field_diff
+from .temporal import instant_value
+
+_POLICY = 'opensearch-correction-event-v1'
+
+
+def _read_retained(authority, ident):
+    # _read checks concrete index, ID, scope, CAS token and document shape.
+    try:
+        doc = authority._read(ident)
+    except TypeError:
+        raise RuntimeError('invalid OpenSearch revision readback') from None
+    if doc is None or doc['_source']['state'] != 'active':
+        raise ValueError('memory not available')
+    if '_shards' in doc:
+        shards = doc['_shards']
+        if not isinstance(shards, dict) or type(shards.get('failed')) is not int or shards['failed'] != 0:
+            raise RuntimeError('incomplete OpenSearch revision readback')
+    if not authority._not_expired(doc['_source']):
+        raise ValueError('memory not available')
+    return doc
+
+
+def _confirm_retained(authority, ident, original):
+    # Check again before releasing a prepared payload. This is a per-document
+    # readback guard, not a lock against writes after that readback.
+    current = _read_retained(authority, ident)
+    authority.verify()
+    if current != original:
+        raise RuntimeError('OpenSearch revision changed during readback')
+    if not authority._not_expired(current['_source']):
+        raise ValueError('memory not available')
+
+
+def inspect_retained(authority, ident):
+    """Expiry-aware replacement for the authority app's history-bearing inspect."""
+    authority.verify()
+    doc = _read_retained(authority, ident)
+    row = doc['_source']
+    result = {**authority._public(ident, row), 'history': list(row.get('history', []))}
+    _confirm_retained(authority, ident, doc)
+    return result
+
+
+def _revisions(row):
+    history = row.get('history', [])
+    temporal = {item['revision']: item for item in row.get('temporal_history', [])}
+    revisions = []
+    previous = 0
+    for snapshot in [*history, row]:
+        revision = snapshot['revision']
+        if revision <= previous or snapshot['category'] != row['category']:
+            raise RuntimeError('invalid OpenSearch revision order or category')
+        previous = revision
+        tip = snapshot is row
+        times = row if tip else temporal.get(revision, {})
+        start, end = times.get('valid_from'), times.get('valid_to')
+        start_value, end_value = instant_value(start), instant_value(end)
+        if ((start is not None and start_value is None) or (end is not None and end_value is None)
+                or (not tip and times and end is None)
+                or (start_value is not None and end_value is not None and end_value < start_value)):
+            raise RuntimeError('invalid OpenSearch revision interval')
+        revisions.append({'revision': revision, 'updated_at': snapshot['updated_at'],
+                          'content': snapshot['content'], 'source': snapshot['source'],
+                          'category': snapshot['category'], 'status': 'active' if tip else 'superseded',
+                          't_valid': start, 't_invalid': end})
+    return revisions
+
+
+def correction_history(authority, ident, limit=50):
+    """Return committed events only; legacy snapshots do not invent events."""
+    if type(limit) is not int or not 1 <= limit <= 500:
+        raise ValueError('limit must be between 1 and 500')
+    authority.verify()
+    doc = _read_retained(authority, ident)
+    scope = dict(authority.scope)
+    revisions = _revisions(doc['_source'])
+    if len(doc['_source'].get('correction_events', [])) != len(revisions) - 1:
+        raise RuntimeError('legacy correction history has no durable event evidence')
+    events = []
+    stored = {event['old_revision']: event for event in doc['_source'].get('correction_events', [])}
+    for before, after in pairwise(revisions):
+        event = stored.pop(before['revision'], None)
+        if event is None:
+            continue
+        closed, opened = before['t_invalid'], after['t_valid']
+        if closed is not None and opened is not None and instant_value(closed) != instant_value(opened):
+            raise RuntimeError('inconsistent OpenSearch correction boundary')
+        if opened is not None and instant_value(opened) != instant_value(event['effective_at']):
+            raise RuntimeError('inconsistent OpenSearch correction event')
+        if (event['old_source'] != before['source'] or event['source_ref'] != after['source']
+                or event['old_content_sha256'] != hashlib.sha256(before['content'].encode('utf-8')).hexdigest()
+                or event['new_content_sha256'] != hashlib.sha256(after['content'].encode('utf-8')).hexdigest()):
+            raise RuntimeError('OpenSearch correction event does not match revisions')
+        if len(events) >= limit:
+            continue
+        events.append({
+            'event_id': event['event_id'],
+            **scope, 'old_fact_id': ident, 'new_fact_id': ident,
+            'old_source': event['old_source'], 'source_ref': event['source_ref'],
+            'old_content_sha256': event['old_content_sha256'], 'new_content_sha256': event['new_content_sha256'],
+            'actor': event['actor'], 'request_id': event['request_id'], 'policy_version': _POLICY,
+            'effective_at': event['effective_at'], 'created_at': event['created_at'],
+            'field_diff': field_diff(before, after, retained=closed is not None and opened is not None),
+        })
+    if stored:
+        raise RuntimeError('orphan OpenSearch correction event')
+    event_count = len(doc['_source'].get('correction_events', []))
+    _confirm_retained(authority, ident, doc)
+    return {'contract_version': 'correction-lineage-v1', 'fact_id': ident, 'chain_root': ident,
+            'scope': scope, 'events': events, 'event_count': event_count, 'truncated': event_count > limit}

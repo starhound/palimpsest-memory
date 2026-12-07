@@ -15,9 +15,12 @@ class AuthorityClientError(RuntimeError):
 
 
 _READ_TOOLS = frozenset({'memory_health', 'memory_usage', 'memory_search_hybrid',
-                         'memory_browse', 'memory_inspect', 'memory_retention_preview',
-                         'memory_retention_receipt'})
-_WRITE_TOOLS = frozenset({'memory_remember', 'memory_correct', 'memory_forget'})
+                         'memory_browse', 'memory_inspect', 'memory_correction_history',
+                         'memory_retention_preview', 'memory_retention_receipt',
+                         'memory_bsc_query_association', 'memory_bsc_query_sequence'})
+_WRITE_TOOLS = frozenset({'memory_remember', 'memory_correct', 'memory_forget',
+                          'memory_set_retention', 'memory_retention_execute',
+                          'memory_bsc_put_association', 'memory_bsc_put_sequence'})
 _MAX_RESPONSE_BYTES = 1_048_576
 
 
@@ -111,10 +114,28 @@ class AuthorityClient:
         """Read one active memory and its current revision."""
         return self.call('memory_inspect', {'id': ident})
 
+    def correction_history(self, ident: str, *, limit: int = 50) -> dict:
+        """Read committed correction events for a retained memory."""
+        return self.call('memory_correction_history', {'id': ident, 'limit': limit})
+
+    def set_retention(self, ident: str, *, expires_at: str, expected_revision: int) -> dict:
+        """Set soft expiry on the exact current revision."""
+        return self.call('memory_set_retention', {
+            'id': ident, 'expires_at': expires_at, 'expected_revision': expected_revision,
+        })
+
     def retention_preview(self, *, now: str | None = None,
                           policy_version: str = 'opensearch-retention-v1') -> dict:
         """Preview bounded expiry candidates without returning their contents."""
         return self.call('memory_retention_preview', {'now': now, 'policy_version': policy_version})
+
+    def retention_execute(self, *, now: str, policy_version: str, preview_hash: str,
+                          confirmed: bool, request_id: str) -> dict:
+        """Apply a confirmed, exact native retention preview."""
+        return self.call('memory_retention_execute', {
+            'now': now, 'policy_version': policy_version, 'preview_hash': preview_hash,
+            'confirmed': confirmed, 'request_id': request_id,
+        })
 
     def retention_receipt(self, request_id: str) -> dict:
         """Read scoped, content-free tombstone receipts for a request."""
