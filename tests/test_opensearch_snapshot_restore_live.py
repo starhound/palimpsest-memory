@@ -37,6 +37,32 @@ class OpenSearchSnapshotRestoreTests(unittest.TestCase):
         })['acknowledged'], True)
         return fixture, source
 
+    def test_restored_review_queue_preserves_approval_and_pending_isolation(self):
+        from palimpsest.opensearch_aggregate import OpenSearchAggregate
+        from palimpsest.opensearch_candidates import OpenSearchCandidateService
+
+        fixture, aggregate = self._auxiliary(OpenSearchAggregate)
+        source = OpenSearchCandidateService(aggregate)
+        capture = source.capture('snapshot-turn', 'synthetic input', ['Reviewed orchid', 'Pending cedar'],
+                                 request_id='snapshot-capture')
+        approved, pending = capture['candidates']
+        receipt = source.approve(approved['id'], approved['confirmation_sha256'], actor='reviewer',
+                                 request_id='snapshot-approval')
+        expected = fixture.documents(fixture.source)
+        fixture.snapshot()
+        source.reject(pending['id'], actor='reviewer', request_id='after-snapshot')
+        fixture.restore()
+        fixture.assert_distinct_indices()
+        restored = OpenSearchCandidateService(OpenSearchAggregate(fixture.destination, 'restore-test', 'synthetic'))
+        self.assertEqual(fixture.documents(fixture.destination), expected)
+        self.assertEqual(restored.inspect(pending['id'])['status'], 'pending')
+        self.assertEqual(source.inspect(pending['id'])['status'], 'rejected')
+        self.assertEqual(restored.approve(approved['id'], approved['confirmation_sha256'], actor='reviewer',
+                                          request_id='snapshot-approval'), receipt)
+        self.assertEqual([row['content'] for row in restored.recall([approved['id'], pending['id']])],
+                         ['Reviewed orchid'])
+        self.assertEqual(fixture.documents(fixture.destination), expected)
+
     def test_restored_registry_preserves_rotated_credential_and_workspace_denial(self):
         from palimpsest.opensearch_credentials import OpenSearchCredentialRegistry
         from palimpsest.security import AuthenticationError
