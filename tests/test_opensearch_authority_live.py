@@ -138,6 +138,21 @@ class LiveOpenSearchAuthorityTests(unittest.TestCase):
         self.assertEqual(set(tombstone), {'namespace', 'workspace', 'state', 'revision', 'updated_at'})
         self.assertNotIn(content, json.dumps(tombstone))
 
+    def test_discourse_wrapper_preserves_live_revision_and_predicate(self):
+        old = self.store.remember('Mira owns Juniper-X9', 'synthetic', t_valid='2000-01-01T00:00:00Z')
+        new = self.store.correct(old['id'], 'Lina owns Juniper-X9', 'synthetic', old['revision'],
+                                 t_valid='2001-01-01T00:00:00Z')
+        literal = 'Who owns Juniper-X9?'
+        wrapped = 'Can you tell me ' + literal
+        for as_of, row in ((None, new), ('2000-06-01T00:00:00Z', old)):
+            with self.subTest(as_of=as_of):
+                expected = [(row['id'], row['revision'], row['content'])]
+                matches = self.store.search(literal, as_of=as_of)
+                self.assertEqual([(hit['id'], hit['revision'], hit['content']) for hit in matches], expected)
+                matches = self.store.search(wrapped, as_of=as_of)
+                self.assertEqual([(hit['id'], hit['revision'], hit['content']) for hit in matches], expected)
+                self.assertEqual(self.store.search('Can you tell me who owns Juniper-X8?', as_of=as_of), [])
+
     def test_current_recall_excludes_canary_without_starving_eligible_hit(self):
         canaries = [self.store.remember(f'Copper Orchid exact probe {i}.', 'canary') for i in range(5)]
         reopened = self.open_store()

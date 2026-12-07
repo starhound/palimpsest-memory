@@ -64,9 +64,8 @@ class CorePerformanceTests(unittest.TestCase):
         kwargs = dict(limit=50, resolve=False, principal=ACTOR, **kwargs)
         expected = self.baseline(self.store, query, **kwargs)
         actual = self.store._search(query, **kwargs)
-        # Later subject-disambiguation work adds an explicit selection receipt
-        # to relation results. Check that new contract here, then compare the
-        # underlying retrieval packet against the frozen baseline unchanged.
+        # Check the subject selection receipt, then compare the underlying
+        # retrieval packet against the earlier baseline.
         selections = [row['subject_disambiguation'] for row in actual
                       if 'subject_disambiguation' in row]
         if selections:
@@ -78,8 +77,13 @@ class CorePerformanceTests(unittest.TestCase):
             self.assertIsInstance(selection.get('candidates_truncated'), bool)
             self.assertIsNone(selection.get('selected_id'))
             self.assertIsInstance(selection.get('selection_required'), bool)
+        self.assertTrue(all(row['query_support_version'] == retrieval.QUERY_SUPPORT_VERSION for row in actual))
+        # The historical baseline predates v2. Compare the full ranking and
+        # evidence packet apart from the explicitly bumped policy label.
         comparable = [{key: value for key, value in row.items()
-                       if key != 'subject_disambiguation'} for row in actual]
+                       if key not in {'subject_disambiguation', 'query_support_version'}} for row in actual]
+        expected = [{key: value for key, value in row.items()
+                     if key != 'query_support_version'} for row in expected]
         self.assertEqual(comparable, expected)
         return actual
 
@@ -91,7 +95,7 @@ class CorePerformanceTests(unittest.TestCase):
                 rows = self.compare(query)
                 if query in MIXED_QUERIES[:3]:
                     self.assertTrue(rows)
-                    self.assertTrue(all(r['query_support_version'] == 'query-support-v1' for r in rows))
+                    self.assertTrue(all(r['query_support_version'] == 'query-support-v2' for r in rows))
                 elif query in (MIXED_QUERIES[-1], 'Cedar gateway encryption key', 'Cedar gateway not owner'):
                     self.assertEqual(rows, [])
 

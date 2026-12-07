@@ -9,6 +9,7 @@ from unittest.mock import patch
 from palimpsest.native_search_backends import NativeOpenSearchVectorStore
 from palimpsest.opensearch_authority import OpenSearchAuthority
 from palimpsest.opensearch_revision import select_retained_revision
+from palimpsest.retrieval import query_support_decision
 from tests.test_opensearch_authority import Embeddings, OpenSearchFixture
 
 
@@ -44,6 +45,24 @@ class OpenSearchAuthorityTemporalTests(unittest.TestCase):
         self.assertEqual([r['content'] for r in self.store.search(
             'Silver Orchid project charter', overlap_start='2026-02-01T00:00:00Z')],
             ['Silver Orchid project charter'])
+
+    def test_query_wrapper_normalizes_retained_point_and_overlap_channels(self):
+        original = self.store.remember('Copper Orchid project charter', 'test',
+                                       t_valid='2026-01-01T00:00:00Z')
+        self.store.correct(original['id'], 'Silver Orchid project charter', 'reviewed', 1,
+                           t_valid='2026-02-01T00:00:00Z')
+        query = 'WhAt\tCopper Orchid project charter? '
+        for at, end in (('2026-01-15T00:00:00Z', None), (None, '2026-02-01T00:00:00Z')):
+            with self.subTest(as_of=at, overlap_end=end):
+                expected = self.store.search(query, as_of=at, overlap_end=end)
+                self.assertEqual([r['revision'] for r in expected], [1])
+                with patch.object(self.provider, 'embed', wraps=self.provider.embed) as embed, \
+                        patch.object(self.store, '_hits', wraps=self.store._hits) as hits, \
+                        patch('palimpsest.opensearch_authority.query_support_decision', wraps=query_support_decision) as support:
+                    self.assertEqual(self.store.search(f'Can you tell me\t{query}', as_of=at, overlap_end=end), expected)
+                embed.assert_called_once_with([query])
+                self.assertEqual(hits.call_args_list[1].args[0]['bool']['must'][0]['match']['content']['query'], query)
+                support.assert_called_once_with(query, [original['content']])
 
     def selected_revision(self):
         row = self.store.remember('Copper Orchid project charter', 'test',

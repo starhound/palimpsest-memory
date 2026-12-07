@@ -45,7 +45,11 @@ from .opensearch_authority import (
     _query_chunks,
     _string,
 )
-from .retrieval import negative_match
+from .retrieval import (
+    QUERY_SUPPORT_VERSION,
+    negative_match,
+    normalize_query_support_input,
+)
 from .search_pagination import CursorError
 from .security import Principal
 
@@ -110,8 +114,8 @@ class OpenSearchRetrievalControls:
 
     def _binding(self, query, limit, negative, actor, prefetch):
         authority = self.authority
-        return self._mac('binding', ORDER_VERSION, authority._pin, authority.namespace, authority.workspace,
-                         authority.model, query, limit, negative, actor, prefetch)
+        return self._mac('binding', ORDER_VERSION, QUERY_SUPPORT_VERSION, authority._pin, authority.namespace,
+                         authority.workspace, authority.model, query, limit, negative, actor, prefetch)
 
     def _token(self, ident, offset, binding):
         return f'{ident}.{offset}.{self._mac("cursor", ident, offset, binding)}'
@@ -136,7 +140,8 @@ class OpenSearchRetrievalControls:
         # Use the authority's native ranking with its actual hit CAS versions.
         # Public search strips CAS. Preserve its single-chunk truncation and
         # multi-chunk max-score fusion without ever ranking a replacement row.
-        chunks = _query_chunks(query)
+        support_query = normalize_query_support_input(query)
+        chunks = _query_chunks(support_query)
         try:
             runs = [self.authority._search_chunk(chunk, window, prefetch=prefetch) for chunk in chunks]
             if len(runs) == 1:
@@ -157,7 +162,7 @@ class OpenSearchRetrievalControls:
                 current = live.get(ident)
                 if current is None or current[1] != version:
                     continue
-                if len(chunks) > 1 and not self.authority._full_query_supported(query, current[0]['content']):
+                if len(chunks) > 1 and not self.authority._full_query_supported(support_query, current[0]['content']):
                     continue
                 admitted.append((ident, version, row))
                 if len(admitted) == window:

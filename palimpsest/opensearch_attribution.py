@@ -51,7 +51,11 @@ from .identity import Identity
 from .native_search_backends import _index_name
 from .opensearch_aggregate import AggregateConflict, OpenSearchAggregate, _digest
 from .opensearch_authority import _ID, _MAX_QUERY_SIZE, OpenSearchAuthority, _string
-from .retrieval import RequestQuerySupport, negative_match
+from .retrieval import (
+    RequestQuerySupport,
+    negative_match,
+    normalize_query_support_input,
+)
 
 POLICY_VERSION = 'opensearch-retrieval-attribution-v1'
 _EVENTS = ('supplied', 'used', 'cited', 'contradicted')
@@ -340,7 +344,8 @@ class OpenSearchRetrievalAttribution:
                 raise RuntimeError('invalid attribution candidate identity')
             ranked[ident] = row
 
-        support = RequestQuerySupport(query)
+        support_query = normalize_query_support_input(query)
+        support = RequestQuerySupport(support_query)
         pending = {}
         for ident, binding in self._current(list(ranked)).items():
             row = binding[0]
@@ -348,7 +353,7 @@ class OpenSearchRetrievalAttribution:
             score = hit.get('score')
             if (any(hit.get(field) != row[field] for field in (*_BINDING_FIELDS, 'namespace', 'workspace', 'status'))
                     or type(score) not in (float, int) or not math.isfinite(score)
-                    or not support.decision(query, [row['content']]).supported
+                    or not support.decision(support_query, [row['content']]).supported
                     or negative_match(row['content'], negative)):
                 continue
             receipt = self._scoped_commit('event', actor, query, ident, row['revision'], event)

@@ -215,6 +215,54 @@ class AuthorityTests(unittest.TestCase):
                         self.assertEqual(self.store.search(query, 1, prefetch=True), [])
                     self.assertEqual(reads, [[record['id']]] * (3 if final_only else 1))
 
+    def test_query_wrapper_normalizes_current_channels_only_for_exact_prefix(self):
+        self.remember()
+        tail = 'Orchid\tproject?  '
+        for starter in ('who', 'whom', 'whose', 'which', 'what', 'where', 'when', 'why', 'how'):
+            remainder = f'{starter.upper()}\t{tail}'
+            with self.subTest(starter=starter):
+                with patch.object(self.provider, 'embed', wraps=self.provider.embed) as embed, \
+                        patch.object(self.store, '_hits', wraps=self.store._hits) as hits, \
+                        patch('palimpsest.opensearch_authority._now', return_value='2026-01-01T00:00:00+00:00'):
+                    expected = self.store.search(remainder)
+                    self.assertTrue(expected)
+                    expected_hits = hits.call_args_list[:]
+                    hits.reset_mock()
+                    embed.reset_mock()
+                    self.assertEqual(self.store.search(f'cAN\tYoU  tElL\tMe \t{remainder}'), expected)
+                embed.assert_called_once_with([remainder])
+                self.assertEqual(hits.call_args_list, expected_hits)
+
+        for query in (' Can you tell me who Orchid project', 'Can\nyou tell me who Orchid project',
+                      'Can you tell me\u00a0who Orchid project', 'Can you tell me who\nOrchid project',
+                      'Can you tell me who\u00a0Orchid project', 'Can you tell me whOsever Orchid project',
+                      'Can you tell me whİch Orchid project', 'Can you tell me who?',
+                      'Can you tell me who', 'Can you tell me about Orchid project',
+                      'Can you tell me Can you tell me who Orchid project'):
+            with self.subTest(query=query), patch.object(self.provider, 'embed', wraps=self.provider.embed) as embed:
+                self.store.search(query)
+                embed.assert_called_once_with([query])
+
+    def test_query_wrapper_is_removed_before_chunking_but_never_per_chunk(self):
+        self.store.remember('You can find the Orchid project here.', 'test')
+        first = 'Who ' + ('Orchid ' * 139).rstrip()
+        second = 'Can you tell me where Orchid project Orchid project Orchid'
+        query = f'{first}\n{second}'
+        expected = self.store.search(query)
+        self.assertTrue(expected)
+        with patch.object(self.provider, 'embed', wraps=self.provider.embed) as embed, \
+                patch.object(self.store, '_full_query_supported', wraps=self.store._full_query_supported) as support:
+            self.assertEqual(self.store.search(f'Can you tell me {query}'), expected)
+        self.assertEqual([call.args[0][0] for call in embed.call_args_list], [first, second])
+        support.assert_called_once_with(query, expected[0]['content'])
+
+    def test_query_wrapper_does_not_bypass_raw_size_validation(self):
+        query = 'Can you tell me who ' + 'x' * 4090
+        with patch.object(self.backend, '_request', wraps=self.backend._request) as request:
+            with self.assertRaisesRegex(ValueError, 'invalid query'):
+                self.store.search(query)
+        request.assert_not_called()
+
     def test_query_at_chunk_budget_uses_single_direct_search(self):
         record = self.remember()
         query = 'Copper Orchid is a test project.' + ' ' * 992

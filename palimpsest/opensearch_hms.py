@@ -176,7 +176,7 @@ class OpenSearchBSC:
                 and row.get("workspace") == self.authority.workspace)
 
     def _candidates(self, query, *, prefetch):
-        for source in self.authority.search(query, self._candidate_limit, prefetch=prefetch):
+        for source in self.authority._search_literal_candidates(query, self._candidate_limit, prefetch=prefetch):
             if (self._in_scope(source) and isinstance(source.get("id"), str)
                     and type(source.get("revision")) is int and isinstance(source.get("content"), str)):
                 yield source

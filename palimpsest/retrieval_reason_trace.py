@@ -4,7 +4,7 @@ import json
 VERSION = 'retrieval-reason-trace-v1'
 MAX_BYTES = 65536
 _VERSIONS = {
-    'query-support-v1', 'support-v1', 'bsc-literal-support-v1',
+    'query-support-v1', 'query-support-v2', 'support-v1', 'bsc-literal-support-v1',
     'query-expansion-v1', 'query-expansion-v2', 'typo-fallback-v1',
     'multilingual-normalization-v1', 'multilingual-normalization-v2',
     'relationship-v1', 'relationship-interval-v1',

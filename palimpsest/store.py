@@ -1574,13 +1574,18 @@ class Store:
         validate_time(as_of, "as_of")
         from .temporal import overlap_bounds
         bounds = overlap_bounds(overlap_start, overlap_end, as_of=as_of)
+        support_query = query
         literal_has_candidates = bool(
             _literal_query and (view is not None or query_candidate_tokens(query)))
         if view is None:
-            # Request-local immutable lexical values only. Authorization, source
-            # identity, freshness and connected evidence gates still run below.
+            # Only ordinary search opts into query preparation. Keep the raw
+            # request for identity/audit and never pass evidence through it.
+            prepare = (not _literal_query and _relationship_budget is None and
+                       _diversity_policy is None and
+                       not getattr(self._transaction_state, 'literal_bsc_lookup', False))
             support = (retrieval.LiteralQuerySupport(query) if _literal_query
-                       else retrieval.RequestQuerySupport(query))
+                       else retrieval.RequestQuerySupport(query, prepare=prepare))
+            support_query = support.query
             query_candidate_tokens = support.tokens if _literal_query else support.candidates
             query_support_tokens = support.tokens
             query_support_clauses = support.clauses
@@ -1594,7 +1599,7 @@ class Store:
             raise ValueError('literal fallback requires function-word-only fields')
         # Expand declared aliases before FTS too: a support gate cannot recover
         # sqlite3/db/ownership evidence that candidate generation never admitted.
-        tokens = query_candidate_tokens(query)[:64]
+        tokens = query_candidate_tokens(support_query)[:64]
         if not tokens:
             if _filter_observer is not None:
                 from .filter_diagnostics import QUERY_STAGES
@@ -1650,7 +1655,7 @@ class Store:
             filtered=[]
             if _typo_view is not None:
                 _typo_view.candidate_count = len(rows)
-            query_terms = query_support_terms(query)
+            query_terms = query_support_terms(support_query)
             lexical_rejected = support_rejected = 0
             support_reasons = {}
             for r in results:
@@ -1683,8 +1688,8 @@ class Store:
             # Subject choices can only name an already returned, policy-visible
             # direct hit. This keeps an opaque selection token from becoming a
             # workspace or principal access path.
-            clauses = query_support_clauses(query)
-            is_relation_query = relation_query(query)
+            clauses = query_support_clauses(support_query)
+            is_relation_query = relation_query(support_query)
             subject_seeds = [row for row in results if not is_relation_query or
                              not clauses or clauses[0] <= set(query_support_tokens(row.get('content', '')))]
             candidate_subjects = subject_seeds[:16]
@@ -1748,7 +1753,7 @@ class Store:
                 bridges = []
                 for row in results:
                     for entity in direct_entities.get(row["id"], []):
-                        if (_subject_id is not None or not entity_match(query, [entity])) and entity not in bridges:
+                        if (_subject_id is not None or not entity_match(support_query, [entity])) and entity not in bridges:
                             bridges.append(entity)
                 if _exhaustive_limit is None:
                     bridges = bridges[:8]
@@ -1875,9 +1880,9 @@ class Store:
                                         'freshness_superseded': superseded})
             seeds = [row for row in results if row["id"] in direct_ids]
             admitted = {}
-            clauses = query_support_clauses(query)
+            clauses = query_support_clauses(support_query)
             entities = self._entities_of(db, [row["id"] for row in results])
-            query_sequence = query_support_tokens(query)
+            query_sequence = query_support_tokens(support_query)
             anchors = []
             for names in direct_entities.values():
                 for name in names:
@@ -1906,7 +1911,7 @@ class Store:
                 # never the union of unrelated FTS hits. FTS direct hits may also
                 # be neighbors, but their entity edge still has to be present.
                 bridges = [entity for entity in direct_entities.get(seed["id"], [])
-                           if _subject_id is not None or not entity_match(query, [entity])]
+                           if _subject_id is not None or not entity_match(support_query, [entity])]
                 packet = [seed]
                 packet_bridges = {}
                 if is_relation_query and bounds is None and not (_typo_view is not None and _typo_view.fallback):
@@ -1937,7 +1942,7 @@ class Store:
                         if shared and any(contribution & terms for terms in clauses):
                             packet.append(row)
                             packet_bridges[row["id"]] = shared[0]
-                decision = query_support_decision(query, [row["content"] for row in packet])
+                decision = query_support_decision(support_query, [row["content"] for row in packet])
                 if view is not None and not view.names_supported(
                         query, [name for row in packet for name in entities.get(row['id'], [])]):
                     continue
@@ -2013,13 +2018,27 @@ class Store:
                                    (r["id"], self.workspace, query[:200], now))
         return results
 
+    @contextmanager
+    def _literal_bsc_lookup(self):
+        # Literal BSC routes reuse ordinary lexical admission for substantive
+        # fields. Keep their lookup text and support policy unchanged.
+        state = self._transaction_state
+        previous = getattr(state, 'literal_bsc_lookup', False)
+        state.literal_bsc_lookup = True
+        try:
+            yield
+        finally:
+            state.literal_bsc_lookup = previous
+
     def bsc_sequence_recall(self, episode, limit=32, prefetch=False, principal=None, from_position=0):
         from .bsc_sequence import recall
-        return recall(self, episode, limit=limit, prefetch=prefetch, principal=principal, from_position=from_position)
+        with self._literal_bsc_lookup():
+            return recall(self, episode, limit=limit, prefetch=prefetch, principal=principal, from_position=from_position)
 
     def bsc_association_recall(self, subject, relation, limit=5, prefetch=False, principal=None):
         from .bsc_association import recall
-        return recall(self, subject, relation, limit=limit, prefetch=prefetch, principal=principal)
+        with self._literal_bsc_lookup():
+            return recall(self, subject, relation, limit=limit, prefetch=prefetch, principal=principal)
 
     def bsc_rebuild(self, fact_ids, principal=None):
         from .bsc_projection import rebuild
@@ -2072,7 +2091,10 @@ class Store:
         if not base:
             return []
         from .native_hms import score_candidates
-        base = score_candidates(query, base, store=self)
+        from .retrieval import normalize_query_support_input
+        ranking_query = (query if getattr(self._transaction_state, 'literal_bsc_lookup', False)
+                         else normalize_query_support_input(query))
+        base = score_candidates(ranking_query, base, store=self)
         if base[0]['native_hms_status'] != 'scored':
             # An unavailable core signal is not evidence of neutral similarity.
             out = base[:limit]
@@ -2081,7 +2103,7 @@ class Store:
             return self._filter_forgotten_candidates(out, principal=principal)
         holo_scores = [r['bsc_similarity'] for r in base]
         max_lex = max((r.get("score") or 0.0) for r in base) or 1.0
-        qtokens = _tokens(query)
+        qtokens = _tokens(ranking_query)
         out = []
         for r, hs in zip(base, holo_scores):
             lex = (r.get("score") or 0.0) / max_lex

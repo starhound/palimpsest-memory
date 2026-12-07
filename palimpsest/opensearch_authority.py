@@ -23,7 +23,7 @@ from .native_search_backends import (
     _canonical_field_mapping,
     native_vector_backend_from_environment,
 )
-from .retrieval import query_support_decision
+from .retrieval import normalize_query_support_input, query_support_decision
 from .store import extract_entities
 from .temporal import aware_timestamp, instant_value, overlap_bounds
 from .vector_identity import batch_vectors, unit_vector
@@ -688,7 +688,7 @@ class OpenSearchAuthority:
 
     @staticmethod
     def _full_query_supported(query, content):
-        """Require the original query to be supported by one CAS-matched row after fusion."""
+        """Require full support-input coverage by one CAS-matched row after fusion."""
         return query_support_decision(query, [content]).supported
 
     def search(self, query, limit=5, *, prefetch=False, as_of=None, overlap_start=None, overlap_end=None):
@@ -704,9 +704,20 @@ class OpenSearchAuthority:
             raise ValueError('limit must be 1 through 20')
         bounds = overlap_bounds(overlap_start, overlap_end, as_of)
         point = aware_timestamp(as_of, 'as_of') if as_of is not None else None
+        # Normalize the full request before any ranking, including chunking.
+        support_query = normalize_query_support_input(query)
         if bounds is not None or point is not None:
-            return self._search_temporal(query, limit, point, bounds)
-        # Temporal recall above deliberately retains its existing eligibility.
+            return self._search_temporal(support_query, limit, point, bounds)
+        return self._search_current(support_query, limit, prefetch=prefetch)
+
+    def _search_literal_candidates(self, query, limit, *, prefetch):
+        """Retain raw BSC role text through bounded native candidate discovery."""
+        _string(query, 'query', _MAX_QUERY_SIZE)
+        if type(limit) is not int or not 1 <= limit <= 20:
+            raise ValueError('limit must be 1 through 20')
+        return self._search_current(query, limit, prefetch=prefetch)
+
+    def _search_current(self, query, limit, *, prefetch):
         chunks = _query_chunks(query)
         if len(chunks) == 1:
             return [row for row, _ in self._search_chunk(chunks[0], limit, prefetch=prefetch)[:limit]]

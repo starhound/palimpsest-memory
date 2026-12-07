@@ -84,7 +84,7 @@ class QuerySupportTests(unittest.TestCase):
         for search in self.routes():
             rows = search("Atlas gateway owner team", limit=8)
             self.assertEqual({row["id"] for row in rows}, {seed["id"], neighbor["id"]})
-            self.assertTrue(all(row["query_support_version"] == "query-support-v1" for row in rows))
+            self.assertTrue(all(row["query_support_version"] == "query-support-v2" for row in rows))
             self.assertTrue(all(set(row["query_support_evidence_ids"]) == {seed["id"], neighbor["id"]}
                                 for row in rows))
         # One missing requested predicate is not repaired by an entity bridge.

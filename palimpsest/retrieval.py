@@ -45,7 +45,21 @@ def negative_match(content,negative): return any(lexical_match(n,content,minimum
 
 # Query support is deliberately separate from candidate ranking and provenance.
 # Only declared equivalences count as evidence, never arbitrary prefix matches.
-QUERY_SUPPORT_VERSION = "query-support-v1"
+QUERY_SUPPORT_VERSION = "query-support-v2"
+_LEGACY_QUERY_SUPPORT_VERSION = "query-support-v1"
+_QUERY_SUPPORT_PREFIX = re.compile(
+    r"\ACan[ \t]+you[ \t]+tell[ \t]+me[ \t]+"
+    r"(?=(?:who|whom|whose|which|what|where|when|why|how)[ \t])",
+    re.ASCII | re.IGNORECASE,
+)
+
+
+def normalize_query_support_input(query):
+    """Remove one recognized leading query carrier; never normalize evidence."""
+    prefix = _QUERY_SUPPORT_PREFIX.match(query)
+    return query[prefix.end():] if prefix else query
+
+
 _QUERY_FUNCTION_WORDS = _STOP | {
     "who", "whom", "whose", "which", "when", "why", "were", "be", "been",
     "being", "did", "can", "could", "would", "should", "will", "please",
@@ -120,25 +134,26 @@ def query_support_decision(query, evidence):
     available = {token for content in evidence for token in query_support_tokens(content)}
     return _query_support_from_terms(clauses, available)
 
-def _query_support_from_terms(clauses, available):
+def _query_support_from_terms(clauses, available, *, version=_LEGACY_QUERY_SUPPORT_VERSION):
     supported = tuple(i for i, terms in enumerate(clauses) if terms <= available)
     missing = tuple(sorted(set().union(*(terms - available for terms in clauses))))
     reasons = () if supported else ("query_predicate_unsupported" if clauses else "no_query_signal",)
-    return QuerySupportDecision(bool(supported), QUERY_SUPPORT_VERSION, supported, missing, reasons)
+    return QuerySupportDecision(bool(supported), version, supported, missing, reasons)
 
 class RequestQuerySupport:
-    """Pure lexical computations for one Store read, never eligibility state.
+    """Pure lexical computations for one read, never eligibility state.
 
     Keys are actual text, not source IDs: a changed revision cannot reuse old
     evidence. Values are immutable and the whole object dies with the request.
     Packets remain separate; only their tokenization is shared, not decisions.
-    Opt-in views deliberately retain their own work accounting and policy gates.
+    Ordinary callers opt into v2 and use ``self.query`` for query-only work.
     """
-    def __init__(self, query):
-        self.query = query
+    def __init__(self, query, *, prepare=False):
+        self.query = normalize_query_support_input(query) if prepare else query
+        self._version = QUERY_SUPPORT_VERSION if prepare else _LEGACY_QUERY_SUPPORT_VERSION
         self._tokens = {}
         self._terms = {}
-        self._clauses = query_support_clauses(query)
+        self._clauses = query_support_clauses(self.query)
 
     def tokens(self, text):
         if text not in self._tokens:
@@ -163,7 +178,7 @@ class RequestQuerySupport:
 
     def decision(self, query, evidence):
         available = frozenset().union(*(self.terms(content) for content in evidence))
-        return _query_support_from_terms(self.clauses(query), available)
+        return _query_support_from_terms(self.clauses(query), available, version=self._version)
 
 class LiteralQuerySupport(RequestQuerySupport):
     """Function-word-only structured lookup; not natural-language support.

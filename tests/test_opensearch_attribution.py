@@ -17,6 +17,7 @@ from palimpsest.opensearch_attribution import (
     OpenSearchRetrievalAttribution,
 )
 from palimpsest.opensearch_authority import OpenSearchAuthority
+from palimpsest.retrieval import RequestQuerySupport
 from palimpsest.service import Service
 from palimpsest.store import Store
 from tests import test_query_support
@@ -137,6 +138,36 @@ class OpenSearchAttributionTests(unittest.TestCase):
         self.assertEqual(self.retrieve(limit=1), result)
         self.assertTrue(self.retrieve(negative=['copper shelves'])['abstained'])
         self.assertEqual(self.backend.documents, saved)
+
+    def test_query_wrapper_uses_normalized_readmission_and_exact_raw_receipt_commitments(self):
+        query = f'WhAt\t{QUERY}? '
+        wrapped = f'cAn you tell me\t{query}'
+        with patch('palimpsest.opensearch_attribution.RequestQuerySupport', wraps=RequestQuerySupport) as support, \
+                patch.object(self.authority, 'search', wraps=self.authority.search) as search:
+            result = self.retrieve(wrapped)
+        search.assert_called_once_with(wrapped, limit=5)
+        support.assert_called_once_with(query)
+        item, = result['attributions']
+
+        def commit(*parts):
+            material = [POLICY_VERSION, parts[0], 'n', 'w', ('cluster-a', 'index-a'), *parts[1:]]
+            message = json.dumps(material, ensure_ascii=True, sort_keys=True, separators=(',', ':'))
+            return hmac.new(KEY, message.encode('ascii'), hashlib.sha256).hexdigest()
+
+        actor = [self.actor.agent, self.actor.deployment]
+        receipt = commit('event', actor, wrapped, self.row['id'], 1, 'supplied')
+        self.assertEqual(item['attribution']['id'], receipt)
+        storage_key = commit('receipt-storage', 'event', actor, receipt)
+        doc_id = hashlib.sha256(json.dumps(['n', 'w', storage_key], separators=(',', ':')).encode('ascii')).hexdigest()
+        self.assertEqual(set(self.backend.documents), {doc_id})
+        self.assertEqual(self.backend.documents[doc_id]['_source']['resource_id'], storage_key)
+        self.assertEqual(self.service.attribution_receipt(receipt, principal=self.actor), item['attribution'])
+        saved = copy.deepcopy(self.backend.documents)
+        self.assertEqual(self.retrieve(wrapped), result)
+        self.assertEqual(self.backend.documents, saved)
+        plain, = self.retrieve(query)['attributions']
+        self.assertEqual(plain['score'], item['score'])
+        self.assertNotEqual(plain['attribution']['id'], receipt)
 
     def test_feedback_replays_after_reopen_with_no_plaintext_or_memory_side_effect(self):
         item, = self.retrieve()['attributions']

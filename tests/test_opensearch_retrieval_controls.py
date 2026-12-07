@@ -152,6 +152,42 @@ class RetrievalControlsTests(unittest.TestCase):
         self.assertTrue(expected)
         self.assertEqual(self.collect(first, query=query), expected)
 
+    def test_query_wrapper_uses_normalized_chunked_materialization_but_raw_cursor_binding(self):
+        first_chunk = 'What ' + ('Orchid inventory ' * 58).rstrip()
+        second_chunk = 'Can you tell me where Orchid inventory'
+        for row in self.authority.search(QUERY, 20):
+            self.authority.correct(row['id'], f"You can find {row['content']} here.", 'synthetic', row['revision'])
+        query = f'{first_chunk}\n{second_chunk}'
+        wrapped = f'Can you tell me {query}'
+        expected = self.authority.search(query, 20)
+        self.assertEqual(len(expected), len(TEXTS))
+        for materialize in (self.search, self.page):
+            with self.subTest(materialize=materialize.__name__), \
+                    patch.object(self.authority, '_search_chunk', wraps=self.authority._search_chunk) as search, \
+                    patch.object(self.authority, '_full_query_supported', wraps=self.authority._full_query_supported) as support:
+                results = materialize(query=wrapped)
+                self.assertEqual([call.args[0] for call in search.call_args_list], [first_chunk, second_chunk])
+                self.assertEqual([call.args[0] for call in support.call_args_list], [query] * len(expected))
+                if isinstance(results, list):
+                    self.assertEqual(results, expected)
+                else:
+                    cursor = results['next_cursor']
+                    self.assertIsNotNone(cursor)
+                    self.assertEqual(self.collect(results, query=wrapped), expected)
+                    with self.assertRaises(CursorError):
+                        self.page(query=query, cursor=cursor)
+
+    def test_query_wrapper_cursor_rejects_stale_support_version_before_readback(self):
+        query = f'What {QUERY}'
+        with patch.object(controls, 'QUERY_SUPPORT_VERSION', 'query-support-v1', create=True):
+            stale = self.page(query=query)['next_cursor']
+            self.assertIsNotNone(stale)
+            self.assertTrue(self.page(query=query, cursor=stale)['results'])
+        with patch.object(self.backend, '_request', wraps=self.backend._request) as request:
+            with self.assertRaises(CursorError):
+                self.page(query=query, cursor=stale)
+        request.assert_not_called()
+
     def test_chunked_paging_on_wire_requires_full_query_support(self):
         from starlette.testclient import TestClient
 

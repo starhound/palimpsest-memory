@@ -17,9 +17,11 @@ from palimpsest.bsc_association import VERSION, _atom
 from palimpsest.bsc_sequence import VERSION as SEQUENCE_VERSION
 from palimpsest.bsc_sequence import encode, parse
 from palimpsest.native_search_backends import NativeOpenSearchVectorStore
+from palimpsest.opensearch_authority import OpenSearchAuthority
 from palimpsest.opensearch_hms import OpenSearchBSC
 from palimpsest.store import Store
 from tests.retention_fixtures import remember_verified
+from tests.test_opensearch_authority import Embeddings, OpenSearchFixture
 
 
 def http_response(status, body):
@@ -30,6 +32,26 @@ def http_response(status, body):
 
 
 class LiteralRecallPolicyTests(unittest.TestCase):
+    def test_literal_roles_reach_candidate_selection_without_query_preparation(self):
+        backend = OpenSearchFixture()
+        provider = Embeddings()
+        authority = OpenSearchAuthority(backend, provider, 'fixture', 'synthetic')
+        authority.initialize()
+        role = 'Can you tell me what Quince'
+        fact = authority.remember(role + ' | step:2 | Launch', 'fixture')
+        bsc = OpenSearchBSC(authority)
+        with patch.object(bsc, '_typed', return_value=None) as typed, \
+                patch.object(provider, 'embed', wraps=provider.embed) as embed:
+            for query, recall in ((role + ' step:2', lambda: bsc.recall_association(role, 'step:2')),
+                                  (role + ' step', lambda: bsc.recall_sequence(role))):
+                with self.subTest(query=query):
+                    embed.reset_mock()
+                    typed.reset_mock()
+                    recall()
+                    embed.assert_called_once_with([query])
+                    typed.assert_called_once()
+                    self.assertEqual(typed.call_args.args[0]['id'], fact['id'])
+
     def test_invalid_values_are_rejected_before_typed_lookup(self):
         contents = [f"Cedar | owner | {value}" for value in ("!", "X" * 257, "Mira")]
         with tempfile.TemporaryDirectory(dir=Path.cwd()) as directory:
@@ -43,7 +65,7 @@ class LiteralRecallPolicyTests(unittest.TestCase):
                 for i, content in enumerate(contents)]
         authority = SimpleNamespace(
             **scope, backend=SimpleNamespace(index="offline-fixture"),
-            search=Mock(return_value=rows),
+            _search_literal_candidates=Mock(return_value=rows),
             inspect=Mock(side_effect={row["id"]: row for row in rows}.__getitem__),
         )
         bsc = OpenSearchBSC(authority)
@@ -60,7 +82,7 @@ class LiteralRecallPolicyTests(unittest.TestCase):
         self.assertEqual([r["value"] for r in native["results"]], ["Mira"])
         self.assertEqual(native["observed_result_count"], 1)
         self.assertEqual(native["value_ambiguity"], "not_observed")
-        authority.search.assert_called_once_with("Cedar owner", 20, prefetch=False)
+        authority._search_literal_candidates.assert_called_once_with("Cedar owner", 20, prefetch=False)
         bsc._typed.assert_called_once_with(rows[-1])
         authority.inspect.assert_called_once_with(rows[-1]["id"])
         self.assertEqual(native["version"], sqlite["version"])
@@ -82,7 +104,7 @@ class LiteralRecallPolicyTests(unittest.TestCase):
                 for i, content in enumerate(contents)]
         authority = SimpleNamespace(
             **scope, backend=SimpleNamespace(index="offline-fixture"),
-            search=Mock(return_value=rows),
+            _search_literal_candidates=Mock(return_value=rows),
             inspect=Mock(side_effect={row["id"]: row for row in rows}.__getitem__),
         )
         bsc = OpenSearchBSC(authority)
@@ -99,7 +121,7 @@ class LiteralRecallPolicyTests(unittest.TestCase):
                       "observed_result_count", "omitted_result_count", "exhaustive"):
             self.assertEqual(native[field], sqlite[field], field)
         self.assertEqual([r["value"] for r in native["results"]], ["check"])
-        authority.search.assert_called_once_with("Cedar step", 20, prefetch=False)
+        authority._search_literal_candidates.assert_called_once_with("Cedar step", 20, prefetch=False)
         self.assertEqual([call.args[0] for call in bsc._typed.call_args_list], rows[1:])
         self.assertEqual([call.args[0] for call in authority.inspect.call_args_list], ["1", "2", "3"])
         self.assertEqual(native["version"], sqlite["version"])
@@ -115,7 +137,7 @@ class ProjectionHTTPTests(unittest.TestCase):
         scope = {'namespace': 'fixture', 'workspace': 'synthetic'}
         backend = NativeOpenSearchVectorStore('http://127.0.0.1', 'offline-fixture', 2)
         self.authority = SimpleNamespace(**scope, scope=scope, backend=backend,
-                                         search=Mock(), inspect=Mock())
+                                         _search_literal_candidates=Mock(), inspect=Mock())
         self.bsc = OpenSearchBSC(self.authority)
         self.mapping = {self.bsc.index: {'aliases': {}, 'mappings': self.bsc._mapping()['mappings']}}
         self.doc_miss = {'_index': self.bsc.index, '_id': self.bsc._key('current', 2), 'found': False}
@@ -132,7 +154,7 @@ class ProjectionHTTPTests(unittest.TestCase):
             ('sequence', ('Cedar',), 'Cedar | step:2 | Mira'),
         ):
             row = dict(self.authority.scope, id='current', revision=2, content=content)
-            self.authority.search.return_value = [row]
+            self.authority._search_literal_candidates.return_value = [row]
             self.authority.inspect.return_value = row
             recall = getattr(self.bsc, f'recall_{kind}')
             yield kind, partial(recall, *args)
@@ -245,7 +267,7 @@ class ProjectionAbsenceTests(unittest.TestCase):
         request = Mock()
         authority = SimpleNamespace(
             **scope, scope=scope, backend=SimpleNamespace(index='offline-fixture', _request=request),
-            search=Mock(return_value=[source]), inspect=Mock(return_value=source),
+            _search_literal_candidates=Mock(return_value=[source]), inspect=Mock(return_value=source),
         )
         bsc = OpenSearchBSC(authority)
         key = bsc._key(source['id'], source['revision'])
@@ -322,6 +344,6 @@ class ProjectionAbsenceTests(unittest.TestCase):
                     packet = recall(*args, prefetch=True)
                     self.assertEqual([r['value'] for r in packet['results']], ['Mira'] if current is source else [])
                     authority.inspect.assert_called_once_with(source['id'])
-            self.assertEqual(authority.search.call_count, 6)
+            self.assertEqual(authority._search_literal_candidates.call_count, 6)
             self.assertTrue(all(c.args == (('Cedar owner' if kind == 'association' else 'Cedar step'), 20)
-                                and c.kwargs == {'prefetch': True} for c in authority.search.call_args_list))
+                                and c.kwargs == {'prefetch': True} for c in authority._search_literal_candidates.call_args_list))
