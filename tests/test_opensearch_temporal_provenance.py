@@ -113,6 +113,29 @@ class SyntheticTemporalJoinTests(TemporalJoinChecks):
         self.assertTrue(read['isError'], read)
         self.assertNotIn('synthetic evidence body', repr(read))
 
+    def test_mcp_withholds_exact_retained_evidence_without_visibility_policy(self):
+        old = self.authority.remember('Copper Orchid is a synthetic project.', 'fixture', t_valid=self.first)
+        evidence_id = 'historical-only-fixture'
+        self.append(evidence_id, row=old)
+        self.correct(old)
+        graph = self.join([old], as_of=self.first)
+        self.assertEqual([(edge['evidence']['id'], edge['record']['revision'],
+                           edge['record']['content_sha256']) for edge in graph['edges']],
+                         [(evidence_id, 1, self.source_hash(old))])
+
+        with (patch.object(self.provenance, 'recall_graph', wraps=self.provenance.recall_graph) as current,
+              patch.object(self.provenance, '_recall_temporal_graph', wraps=self.provenance._recall_temporal_graph) as history):
+            for selectors in ({'as_of': self.first}, {'overlap_end': self.boundary}):
+                with self.subTest(selectors=selectors):
+                    response = self.search(**selectors)
+                    self.assertEqual([(row['id'], row['revision']) for row in response['results']],
+                                     [(old['id'], 1)])
+                    self.assertNotIn('source_provenance', response)
+                    for private in (evidence_id, 'private evidence body', 'private://locator'):
+                        self.assertNotIn(private, repr(response))
+            current.assert_not_called()
+            history.assert_not_called()
+
     def test_scope_selectors_and_row_budget_checked_before_lookup(self):
         old = self.remember()
         with patch.object(self.provenance, '_recall_candidates') as lookup:
