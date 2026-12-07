@@ -1,4 +1,4 @@
-"""In-process native JSON contract; no listener or cluster."""
+"""Native JSON ASGI contract; only the opt-in case uses disposable OpenSearch."""
 import asyncio
 import hashlib
 import os
@@ -7,11 +7,20 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import Mock, call, patch
+from urllib.parse import parse_qs, urlsplit
+from uuid import uuid4
 
 import httpx
 
 from adapters.opensearch_json import create_app
+from benchmarks.bench_authority_retrieval import (
+    ENDPOINT,
+    is_missing,
+    owned_index_uuid,
+    verify_cluster,
+)
 from palimpsest.authority_client import AuthorityClientError
+from palimpsest.native_search_backends import NativeOpenSearchVectorStore
 from palimpsest.opensearch_authority import OpenSearchAuthority
 from palimpsest.opensearch_credentials import OpenSearchCredentialRegistry
 from palimpsest.opensearch_service import AuthorityPrincipal, OpenSearchService
@@ -19,7 +28,138 @@ from palimpsest.security import AuthenticationError, Principal
 from tests.test_opensearch_authority import Embeddings, OpenSearchFixture
 
 
+async def _exercise_browse_readback(case, authority, registry):
+    backend = authority.backend
+    original, withdrawn, stable = [
+        authority.remember(f'Synthetic browse {label}.', 'fixture')
+        for label in ('original', 'withdrawn', 'unchanged')
+    ]
+    original_id, withdrawn_id, stable_id = (row['id'] for row in (original, withdrawn, stable))
+    replacement = 'Synthetic browse replacement.'
+    request = backend._request
+    searches, readbacks = [], []
+
+    def interleave(method, path, body=None, **kwargs):
+        reply = request(method, path, body, **kwargs)
+        route = urlsplit(path)
+        if method == 'POST' and route.path == '/_search':
+            searches.append(reply['hits']['hits'])
+            # Hold the actual search response across confirmed mutations. No mocked
+            # hits, refresh scheduling assumptions, or races with another thread.
+            if len(searches) == 1:
+                authority.correct(original_id, replacement, 'fixture', expected_revision=1)
+                authority.forget(withdrawn_id, expected_revision=1)
+        elif method == 'POST' and route.path == '/_mget':
+            assert body is not None
+            readbacks.append((route.query, body['ids'], reply['docs']))
+        return reply
+
+    app = create_app(OpenSearchService(authority), registry, enable_browse=True)
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app), base_url='http://fixture') as client:
+        async def browse():
+            response = await client.post('/v1/dispatch', headers={'Authorization': 'Bearer synthetic-token'},
+                                         json={'operation': 'browse', 'args': {'limit': 3}})
+            case.assertEqual(response.status_code, 200, response.text)
+            case.assertEqual(set(response.json()), {'result'})
+            return response.json()['result']
+
+        case.assertCountEqual((await browse())['results'], [original, withdrawn, stable])
+        with patch.object(backend, '_request', side_effect=interleave):
+            page = await browse()
+        case.assertEqual(page, {'results': [stable], 'next_offset': None})
+        case.assertEqual(len(searches), 1)
+        hits = searches[0]
+        case.assertCountEqual([hit['_id'] for hit in hits], [original_id, withdrawn_id, stable_id])
+        case.assertEqual(len(readbacks), 1)
+        query, requested_ids, docs = readbacks[0]
+        case.assertEqual(parse_qs(query).get('realtime'), ['true'])
+        case.assertEqual(requested_ids, [hit['_id'] for hit in hits])
+        case.assertEqual([doc['_id'] for doc in docs], requested_ids)
+
+        current = {doc['_id']: doc for doc in docs}
+        for hit in hits:
+            doc = current[hit['_id']]
+            case.assertIs(doc['found'], True)
+            if hit['_id'] == stable_id:
+                case.assertEqual((doc['_seq_no'], doc['_primary_term']), (hit['_seq_no'], hit['_primary_term']))
+            else:
+                case.assertGreater(doc['_seq_no'], hit['_seq_no'])
+        corrected, tombstone = (current[ident]['_source'] for ident in (original_id, withdrawn_id))
+        case.assertEqual((corrected['state'], corrected['revision'], corrected['content']), ('active', 2, replacement))
+        case.assertEqual((tombstone['state'], tombstone['revision']), ('forgotten', 2))
+        case.assertNotIn('content', tombstone)
+
+        # A fresh search must admit the correction; rejecting either ID forever
+        # (or returning an empty page after any stale hit) is not sufficient.
+        fresh = await browse()
+        case.assertIsNone(fresh['next_offset'])
+        case.assertCountEqual([(row['id'], row['revision'], row['content']) for row in fresh['results']], [
+            (original_id, 2, replacement), (stable_id, 1, stable['content']),
+        ])
+
+
+@unittest.skipUnless(os.environ.get('PALIMPSEST_TEST_OPENSEARCH_PORT'), 'requires disposable loopback OpenSearch')
+class LiveNativeJsonTests(unittest.IsolatedAsyncioTestCase):
+    async def test_browse_realtime_readback_after_correction_and_forget(self):
+        self.assertEqual(os.environ['PALIMPSEST_TEST_OPENSEARCH_PORT'], '19273')
+        prefix = 'palimpsest-json-browse-' + uuid4().hex
+
+        def backend(suffix):
+            return NativeOpenSearchVectorStore(ENDPOINT, prefix + suffix, 2, auth_mode='none', timeout=10)
+
+        authority = OpenSearchAuthority(backend('-records'), Embeddings(), 'synthetic', prefix)
+        registry = OpenSearchCredentialRegistry(backend('-credentials'), authority.namespace, authority.workspace)
+        with patch('sqlite3.connect', side_effect=AssertionError('unexpected SQLite access')):
+            self.initialize_disposable_index(authority)
+            self.initialize_disposable_index(registry)
+            registry.provision('json-reader', 'fixture', registry.workspace, 'agent', token='synthetic-token')
+            await _exercise_browse_readback(self, authority, registry)
+
+    def initialize_disposable_index(self, owner):
+        backend = owner.backend
+
+        def cluster_identity():
+            root = verify_cluster(backend)
+            self.assertEqual(root['name'], 'disposable-contract-node')
+            return root['cluster_uuid']
+
+        cluster_uuid = cluster_identity()
+        mapping = owner._mapping()
+        index_uuid = None
+
+        def read_index():
+            return backend._request('GET', '', allow_not_found=True)
+
+        def cleanup():
+            self.assertEqual(cluster_identity(), cluster_uuid)
+            current = read_index()
+            if is_missing(current, backend.index):
+                return
+            # If creation was interrupted, still require our unique scope/schema
+            # on the exact concrete index proven absent before the PUT.
+            observed = owned_index_uuid(current, backend.index, mapping['_meta'])
+            if index_uuid is not None:
+                self.assertEqual(observed, index_uuid)
+            self.assertIs(backend._request('DELETE', '')['acknowledged'], True)
+            self.assertTrue(is_missing(read_index(), backend.index))
+
+        self.assertTrue(is_missing(read_index(), backend.index))
+        self.addCleanup(cleanup)
+        created = backend._request('PUT', '', {'settings': {'index': {
+            'number_of_replicas': 0, 'knn': True, 'knn.derived_source.enabled': False, 'refresh_interval': '1s',
+        }}, 'mappings': mapping})
+        self.assertIs(created['acknowledged'], True)
+        self.assertEqual(created['index'], backend.index)
+        index_uuid = owned_index_uuid(read_index(), backend.index, mapping['_meta'])
+        owner.verify()
+
+
 class NativeJsonTests(unittest.IsolatedAsyncioTestCase):
+    async def test_browse_realtime_readback_after_correction_and_forget_in_process(self):
+        _, service, registry, _ = self.boundary_fixture()
+        with patch('sqlite3.connect', side_effect=AssertionError('unexpected SQLite access')):
+            await _exercise_browse_readback(self, service._authority, registry)
+
     async def test_browse_gate_scope_and_arguments(self):
         disabled, service, registry, credential = self.boundary_fixture()
         assert isinstance(service.dispatch, Mock)
