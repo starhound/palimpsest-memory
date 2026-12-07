@@ -718,12 +718,18 @@ class OpenSearchAuthority:
     @staticmethod
     def _temporal_revisions(row):
         temporal = {item['revision']: item for item in row.get('temporal_history', [])}
+        corrections = {event['old_revision']: instant_value(event['effective_at'])
+                       for event in row.get('correction_events', [])}
         for item in row.get('history', []):
-            validity = temporal.get(item['revision'])
-            # Only a current revision can be unbounded. Correction closes the
-            # prior interval, so a missing end is not evidence of validity.
-            if validity is not None and validity.get('valid_to') is not None:
-                yield {**item, **validity}
+            revision = item['revision']
+            validity = temporal.get(revision)
+            # A predecessor needs a closed interval. When a correction event
+            # exists, the temporal projection must agree with its boundary.
+            if validity is None or (end := instant_value(validity.get('valid_to'))) is None:
+                continue
+            if revision in corrections and end != corrections[revision]:
+                continue
+            yield {**item, **validity}
         yield row
 
     @staticmethod

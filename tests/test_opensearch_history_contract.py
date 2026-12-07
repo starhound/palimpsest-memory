@@ -1,5 +1,6 @@
 """Compare temporal revision eligibility with SQLite, without a live index."""
 import copy
+import hashlib
 import os
 import tempfile
 import unittest
@@ -138,6 +139,35 @@ class OpenSearchHistoryContractTests(unittest.TestCase):
         self.assertEqual(self.authority.search(QUERY, as_of=BEFORE_FIRST_EDIT), [])
         self.backend.stale = None
         self.assert_temporal_parity([1], as_of=BEFORE_FIRST_EDIT)
+
+    def test_stale_historical_end_cannot_authorize_predecessor_evidence(self):
+        self.remember()
+        digest = hashlib.sha256(self.revisions[0]['content'].encode()).hexdigest()
+        self.correct('Silver Orchid archive', 'fixture:first-edit', FIRST_EDIT)
+        old = self.sqlite_ids[0]
+        check = self.authority._revalidate_temporal_revision
+        for window, expected in (
+            (dict(as_of=BEFORE_FIRST_EDIT), True),
+            (dict(as_of=FIRST_EDIT), False),
+            (dict(overlap_start=FIRST_EDIT, overlap_end=SECOND_EDIT), False),
+        ):
+            with self.subTest(window=window):
+                rows = self.sqlite.search(QUERY, as_of=window.get('as_of'),
+                                          overlap_start=window.get('overlap_start'),
+                                          overlap_end=window.get('overlap_end'))
+                self.assertEqual(old in {r['id'] for r in rows}, expected)
+                self.assertEqual(check(self.ident, 1, digest, **window), expected)
+
+        # A fresh read can still contain a stale projection of the closed
+        # interval. The retained correction event has the actual boundary.
+        self.backend.documents[self.ident]['_source']['temporal_history'][0]['valid_to'] = SECOND_EDIT
+        for window in (dict(as_of=FIRST_EDIT), dict(overlap_start=FIRST_EDIT, overlap_end=SECOND_EDIT)):
+            with self.subTest(stale_window=window, path='recall'):
+                self.assert_temporal_parity([2], **window)
+            with self.subTest(stale_window=window, path='provenance'):
+                self.assertFalse(check(self.ident, 1, digest, **window))
+        self.assertEqual(self.authority.inspect(self.ident)['revision'], 2)
+        self.assertEqual([row['revision'] for row in self.authority.search(QUERY)], [2])
 
     def test_overlap_scores_each_revision_with_its_own_vector(self):
         self.remember()
