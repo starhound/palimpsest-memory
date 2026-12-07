@@ -4,8 +4,8 @@ import argparse
 import ctypes
 import os
 import signal
-import sys
 import subprocess
+import sys
 import threading
 import time
 from contextvars import ContextVar
@@ -28,7 +28,9 @@ from adapters.mcp_http_admission import (
 from contracts.operations import validate
 from palimpsest.security import AuthenticationError
 from palimpsest.service import Service
-from palimpsest.store import Store  # noqa: F401 - retained import seam for embedders/tests
+from palimpsest.store import (
+    Store,  # noqa: F401 - retained import seam for embedders/tests
+)
 
 _request_authorization = ContextVar('palimpsest_mcp_http_authorization', default=None)
 _SCOPE_HEADERS = {b'x-palimpsest-' + field for field in (
@@ -314,6 +316,7 @@ def _authority_candidates(store, index):
     if index is None:
         return None
     from copy import copy
+
     from palimpsest.native_search_backends import _index_name
     from palimpsest.opensearch_aggregate import OpenSearchAggregate
     from palimpsest.opensearch_candidates import OpenSearchCandidateService
@@ -325,10 +328,31 @@ def _authority_candidates(store, index):
     return OpenSearchCandidateService(OpenSearchAggregate(backend, store.namespace, store.workspace))
 
 
+def _credential_registry(store, index, candidates=None, evidence=None):
+    if index is None:
+        return None
+    from copy import copy
+
+    from palimpsest.native_search_backends import _index_name
+    from palimpsest.opensearch_credentials import OpenSearchCredentialRegistry
+
+    backend = copy(store.backend)
+    backend.index = _index_name(index)
+    reserved = {store.backend.index, store.backend.index + '-bsc'}
+    if candidates is not None:
+        reserved.add(candidates.aggregates.backend.index)
+    if evidence is not None:
+        reserved.add(evidence.backend.index)
+    if backend.index in reserved:
+        raise ValueError('configure a distinct credential registry index')
+    return OpenSearchCredentialRegistry(backend, store.namespace, store.workspace)
+
+
 def _authority_evidence(store, index, candidates):
     if index is None:
         return None
     from copy import copy
+
     from palimpsest.native_search_backends import _index_name
     from palimpsest.opensearch_provenance import OpenSearchProvenanceService
 
@@ -373,6 +397,13 @@ def main():
                     help='enable writer-only candidate review against a dedicated scoped OpenSearch index')
     ap.add_argument('--authority-evidence-index',
                     help='enable provenance tools against a dedicated scoped OpenSearch index')
+    ap.add_argument('--credential-registry-index', default=os.environ.get(
+        'PALIMPSEST_OPENSEARCH_AUTHORITY_CREDENTIAL_INDEX'),
+        help='opt in to native OpenSearch credentials using a dedicated registry index')
+    ap.add_argument('--bootstrap-admin', action='store_true',
+                    help='offline operator action: provision one scoped admin and print its token once')
+    ap.add_argument('--admin-agent', help='operator identity for --bootstrap-admin')
+    ap.add_argument('--admin-deployment', help='deployment identity for --bootstrap-admin')
     args = ap.parse_args()
     authority = args.storage_backend == 'opensearch'
     if authority and (args.db_explicit or args.host not in ('127.0.0.1', '::1')):
@@ -387,6 +418,13 @@ def main():
         ap.error('--authority-evidence-index requires --storage-backend opensearch')
     if args.initialize_authority and not authority:
         ap.error('--initialize-authority requires --storage-backend opensearch')
+    if (args.credential_registry_index is not None or args.bootstrap_admin) and not authority:
+        ap.error('native credential registry options require --storage-backend opensearch')
+    if args.bootstrap_admin and (not args.credential_registry_index or not args.admin_agent
+                                 or not args.admin_deployment):
+        ap.error('--bootstrap-admin requires registry index, --admin-agent, and --admin-deployment')
+    if not args.bootstrap_admin and (args.admin_agent is not None or args.admin_deployment is not None):
+        ap.error('--admin-agent and --admin-deployment require --bootstrap-admin')
     try:
         validate_worker_limit(args.max_requests, "max_requests")
         validate_body_limit(args.max_body_bytes)
@@ -405,6 +443,9 @@ def main():
             store = OpenSearchAuthority.from_environment(os.environ, args.namespace, args.workspace)
             candidates = _authority_candidates(store, args.authority_candidate_index)
             evidence = _authority_evidence(store, args.authority_evidence_index, candidates)
+            registry = _credential_registry(store, args.credential_registry_index, candidates, evidence)
+            if registry is not None:
+                registry.initialize()
             store.initialize()
             if candidates is not None:
                 candidates.aggregates.initialize()
@@ -413,6 +454,23 @@ def main():
         except (RuntimeError, ValueError) as exc:
             ap.error(str(exc))
         print('OpenSearch authority index verified')
+        return 0
+    if args.bootstrap_admin:
+        import json
+
+        from palimpsest.opensearch_authority import OpenSearchAuthority
+        try:
+            store = OpenSearchAuthority.from_environment(os.environ, args.namespace, args.workspace)
+            candidates = _authority_candidates(store, args.authority_candidate_index)
+            evidence = _authority_evidence(store, args.authority_evidence_index, candidates)
+            registry = _credential_registry(store, args.credential_registry_index, candidates, evidence)
+            registry.initialize()
+            created = registry.provision(args.admin_agent, args.admin_deployment,
+                                         args.workspace, role='admin')
+        except (RuntimeError, ValueError) as exc:
+            # Never interpolate backend response details into operator output.
+            ap.error(f'admin bootstrap failed: {type(exc).__name__}')
+        print(json.dumps(created, sort_keys=True))
         return 0
     if args.drain_on_exit and os.name != 'posix':
         ap.error('bounded MCP CLI process shutdown requires POSIX process groups')
@@ -425,20 +483,31 @@ def main():
         return _supervise_cli_child(sys.argv[1:], timeout_ms)
     service = None
     if authority:
-        from adapters.opensearch_authority_mcp import AuthorityCredentials, create_authority_app
-        from palimpsest.opensearch_authority import OpenSearchAuthority, PREFIX
+        from adapters.opensearch_authority_mcp import (
+            AuthorityCredentials,
+            create_authority_app,
+        )
+        from palimpsest.opensearch_authority import PREFIX, OpenSearchAuthority
         try:
             store = OpenSearchAuthority.from_environment(os.environ, args.namespace, args.workspace)
-            credentials = AuthorityCredentials(os.environ.get(PREFIX + 'READ_TOKEN'),
-                                               os.environ.get(PREFIX + 'WRITE_TOKEN'), store.workspace,
-                                               writer_label=os.environ.get(PREFIX + 'WRITER_LABEL', 'authority-writer'))
             store.verify()
             candidates = _authority_candidates(store, args.authority_candidate_index)
             evidence = _authority_evidence(store, args.authority_evidence_index, candidates)
+            registry = _credential_registry(store, args.credential_registry_index, candidates, evidence)
             if candidates is not None:
                 candidates.aggregates.verify()
             if evidence is not None:
                 evidence.aggregates.verify()
+            if registry is not None:
+                registry.verify()
+                from adapters.opensearch_credential_integration import (
+                    OpenSearchAuthorityCredentialAdapter,
+                )
+                credentials = OpenSearchAuthorityCredentialAdapter(registry)
+            else:
+                credentials = AuthorityCredentials(os.environ.get(PREFIX + 'READ_TOKEN'),
+                                                   os.environ.get(PREFIX + 'WRITE_TOKEN'), store.workspace,
+                                                   writer_label=os.environ.get(PREFIX + 'WRITER_LABEL', 'authority-writer'))
         except (RuntimeError, ValueError) as exc:
             ap.error(str(exc))
         def app_factory(**kwargs):

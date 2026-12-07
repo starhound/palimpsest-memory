@@ -70,8 +70,11 @@ class NativeMcpTests(unittest.TestCase):
             self.assertEqual({t['name'] for t in tools}, {'memory_health', 'memory_usage', 'memory_search_hybrid', 'memory_inspect', 'memory_browse',
                              'memory_remember', 'memory_correct', 'memory_forget', 'memory_bsc_project_source',
                              'memory_bsc_association_recall', 'memory_bsc_sequence_recall',
-                             'memory_set_retention', 'memory_retention_preview', 'memory_retention_execute'})
+                             'memory_set_retention', 'memory_retention_preview', 'memory_retention_execute',
+                             'memory_retention_receipt'})
             self.assertTrue(call('memory_health')['structuredContent']['authoritative'])
+            receipt = call('memory_retention_receipt', {'request_id': 'unseen-request'})['structuredContent']
+            self.assertEqual(receipt['status'], 'not_found')
             self.assertEqual(call('memory_health')['structuredContent']['credential_role'], 'read')
             self.assertEqual(call('memory_health', token=write)['structuredContent']['credential_role'], 'write')
             payload = {'content': 'Copper Orchid is the fixture project.', 'source': 'test', 'request_id': 'http-fixture'}
@@ -84,6 +87,7 @@ class NativeMcpTests(unittest.TestCase):
                                 'expected_revision': 1})['isError'])
             preview = call('memory_retention_preview', {'now': '2026-01-01T00:00:00Z'})['structuredContent']
             self.assertEqual(preview['counts']['eligible'], 0)
+
             self.assertTrue(call('memory_bsc_project_source', {'id': ident})['isError'])
             self.assertTrue(call('memory_bsc_project_source', {'id': ident}, write)['isError'])
             with patch('palimpsest.opensearch_hms.OpenSearchBSC._verify', return_value=False):

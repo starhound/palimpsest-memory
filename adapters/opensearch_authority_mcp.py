@@ -92,7 +92,8 @@ class AuthorityToolServer(FastMCP):
 
 def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=1048576,
                          body_timeout=10., shutdown_event=None, candidate_service=None,
-                         provenance_service=None):
+                         provenance_service=None, audit_chain=None,
+                         audit_checkpoint_signer=None, audit_checkpoint_verifier=None):
     from .palimpsest_mcp_http import RegistryAuthMiddleware, _request_authorization
 
     validate_worker_limit(max_requests, 'max_requests')
@@ -104,23 +105,60 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
     server = AuthorityToolServer('palimpsest-opensearch', stateless_http=True, json_response=True)
     limiter = anyio.CapacityLimiter(max_requests)
     usage = AuthorityUsage()
+    if audit_chain is not None:
+        if (audit_chain.namespace, audit_chain.workspace) != (store.namespace, store.workspace):
+            raise ValueError('audit chain scope must match authority scope')
+        if audit_chain.backend.index == store.backend.index:
+            raise ValueError('audit chain must use a separate index')
+    if audit_chain is None and (audit_checkpoint_signer is not None or audit_checkpoint_verifier is not None):
+        raise ValueError('audit callbacks require an audit chain')
+    if any(callback is not None and not callable(callback) for callback in (audit_checkpoint_signer, audit_checkpoint_verifier)):
+        raise ValueError('audit callbacks must be callable')
 
     async def run(method, *args, write=False, operation=None, report_role=False):
         context = _request_authorization.get()
         if context is None or context[0] is not service:
             raise ToolError('unauthorized')
-        role = credentials.authenticate(context[1], workspace=store.workspace)
+        audit_write = write and operation not in (None, 'candidate_inspect', 'evidence_read', 'evidence_verify')
+        principal = credentials.writer_label
+        if audit_write and audit_chain is not None and hasattr(credentials, 'authenticate_principal'):
+            actor = credentials.authenticate_principal(context[1], store.workspace)
+            principal = actor.principal_id
+            role = 'write' if actor.role in ('admin', 'read-write') else 'read'
+        else:
+            role = credentials.authenticate(context[1], workspace=store.workspace)
         if write and role != 'write':
             raise ToolError('write credential required')
         start = time.monotonic()
         outcome = 'error'
         audit = None
-        if write:
-            audit = {'event_id': uuid4().hex, 'credential': credentials.writer_label,
+        write_confirmed = False
+        if audit_write:
+            audit = {'event_id': uuid4().hex, 'credential': principal,
                      'namespace': store.namespace, 'workspace': store.workspace, 'operation': operation}
             _AUDIT.warning('%s', json.dumps({**audit, 'phase': 'started'}))
         try:
-            result = await anyio.to_thread.run_sync(method, *args, limiter=limiter)
+            try:
+                result = await anyio.to_thread.run_sync(method, *args, limiter=limiter)
+            except Exception:
+                if audit is not None and audit_chain is not None:
+                    try:
+                        await anyio.to_thread.run_sync(audit_chain.append, {
+                            'request_id': audit['event_id'], 'principal': principal,
+                            'operation': operation, 'resource': 'authority',
+                            'outcome': 'not_confirmed', 'details': {}}, limiter=limiter)
+                    except Exception:
+                        raise ToolError('write outcome unconfirmed and audit append failed; inspect before retrying') from None
+                raise
+            write_confirmed = audit_write
+            if audit is not None and audit_chain is not None:
+                try:
+                    await anyio.to_thread.run_sync(audit_chain.append, {
+                        'request_id': audit['event_id'], 'principal': principal,
+                        'operation': operation, 'resource': 'authority',
+                        'outcome': 'confirmed', 'details': {}}, limiter=limiter)
+                except Exception:
+                    raise ToolError('write confirmed but audit append failed or unconfirmed; inspect before retrying') from None
             outcome = 'empty' if operation in ('prefetch','search') and not result else 'ok'
             if audit is not None:
                 confirmed = {**audit, 'phase': 'confirmed'}
@@ -139,7 +177,8 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
             raise ToolError('OpenSearch authority unavailable or outcome unconfirmed; inspect before retrying') from None
         finally:
             if audit is not None and outcome == 'error':
-                _AUDIT.warning('%s', json.dumps({**audit, 'phase': 'not_confirmed'}))
+                phase = 'write_confirmed_audit_not_confirmed' if write_confirmed else 'not_confirmed'
+                _AUDIT.warning('%s', json.dumps({**audit, 'phase': phase}))
             if operation is not None:
                 usage.record(operation, outcome, int((time.monotonic()-start)*1000))
 
@@ -213,6 +252,13 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
         """Preview a bounded scoped expiry batch without returning record contents."""
         return await run(store.retention_preview, now, policy_version, operation='retention_preview')
 
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
+    async def memory_retention_receipt(request_id: str) -> dict:
+        """Read verified, content-free tombstone receipts for a scoped request."""
+        from palimpsest.opensearch_retention_receipt import retention_receipt
+
+        return await run(retention_receipt, store, request_id, operation='retention_receipt')
+
     @server.tool(annotations=ToolAnnotations(readOnlyHint=False))
     async def memory_retention_execute(now: str, policy_version: str, preview_hash: str,
                                        confirmed: bool, request_id: str) -> dict:
@@ -249,6 +295,31 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
                                          from_position: StrictInt = 0) -> dict:
         """Recall explicit, current sequence steps with materialized BSC projections."""
         return await run(sequence, episode, limit, prefetch, from_position)
+
+    if audit_chain is not None:
+        @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
+        async def memory_audit_verify(checkpoint: dict | None = None) -> dict:
+            """Verify the scoped audit chain; anchors use server-configured trust."""
+            if checkpoint is not None:
+                if audit_checkpoint_verifier is None:
+                    raise ToolError('trusted checkpoint verifier not configured')
+                return await run(audit_checkpoint_verifier, checkpoint)
+            return await run(audit_chain.verify)
+
+        @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
+        async def memory_audit_checkpoint() -> dict:
+            """Sign the scoped audit head using server-owned signing configuration."""
+            context = _request_authorization.get()
+            if context is None or context[0] is not service:
+                raise ToolError('unauthorized')
+            if not hasattr(credentials, 'authenticate_principal'):
+                raise ToolError('admin credential required')
+            actor = credentials.authenticate_principal(context[1], store.workspace)
+            if actor.role != 'admin' or actor.workspace != store.workspace:
+                raise ToolError('admin credential required')
+            if audit_checkpoint_signer is None:
+                raise ToolError('checkpoint signer not configured')
+            return await run(audit_checkpoint_signer)
 
     if candidate_service is not None:
         from .opensearch_candidate_mcp import register_candidate_tools

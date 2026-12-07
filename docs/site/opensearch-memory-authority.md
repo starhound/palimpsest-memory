@@ -521,9 +521,9 @@ a bug and rotate the exposed credential.
 | Retrieval attribution | Yes | No |
 | Retention preview/execute and expiry | Yes | Bounded preview and per-record conditional writes; partial batches are reported, not rolled back |
 | Source connectors and `memory_doc_sync` | Yes | Library-only local Git snapshot sync and ACL-checked document reads; no equivalent `memory_doc_sync` or ordinary recall integration |
-| Scoped audit chain and checkpoints | Yes | Library support for scoped append, verification and signed checkpoints; authority MCP writes do not append to that chain |
+| Scoped audit chain and checkpoints | Yes | Opt-in custom authority app appends scoped events and supports verification and admin signing with server-owned keys; not atomic with memory writes |
 | SQLite schema migrations | Yes | Not applicable; mapping is fixed |
-| Credential provisioning/rotation API | Yes | Native registry tools in custom apps that inject the registry adapter; the standard CLI still uses process-configured tokens |
+| Credential provisioning/rotation API | Yes | Opt-in native registry via `--credential-registry-index`; offline `--bootstrap-admin` requires `--admin-agent` and `--admin-deployment` and returns a credential once on stdout. Protect that output. Static tokens remain the default. |
 | JSON HTTP `/v1/dispatch` and full viewer backend | Yes | No; separate read-only MCP viewer bridge only |
 | Supervised drain | Yes | No |
 | Hermes built-in/background memory flows | Yes, against SQLite | **Not shipped; local-only integration** |

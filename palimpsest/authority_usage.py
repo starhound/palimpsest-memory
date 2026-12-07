@@ -8,7 +8,7 @@ _OPERATIONS = frozenset({'prefetch', 'search', 'browse', 'inspect', 'remember', 
                          'bsc_project_source', 'candidate_capture', 'candidate_inspect',
                          'candidate_approve', 'candidate_reject', 'candidate_recover', 'evidence_append', 'evidence_list',
                          'evidence_read', 'evidence_revalidate', 'evidence_verify', 'evidence_close',
-                         'set_retention', 'retention_preview', 'retention_execute'})
+                         'set_retention', 'retention_preview', 'retention_execute', 'retention_receipt'})
 _BUCKET_SECONDS = 300
 _BUCKETS = 288
 
