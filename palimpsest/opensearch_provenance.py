@@ -56,13 +56,23 @@ class OpenSearchProvenanceService:
                 "workspace": row["workspace"], "revision": row["revision"],
                 "status": payload["status"], "created_at": row["created_at"],
                 "updated_at": row["updated_at"], "stale_status": payload.get("stale_status", "unverifiable"),
-                "immutable": True, "chain_verified": True}
+                "immutable": True, "digest_verified": True}
+
+    def _verified_row(self, evidence_id: str) -> dict[str, Any]:
+        row = self.aggregates.get(evidence_id)
+        payload = row['payload']
+        if (payload.get('kind') != 'evidence' or not isinstance(payload.get('provenance'), dict)
+                or not isinstance(payload.get('events'), list)
+                or payload.get('status') not in ('active', 'closed')
+                or payload.get('stale_status') not in ('current', 'superseded', 'unverifiable', 'revalidated')
+                or _sha([self.namespace, self.workspace, payload.get('source'), payload.get('content'),
+                         payload.get('source_id'), payload.get('provenance')]) != payload.get('evidence_digest')):
+            raise RuntimeError('evidence integrity verification failed')
+        return row
 
     def read(self, evidence_id: str, *, authoritative_source: dict[str, Any] | None = None) -> dict[str, Any]:
-        row = self.aggregates.get(evidence_id)
+        row = self._verified_row(evidence_id)
         payload = row["payload"]
-        if payload.get("kind") != "evidence" or _sha([self.namespace, self.workspace, payload.get("source"), payload.get("content"), payload.get("source_id"), payload.get("provenance")]) != payload.get("evidence_digest"):
-            raise RuntimeError("evidence integrity verification failed")
         if authoritative_source is not None:
             if not isinstance(authoritative_source, dict):
                 raise ValueError("authoritative source must be an object")
@@ -85,7 +95,7 @@ class OpenSearchProvenanceService:
         while len(rows) <= limit:
             query = {"size": 500, "query": {"bool": {"filter": [
                 {"term": {"namespace": self.namespace}}, {"term": {"workspace": self.workspace}}]}},
-                "sort": [{"resource_id": "asc"}], "_source": ["schema", "namespace", "workspace", "resource_id", "revision", "status", "created_at", "updated_at", "payload"]}
+                "sort": [{"resource_id": "asc"}], "_source": ["namespace", "workspace", "resource_id"]}
             if cursor is not None:
                 query["search_after"] = [cursor]
             response = self.backend._request("POST", "/_search", query)
@@ -97,14 +107,15 @@ class OpenSearchProvenanceService:
                 if (hit.get("_index") != self.backend.index or not isinstance(hit.get("_id"), str)
                         or src.get("namespace") != self.namespace or src.get("workspace") != self.workspace
                         or not isinstance(src.get("resource_id"), str)
+                        or hit['_id'] != self.aggregates._doc_id(src['resource_id'])
                         or (cursor is not None and src["resource_id"] <= cursor)):
                     raise RuntimeError("evidence enumeration scope mismatch")
                 cursor = src["resource_id"]
-                payload = src.get("payload")
-                if (isinstance(payload, dict) and payload.get("kind") == "evidence"
-                        and (include_ineligible or (payload.get("status") == "active"
-                             and payload.get("stale_status") in ("current", "revalidated")))):
-                    rows.append(self._public({**src, "resource_id": src["resource_id"]}))
+                current = self._verified_row(cursor)
+                payload = current['payload']
+                if include_ineligible or (payload['status'] == 'active'
+                                          and payload['stale_status'] in ('current', 'revalidated')):
+                    rows.append(self._public(current))
                     if len(rows) > limit:
                         break
             if len(rows) > limit or len(hits) < 500:

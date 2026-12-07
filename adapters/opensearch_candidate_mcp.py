@@ -1,0 +1,91 @@
+"""Opt-in authenticated MCP tools for OpenSearch candidate capture/review.
+
+The authority app can wire ``register_candidate_tools`` without changing its
+shared handler module. Supplying the dedicated aggregate store is the opt-in;
+all registered operations go through the authority app's authenticated runner
+as writes, so the generic read credential cannot inspect candidate content.
+"""
+from __future__ import annotations
+
+from collections.abc import Callable
+from functools import partial
+from typing import Any
+
+from mcp.server.fastmcp.exceptions import ToolError
+from mcp.types import ToolAnnotations
+
+
+def _summary(row: dict[str, Any]) -> dict[str, Any]:
+    """Expose a deliberately small candidate result, never its internal links."""
+    return {key: row[key] for key in ("id", "status", "revision", "confirmation_sha256") if key in row}
+
+
+def _inspection(row: dict[str, Any]) -> dict[str, Any]:
+    return {key: row[key] for key in ("id", "status", "revision", "content", "confirmation_sha256") if key in row}
+
+
+def register_candidate_tools(server: Any, candidate_service: Any = None, *,
+                             aggregate_store: Any = None, authority_store: Any = None,
+                             invoke: Callable[..., Any] | None = None,
+                             actor: str = "authority-writer") -> tuple[str, ...]:
+    """Register candidate tools only when a dedicated aggregate is explicitly injected.
+
+    ``invoke`` must be the host authority's authenticated operation runner. It
+    receives ``write=True`` for every operation, preserving the host's role,
+    scope, admission, audit, and error handling policies.
+    """
+    if candidate_service is None:
+        return ()
+    if aggregate_store is None or candidate_service.aggregates is not aggregate_store:
+        raise ValueError("candidate tools require their explicitly configured aggregate store")
+    if authority_store is not None:
+        if aggregate_store.backend.index == authority_store.backend.index:
+            raise ValueError("candidate aggregates must use a separate OpenSearch store")
+        if aggregate_store.scope != authority_store.scope:
+            raise ValueError("candidate aggregates must use the authority scope")
+    if invoke is None or not callable(invoke):
+        raise ValueError("candidate tools require the authenticated authority runner")
+
+    async def call(method: Callable[..., Any], *args: Any, operation: str) -> Any:
+        try:
+            return await invoke(method, *args, write=True, operation=operation)
+        except ToolError:
+            raise
+        except (ValueError, RuntimeError) as exc:
+            raise ToolError("candidate unavailable or invalid arguments") from exc
+
+    def capture_for_audit(turn_id: str, content: str, facts: list[str], request_id: str) -> dict[str, Any]:
+        result = candidate_service.capture(turn_id, content, facts, request_id=request_id)
+        # The existing authority runner's confirmed-write audit expects one
+        # resource id/revision. The outward handler still returns all candidate IDs.
+        first = result["candidates"][0]
+        return {**result, "id": first["id"], "revision": first["revision"]}
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=False))
+    async def candidate_capture(turn_id: str, content: str, facts: list[str], request_id: str) -> dict:
+        """Capture proposed facts in the separately configured review queue."""
+        result = await call(partial(capture_for_audit, turn_id, content, facts, request_id),
+                            operation="candidate_capture")
+        return {"turn_id": result["turn_id"], "source_sha256": result["source_sha256"],
+                "candidates": [_summary(row) for row in result["candidates"]]}
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=False))
+    async def candidate_inspect(candidate_id: str) -> dict:
+        """Inspect one proposal; content is available only to the write credential."""
+        return _inspection(await call(candidate_service.inspect, candidate_id, operation="candidate_inspect"))
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=False))
+    async def candidate_approve(candidate_id: str, confirmed_content_sha256: str, request_id: str) -> dict:
+        """Approve only the exact content confirmed by its SHA-256 digest."""
+        result = await call(partial(candidate_service.approve, candidate_id, confirmed_content_sha256,
+                                    actor=actor, request_id=request_id), operation="candidate_approve")
+        return _summary(result)
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=False))
+    async def candidate_reject(candidate_id: str, request_id: str) -> dict:
+        """Reject a pending proposal without promoting it into recall."""
+        result = await call(partial(candidate_service.reject, candidate_id, actor=actor, request_id=request_id),
+                            operation="candidate_reject")
+        return _summary(result)
+
+    return ("candidate_capture", "candidate_inspect", "candidate_approve", "candidate_reject")

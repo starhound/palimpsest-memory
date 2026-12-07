@@ -18,7 +18,7 @@ explicit `--db`, and rejects a separate vector selector.
 
 !!! warning "Evaluate before you depend on it"
     This is a bounded core, not SQLite feature parity. Retrieval attribution,
-    source connectors, document sync, candidate review and Hermes's automatic
+    source connectors, document sync, ordinary recall of approved candidates and Hermes's automatic
     memory flows are not implemented here. Do not cut over a live Hermes
     profile or remove an existing SQLite store until the missing integration
     and migration paths are proven. See [Limitations and migration](#limitations-and-migration).
@@ -32,7 +32,7 @@ explicit `--db`, and rejects a separate vector selector.
 | Local database opened | Yes | No; the SQLite code path and refresh scheduler are not started |
 | Vector indexing | Optional derived projection selected separately | The `vector` field in the same authoritative document |
 | Main interfaces | Local CLI/Python, JSON HTTP, MCP, viewer | MCP HTTP (`/mcp`); separate, bounded read-only viewer bridge |
-| Capture/review candidates | Yes | No |
+| Capture/review candidates | Yes | Opt-in writer-only candidate queue; not integrated into ordinary recall or automatic capture |
 | Source evidence and retrieval attribution | Yes | No; `source` is a bounded label, not a provenance graph |
 | Correction history | Full correction lineage | Prior revisions since the history mapping upgrade; active-record inspection only |
 | Source connectors and document sync | Yes | No |
@@ -514,7 +514,7 @@ a bug and rotate the exposed credential.
 | Hybrid recall | Lexical, BSC and entity; optional embedding rerank of admitted candidates | Lexical, k-NN and entity candidate retrieval, then BSC fusion with provisional weights |
 | Browse and inspect | Yes | Yes, bounded |
 | Request-ID replay for creation | Yes | Yes, for creation only |
-| Capture turns and review candidates | Yes | No |
+| Capture turns and review candidates | Yes | Explicit candidate tools with a separate index; no automatic capture, consent workflow, or ordinary recall integration |
 | Evidence records, provenance graph, stale revalidation | Yes | No; `source` is a short label |
 | Revision history | Yes | Retained for new corrections; no backfill for previously overwritten values |
 | Temporal recall | SQLite eligibility and ranking policies | Bounded vector-candidate recall via `as_of`, `overlap_start`, or `overlap_end` for revisions with stored validity and embeddings |
@@ -538,7 +538,8 @@ unimplemented work.
 
 ### Migration
 
-There is no supported automatic migration, backfill, dual-write or fallback
+There is a limited current-record export to a dedicated export index, not an
+authority import. There is no supported automatic migration, backfill, dual-write or fallback
 path from SQLite to this mode. Nothing copies facts, vectors, evidence,
 candidates, history or credentials into the index. Pointing the authority
 process at SQLite's derived vector index is wrong: that index is a projection,
@@ -591,6 +592,17 @@ reconciled explicitly.
       retention, source sync or Hermes background memory.
 
 ## Related
+
+### Optional candidate queue
+
+Supply `--authority-candidate-index NAME` with `--storage-backend opensearch`
+to register `candidate_capture`, `candidate_inspect`, `candidate_approve`, and
+`candidate_reject`. Run the same configuration with `--initialize-authority`
+to initialize the two distinct indexes before starting the service. These
+tools require the write credential, including inspection. Approval binds a
+candidate's content digest and review receipt. This workflow does not put
+approved candidates into ordinary hybrid recall, ingest Hermes transcripts,
+or implement SQLite's consent and principal ownership policies.
 
 ### Structured BSC recall
 

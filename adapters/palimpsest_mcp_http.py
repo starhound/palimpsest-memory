@@ -310,6 +310,21 @@ class _ExplicitDatabasePath(argparse.Action):
         namespace.db_explicit = True
 
 
+def _authority_candidates(store, index):
+    if index is None:
+        return None
+    from copy import copy
+    from palimpsest.native_search_backends import _index_name
+    from palimpsest.opensearch_aggregate import OpenSearchAggregate
+    from palimpsest.opensearch_candidates import OpenSearchCandidateService
+
+    backend = copy(store.backend)
+    backend.index = _index_name(index)
+    if backend.index in (store.backend.index, store.backend.index + '-bsc'):
+        raise ValueError('candidate mode requires a dedicated index distinct from authority and BSC')
+    return OpenSearchCandidateService(OpenSearchAggregate(backend, store.namespace, store.workspace))
+
+
 def main():
     ap = argparse.ArgumentParser(prog="palimpsest-mcp-http")
     ap.add_argument("--storage-backend", choices=('sqlite', 'opensearch'), default='sqlite',
@@ -337,6 +352,8 @@ def main():
                     help="total supervised process shutdown deadline (default: twice drain timeout + 1000 ms; 0-61000)")
     ap.add_argument("--_supervised-server-child", action="store_true",
                     help=argparse.SUPPRESS)
+    ap.add_argument('--authority-candidate-index',
+                    help='enable writer-only candidate review against a dedicated scoped OpenSearch index')
     args = ap.parse_args()
     authority = args.storage_backend == 'opensearch'
     if authority and (args.db_explicit or args.host not in ('127.0.0.1', '::1')):
@@ -345,6 +362,8 @@ def main():
         ap.error('supervised drain is not supported by OpenSearch authority mode')
     if args.db == '':
         ap.error('--db must not be empty')
+    if args.authority_candidate_index is not None and not authority:
+        ap.error('--authority-candidate-index requires --storage-backend opensearch')
     if args.initialize_authority and not authority:
         ap.error('--initialize-authority requires --storage-backend opensearch')
     try:
@@ -362,7 +381,11 @@ def main():
     if args.initialize_authority:
         from palimpsest.opensearch_authority import OpenSearchAuthority
         try:
-            OpenSearchAuthority.from_environment(os.environ, args.namespace, args.workspace).initialize()
+            store = OpenSearchAuthority.from_environment(os.environ, args.namespace, args.workspace)
+            candidates = _authority_candidates(store, args.authority_candidate_index)
+            store.initialize()
+            if candidates is not None:
+                candidates.aggregates.initialize()
         except (RuntimeError, ValueError) as exc:
             ap.error(str(exc))
         print('OpenSearch authority index verified')
@@ -386,10 +409,13 @@ def main():
                                                os.environ.get(PREFIX + 'WRITE_TOKEN'), store.workspace,
                                                writer_label=os.environ.get(PREFIX + 'WRITER_LABEL', 'authority-writer'))
             store.verify()
+            candidates = _authority_candidates(store, args.authority_candidate_index)
+            if candidates is not None:
+                candidates.aggregates.verify()
         except (RuntimeError, ValueError) as exc:
             ap.error(str(exc))
         def app_factory(**kwargs):
-            return create_authority_app(store, credentials, **kwargs)
+            return create_authority_app(store, credentials, candidate_service=candidates, **kwargs)
     else:
         service = Service.open_database(args.db, namespace=args.namespace,
                                         workspace=args.workspace, require_principal=True)

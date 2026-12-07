@@ -86,7 +86,7 @@ class AuthorityToolServer(FastMCP):
 
 
 def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=1048576,
-                         body_timeout=10., shutdown_event=None):
+                         body_timeout=10., shutdown_event=None, candidate_service=None):
     from .palimpsest_mcp_http import RegistryAuthMiddleware, _request_authorization
 
     validate_worker_limit(max_requests, 'max_requests')
@@ -220,6 +220,11 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
                                          from_position: StrictInt = 0) -> dict:
         """Recall explicit, current sequence steps with materialized BSC projections."""
         return await run(sequence, episode, limit, prefetch, from_position)
+
+    if candidate_service is not None:
+        from .opensearch_candidate_mcp import register_candidate_tools
+        register_candidate_tools(server, candidate_service, aggregate_store=candidate_service.aggregates,
+                                 authority_store=store, invoke=run, actor=credentials.writer_label)
 
     app = server.streamable_http_app()
     # Expose the exact registered server for local schema inventory; this does

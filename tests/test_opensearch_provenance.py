@@ -85,6 +85,15 @@ class ProvenanceTests(unittest.TestCase):
         self.assertEqual(conflicting_version["outcome"], "superseded")
         self.assertFalse(conflicting_version["eligible"])
 
+    def test_list_does_not_expose_an_invalid_or_stale_search_hit(self):
+        self.repo.append('ev', content='original', source='ref', provenance={'source_hash': 'good'}, request_id='append')
+        search = self.backend._request('POST', '/_search', {'size': 5, 'query': {'bool': {'filter': []}}})
+        self.repo.stale_revalidate('ev', source_hash='bad', request_id='revalidate')
+        request = self.backend._request
+        with patch.object(self.backend, '_request', side_effect=lambda method, path, *a, **kw:
+                          search if path.split('?')[0] == '/_search' else request(method, path, *a, **kw)):
+            self.assertEqual(self.repo.list()['results'], [])
+
     def test_concurrent_identical_revalidation_replays_one_event(self):
         self.repo.append("ev-race", content="evidence", source="ref",
                          provenance={"source_hash": "h", "source_version": "v"}, request_id="append-race")
