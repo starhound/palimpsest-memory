@@ -361,7 +361,7 @@ class OpenSearchDocumentRuntime:
             raise LookupError("document is not visible")
         return {"source_id": handle.source_id, **self._summary(document_id, rows[0]), "content": rows[0]["content"]}
 
-    def sync_source(self, principal, source_id):
+    def sync_source(self, principal, source_id, *, checkpoint_history=False):
         """Run one bounded Git refresh; only a granted native writer may invoke it."""
         handle = self.resolve_source(principal, source_id)
         source = self._resolve_handle(principal, handle)
@@ -372,7 +372,8 @@ class OpenSearchDocumentRuntime:
             if self._sync_state_dir is None:
                 raise ValueError("source sync requires an operator sync_state_dir")
             binding = _hash(source.config_identity, source.authority._identity)
-            with maintain_git_sync(self._sync_state_dir, source.authority.backend.index, binding) as journal:
+            with maintain_git_sync(self._sync_state_dir, source.authority.backend.index, binding,
+                                   history=checkpoint_history) as journal:
                 return self._sync_locked(source, journal, binding)
 
     def _sync_locked(self, source, journal, binding):

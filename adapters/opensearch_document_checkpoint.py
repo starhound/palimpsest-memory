@@ -35,6 +35,70 @@ class _CompletedGitSyncReceipt:
     plan: str
 
 
+_HISTORY_VERSION = 1
+_MAX_RECEIPTS = 4
+
+
+def _unique_object(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("duplicate JSON key")
+    return obj
+
+
+def _receipt(record):
+    return _CompletedGitSyncReceipt(record.binding, record.base, record.target, record.plan)
+
+
+def _validate_identity(record):
+    if (not _DIGEST.fullmatch(record.binding) or not _DIGEST.fullmatch(record.plan)
+            or (record.base is not None and not OID_RE.fullmatch(record.base))
+            or not OID_RE.fullmatch(record.target)):
+        raise ValueError()
+
+
+def _decode_history(data, binding):
+    """Decode either format without inferring receipts from pending work."""
+    try:
+        if len(data) > _MAX_BYTES:
+            raise ValueError()
+        obj = json.loads(data, object_pairs_hook=_unique_object)
+        if not isinstance(obj, dict):
+            raise ValueError()
+        if "version" in obj:
+            if (obj.keys() != {"version", "active", "completed"}
+                    or type(obj["version"]) is not int or obj["version"] != _HISTORY_VERSION
+                    or not isinstance(obj["completed"], list) or len(obj["completed"]) > _MAX_RECEIPTS):
+                raise ValueError()
+            active = GitSyncCheckpoint(**obj["active"])
+            completed = tuple(_CompletedGitSyncReceipt(**item) for item in obj["completed"])
+        else:
+            active = GitSyncCheckpoint(**obj)
+            completed = (_receipt(active),) if active.phase == "confirmed" else ()
+        _validate_identity(active)
+        for receipt in completed:
+            _validate_identity(receipt)
+        if (active.phase not in ("pending", "confirmed") or len(set(completed)) != len(completed)
+                or (active.phase == "confirmed" and _receipt(active) not in completed)):
+            raise ValueError()
+    except (TypeError, ValueError, RecursionError):
+        raise ValueError("invalid Git sync checkpoint; operator reconciliation required") from None
+    if active.binding != binding or any(receipt.binding != binding for receipt in completed):
+        raise ValueError("Git sync checkpoint does not match the configured source or index identity")
+    return active, completed
+
+
+def _encode_history(active, completed):
+    """Serialize a validated envelope only; do not persist it."""
+    if len(completed) > _MAX_RECEIPTS:
+        raise ValueError("too many Git sync receipts")
+    obj = {"version": _HISTORY_VERSION, "active": asdict(active),
+           "completed": [asdict(receipt) for receipt in completed]}
+    data = json.dumps(obj, sort_keys=True, separators=(",", ":")).encode("ascii") + b"\n"
+    _decode_history(data, active.binding)
+    return data
+
+
 def _private(info, kind):
     return (kind(info.st_mode) and info.st_uid == os.geteuid() and not info.st_mode & 0o077)
 
@@ -46,19 +110,38 @@ def _private_file(fd):
 
 
 class _Journal:
-    def __init__(self, directory, name, binding):
+    def __init__(self, directory, name, binding, history):
+        self.history = history
         self.directory = directory
         self.name = name
         self.binding = binding
 
-    def read(self):
+    def _read_slot(self):
         try:
             fd = os.open(self.name, os.O_RDONLY | _OPEN, dir_fd=self.directory)
         except FileNotFoundError:
             return None
         with os.fdopen(fd, "rb") as stream:
             _private_file(stream.fileno())
-            data = stream.read(_MAX_BYTES + 1)
+            return stream.read(_MAX_BYTES + 1)
+
+    def completed_history(self) -> tuple[_CompletedGitSyncReceipt, ...]:
+        """Read retained receipts under the stable lock, not live index state."""
+        data = self._read_slot()
+        if data is None:
+            return ()
+        _, completed = _decode_history(data, self.binding)
+        if completed:
+            # A visible replacement may outlive a failed directory fsync.
+            os.fsync(self.directory)
+        return completed
+
+    def read(self):
+        data = self._read_slot()
+        if data is None:
+            return None
+        if self.history:
+            return _decode_history(data, self.binding)[0]
         try:
             record = GitSyncCheckpoint(**json.loads(data)) if len(data) <= _MAX_BYTES else None
             if (record is None or record.phase not in ("pending", "confirmed")
@@ -86,11 +169,29 @@ class _Journal:
         return _CompletedGitSyncReceipt(record.binding, record.base, record.target, record.plan)
 
     def save(self, record):
+        if self.history:
+            data = self._read_slot()
+            active, completed = (None, ()) if data is None else _decode_history(data, self.binding)
+            receipt = _receipt(record)
+            if record.phase == "confirmed":
+                if active != GitSyncCheckpoint(record.binding, record.base, record.target, record.plan, "pending"):
+                    raise ValueError("Git sync confirmation requires the matching pending plan")
+                completed = (*tuple(item for item in completed if item != receipt), receipt)[-_MAX_RECEIPTS:]
+            elif active is not None and active.phase == "pending" and record != active:
+                raise ValueError("pending Git sync requires an exact plan retry")
+            elif active is not None and active.phase == "confirmed" and record.base != active.target:
+                if receipt != _receipt(active):
+                    raise ValueError("Git sync must advance from the confirmed target or retry its exact plan")
+            payload = _encode_history(record, completed)
+            _decode_history(payload, self.binding)
+        else:
+            self.read()  # Refuse to overwrite an upgraded or invalid slot.
+            payload = json.dumps(asdict(record), sort_keys=True).encode("ascii") + b"\n"
         temp = f".{self.name}.{uuid4().hex}.tmp"
         fd = os.open(temp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | _OPEN, 0o600, dir_fd=self.directory)
         try:
             with os.fdopen(fd, "wb") as stream:
-                stream.write(json.dumps(asdict(record), sort_keys=True).encode("ascii") + b"\n")
+                stream.write(payload)
                 stream.flush()
                 os.fsync(stream.fileno())
             os.replace(temp, self.name, src_dir_fd=self.directory, dst_dir_fd=self.directory)
@@ -100,12 +201,13 @@ class _Journal:
                 os.unlink(temp, dir_fd=self.directory)
             except FileNotFoundError:
                 pass
-        if self.read() != record:
+        if self._read_slot() != payload:
             raise RuntimeError("Git sync checkpoint was not confirmed by readback")
+        self.read()
 
 
 @contextmanager
-def maintain_git_sync(state_dir, index, binding):
+def maintain_git_sync(state_dir, index, binding, *, history=False):
     """Lock the stable index slot, not the replaceable checkpoint inode."""
     import fcntl
 
@@ -123,7 +225,7 @@ def maintain_git_sync(state_dir, index, binding):
                 fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 raise RuntimeError("another maintainer holds the Git sync lock") from None
-            yield _Journal(directory, slot + ".json", binding)
+            yield _Journal(directory, slot + ".json", binding, history)
         finally:
             os.close(lock)
     finally:

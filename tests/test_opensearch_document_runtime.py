@@ -501,6 +501,26 @@ class DocumentRuntimeTests(GitFixture):
                              tuple(confirmed[key] for key in ("binding", "base", "target", "plan")))
             self.assertEqual(json.loads(slot.read_text()), confirmed)
 
+    def test_opt_in_history_only_confirms_after_verified_sync(self):
+        runtime = self.runtime()
+        runtime.initialize()
+        (self.repo / "a.txt").write_text("Synthetic document", encoding="utf-8")
+        target = self.snapshot()
+        with patch("adapters.opensearch_document_checkpoint.os.fsync", side_effect=OSError("fsync")):
+            with self.assertRaisesRegex(OSError, "fsync"):
+                runtime.sync_source(ACTOR, SOURCE, checkpoint_history=True)
+        self.assertEqual(list(self.sync_state.glob("*.json")), [])
+        result = runtime.sync_source(ACTOR, SOURCE, checkpoint_history=True)
+        self.assertEqual(result["target_commit"], target)
+        self.assertEqual(result["created"], 1)
+        (slot,) = self.sync_state.glob("*.json")
+        envelope = json.loads(slot.read_text())
+        self.assertEqual(envelope["active"]["phase"], "confirmed")
+        self.assertEqual(envelope["completed"], [{k: v for k, v in envelope["active"].items() if k != "phase"}])
+        with self.assertRaises(ValueError):
+            runtime.sync_source(ACTOR, SOURCE)
+        self.assertEqual(json.loads(slot.read_text()), envelope)
+
     def test_restarted_maintainer_rejects_different_index_uuid_and_source_config(self):
         runtime = self.runtime()
         runtime.initialize()

@@ -122,7 +122,7 @@ jobs:
             tests.test_authority_retrieval_bench tests.test_opensearch_query_support_gate \
             tests.test_opensearch_retrieval_controls tests.test_opensearch_service \
             tests.test_opensearch_durable_correction tests.test_opensearch_candidate_mcp \
-            tests.test_opensearch_literal_bsc tests.test_opensearch_document_runtime \
+            tests.test_opensearch_literal_bsc tests.test_opensearch_document_runtime tests.test_opensearch_document_checkpoint \
             tests.test_opensearch_attribution_cli tests.test_authority_client \
             tests.test_opensearch_retrieval_provenance tests.test_opensearch_temporal_provenance \
             tests.test_opensearch_supervised_drain <<'PY'

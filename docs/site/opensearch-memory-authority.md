@@ -620,6 +620,15 @@ the journal or required commits are lost, stop and reconcile the index or
 rebuild into a new dedicated index. Writes are conditional per document, not a
 batch transaction; a read may see partial progress.
 
+Trusted Python operators can opt into a versioned journal with
+`OpenSearchDocumentRuntime.sync_source(..., checkpoint_history=True)`. It keeps
+up to four distinct confirmed plan receipts, including while a new plan is
+pending. These identify verified plans, not invocation counts or current index
+state. The CLI and configuration defaults still use the legacy format. Once a
+slot is upgraded, legacy writers refuse it; do not upgrade a state directory
+that must still be written by the legacy CLI or an older maintainer. There is
+no remote history tool or automatic downgrade.
+
 When serving, the granted principal can call `source_documents` and
 `source_document`. Neither tool accepts filesystem paths or Git refs. Reads
 recheck current ACLs, and withdrawn documents are not returned. The list is
