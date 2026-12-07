@@ -98,6 +98,154 @@ class RetentionReceiptTests(unittest.TestCase):
             with self.assertRaises(sqlite3.IntegrityError):
                 db.execute('DELETE FROM retention_receipts')
 
+    def test_receipt_verification_uses_a_read_snapshot_without_writer_admission(self):
+        self.fact()
+        preview = self.preview()
+        original = self.execute(preview)
+        reopened = Store(self.path, namespace=self.store.namespace, workspace=self.store.workspace, read_only=True)
+        before = self.path.read_bytes()
+        with patch('palimpsest.operator_mode.writer_lease', side_effect=AssertionError('receipt must not acquire a writer lease')):
+            for store in (reopened, self.store):
+                with patch.object(store, '_open_connection', wraps=store._open_connection) as connect:
+                    verified = store.retention_receipt('purge', principal=self.owner)
+                connect.assert_called_once_with()
+                self.assertEqual(verified, {
+                    'receipt': original, 'valid': True, 'anchored': False,
+                    'verification_scope': 'local_audit_chain; retain signed audit checkpoint externally for adversarial rewrite detection',
+                })
+                with self.assertRaisesRegex(ValueError, 'retention receipt not available'):
+                    store.retention_receipt('purge', principal=self.other)
+        self.assertEqual(self.path.read_bytes(), before)
+        self.assertEqual(self.execute(preview), original)
+
+    def test_receipt_and_replay_require_matching_successful_audit_outcome(self):
+        append = self.store.audit_event
+        for field in ('outcome', 'resource', 'principal', 'counts', 'policy_version'):
+            with self.subTest(field=field):
+                request_id = 'audit-outcome-' + field
+                self.fact('Synthetic outcome payload ' + field)
+                preview = self.preview()
+
+                def append_inconsistent(request_id, principal, operation, resource, outcome, details, *, field=field):
+                    if operation != 'retention_execute':
+                        return append(request_id, principal, operation, resource, outcome, details)
+                    if field == 'outcome':
+                        outcome = 'error'
+                    elif field == 'resource':
+                        resource = 'unrelated'
+                    elif field == 'principal':
+                        principal = 'other:deploy'
+                    elif field == 'counts':
+                        details = dict(details, counts=dict(details['counts'], local_payloads_purged=True))
+                    elif field == 'policy_version':
+                        details = dict(details, policy_version='unrelated')
+                    return append(request_id, principal, operation, resource, outcome, details)
+
+                with patch.object(self.store, 'audit_event', side_effect=append_inconsistent):
+                    original = self.store.retention_execute(self.now, preview['policy_version'], preview['preview_hash'],
+                                                            True, request_id, principal=self.owner)
+                counts = original['counts']
+                assert isinstance(counts, dict)
+                self.assertEqual(counts['local_payloads_purged'], 1)
+                # The synthetic event's chain is intact; it does not attest this outcome.
+                self.assertTrue(self.store.audit_verify()['valid'])
+                before = self.path.read_bytes()
+                verified = self.store.retention_receipt(request_id, principal=self.owner)
+                self.assertFalse(verified['valid'])
+                self.assertFalse(verified['anchored'])
+                with self.assertRaisesRegex(ValueError, 'retention receipt integrity failure'):
+                    self.store.retention_execute(self.now, preview['policy_version'], preview['preview_hash'],
+                                                 True, request_id, principal=self.owner)
+                self.assertEqual(self.path.read_bytes(), before)
+
+    def test_malformed_receipt_and_type_changed_cache_fail_closed(self):
+        self.fact()
+        preview = self.preview()
+        original = self.execute(preview)
+        with contextlib.closing(sqlite3.connect(self.path)) as db, db:
+            trigger = db.execute("SELECT sql FROM sqlite_master WHERE name='retention_receipts_no_update'").fetchone()[0]
+        for stored in ('{', '[]', json.dumps({k: v for k, v in original.items() if k != 'receipt_hash'})):
+            with self.subTest(stored=stored[:2]):
+                with contextlib.closing(sqlite3.connect(self.path)) as db, db:
+                    db.execute('BEGIN IMMEDIATE')
+                    db.execute('DROP TRIGGER retention_receipts_no_update')
+                    db.execute('UPDATE retention_receipts SET receipt_json=?', (stored,))
+                    db.execute(trigger)
+                with self.assertRaisesRegex(ValueError, '^retention receipt integrity failure$'):
+                    self.store.retention_receipt('purge', principal=self.owner)
+                with self.assertRaisesRegex(ValueError, '^retention receipt integrity failure$'):
+                    self.execute(preview)
+        with contextlib.closing(sqlite3.connect(self.path)) as db, db:
+            db.execute('BEGIN IMMEDIATE')
+            db.execute('DROP TRIGGER retention_receipts_no_update')
+            db.execute('UPDATE retention_receipts SET receipt_json=?', (json.dumps(original),))
+            db.execute(trigger)
+            counts = original['counts']
+            assert isinstance(counts, dict)
+            altered = dict(original, counts=dict(counts, local_payloads_purged=True))
+            self.assertEqual(altered, original)  # Python equality does not distinguish 1 from True.
+            db.execute("UPDATE requests SET result_json=? WHERE request_id='purge'", (json.dumps(altered),))
+        self.assertTrue(self.store.retention_receipt('purge', principal=self.owner)['valid'])
+        with self.assertRaisesRegex(ValueError, '^retention receipt integrity failure$'):
+            self.execute(preview)
+
+    def test_malformed_cached_results_refuse_direct_replay_without_writes(self):
+        self.fact()
+        preview = self.preview()
+
+        def execute(now=self.now):
+            return self.store.retention_execute(now, preview['policy_version'], preview['preview_hash'],
+                                                True, 'purge', principal=self.owner)
+
+        original = execute()
+        counts = original['counts']
+        assert isinstance(counts, dict)
+        self.assertEqual(counts['local_payloads_purged'], 1)
+        before = self.path.read_bytes()
+        with patch('palimpsest.retention.plan', side_effect=AssertionError('replay must not replan')):
+            with patch.object(self.store, '_open_connection', wraps=self.store._open_connection) as connect:
+                self.assertEqual(execute(), original)
+            connect.assert_called_once_with()
+            self.assertEqual(self.path.read_bytes(), before)
+
+            for label, stored in (
+                ('invalid JSON', '{'),
+                ('invalid text encoding', b'{"extra":"\xff"}'),
+                ('null', 'null'),
+                ('array', '[]'),
+                ('string', json.dumps('0' * 64)),
+                ('nonfinite number', json.dumps(dict(original, extra=float('nan')))),
+                ('lone surrogate', json.dumps(dict(original, extra='\ud800'))),
+                ('duplicate key', '{"status":null,' + json.dumps(original)[1:]),
+            ):
+                with self.subTest(cache=label):
+                    with contextlib.closing(sqlite3.connect(self.path)) as db, db:
+                        db.execute('UPDATE requests SET result_json=CAST(? AS TEXT) WHERE request_id=?', (stored, 'purge'))
+                    before = self.path.read_bytes()
+                    with self.assertRaisesRegex(ValueError, '^retention receipt integrity failure$') as caught:
+                        execute()
+                    self.assertIs(type(caught.exception), ValueError)
+                    self.assertEqual(self.path.read_bytes(), before)
+
+            malformed = b'{"extra":"\xff"}'
+            with contextlib.closing(sqlite3.connect(self.path)) as db, db:
+                db.execute('UPDATE requests SET result_json=CAST(? AS TEXT) WHERE request_id=?', (malformed, 'purge'))
+            before = self.path.read_bytes()
+            with self.assertRaises(IdempotencyConflict):
+                execute(now='2027-01-01T00:00:00Z')
+            self.assertEqual(self.path.read_bytes(), before)
+
+            with contextlib.closing(sqlite3.connect(self.path)) as db, db:
+                db.execute('UPDATE requests SET operation=? WHERE request_id=?', ('remember', 'purge'))
+            before = self.path.read_bytes()
+            with self.assertRaises(IdempotencyConflict):
+                execute()
+            self.assertEqual(self.path.read_bytes(), before)
+
+        verified = self.store.retention_receipt('purge', principal=self.owner)
+        self.assertEqual(verified['receipt'], original)
+        self.assertTrue(verified['valid'])
+
     def test_immutable_evidence_blocks_not_tombstone_erasure(self):
         row = self.fact()
         self.service.dispatch('evidence_append', dict(content=row['content'], source='user', memory_ids=[row['id']]))

@@ -9,6 +9,8 @@ import os
 import sqlite3
 from pathlib import Path
 
+from contracts.operations import IdempotencyConflict
+
 from .audit import canonical
 from .improvements import _utc
 from .store import validate_string
@@ -35,6 +37,14 @@ def initialize(store):
 
 def actor(principal):
     return [getattr(principal, k, None) for k in ('agent', 'deployment', 'workspace')]
+
+
+def _audit_actor(principal):
+    return ':'.join((principal.agent, principal.deployment)) if principal else 'direct'
+
+
+def _audit_details(result):
+    return {key: result[key] for key in ('receipt_hash', 'counts', 'policy_version')}
 
 
 def authorize(store, db, fact_id, principal):
@@ -258,6 +268,13 @@ def preview(store, now=None, policy_version=VERSION, principal=None):
         return plan(store, db, store._now(db) if now is None else now, policy_version, principal)[0]
 
 
+def _cache_object(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError('duplicate cached result key')
+    return result
+
+
 def execute(store, now, policy_version, preview_hash, confirmed, request_id, principal=None):
     validate_string(request_id, 'request_id')
     validate_string(preview_hash, 'preview_hash')
@@ -268,13 +285,28 @@ def execute(store, now, policy_version, preview_hash, confirmed, request_id, pri
         raise ValueError('unsupported retention policy version')
     payload = dict(now=now, policy_version=policy_version, preview_hash=preview_hash,
                    confirmed=True, namespace=store.namespace, workspace=store.workspace, actor=actor(principal))
+    # Keep the persisted request hash format used by Store._check_idempotency.
+    payload_hash = hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
     with store.transaction() as db:
-        idem = store._check_idempotency(db, 'retention_execute', payload, request_id)
-        if isinstance(idem, dict):
+        # Only an absent row permits fresh execution. Read result bytes so even
+        # malformed SQLite text can be refused after checking request identity.
+        cached = db.execute('SELECT operation,payload_hash,CAST(result_json AS BLOB) FROM requests WHERE request_id=?',
+                            (request_id,)).fetchone()
+        if cached is not None:
+            operation, stored_hash, stored_result = cached
+            if operation != 'retention_execute' or stored_hash != payload_hash:
+                raise IdempotencyConflict('idempotency key conflict')
+            try:
+                result = json.loads(stored_result, object_pairs_hook=_cache_object)
+                if not isinstance(result, dict):
+                    raise ValueError('cached result is not an object')
+                encoded = canonical(result)
+            except (TypeError, ValueError, RecursionError):
+                raise ValueError('retention receipt integrity failure') from None
             verified = receipt(store, request_id, principal)
-            if not verified['valid'] or verified['receipt'] != idem:
+            if not verified['valid'] or canonical(verified['receipt']) != encoded:
                 raise ValueError('retention receipt integrity failure')
-            return idem
+            return result
         report, ids = plan(store, db, now, policy_version, principal)
         if report['preview_hash'] != preview_hash:
             raise ValueError('retention preview changed; preview again before confirming')
@@ -308,30 +340,56 @@ def execute(store, now, policy_version, preview_hash, confirmed, request_id, pri
                                 external_vector_jobs_pending=outstanding_vectors)
         digest = hashlib.sha256(canonical(result)).hexdigest()
         result['receipt_hash'] = digest
-        audit_actor = ':'.join(actor(principal)[:2]) if principal else 'direct'
-        audit = store.audit_event(request_id, audit_actor, 'retention_execute', 'retention', 'ok', details={'receipt_hash': digest, 'counts': result['counts'], 'policy_version': policy_version})
+        audit = store.audit_event(request_id, _audit_actor(principal), 'retention_execute', 'retention', 'ok',
+                                  details=_audit_details(result))
         db.execute('INSERT INTO retention_receipts VALUES(?,?,?,?,?,?)', (request_id, store.namespace, store.workspace, json.dumps(actor(principal)), json.dumps(result, sort_keys=True), audit['id']))
-        store._save_idempotent_result(db, request_id, 'retention_execute', idem, result)
+        store._save_idempotent_result(db, request_id, 'retention_execute', payload_hash, result)
         return result
 
 
 def receipt(store, request_id, principal=None):
     validate_string(request_id, 'request_id')
-    # Join the Store transaction so audit_verify uses the identical snapshot.
-    # BEGIN IMMEDIATE takes a lock but changes no rows on this read operation.
-    with store.transaction() as db:
+    # Standalone verification needs no writer lease. Replay joins the existing
+    # write transaction, so the receipt, event and chain always share a snapshot.
+    with store.read_session(), store._connection() as db:
         row = db.execute('SELECT * FROM retention_receipts WHERE request_id=? AND namespace=? AND workspace=?', (request_id, store.namespace, store.workspace)).fetchone()
-        if row is None or json.loads(row['actor_json']) != actor(principal):
+        if row is None:
             raise ValueError('retention receipt not available')
-        result = json.loads(row['receipt_json'])
-        payload = {k: v for k, v in result.items() if k != 'receipt_hash'}
-        event = db.execute("SELECT details_json FROM audit_events WHERE id=? AND namespace=? AND workspace=? AND operation='retention_execute' AND request_id=?", (row['audit_event_id'], store.namespace, store.workspace, request_id)).fetchone()
-        valid = hashlib.sha256(canonical(payload)).hexdigest() == result['receipt_hash']
+        try:
+            stored_actor = json.loads(row['actor_json'])
+        except (TypeError, ValueError, RecursionError):
+            raise ValueError('retention receipt not available') from None
+        if stored_actor != actor(principal):
+            raise ValueError('retention receipt not available')
+        try:
+            result = json.loads(row['receipt_json'])
+            if (not isinstance(result, dict)
+                    or any(not isinstance(result.get(key), str) or not result[key]
+                           for key in ('receipt_hash', 'request_id', 'database_id', 'policy_version'))
+                    or not isinstance(result.get('actor'), list)
+                    or not isinstance(result.get('scope'), dict)
+                    or not isinstance(result.get('counts'), dict)):
+                raise ValueError('invalid receipt structure')
+            payload = {k: v for k, v in result.items() if k != 'receipt_hash'}
+            digest = hashlib.sha256(canonical(payload)).hexdigest()
+        except (TypeError, ValueError, RecursionError):
+            raise ValueError('retention receipt integrity failure') from None
+        event = db.execute("""SELECT details_json FROM audit_events
+            WHERE id=? AND namespace=? AND workspace=? AND request_id=? AND principal=?
+            AND operation='retention_execute' AND resource='retention' AND outcome='ok'""",
+            (row['audit_event_id'], store.namespace, store.workspace, request_id, _audit_actor(principal))).fetchone()
+        valid = digest == result['receipt_hash']
         database_id = db.execute("SELECT value FROM schema_meta WHERE key='database_id'").fetchone()[0]
+        valid = valid and result.get('request_id') == request_id
         valid = valid and result.get('database_id') == database_id and result.get('actor') == actor(principal)
         valid = valid and result.get('scope') == {'namespace': store.namespace, 'workspace': store.workspace}
-        valid = valid and event is not None and json.loads(event[0]).get('receipt_hash') == result['receipt_hash']
-        # Verify on this same transaction snapshot (not a second racing connection).
+        # A valid chain alone does not make a failed or differently bound event
+        # evidence of this outcome. Compare canonical JSON to preserve types.
+        try:
+            valid = (valid and event is not None
+                     and canonical(json.loads(event['details_json'])) == canonical(_audit_details(result)))
+        except (KeyError, TypeError, ValueError, RecursionError):
+            valid = False
         valid = valid and store.audit_verify()['valid']
         return {'receipt': result, 'valid': bool(valid), 'anchored': False,
                 'verification_scope': 'local_audit_chain; retain signed audit checkpoint externally for adversarial rewrite detection'}
