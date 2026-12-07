@@ -270,40 +270,85 @@ class DisposableRetentionOpenSearch(unittest.TestCase):
 
 class LiveRetentionReceiptTests(DisposableRetentionOpenSearch):
     def test_live_receipts_after_interrupted_execution_and_followup(self):
-        store = self.open_retention_authority()
+        self.assert_receipts_after_concurrent_deadline_change(self.open_retention_authority())
+
+    def test_fixture_receipts_after_interrupted_execution_and_followup(self):
+        store = OpenSearchAuthority(ReceiptFixture(), Embeddings(), 'synthetic', 'receipts')
+        store.initialize()
+        self.assert_receipts_after_concurrent_deadline_change(store)
+
+    def assert_receipts_after_concurrent_deadline_change(self, store):
         backend = store.backend
+        cutoff = '2099-01-02T00:00:00Z'
+        midpoint = '2099-01-02T00:00:01Z'
+        extended = '2099-01-02T00:00:02Z'
+        self.assertLess(cutoff, midpoint)
+        self.assertLess(midpoint, extended)
         ids = set()
         for n in range(2):
             ident = store.remember(f'Synthetic Orchid receipt payload {n}', 'synthetic source')['id']
-            store.set_retention(ident, _EXPIRY, expected_revision=1)
+            store.set_retention(ident, cutoff, expected_revision=1)
             ids.add(ident)
 
-        def execute(request_id):
-            preview = store.retention_preview(_CUTOFF)
-            return store.retention_execute(preview['now'], preview['policy_version'], preview['preview_hash'],
-                                           True, request_id)
+        def execute(authority, preview, request_id):
+            return authority.retention_execute(preview['now'], preview['policy_version'],
+                                               preview['preview_hash'], True, request_id)
 
+        preview = store.retention_preview(cutoff)
+        self.assertEqual({item['id'] for item in preview['items']}, ids)
         self.assertEqual(retention_receipt(store, _REQUEST_ID)['status'], 'not_found')
+        reopened = OpenSearchAuthority(backend, Embeddings(), store.namespace, store.workspace)
         actual_write = store._write
         committed = []
+        changed = {}
 
         def interrupted(ident, row, previous):
             if committed:
-                raise WriteConflict('synthetic conflict after one commit')
+                # Change the document after selection, then send the stale CAS.
+                reopened.set_retention(ident, extended, expected_revision=2)
+                changed[ident] = backend._request('GET', '/_doc/' + ident)
             actual_write(ident, row, previous)
             committed.append(ident)
 
         with (patch.object(store, '_write', side_effect=interrupted),
               self.assertRaisesRegex(ValueError, 'preview changed')):
-            execute(_REQUEST_ID)
-        reopened = OpenSearchAuthority(backend, Embeddings(), store.namespace, store.workspace)
+            execute(store, preview, _REQUEST_ID)
+        (survivor,) = ids - set(committed)
+        self.assertEqual(backend._request('GET', '/_doc/' + survivor), changed[survivor])
+        self.assertEqual(changed[survivor]['_source']['expires_at'], extended)
         partial = retention_receipt(reopened, _REQUEST_ID)
         self.assertEqual(partial['status'], 'partial')
         self.assertEqual(partial['counts'], {'tombstoned': 1, 'expected': 2})
-        self.assertEqual(partial['receipts'], [{'id': committed[0], 'revision': 3, 'expires_at': _EXPIRY}])
-        self.assertEqual(execute('synthetic-followup')['counts'], {'tombstoned': 1})
+        self.assertEqual(partial['receipts'], [{'id': committed[0], 'revision': 3, 'expires_at': cutoff}])
+        tombstone_path = '/_doc/' + committed[0]
+        tombstone = copy.deepcopy(backend._request('GET', tombstone_path))
+        self.assertEqual(tombstone['_id'], committed[0])
+        self.assertEqual(tombstone['_index'], backend.index)
+        self.assertIs(type(tombstone['_seq_no']), int)
+        self.assertIs(type(tombstone['_primary_term']), int)
+        digest = _digest(preview['now'], preview['policy_version'], preview['preview_hash'])
+        self.assertEqual(tombstone['_source']['retention_receipt'], {'digest': digest, 'count': 2})
+        self.assertEqual(partial['receipt_digest'], digest)
+        with patch.object(backend, '_request', wraps=backend._request) as request:
+            self.assertEqual(execute(reopened, preview, _REQUEST_ID), {
+                'request_id': _REQUEST_ID, 'status': 'partial', 'counts': {'tombstoned': 1},
+            })
+        # Search and multi-get are read-only POSTs; no other endpoint is needed for replay.
+        self.assertEqual([call.args[:2] for call in request.call_args_list], [
+            ('GET', ''),
+            ('GET', '/'),
+            ('POST', '/_search?allow_partial_search_results=false'),
+            ('POST', '/_mget?realtime=true&_source_excludes=history,temporal_history,correction_events'),
+        ])
+        self.assertEqual(backend._request('GET', tombstone_path), tombstone)
+        self.assertEqual(reopened.retention_preview(cutoff)['items'], [])
+        self.assertEqual(reopened.retention_preview(midpoint)['items'], [])
+        followup = reopened.retention_preview(extended)
+        self.assertEqual(followup['items'], [{'id': survivor, 'revision': 3, 'expires_at': extended}])
+        self.assertEqual(execute(reopened, followup, 'synthetic-followup')['counts'], {'tombstoned': 1})
         applied = retention_receipt(reopened, 'synthetic-followup')
         self.assertEqual(applied['status'], 'applied')
         self.assertEqual(applied['counts'], {'tombstoned': 1, 'expected': 1})
-        self.assertEqual({receipt['id'] for receipt in applied['receipts']}, ids - set(committed))
+        self.assertEqual(applied['receipts'], [{'id': survivor, 'revision': 4, 'expires_at': extended}])
         self.assertEqual(retention_receipt(reopened, _REQUEST_ID), partial)
+        self.assertEqual(backend._request('GET', tombstone_path), tombstone)
