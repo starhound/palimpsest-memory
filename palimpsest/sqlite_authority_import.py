@@ -133,6 +133,23 @@ def _load(checkpoint, binding, ids):
     return state
 
 
+def _reconcile_range(authority, ids, cursor, digests):
+    """Check all planned IDs before extending a saved import."""
+    present = 0
+    for i, ident in enumerate(ids):
+        current = _read(authority, ident)
+        if i < cursor:
+            if current is None or _row_digest(ident, current) != digests[i]:
+                raise MigrationRefused('destination checkpoint prefix readback mismatch')
+        elif current is not None:
+            if i >= len(digests):
+                raise MigrationRefused('destination readback mismatch: record has no prepared import row')
+            if _row_digest(ident, current) != digests[i]:
+                raise MigrationRefused('destination pending readback mismatch')
+        present += current is not None
+    return present
+
+
 def _import(authority, identity, snapshot, source_digest, checkpoint, dry_run, batch_size):
     namespace, workspace = authority.namespace, authority.workspace
     ids, histories, lineage = [], [], {}
@@ -175,29 +192,21 @@ def _import(authority, identity, snapshot, source_digest, checkpoint, dry_run, b
             raise MigrationRefused(f'destination must be empty before starting a fresh import{qualification}')
     report = {'planned_count': count, 'planned_revision_count': revision_count, 'source_digest': source_digest,
               'destination': destination, 'scope': scope, 'source_only_cleanup_count': snapshot.cleanup_count}
+    cursor, digests, pending = state['cursor'], state['digests'], state['pending']
+    # Completed applies already do exact final readback. On an incomplete
+    # resume check beyond the pending batch before filling any holes.
+    preflight = {'destination_preflight': 'search_visible_empty_only'}
+    if not fresh and (dry_run or cursor < count):
+        present = _reconcile_range(authority, ids, cursor, digests)
+        preflight = {'destination_preflight': 'planned_range_reconciled', 'reconciled_present_count': present}
     if dry_run:
-        return {**report, 'status': 'dry_run', 'verified_count': 0, 'verified_revision_count': 0,
-                'destination_preflight': 'search_visible_empty_only' if fresh else 'not_checked_resume'}
-    if not checkpoint.exists():
+        return {**report, **preflight, 'status': 'dry_run', 'verified_count': 0, 'verified_revision_count': 0}
+    if fresh:
         _save(checkpoint, state)
 
-    cursor, digests, pending = state['cursor'], state['digests'], state['pending']
-    # An incomplete checkpoint is not permission to extend a divergent import.
-    if cursor < count:
-        for i in range(cursor):
-            ident = ids[i]
-            if _row_digest(ident, _read(authority, ident)) != digests[i]:
-                raise MigrationRefused('destination checkpoint prefix readback mismatch')
     # The readback proof lives in the local checkpoint, never in OpenSearch.
     # Persist a batch's exact rows before any create; discard those rows only
     # after verification, retaining just the hashes for subsequent replays.
-    # Reconcile the whole saved batch before filling any holes. A later
-    # divergent row must not cause a partial extension of the import.
-    for i in range(cursor, cursor + len(pending)):
-        ident = ids[i]
-        current = _read(authority, ident)
-        if current is not None and _row_digest(ident, current) != digests[i]:
-            raise MigrationRefused('destination pending readback mismatch')
     while cursor < count:
         if not pending:
             end = min(cursor + batch_size, count)

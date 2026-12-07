@@ -765,8 +765,14 @@ count/search access to all documents and `indices:admin/refresh` on the exact
 dedicated index, in addition to the usual metadata and document permissions.
 It refreshes that index and requires a complete zero count before saving a
 checkpoint or importing. Refresh and count are not a substitute for the writer
-fence. Resumes skip the fresh-destination check. The import refuses unsupported
-state, including evidence, candidates and credentials. If an operator enables
+fence. Resumes skip the fresh-destination check. Before extending an incomplete
+import, the importer reads every planned ID: committed rows must match, pending
+rows may be missing but must match if present, and unprepared IDs must be absent.
+A resumed dry run makes the same check (also for complete checkpoints) and
+reports `planned_range_reconciled` and `reconciled_present_count`. This read-only
+check does not cover unrelated destination IDs or replace final verification or
+operator control of writers. The import refuses unsupported state, including
+retention holds and delete policies, evidence, candidates and credentials. If an operator enables
 `allow_source_vector_cleanup=True`, eligible pending vector-cleanup jobs are
 counted and remain on SQLite; the import does not complete them. It embeds each new
 batch before writing and saves it in the private checkpoint. Resume reuses that

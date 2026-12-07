@@ -372,6 +372,41 @@ class ImportTests(unittest.TestCase):
         self.assertEqual(self.backend.documents[first]['_source'], pending[0])
         self.assertEqual(stored, pending[1])
 
+    def test_resume_reconciles_unprepared_suffix_before_filling_pending_hole(self):
+        with patch.object(self.authority, '_write', side_effect=OSError('interrupted')):
+            with self.assertRaises(OSError):
+                self.run_import(batch_size=1)
+        checkpoint = self.checkpoint.read_bytes()
+        first, second = (deterministic_id('source-fixture-1', 'n', 'w', key) for key in ('m1', 'm2'))
+        self.authority._write(second, json.loads(checkpoint)['pending'][0])
+        with patch.object(self.authority, '_write', wraps=self.authority._write) as write:
+            for dry_run in (True, False):
+                with self.subTest(dry_run=dry_run):
+                    with self.assertRaisesRegex(MigrationRefused, 'no prepared import row'):
+                        self.run_import(batch_size=1, dry_run=dry_run)
+                    write.assert_not_called()
+                    self.assertNotIn(first, self.backend.documents)
+                    self.assertEqual(self.checkpoint.read_bytes(), checkpoint)
+
+    def test_resume_dry_run_reconciles_exact_pending_rows_and_holes(self):
+        write = self.authority._write
+
+        def interrupt(*args):
+            write(*args)
+            raise OSError('lost acknowledgment')
+
+        with patch.object(self.authority, '_write', side_effect=interrupt):
+            with self.assertRaises(OSError):
+                self.run_import()
+        checkpoint = self.checkpoint.read_bytes()
+        self.authority.embedder.failed = True
+        report = self.run_import(dry_run=True)
+        self.assertEqual(report['destination_preflight'], 'planned_range_reconciled')
+        self.assertEqual(report['reconciled_present_count'], 1)
+        self.assertEqual(report['verified_count'], 0)
+        self.assertEqual(self.backend.next_sequence, 1)
+        self.assertEqual(self.checkpoint.read_bytes(), checkpoint)
+
     def test_resume_checks_committed_prefix_before_writing_pending_rows(self):
         write = self.authority._write
 
