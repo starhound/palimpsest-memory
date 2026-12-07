@@ -1,12 +1,13 @@
 """Bounded, content-free counters for the native memory service."""
+import time
 from collections import Counter
 from datetime import datetime, timezone
 from threading import Lock
-import time
 
 _OPERATIONS = frozenset({'prefetch', 'search', 'browse', 'inspect', 'remember', 'correct', 'forget',
                          'bsc_project_source', 'candidate_capture', 'candidate_inspect',
-                         'candidate_approve', 'candidate_reject'})
+                         'candidate_approve', 'candidate_reject', 'evidence_append', 'evidence_list',
+                         'evidence_read', 'evidence_revalidate', 'evidence_verify', 'evidence_close'})
 _BUCKET_SECONDS = 300
 _BUCKETS = 288
 

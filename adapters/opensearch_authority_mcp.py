@@ -1,14 +1,14 @@
 """Bounded authenticated MCP surface for the OpenSearch-authoritative core."""
 from __future__ import annotations
-from functools import partial
 
 import hashlib
 import hmac
-from ipaddress import ip_address
 import json
 import logging
 import re
 import time
+from functools import partial
+from ipaddress import ip_address
 from uuid import uuid4
 
 import anyio
@@ -18,10 +18,15 @@ from mcp.types import ToolAnnotations
 from pydantic import StrictInt
 from starlette.responses import JSONResponse
 
-from palimpsest.opensearch_authority import SCHEMA, WriteConflict
 from palimpsest.authority_usage import AuthorityUsage
+from palimpsest.opensearch_authority import SCHEMA, WriteConflict
 from palimpsest.security import AuthenticationError
-from .http_admission import validate_body_limit, validate_body_timeout, validate_worker_limit
+
+from .http_admission import (
+    validate_body_limit,
+    validate_body_timeout,
+    validate_worker_limit,
+)
 from .mcp_http_admission import McpBodyAdmissionMiddleware, McpHttpAdmissionMiddleware
 
 _AUDIT = logging.getLogger('palimpsest.authority.audit')
@@ -86,7 +91,8 @@ class AuthorityToolServer(FastMCP):
 
 
 def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=1048576,
-                         body_timeout=10., shutdown_event=None, candidate_service=None):
+                         body_timeout=10., shutdown_event=None, candidate_service=None,
+                         provenance_service=None):
     from .palimpsest_mcp_http import RegistryAuthMiddleware, _request_authorization
 
     validate_worker_limit(max_requests, 'max_requests')
@@ -117,8 +123,13 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
             result = await anyio.to_thread.run_sync(method, *args, limiter=limiter)
             outcome = 'empty' if operation in ('prefetch','search') and not result else 'ok'
             if audit is not None:
-                _AUDIT.warning('%s', json.dumps({**audit, 'phase': 'confirmed',
-                                                'record_id': result['id'], 'revision': result['revision']}))
+                confirmed = {**audit, 'phase': 'confirmed'}
+                if isinstance(result, dict):
+                    if isinstance(result.get('id'), str):
+                        confirmed['record_id'] = result['id']
+                    if type(result.get('revision')) is int:
+                        confirmed['revision'] = result['revision']
+                _AUDIT.warning('%s', json.dumps(confirmed))
             return {**result, 'credential_role': role} if report_role else result
         except WriteConflict:
             raise ToolError('memory revision conflict; inspect before retrying') from None
@@ -225,6 +236,9 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
         from .opensearch_candidate_mcp import register_candidate_tools
         register_candidate_tools(server, candidate_service, aggregate_store=candidate_service.aggregates,
                                  authority_store=store, invoke=run, actor=credentials.writer_label)
+    if provenance_service is not None:
+        from .opensearch_provenance_mcp import register_provenance_tools
+        register_provenance_tools(server, provenance_service, store, invoke=run)
 
     app = server.streamable_http_app()
     # Expose the exact registered server for local schema inventory; this does
