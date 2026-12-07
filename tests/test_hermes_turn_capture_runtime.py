@@ -15,8 +15,8 @@ from uuid import uuid4
 from integrations.hermes.setup import _ownership_receipt, _payload, _stage_plugin
 
 ROOT = Path(__file__).resolve().parents[1]
-HOST = Path(os.environ.get('PALIMPSEST_CAPTURE_HERMES_SOURCE', ROOT / '.ci-hermes-source'))
-PORT = os.environ.get('PALIMPSEST_TEST_OPENSEARCH_PORT')
+HOST = Path(os.environ.get('PALIMPSEST_CAPTURE_HERMES_SOURCE', ROOT / '.ci-hermes-native-source'))
+PORT = os.environ.get('PALIMPSEST_TEST_HERMES_OPENSEARCH_PORT')
 READER = 'synthetic-hermes-capture-reader-token'
 WRITER = 'synthetic-hermes-capture-writer-token'
 NAMESPACE, WORKSPACE = 'synthetic-hermes', 'capture-contract'
@@ -27,7 +27,7 @@ RUNTIME = '''
 import sys
 from pathlib import Path
 from unittest.mock import patch
-sys.path[:0] = [sys.argv[1], str(Path(sys.argv[1]) / '.capture-test-deps')]
+sys.path.insert(0, sys.argv[1])
 from hermes_constants import get_hermes_home
 from hermes_cli.config import load_config_readonly
 from agent.agent_init_memory_provider import resolve_memory_provider
@@ -69,12 +69,14 @@ class HermesTurnCaptureRuntimeTests(unittest.TestCase):
     def new_backend(self):
         from palimpsest.native_search_backends import NativeOpenSearchVectorStore
 
-        self.assertEqual(PORT, '19273')
+        # Never redirect this live fixture to a caller-supplied authority.
+        self.assertEqual(PORT, '19274')
         index = 'palimpsest-hermes-capture-contract-' + uuid4().hex
-        backend = NativeOpenSearchVectorStore('http://127.0.0.1:19273', index, 2, auth_mode='none')
+        backend = NativeOpenSearchVectorStore('http://127.0.0.1:19274', index, 2, auth_mode='none')
         cluster = backend._request('GET', '/', root=True)
-        self.assertEqual(cluster['cluster_name'], 'palimpsest-authority-contract-test')
+        self.assertEqual(cluster['cluster_name'], 'palimpsest-hermes-capture-contract-test')
         self.assertEqual(cluster['version']['distribution'], 'opensearch')
+        self.assertEqual(cluster['version']['number'], '3.9.0')
         template = '/_index_template/' + index
         self.addCleanup(self.remove, backend, template, root=True)
         self.assertIs(backend._request('PUT', template, {
@@ -102,7 +104,7 @@ class HermesTurnCaptureRuntimeTests(unittest.TestCase):
         from tests.test_opensearch_authority import Embeddings
 
         self.enterContext(patch('sqlite3.connect', side_effect=AssertionError('SQLite forbidden')))
-        tmp = self.enterContext(tempfile.TemporaryDirectory(prefix='.hermes-capture-test-', dir=ROOT))
+        tmp = self.enterContext(tempfile.TemporaryDirectory(prefix='hermes-capture-test-'))
         self.home = Path(tmp)
         self.aggregate = OpenSearchAggregate(self.new_backend(), NAMESPACE, WORKSPACE)
         self.aggregate.initialize()

@@ -19,8 +19,9 @@ Run with::
     PALIMPSEST_HERMES_SOURCE=/path/to/hermes-agent \\
         python -m pytest tests/test_hermes_authority_provider.py
 
-The Hermes checkout must be importable (its own dependencies installed); without it the
-module skips rather than pretending the hook works.
+The Hermes checkout must be importable (its own dependencies and the shipped provider-store
+compatibility patch installed). Generic discovery can skip without this fixture; the dedicated
+Hermes native integration workflow requires this suite and rejects skips.
 """
 from __future__ import annotations
 
