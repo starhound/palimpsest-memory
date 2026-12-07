@@ -8,7 +8,6 @@ from palimpsest.opensearch_authority import OpenSearchAuthority
 from palimpsest.opensearch_hms import OpenSearchBSC
 from tests.test_opensearch_authority import Embeddings
 
-
 PORT = os.environ.get("PALIMPSEST_TEST_OPENSEARCH_PORT")
 
 
@@ -65,7 +64,11 @@ class OpenSearchBscLiveTests(unittest.TestCase):
 
     def test_typed_sequence_write_and_recall(self):
         row = self.authority.remember("Cedar | step:2 | board the train", "synthetic")
-        self.bsc.write(row["id"])
+        association = self.bsc.recall_association("Cedar", "step:2")
+        self.assertEqual([(r["id"], r["value"]) for r in association["results"]],
+                         [(row["id"], "board the train")])
+        self.assertEqual(self.bsc.write(row["id"])["kind"], "sequence")
+        self.assertEqual(self.bsc.recall_association("Cedar", "step:2"), association)
         packet = self.bsc.recall_sequence("Cedar")
         self.assertEqual([(r["position"], r["value"]) for r in packet["results"]],
                          [(2, "board the train")])
@@ -83,8 +86,12 @@ class OpenSearchBscLiveTests(unittest.TestCase):
         row = self.authority.remember("Cedar | owner | Mira", "synthetic")
         self.bsc.write(row["id"])
         self.authority.correct(row["id"], "Cedar | owner | Noor", "synthetic", 1)
-        # The old typed record is still present; it cannot authorize the new revision.
-        self.assertEqual(self.bsc.recall_association("Cedar", "owner")["results"], [])
+        # The old record cannot authorize the new revision; only the admitted
+        # current literal can supply the missing exact projection in memory.
+        results = self.bsc.recall_association("Cedar", "owner")["results"]
+        self.assertEqual([(r["revision"], r["value"]) for r in results], [(2, "Noor")])
+        key = self.bsc._key(row["id"], 2)
+        self.assertIs(self.bsc.backend._request("GET", "/_doc/" + key, allow_not_found=True)["found"], False)
         self.bsc.write(row["id"])
         self.assertEqual([r["value"] for r in self.bsc.recall_association("Cedar", "owner")["results"]], ["Noor"])
         self.authority.forget(row["id"], 2)

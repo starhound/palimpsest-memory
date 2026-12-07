@@ -4,7 +4,8 @@ Wiring contract: construct ``OpenSearchBSC(authority)`` for the already
 initialized OpenSearchAuthority and call ``write(memory_id)`` after a source
 write. Recall always proposes candidates through that authority and accepts a
 typed record only when its scope, current revision, and exact source-content
-digest still match. This index is derived and never an admission authority.
+digest still match. On a confirmed projection miss, recall derives the binding
+in memory from the admitted literal. This index is never an admission authority.
 """
 from __future__ import annotations
 
@@ -17,9 +18,13 @@ from .bsc_association import MAX_CANDIDATES, _field
 from .bsc_association import VERSION as ASSOCIATION_VERSION
 from .bsc_association import _atom as association_atom
 from .bsc_sequence import VERSION as SEQUENCE_VERSION
+from .bsc_sequence import _atom as sequence_atom
 from .bsc_sequence import encode as encode_sequence
 from .bsc_sequence import parse as parse_sequence
 from .native_search_backends import _index_name
+
+# None means rejected, not missing. Only a confirmed miss permits derivation.
+_PROJECTION_ABSENT = object()
 
 
 class OpenSearchBSC:
@@ -46,13 +51,36 @@ class OpenSearchBSC:
             },
         }}
 
-    def _verify(self):
-        result = self.backend._request("GET", "", allow_not_found=True)
-        if (isinstance(result, dict) and result.get("status") == 404
-                and isinstance(result.get("error"), dict)
-                and result["error"].get("type") == "index_not_found_exception"):
+    def _missing_index(self, result):
+        if (not isinstance(result, dict) or set(result) != {"error", "status"}
+                or type(result["status"]) is not int or result["status"] != 404):
             return False
-        index = result.get(self.index) if isinstance(result, dict) and set(result) == {self.index} else None
+
+        identity = {"index", "resource.id"}
+        fields = identity | {"type", "reason", "index_uuid", "resource.type"}
+
+        def agrees(error, allowed):
+            return (isinstance(error, dict) and error.keys() <= allowed
+                    and error.get("type") == "index_not_found_exception"
+                    and bool(identity & error.keys())
+                    and all(error[field] == self.index for field in identity & error.keys())
+                    and isinstance(error.get("reason", ""), str)
+                    and error.get("resource.type", "index_or_alias") in ("index", "index_or_alias")
+                    and error.get("index_uuid", "_na_") == "_na_")
+
+        error = result["error"]
+        if not agrees(error, fields | {"root_cause"}):
+            return False
+        # The detailed OpenSearch envelope repeats exception metadata in root_cause.
+        # Every cause must agree; a matching outer error cannot override a foreign cause.
+        causes = error.get("root_cause", [])
+        return isinstance(causes, list) and all(agrees(cause, fields) for cause in causes)
+
+    def _verify(self):
+        status, result = self.backend._request("GET", "", allow_not_found=True, with_status=True)
+        if status == 404 and self._missing_index(result):
+            return False
+        index = result.get(self.index) if status == 200 and isinstance(result, dict) and set(result) == {self.index} else None
         if not isinstance(index, dict) or index.get("aliases") != {} or index.get("mappings") != self._mapping()["mappings"]:
             raise ValueError("incompatible typed OpenSearch BSC mapping")
         return True
@@ -112,16 +140,20 @@ class OpenSearchBSC:
 
     def _typed(self, source):
         if not self._verify():
-            return None
+            return _PROJECTION_ABSENT
         doc_id = self._key(source["id"], source["revision"])
-        doc = self.backend._request("GET", "/_doc/" + doc_id, allow_not_found=True)
-        if (not isinstance(doc, dict) or doc.get("found") is not True or doc.get("_id") != doc_id
-                or doc.get("_index") != self.index or not isinstance(doc.get("_source"), dict)):
+        status, doc = self.backend._request("GET", "/_doc/" + doc_id, allow_not_found=True, with_status=True)
+        if not isinstance(doc, dict) or doc.get("_id") != doc_id or doc.get("_index") != self.index:
             return None
-        row = doc.get("_source", {})
+        if status == 404 and set(doc) == {"_id", "_index", "found"} and doc["found"] is False:
+            return _PROJECTION_ABSENT
+        if (status != 200 or doc.get("found") is not True or "error" in doc or "status" in doc
+                or not isinstance(doc.get("_source"), dict)):
+            return None
+        row = doc["_source"]
         digest = hashlib.sha256(source["content"].encode()).hexdigest()
-        if (row.get("namespace") != self.authority.namespace or row.get("workspace") != self.authority.workspace
-                or row.get("source_id") != source["id"] or row.get("source_revision") != source["revision"]
+        if (not self._in_scope(row) or row.get("source_id") != source["id"]
+                or type(row.get("source_revision")) is not int or row["source_revision"] != source["revision"]
                 or row.get("source_sha256") != digest):
             return None
         try:
@@ -139,28 +171,33 @@ class OpenSearchBSC:
 
     _candidate_limit = min(MAX_CANDIDATES, 20)
 
-    def _candidates(self, query, *, prefetch):
-        return self.authority.search(query, self._candidate_limit, prefetch=prefetch)
+    def _in_scope(self, row):
+        return (row.get("namespace") == self.authority.namespace
+                and row.get("workspace") == self.authority.workspace)
 
-    def _still_current(self, rows):
-        current = []
-        for row in rows:
+    def _candidates(self, query, *, prefetch):
+        for source in self.authority.search(query, self._candidate_limit, prefetch=prefetch):
+            if (self._in_scope(source) and isinstance(source.get("id"), str)
+                    and type(source.get("revision")) is int and isinstance(source.get("content"), str)):
+                yield source
+
+    def _still_current(self, matches):
+        # Revalidate after the projection reads, including hits beyond the output limit.
+        for source, literal, evidence in matches:
             try:
-                admitted = self.authority.inspect(row["id"])
+                admitted = self.authority.inspect(source["id"])
             except ValueError:
                 continue
-            if (admitted.get("revision") == row.get("revision")
-                    and admitted.get("content") == row.get("content")
-                    and admitted.get("namespace") == self.authority.namespace
-                    and admitted.get("workspace") == self.authority.workspace):
-                current.append(row)
-        return current
+            if (self._in_scope(admitted) and admitted.get("id") == source["id"]
+                    and type(admitted.get("revision")) is int and admitted["revision"] == source["revision"]
+                    and admitted.get("content") == source["content"]):
+                yield source, literal, evidence
 
     def recall_association(self, subject, relation, limit=5, *, prefetch=False):
         subject, relation = _field(subject), _field(relation)
         if type(limit) is not int or not 1 <= limit <= 32 or type(prefetch) is not bool:
             raise ValueError("invalid association recall options")
-        results = []
+        matches = []
         for source in self._candidates(subject + " " + relation, prefetch=prefetch):
             parts = source["content"].split(" | ")
             if len(parts) != 3 or parts[:2] != [subject, relation]:
@@ -170,21 +207,37 @@ class OpenSearchBSC:
             except ValueError:
                 continue
             typed = self._typed(source)
-            if typed is None:
-                continue
-            row, binding, value_vector = typed
-            if row.get("kind") != "association" or row.get("bsc_version") != ASSOCIATION_VERSION:
-                continue
-            key = holographic.bind(association_atom("subject", subject), association_atom("relation", relation))
-            recovered = holographic.bind(binding, key)
-            if (recovered != value_vector
-                    or value_vector != association_atom("value", value)):
-                continue
+            if typed is _PROJECTION_ABSENT:
+                matches.append((source, value, None))
+            elif typed is not None:
+                row, binding, value_vector = typed
+                if row.get("kind") == "sequence" and row.get("bsc_version") == SEQUENCE_VERSION:
+                    # The writer stores one representation per revision and prefers
+                    # sequences. Do not reuse sequence vectors for the association.
+                    sequence = parse_sequence(source["content"])
+                    if sequence is not None and (binding, value_vector) == encode_sequence(*sequence):
+                        matches.append((source, value, None))
+                    continue
+                if row.get("kind") != "association" or row.get("bsc_version") != ASSOCIATION_VERSION:
+                    continue
+                key = holographic.bind(association_atom("subject", subject), association_atom("relation", relation))
+                recovered = holographic.bind(binding, key)
+                if recovered == value_vector == association_atom("value", value):
+                    matches.append((source, value, (recovered, value_vector, row["source_sha256"])))
+        results = []
+        for source, value, evidence in self._still_current(matches):
+            if evidence is None:
+                key = holographic.bind(association_atom("subject", subject), association_atom("relation", relation))
+                value_vector = association_atom("value", value)
+                binding = holographic.bind(key, value_vector)
+                recovered = holographic.bind(binding, key)
+                digest = hashlib.sha256(source["content"].encode()).hexdigest()
+            else:
+                recovered, value_vector, digest = evidence
             results.append(dict(source, subject=subject, relation=relation, value=value,
                                 bsc_association_version=ASSOCIATION_VERSION,
                                 bsc_value_similarity=holographic.similarity(recovered, value_vector),
-                                source_content_sha256=row["source_sha256"]))
-        results = self._still_current(results)
+                                source_content_sha256=digest))
         values = {r["value"] for r in results}
         return {"results": results[:limit], "observed_result_count": len(results),
                 "version": ASSOCIATION_VERSION, "candidate_limit": self._candidate_limit,
@@ -200,25 +253,32 @@ class OpenSearchBSC:
         episode = _field(episode)
         if type(limit) is not int or not 1 <= limit <= 32 or type(prefetch) is not bool or type(from_position) is not int or not 0 <= from_position <= 255:
             raise ValueError("invalid sequence recall options")
-        results = []
+        matches = []
         for source in self._candidates(episode + " step", prefetch=prefetch):
             parsed = parse_sequence(source["content"])
             if parsed is None or parsed[0] != episode or parsed[1] < from_position:
                 continue
             typed = self._typed(source)
-            if typed is None:
-                continue
-            row, binding, value_vector = typed
-            if row.get("kind") != "sequence" or row.get("bsc_version") != SEQUENCE_VERSION:
-                continue
-            expected_binding, expected_value = encode_sequence(*parsed)
-            if binding != expected_binding or value_vector != expected_value:
-                continue
+            if typed is _PROJECTION_ABSENT:
+                matches.append((source, parsed, _PROJECTION_ABSENT))
+            elif typed is not None:
+                row, binding, value_vector = typed
+                if row.get("kind") != "sequence" or row.get("bsc_version") != SEQUENCE_VERSION:
+                    continue
+                if (binding, value_vector) == encode_sequence(*parsed):
+                    matches.append((source, parsed, (binding, value_vector, row["source_sha256"])))
+        results = []
+        for source, parsed, evidence in self._still_current(matches):
+            if evidence is _PROJECTION_ABSENT:
+                binding, value_vector = encode_sequence(*parsed)
+                digest = hashlib.sha256(source["content"].encode()).hexdigest()
+            else:
+                binding, value_vector, digest = evidence
+            recovered = holographic.unpermute(holographic.bind(binding, sequence_atom("episode", episode)), parsed[1])
             results.append(dict(source, episode=episode, position=parsed[1], value=parsed[2],
                                 bsc_sequence_version=SEQUENCE_VERSION,
-                                bsc_value_similarity=holographic.similarity(value_vector, expected_value),
-                                source_content_sha256=row["source_sha256"]))
-        results = self._still_current(results)
+                                bsc_value_similarity=holographic.similarity(recovered, value_vector),
+                                source_content_sha256=digest))
         results.sort(key=lambda r: (r["position"], r["id"]))
         by_position = {}
         for row in results:
