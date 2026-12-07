@@ -1,0 +1,138 @@
+"""Opt-in native snapshot/restore against a disposable loopback OpenSearch node.
+
+Set PALIMPSEST_TEST_OPENSEARCH_PORT=19273. The default host is 127.0.0.1;
+PALIMPSEST_TEST_OPENSEARCH_RESTORE_HOST=127.0.0.2 selects a separately
+started node on the same port. The node must have its own writable path.repo
+before startup; this test does not configure or restart any node.
+"""
+import json
+import os
+import secrets
+import unittest
+from unittest.mock import patch
+
+from starlette.testclient import TestClient
+
+from adapters.opensearch_authority_mcp import AuthorityCredentials, create_authority_app
+from palimpsest.opensearch_authority import OpenSearchAuthority
+from tests.opensearch_restore_fixture import RestoreFixture
+from tests.test_opensearch_authority import Embeddings
+
+_PORT = os.environ.get('PALIMPSEST_TEST_OPENSEARCH_PORT')
+_START = '2026-01-01T00:00:00Z'
+_EDIT = '2026-02-01T00:00:00Z'
+
+
+@unittest.skipUnless(_PORT, 'requires explicit opt-in to disposable snapshot/restore')
+class OpenSearchSnapshotRestoreTests(unittest.TestCase):
+    def test_native_snapshot_restores_point_in_time_authority_to_separate_index(self):
+        fixture = RestoreFixture(self, _PORT, os.environ.get(
+            'PALIMPSEST_TEST_OPENSEARCH_RESTORE_HOST', '127.0.0.1'))
+        guard = patch('sqlite3.connect', side_effect=AssertionError('no SQLite'))
+        guard.start()
+        self.addCleanup(guard.stop)
+        source = OpenSearchAuthority(fixture.source, Embeddings(), 'restore-test', 'synthetic')
+        fixture.initialize(source)
+
+        original = source.remember('Copper Orchid charter', 'fixture:original', t_valid=_START)
+        ident = original['id']
+        tip = source.correct(ident, 'Steel Otter charter', 'fixture:corrected', 1, t_valid=_EDIT)
+        forgotten = source.remember('Indigo Orchid forgotten', 'fixture:forgotten', t_valid=_START)['id']
+        source.correct(forgotten, 'Indigo Orchid corrected', 'fixture:edit', 1, t_valid=_EDIT)
+        source.forget(forgotten, 2)
+        expired = source.remember('Amber Orchid expired', 'fixture:expired', t_valid=_START)['id']
+        source.set_retention(expired, '2026-02-01T00:00:00Z', expected_revision=1)
+        preview = source.retention_preview('2026-03-01T00:00:00Z')
+        receipt = source.retention_execute(preview['now'], preview['policy_version'],
+                                           preview['preview_hash'], True, 'restore-retention')
+        self.assertEqual(receipt['counts']['tombstoned'], 1)
+
+        expected = fixture.documents(fixture.source)
+        self.assertEqual(set(expected), {ident, forgotten, expired})
+        fixture.snapshot()
+
+        # Restore the earlier state, not a copy of the now-divergent source.
+        source.forget(ident, 2)
+        later = source.remember('Cobalt Orchid after snapshot', 'fixture:post-snapshot', t_valid=_START)['id']
+        divergent = fixture.documents(fixture.source)
+        self.assertEqual(set(divergent), {ident, forgotten, expired, later})
+        self.assertEqual(divergent[ident]['state'], 'forgotten')
+        fixture.restore()
+        self.assertEqual(fixture.documents(fixture.source), divergent)
+        restored = OpenSearchAuthority(fixture.destination, Embeddings(), 'restore-test', 'synthetic')
+        restored.verify()  # No mapping writes or initialization on the destination.
+        fixture.assert_distinct_indices()
+
+        actual = fixture.documents(fixture.destination)
+        self.assertEqual(actual, expected)
+        row = actual[ident]
+        for document in actual.values():
+            self.assertEqual((document['namespace'], document['workspace']), ('restore-test', 'synthetic'))
+        self.assertEqual(row['vector'], [0.0, 1.0])
+        self.assertEqual(row['temporal_history'], [
+            {'revision': 1, 'valid_from': _START, 'valid_to': _EDIT, 'vector': [1.0, 0.0]},
+        ])
+        history_keys = ('revision', 'content', 'source', 'category', 'updated_at')
+        self.assertEqual(restored.inspect(ident), {
+            **tip, 'history': [{key: original[key] for key in history_keys}],
+        })
+        self.assertEqual({key: actual[forgotten][key] for key in ('state', 'revision')},
+                         {'state': 'forgotten', 'revision': 3})
+        self.assertEqual({key: actual[expired][key] for key in ('state', 'revision')},
+                         {'state': 'expired', 'revision': 3})
+        tombstone_keys = {'namespace', 'workspace', 'state', 'revision', 'updated_at'}
+        self.assertEqual(set(actual[forgotten]), tombstone_keys)
+        self.assertEqual(set(actual[expired]), tombstone_keys | {
+            'expires_at', 'retention_request_id', 'retention_receipt',
+        })
+        for tombstone in (forgotten, expired):
+            with self.assertRaisesRegex(ValueError, 'memory not available'):
+                restored.inspect(tombstone)
+        self.assertEqual([item['id'] for item in restored.browse()['results']], [ident])
+        for query, point, wanted in (('Steel Otter charter', _EDIT, tip),
+                                     ('Copper Orchid charter', _START, original)):
+            with self.subTest(query=query):
+                rows = restored.search(query, as_of=point)
+                self.assertEqual([(r['id'], r['revision'], r['embedding_score']) for r in rows],
+                                 [(ident, wanted['revision'], 1.0)])
+        for namespace, workspace in (('other-namespace', 'synthetic'), ('restore-test', 'other-workspace')):
+            wrong_scope = OpenSearchAuthority(fixture.destination, Embeddings(), namespace, workspace)
+            with self.subTest(namespace=namespace, workspace=workspace):
+                mismatch = 'schema, model or scope does not match'
+                with self.assertRaisesRegex(ValueError, mismatch):
+                    wrong_scope.inspect(ident)
+                with self.assertRaisesRegex(ValueError, mismatch):
+                    wrong_scope.browse()
+                with self.assertRaisesRegex(ValueError, mismatch):
+                    wrong_scope.search('Steel Otter charter')
+
+        self.assert_mcp_authorization(restored, ident)
+        self.assertEqual(fixture.documents(fixture.destination), expected)
+        print('Restored exactly 3 documents: 1 active, 1 forgotten, 1 expired; '
+              'verified current/historical vectors, scope, history, and MCP authorization.', flush=True)
+
+    def assert_mcp_authorization(self, restored, ident):
+        reader, writer, unknown = (secrets.token_urlsafe(32) for _ in range(3))
+        app = create_authority_app(restored, AuthorityCredentials(reader, writer, restored.workspace))
+        with TestClient(app, base_url='http://127.0.0.1:15301', client=('127.0.0.1', 12345)) as client:
+            def call(tool, arguments, token, **headers):
+                return client.post('/mcp', headers={
+                    'Accept': 'application/json, text/event-stream', 'Authorization': 'Bearer ' + token,
+                    **headers,
+                }, json={'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call',
+                         'params': {'name': tool, 'arguments': arguments}})
+
+            allowed = call('memory_inspect', {'id': ident}, reader)
+            self.assertEqual(allowed.status_code, 200)
+            result = allowed.json()['result']
+            self.assertFalse(result.get('isError'))
+            record = result.get('structuredContent') or json.loads(result['content'][0]['text'])
+            self.assertEqual(record['id'], ident)
+            self.assertEqual(call('memory_inspect', {'id': ident}, unknown).status_code, 401)
+            self.assertEqual(call('memory_inspect', {'id': ident}, reader,
+                                  **{'x-palimpsest-workspace': 'other-workspace'}).status_code, 403)
+            denied = call('memory_forget', {'id': ident, 'expected_revision': 2}, reader)
+            self.assertEqual(denied.status_code, 200)
+            result = denied.json()['result']
+            self.assertIs(result.get('isError'), True)
+            self.assertTrue(result['content'][0]['text'].endswith('write credential required'))

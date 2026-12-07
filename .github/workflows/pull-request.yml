@@ -29,6 +29,7 @@ jobs:
       - name: Exercise the authority against disposable OpenSearch 3.9.0
         env:
           PALIMPSEST_TEST_OPENSEARCH_PORT: '19273'
+          PALIMPSEST_REQUIRE_LIVE_OPENSEARCH: '1'
           OPENSEARCH_JAVA_OPTS: '-Xms512m -Xmx512m'
         run: |
           set -euo pipefail
@@ -40,13 +41,14 @@ jobs:
             --output "$runtime/$archive"
           printf '%s  %s\n' "$checksum" "$runtime/$archive" | sha512sum --check
           tar -xzf "$runtime/$archive" -C "$runtime"
+          mkdir -m 700 "$runtime/repository"
           sudo sysctl -w vm.max_map_count=262144
           "$runtime/opensearch-3.9.0/bin/opensearch" \
             -Ecluster.name=palimpsest-authority-contract-test -Enode.name=disposable-contract-node \
             -Enetwork.host=127.0.0.1 -Ehttp.port="$PALIMPSEST_TEST_OPENSEARCH_PORT" \
             -Etransport.port=19373 -Ediscovery.type=single-node \
             -Eplugins.security.disabled=true -Epath.data="$runtime/data" \
-            -Epath.logs="$runtime/logs" > "$runtime/startup.log" 2>&1 &
+            -Epath.logs="$runtime/logs" -Epath.repo="$runtime/repository" > "$runtime/startup.log" 2>&1 &
           node_pid=$!
           cleanup() {
             if kill -0 "$node_pid" 2>/dev/null; then kill "$node_pid"; fi
@@ -63,7 +65,7 @@ jobs:
             tail -n 80 "$runtime/startup.log"
             exit 1
           fi
-          python -m unittest tests.test_opensearch_authority_live \
+          python - tests.test_opensearch_authority_live \
             tests.test_opensearch_authority_temporal tests.test_opensearch_aggregate_live \
             tests.test_opensearch_candidates tests.test_opensearch_hms_live \
             tests.test_opensearch_provenance tests.test_opensearch_credentials_live \
@@ -71,7 +73,18 @@ jobs:
             tests.test_sqlite_authority_import_live tests.test_opensearch_candidate_list_mcp \
             tests.test_opensearch_local_git_document_live tests.test_opensearch_retention_receipt \
             tests.test_opensearch_credential_cli_live tests.test_opensearch_audit_mcp \
-            tests.test_opensearch_revision_mcp tests.test_opensearch_attribution -v
+            tests.test_opensearch_revision_mcp tests.test_opensearch_attribution \
+            tests.test_opensearch_snapshot_restore_live tests.test_shared_backend_contract \
+            tests.test_authority_retrieval_bench <<'PY'
+          import sys
+          import unittest
+
+          suite = unittest.defaultTestLoader.loadTestsFromNames(sys.argv[1:])
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          if not result.wasSuccessful() or result.skipped or not result.testsRun:
+              raise SystemExit('Required OpenSearch checks failed, skipped, or did not run')
+          PY
+          python -m benchmarks.bench_authority_retrieval --live --repeats 5
 
   benchmark-reproducibility:
     runs-on: ${{ vars.PALIMPSEST_CI_RUNNER || 'ubuntu-24.04' }}
