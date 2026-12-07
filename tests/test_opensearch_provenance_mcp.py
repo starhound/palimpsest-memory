@@ -1,10 +1,14 @@
+from contextlib import redirect_stderr, redirect_stdout
 import hashlib
+import io
 import json
 import unittest
+from unittest.mock import patch
 
 from starlette.testclient import TestClient
 
 from adapters.opensearch_authority_mcp import AuthorityCredentials, create_authority_app
+from adapters import palimpsest_mcp_http
 from palimpsest.opensearch_authority import OpenSearchAuthority
 from palimpsest.opensearch_provenance import OpenSearchProvenanceService
 from tests.test_opensearch_authority import Embeddings, OpenSearchFixture
@@ -27,6 +31,28 @@ class ProvenanceMcpTests(unittest.TestCase):
         app = create_authority_app(self.authority, AuthorityCredentials(reader, writer, 'default'),
                                    provenance_service=self.evidence)
         return app, reader, writer
+
+    def test_cli_rejects_colliding_evidence_destination_before_initialization(self):
+        args = ['palimpsest-mcp-http', '--storage-backend', 'opensearch', '--initialize-authority',
+                '--authority-evidence-index', self.authority.backend.index]
+        stderr = io.StringIO()
+        with patch('sys.argv', args), patch.object(OpenSearchAuthority, 'from_environment', return_value=self.authority), \
+                patch.object(self.authority, 'initialize') as initialize, redirect_stderr(stderr):
+            with self.assertRaises(SystemExit) as rejected:
+                palimpsest_mcp_http.main()
+        self.assertEqual(rejected.exception.code, 2)
+        self.assertIn('distinct authority, candidate, evidence, and BSC indexes', stderr.getvalue())
+        initialize.assert_not_called()
+
+    def test_cli_initializes_separate_evidence_index_only_when_opted_in(self):
+        args = ['palimpsest-mcp-http', '--storage-backend', 'opensearch', '--initialize-authority',
+                '--authority-evidence-index', 'fixture-evidence']
+        with patch('sys.argv', args), patch.object(OpenSearchAuthority, 'from_environment', return_value=self.authority), \
+                patch.object(OpenSearchProvenanceService, 'initialize', autospec=True) as initialize, redirect_stdout(io.StringIO()):
+            self.assertEqual(palimpsest_mcp_http.main(), 0)
+        evidence = initialize.call_args.args[0]
+        self.assertEqual(evidence.backend.index, 'fixture-evidence')
+        self.assertEqual(evidence.aggregates.scope, self.authority.scope)
 
     def test_authenticated_roles_schemas_append_and_bound_readback(self):
         app, reader, writer = self.app()
@@ -52,7 +78,9 @@ class ProvenanceMcpTests(unittest.TestCase):
                 response = rpc('tools/call', {'name':name,'arguments':args}, token)
                 result = response.json()['result']
                 return result
-            self.assertTrue(call('memory_evidence_append', append_args)['isError'])
+            with patch.object(self.authority, 'inspect', wraps=self.authority.inspect) as inspect:
+                self.assertTrue(call('memory_evidence_append', append_args)['isError'])
+                inspect.assert_not_called()
             append_result = call('memory_evidence_append', append_args, writer)
             self.assertFalse(append_result['isError'], append_result)
             self.assertFalse(call('memory_evidence_list', {})['isError'])

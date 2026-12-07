@@ -33,7 +33,7 @@ explicit `--db`, and rejects a separate vector selector.
 | Vector indexing | Optional derived projection selected separately | The `vector` field in the same authoritative document |
 | Main interfaces | Local CLI/Python, JSON HTTP, MCP, viewer | MCP HTTP (`/mcp`); separate, bounded read-only viewer bridge |
 | Capture/review candidates | Yes | Opt-in writer-only candidate queue; not integrated into ordinary recall or automatic capture |
-| Source evidence and retrieval attribution | Yes | No; `source` is a bounded label, not a provenance graph |
+| Source evidence and retrieval attribution | Yes | Opt-in evidence tools bind to current source revisions; ordinary recall does not return SQLite's provenance graph or retrieval attribution |
 | Correction history | Full correction lineage | Prior revisions since the history mapping upgrade; active-record inspection only |
 | Source connectors and document sync | Yes | No |
 | Retention preview/execute, audit checkpoints | Yes | No |
@@ -515,7 +515,7 @@ a bug and rotate the exposed credential.
 | Browse and inspect | Yes | Yes, bounded |
 | Request-ID replay for creation | Yes | Yes, for creation only |
 | Capture turns and review candidates | Yes | Explicit candidate tools with a separate index; no automatic capture, consent workflow, or ordinary recall integration |
-| Evidence records, provenance graph, stale revalidation | Yes | No; `source` is a short label |
+| Evidence records, provenance graph, stale revalidation | Yes | Scoped evidence storage and bound revalidation are available; no provenance graph in ordinary recall |
 | Revision history | Yes | Retained for new corrections; no backfill for previously overwritten values |
 | Temporal recall | SQLite eligibility and ranking policies | Bounded vector-candidate recall via `as_of`, `overlap_start`, or `overlap_end` for revisions with stored validity and embeddings |
 | Retrieval attribution | Yes | No |
@@ -614,6 +614,17 @@ again before expecting its new revision in structured recall. The separate
 `-bsc` index stores derived bindings and digests, not literal role fields.
 Its credentials and index settings must allow explicit creation and writes.
 Suppression of stale or forgotten sources does not erase derived vectors.
+
+### Optional evidence index
+
+Supply `--authority-evidence-index NAME` with `--storage-backend opensearch`
+to expose the evidence tools. Initialize that named index with the same flags
+and `--initialize-authority` before starting the service. Keep it distinct from
+the authority, candidate, and BSC indexes. The read credential can list
+metadata bound to current source revisions. Evidence bodies, append,
+revalidation, verification, and closure require the write credential.
+Evidence bindings include the current source ID, content hash, and revision.
+These tools do not add SQLite's retrieval attribution or a signed audit chain.
 
 - [Authority core fixture tests](https://github.com/starhound/palimpsest-memory/blob/14668237d17816b075e2706474c03493dffbe968/tests/test_opensearch_authority.py) and [authenticated MCP fixture tests](https://github.com/starhound/palimpsest-memory/blob/14668237d17816b075e2706474c03493dffbe968/tests/test_opensearch_authority_mcp.py) exercise revision conflicts, stale-hit suppression and SQLite-free dispatch. They do not certify live OpenSearch compatibility, restore or ranking quality.
 - [Storage backends and derived projections](backends.md)

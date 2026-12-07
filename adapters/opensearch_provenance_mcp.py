@@ -4,7 +4,6 @@ from __future__ import annotations
 import hashlib
 from functools import partial
 
-from mcp.server.fastmcp.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import StrictInt
 
@@ -48,18 +47,15 @@ def register_provenance_tools(server, provenance, authority, *, invoke):
                                      source_hash: str, source_version: str, request_id: str,
                                      provenance_data: dict | None = None) -> dict:
         """Append evidence only against the exact current authoritative memory revision."""
-        binding = _require_current(authority, source_id, source_hash, source_version)
-        result = await invoke(partial(provenance.append, id, content=content, source=source,
-            source_id=source_id, provenance={**(provenance_data or {}),
-                "source_hash": binding["source_hash"], "source_version": binding["source_version"]},
-            request_id=request_id), write=True, operation="evidence_append")
-        try:
-            still_current = _binding(authority, source_id) == binding
-        except (ValueError, RuntimeError):
-            still_current = False
-        if not still_current:
-            raise ToolError("authoritative source changed; evidence withheld")
-        return result
+        def append():
+            binding = _require_current(authority, source_id, source_hash, source_version)
+            result = provenance.append(id, content=content, source=source, source_id=source_id,
+                provenance={**(provenance_data or {}), "source_hash": binding["source_hash"],
+                            "source_version": binding["source_version"]}, request_id=request_id)
+            if _binding(authority, source_id) != binding:
+                raise RuntimeError("authoritative source changed; evidence withheld")
+            return result
+        return await invoke(append, write=True, operation="evidence_append")
 
     def current_list(limit, after, include_ineligible):
         page = provenance.list(limit=limit, after=after, include_ineligible=include_ineligible)
@@ -90,30 +86,30 @@ def register_provenance_tools(server, provenance, authority, *, invoke):
     async def memory_evidence_read(id: str, source_id: str, source_hash: str,
                                    source_version: str) -> dict:
         """Read an evidence body only for its exact current authoritative source revision."""
-        binding = _require_current(authority, source_id, source_hash, source_version)
-        result = await invoke(partial(provenance.read, id,
-            authoritative_source=binding), write=True, operation="evidence_read")
-        # Catch source replacement during the body read; do not return the snapshot.
-        if _binding(authority, source_id) != binding:
-            raise ToolError("authoritative source changed; evidence withheld")
-        return result
+        def read():
+            binding = _require_current(authority, source_id, source_hash, source_version)
+            result = provenance.read(id, authoritative_source=binding)
+            if _binding(authority, source_id) != binding:
+                raise RuntimeError("authoritative source changed; evidence withheld")
+            return result
+        return await invoke(read, write=True, operation="evidence_read")
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=False))
     async def memory_evidence_revalidate(id: str, source_id: str, source_hash: str,
                                         source_version: str, request_id: str,
                                         source_ref: str | None = None) -> dict:
         """Revalidate only against the exact active authority ID/hash/revision tuple."""
-        binding = _require_current(authority, source_id, source_hash, source_version)
-        evidence = provenance.read(id)
-        if evidence.get("source_id") != source_id:
-            raise ValueError("evidence source id does not match authoritative source")
-        result = await invoke(partial(provenance.stale_revalidate, id,
-            source_ref=source_ref, source_hash=binding["source_hash"],
-            source_version=binding["source_version"], request_id=request_id),
-            write=True, operation="evidence_revalidate")
-        if _binding(authority, source_id) != binding:
-            raise ToolError("authoritative source changed; evidence remains suppressed")
-        return result
+        def revalidate():
+            binding = _require_current(authority, source_id, source_hash, source_version)
+            if provenance.read(id).get("source_id") != source_id:
+                raise ValueError("evidence source id does not match authoritative source")
+            result = provenance.stale_revalidate(id, source_ref=source_ref,
+                source_hash=binding["source_hash"], source_version=binding["source_version"],
+                request_id=request_id)
+            if _binding(authority, source_id) != binding:
+                raise RuntimeError("authoritative source changed; evidence remains suppressed")
+            return result
+        return await invoke(revalidate, write=True, operation="evidence_revalidate")
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=False))
     async def memory_evidence_verify() -> dict:

@@ -325,6 +325,23 @@ def _authority_candidates(store, index):
     return OpenSearchCandidateService(OpenSearchAggregate(backend, store.namespace, store.workspace))
 
 
+def _authority_evidence(store, index, candidates):
+    if index is None:
+        return None
+    from copy import copy
+    from palimpsest.native_search_backends import _index_name
+    from palimpsest.opensearch_provenance import OpenSearchProvenanceService
+
+    backend = copy(store.backend)
+    backend.index = _index_name(index)
+    reserved = {store.backend.index, store.backend.index + '-bsc'}
+    if candidates is not None:
+        reserved.add(candidates.aggregates.backend.index)
+    if backend.index in reserved:
+        raise ValueError('configure distinct authority, candidate, evidence, and BSC indexes')
+    return OpenSearchProvenanceService(backend, store.namespace, store.workspace)
+
+
 def main():
     ap = argparse.ArgumentParser(prog="palimpsest-mcp-http")
     ap.add_argument("--storage-backend", choices=('sqlite', 'opensearch'), default='sqlite',
@@ -354,6 +371,8 @@ def main():
                     help=argparse.SUPPRESS)
     ap.add_argument('--authority-candidate-index',
                     help='enable writer-only candidate review against a dedicated scoped OpenSearch index')
+    ap.add_argument('--authority-evidence-index',
+                    help='enable provenance tools against a dedicated scoped OpenSearch index')
     args = ap.parse_args()
     authority = args.storage_backend == 'opensearch'
     if authority and (args.db_explicit or args.host not in ('127.0.0.1', '::1')):
@@ -364,6 +383,8 @@ def main():
         ap.error('--db must not be empty')
     if args.authority_candidate_index is not None and not authority:
         ap.error('--authority-candidate-index requires --storage-backend opensearch')
+    if args.authority_evidence_index is not None and not authority:
+        ap.error('--authority-evidence-index requires --storage-backend opensearch')
     if args.initialize_authority and not authority:
         ap.error('--initialize-authority requires --storage-backend opensearch')
     try:
@@ -383,9 +404,12 @@ def main():
         try:
             store = OpenSearchAuthority.from_environment(os.environ, args.namespace, args.workspace)
             candidates = _authority_candidates(store, args.authority_candidate_index)
+            evidence = _authority_evidence(store, args.authority_evidence_index, candidates)
             store.initialize()
             if candidates is not None:
                 candidates.aggregates.initialize()
+            if evidence is not None:
+                evidence.initialize()
         except (RuntimeError, ValueError) as exc:
             ap.error(str(exc))
         print('OpenSearch authority index verified')
@@ -410,12 +434,16 @@ def main():
                                                writer_label=os.environ.get(PREFIX + 'WRITER_LABEL', 'authority-writer'))
             store.verify()
             candidates = _authority_candidates(store, args.authority_candidate_index)
+            evidence = _authority_evidence(store, args.authority_evidence_index, candidates)
             if candidates is not None:
                 candidates.aggregates.verify()
+            if evidence is not None:
+                evidence.aggregates.verify()
         except (RuntimeError, ValueError) as exc:
             ap.error(str(exc))
         def app_factory(**kwargs):
-            return create_authority_app(store, credentials, candidate_service=candidates, **kwargs)
+            return create_authority_app(store, credentials, candidate_service=candidates,
+                                        provenance_service=evidence, **kwargs)
     else:
         service = Service.open_database(args.db, namespace=args.namespace,
                                         workspace=args.workspace, require_principal=True)
