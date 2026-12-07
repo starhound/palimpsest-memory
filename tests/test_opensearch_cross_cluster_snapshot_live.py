@@ -19,16 +19,155 @@ import hashlib
 import json
 import os
 import unittest
+from contextlib import ExitStack, contextmanager
+from copy import deepcopy
 from unittest.mock import patch
 
 from starlette.testclient import TestClient
 
 from adapters.opensearch_authority_mcp import AuthorityCredentials, create_authority_app
+from adapters.opensearch_credential_integration import (
+    OpenSearchAuthorityCredentialAdapter,
+)
 from palimpsest.opensearch_authority import OpenSearchAuthority, WriteConflict
+from palimpsest.opensearch_credentials import OpenSearchCredentialRegistry
 from palimpsest.opensearch_provenance import OpenSearchProvenanceService
 from palimpsest.opensearch_revision import correction_history
 from tests.opensearch_cross_cluster_fixture import CrossClusterFixture
-from tests.test_opensearch_authority import Embeddings
+from tests.test_opensearch_authority import Embeddings, OpenSearchFixture
+
+
+@contextmanager
+def _replay_read_only(case, authority, registry):
+    # Permit only reads, including the registry's POST search. Track
+    # attempts separately in case the MCP layer catches an exception.
+    forbidden = []
+
+    def read_only(request):
+        def checked(method, path, *args, **kwargs):
+            if method != 'GET' and (method, path) != ('POST', '/_search?allow_partial_search_results=false'):
+                forbidden.append((method, path))
+                raise AssertionError('unexpected backend mutation')
+            return request(method, path, *args, **kwargs)
+        return checked
+
+    with ExitStack() as stack:
+        for backend in (authority.backend, registry.backend):
+            stack.enter_context(patch.object(backend, '_request', side_effect=read_only(backend._request)))
+        embed = stack.enter_context(patch.object(authority.embedder, 'embed',
+                                                 side_effect=AssertionError('replay embedded content')))
+        yield
+        embed.assert_not_called()
+    case.assertEqual(forbidden, [])
+
+
+@contextmanager
+def _authenticated_mcp(authority, registry):
+    app = create_authority_app(authority, OpenSearchAuthorityCredentialAdapter(registry))
+    with TestClient(app, base_url='http://127.0.0.1:15301', client=('127.0.0.1', 12345)) as client:
+        def call(tool, arguments, token, **scope_headers):
+            headers = {'Accept': 'application/json, text/event-stream', **scope_headers}
+            if token is not None:
+                headers['Authorization'] = 'Bearer ' + token
+            return client.post('/mcp', headers=headers, json={
+                'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call',
+                'params': {'name': tool, 'arguments': arguments},
+            })
+        yield call
+
+
+def _exercise_authenticated_recovery(case, source, registry, restored, restored_registry, snapshot, restore):
+    def result(response, *, error=None) -> dict:
+        case.assertEqual(response.status_code, 200)
+        reply = response.json()['result']
+        case.assertIs(reply['isError'], error is not None, reply)
+        if error is not None:
+            block, = reply['content']
+            case.assertEqual(block['type'], 'text')
+            case.assertTrue(block['text'].endswith(error), reply)
+            case.assertNotIn('structuredContent', reply)
+            return {}
+        if 'structuredContent' in reply:
+            return reply['structuredContent']
+        # Legacy dict-returning tools may expose their JSON as MCP text.
+        block, = reply['content']
+        case.assertEqual(block['type'], 'text')
+        return json.loads(block['text'])
+
+    def deny(response, status, error):
+        case.assertEqual(response.status_code, status)
+        case.assertEqual(response.json(), {'error': error})
+
+    workspace = source.workspace
+    admin = registry.provision('fixture-admin', 'test', workspace, 'admin')
+    writer = registry.provision('fixture-writer', 'test', workspace, 'read-write')
+    other = registry.provision('fixture-other-writer', 'test', workspace, 'read-write')
+    reader = registry.provision('fixture-reader', 'test', workspace, 'agent')
+    admin_principal = registry.authenticate(admin['token'], workspace=workspace)
+    rotated = registry.rotate(writer['credential_id'], actor=admin_principal)
+    seed = {'content': 'Copper Orchid policy', 'source': 'fixture:initial',
+            'request_id': 'authenticated-restore-remember', 't_valid': '2024-01-01T00:00:00Z'}
+    case.assertNotEqual(rotated['credential_id'], writer['credential_id'])
+
+    with _authenticated_mcp(source, registry) as call:
+        with _replay_read_only(case, source, registry):
+            deny(call('memory_remember', seed, writer['token']), 401, 'unauthorized')
+        original = result(call('memory_remember', seed, rotated['token']))
+        case.assertEqual(original['revision'], 1)
+        ident = original['id']
+        args = {'id': ident, 'expected_revision': 1, 'request_id': 'authenticated-restore-correction',
+                'content': 'Steel Otter policy', 'source': 'fixture:correction', 't_valid': '2024-02-01T00:00:00Z'}
+        history_args = {'id': ident}
+        acknowledged = result(call('memory_correct', args, rotated['token']))
+        case.assertEqual((acknowledged['id'], acknowledged['revision'], acknowledged['content']),
+                         (ident, 2, args['content']))
+        history = result(call('memory_correction_history', history_args, reader['token']))
+        case.assertEqual(history['event_count'], 1)
+        event, = history['events']
+        case.assertEqual((event['actor'], event['request_id'], event['old_fact_id'], event['new_fact_id'],
+                          event['old_source'], event['source_ref']),
+                         (writer['principal_id'], args['request_id'], ident, ident, seed['source'], args['source']))
+
+        # Recover a different credential of the committing principal, not
+        # merely the same bearer. Both indexes are quiescent at snapshot time.
+        replacement = registry.rotate(rotated['credential_id'], actor=admin_principal)
+        snapshot()
+        conflict = 'memory revision conflict; inspect before retrying'
+        unavailable = 'memory unavailable or invalid arguments'
+        superseding = {'id': ident, 'expected_revision': 2, 'request_id': 'authenticated-restore-superseding',
+                       'content': 'Silver Heron policy', 'source': 'fixture:superseding',
+                       't_valid': '2024-03-01T00:00:00Z'}
+        current = result(call('memory_correct', superseding, replacement['token']))
+        case.assertEqual((current['id'], current['revision'], current['content']),
+                         (ident, 3, superseding['content']))
+        with _replay_read_only(case, source, registry):
+            result(call('memory_correct', args, replacement['token']), error=conflict)
+
+        forgotten = result(call('memory_forget', {'id': ident, 'expected_revision': 3}, admin['token']))
+        case.assertEqual((forgotten['id'], forgotten['revision'], forgotten['status']), (ident, 4, 'deleted'))
+        with _replay_read_only(case, source, registry):
+            result(call('memory_correct', args, replacement['token']), error=unavailable)
+            result(call('memory_inspect', history_args, reader['token']), error=unavailable)
+        registry.revoke(replacement['credential_id'], actor=admin_principal)
+        restore()
+
+        with _replay_read_only(case, restored, restored_registry), _authenticated_mcp(
+                restored, restored_registry) as target_call:
+            for token in (None, writer['token'], rotated['token']):
+                deny(target_call('memory_correct', args, token), 401, 'unauthorized')
+            for header in ('x-palimpsest-namespace', 'x-palimpsest-workspace'):
+                deny(target_call('memory_correct', args, replacement['token'], **{header: 'foreign'}),
+                     403, 'scope is server-controlled')
+            result(target_call('memory_correct', args, reader['token']), error='write credential required')
+            result(target_call('memory_correct', args, other['token']), error=conflict)
+            result(target_call('memory_correct', {**args, 'content': 'Changed synthetic policy'},
+                               replacement['token']), error=conflict)
+            case.assertEqual(result(target_call('memory_correct', args, replacement['token'])), acknowledged)
+            case.assertEqual(result(target_call('memory_correction_history', history_args, reader['token'])), history)
+
+        # Restoring the old credential state must not revive the source token.
+        with _replay_read_only(case, source, registry):
+            deny(call('memory_correct', args, replacement['token']), 401, 'unauthorized')
 
 
 def _assert_nested_revision_hit(case, response, index, ident, revision):
@@ -86,9 +225,107 @@ class NestedRevisionResponseTests(unittest.TestCase):
                     _assert_nested_revision_hit(self, response, 'restored', 'record', 2)
 
 
+class AuthenticatedRecoveryProtocolTests(unittest.TestCase):
+    def test_mcp_replays_snapshot_receipt_only_for_bound_principal(self):
+        class RegistryBackend(OpenSearchFixture):
+            def _request(self, method, path, body=None, **kwargs):
+                if method != 'POST' or path.split('?')[0] != '/_search':
+                    return super()._request(method, path, body, **kwargs)
+                assert body is not None
+                filters = body['query']['bool']['filter']
+                hits = [deepcopy(hit) for _, hit in sorted(self.documents.items()) if all(
+                    hit['_source'].get(key) == value for clause in filters for key, value in clause['term'].items())]
+                if '_source' in body:
+                    for hit in hits:
+                        hit['_source'] = {key: hit['_source'][key] for key in body['_source']}
+                return {'timed_out': False, '_shards': {'total': 1, 'successful': 1, 'failed': 0},
+                        'hits': {'hits': hits, 'total': {'value': len(hits), 'relation': 'eq'}}}
+
+        scope = ('cross-cluster-credential-test', 'synthetic')
+        source = OpenSearchAuthority(OpenSearchFixture(), Embeddings(), *scope)
+        registry = OpenSearchCredentialRegistry(RegistryBackend(), *scope)
+        restored = OpenSearchAuthority(OpenSearchFixture(), Embeddings(), *scope)
+        restored_registry = OpenSearchCredentialRegistry(RegistryBackend(), *scope)
+        pairs = ((source.backend, restored.backend), (registry.backend, restored_registry.backend))
+        snapshots = []
+
+        def snapshot():
+            snapshots.extend(deepcopy((backend.mapping, backend.documents)) for backend, _ in pairs)
+
+        def restore():
+            for (_, target), (mapping, docs) in zip(pairs, snapshots, strict=True):
+                target.mapping, target.documents = deepcopy((mapping, docs))
+
+        with patch('sqlite3.connect', side_effect=AssertionError('no SQLite')) as sqlite:
+            source.initialize()
+            registry.initialize()
+            _exercise_authenticated_recovery(self, source, registry, restored, restored_registry, snapshot, restore)
+            sqlite.assert_not_called()
+        for (backend, target), (_, docs) in zip(pairs, snapshots, strict=True):
+            self.assertNotEqual(backend.documents, docs)
+            self.assertEqual(target.documents, docs)
+
+
 @unittest.skipUnless(os.environ.get('PALIMPSEST_TEST_OPENSEARCH_CROSS_CLUSTER') == '1',
                      'requires explicit opt-in to disposable cross-cluster restore')
 class CrossClusterSnapshotTests(unittest.TestCase):
+    def test_restored_registry_authorizes_exact_correction_replay(self):
+        # Use the fixture's second index slot for the credential registry. Its
+        # '-evidence' suffix is just a fixture name; no evidence service is used.
+        fixture = CrossClusterFixture(self, os.environ.get('PALIMPSEST_TEST_OPENSEARCH_PORT'),
+                                      os.environ.get('PALIMPSEST_TEST_OPENSEARCH_RESTORE_HOST'),
+                                      os.environ.get('PALIMPSEST_TEST_OPENSEARCH_REPOSITORY', ''),
+                                      with_evidence=True)
+        scope = ('cross-cluster-credential-test', 'synthetic')
+        source = OpenSearchAuthority(fixture.source.source, Embeddings(), *scope)
+        registry = OpenSearchCredentialRegistry(fixture.evidence_source, *scope)
+        restored = OpenSearchAuthority(fixture.target.source, Embeddings(), *scope)
+        restored_registry = OpenSearchCredentialRegistry(fixture.evidence_destination, *scope)
+        pairs = ((fixture.source, (source.backend, registry.backend)),
+                 (fixture.target, (restored.backend, restored_registry.backend)))
+        before, divergent = [], []
+
+        def rows(pair):
+            node, backends = pair
+            return [node.documents(backend) for backend in backends]
+
+        def identities(pair):
+            node, backends = pair
+            node.assert_cluster()
+            uuids = []
+            for backend in backends:
+                settings = node.index_settings(backend)
+                self.assertEqual(settings['number_of_replicas'], '0')
+                self.assertIsInstance(settings['uuid'], str)
+                self.assertNotIn(settings['uuid'].strip(), ('', '_na_'))
+                uuids.append(settings['uuid'])
+            self.assertEqual(len(set(uuids)), len(backends))
+            return tuple(uuids)
+
+        def snapshot():
+            before.extend(rows(pairs[0]))
+            self.assertEqual([len(docs) for docs in before], [1, 4])
+            fixture.snapshot()
+
+        def restore():
+            divergent.extend(rows(pairs[0]))
+            for saved, changed in zip(before, divergent, strict=True):
+                self.assertNotEqual(saved, changed)
+            fixture.restore()
+            self.assertNotEqual(fixture.source.cluster_uuid, fixture.target.cluster_uuid)
+            self.assertEqual(identities(pairs[0]), source_uuids)
+            self.assertTrue(set(identities(pairs[1])).isdisjoint(source_uuids))
+            self.assertEqual(rows(pairs[1]), before)
+
+        with patch('sqlite3.connect', side_effect=AssertionError('no SQLite')) as sqlite:
+            fixture.initialize(source)
+            fixture.initialize(registry)
+            source_uuids = identities(pairs[0])
+            _exercise_authenticated_recovery(self, source, registry, restored, restored_registry, snapshot, restore)
+            sqlite.assert_not_called()
+        self.assertEqual(rows(pairs[1]), before)
+        self.assertEqual(rows(pairs[0]), divergent)
+
     def test_readonly_target_restores_exact_point_in_time_rows(self):
         fixture = CrossClusterFixture(self, os.environ.get('PALIMPSEST_TEST_OPENSEARCH_PORT'),
                                       os.environ.get('PALIMPSEST_TEST_OPENSEARCH_RESTORE_HOST'),

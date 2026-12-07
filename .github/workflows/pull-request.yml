@@ -141,11 +141,59 @@ jobs:
             tests.test_opensearch_supervised_drain <<'PY'
           import sys
           import unittest
+          from collections import Counter
 
-          suite = unittest.defaultTestLoader.loadTestsFromNames(sys.argv[1:])
-          result = unittest.TextTestRunner(verbosity=2).run(suite)
-          if not result.wasSuccessful() or result.skipped or not result.testsRun:
-              raise SystemExit('Required OpenSearch checks failed, skipped, or did not run')
+          class RequiredTestResult(unittest.TextTestResult):
+              def __init__(self, *args, **kwargs):
+                  super().__init__(*args, **kwargs)
+                  self.successful_ids = Counter()
+
+              def addSuccess(self, test):
+                  super().addSuccess(test)
+                  self.successful_ids[test.id()] += 1
+
+          def test_ids(suite):
+              for test in suite:
+                  if isinstance(test, unittest.TestSuite):
+                      yield from test_ids(test)
+                  else:
+                      yield test.id()
+
+          selectors = sys.argv[1:]
+          if not selectors:
+              raise SystemExit('No required OpenSearch test selectors')
+
+          loader = unittest.TestLoader()
+          suite = unittest.TestSuite()
+          discovered = Counter()
+          # A healthy total can hide a required selector that loads no tests.
+          for selector in selectors:
+              selected = loader.loadTestsFromName(selector)
+              if loader.errors:
+                  raise SystemExit(f'Cannot load required OpenSearch selector {selector}:\n' + '\n'.join(loader.errors))
+              ids = list(test_ids(selected))
+              if not ids:
+                  raise SystemExit(f'Required OpenSearch selector {selector} discovered no tests')
+              for test_id in ids:
+                  if test_id in discovered:
+                      raise SystemExit(f'Duplicate required OpenSearch test {test_id} in {selector}')
+                  discovered[test_id] += 1
+              suite.addTest(selected)
+
+          result = unittest.TextTestRunner(verbosity=2, resultclass=RequiredTestResult).run(suite)
+          ran = f'{result.testsRun}/{len(discovered)}'
+          if (not result.wasSuccessful() or result.skipped or result.expectedFailures
+                  or result.testsRun != len(discovered) or result.successful_ids != discovered):
+              missing = discovered - result.successful_ids
+              extra = result.successful_ids - discovered
+              raise SystemExit(
+                  f'Required OpenSearch checks did not all pass: ran={ran}, skipped={len(result.skipped)}, '
+                  f'failures={len(result.failures)}, errors={len(result.errors)}, '
+                  f'expected failures={len(result.expectedFailures)}, '
+                  f'unexpected successes={len(result.unexpectedSuccesses)}, '
+                  f'missing successful IDs: {dict(missing)}, extra successful IDs: {dict(extra)}'
+              )
+          print(f'Required OpenSearch checks passed: {ran} tests across {len(selectors)} selectors, zero skips')
           PY
           python -m benchmarks.bench_authority_retrieval --live --repeats 5 > "$runtime/retrieval.json"
           python - "$runtime/retrieval.json" <<'PY'

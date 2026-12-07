@@ -18,6 +18,7 @@ import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, redirect_stdout
+from datetime import datetime
 from hashlib import sha256
 from pathlib import Path
 from threading import Barrier
@@ -64,7 +65,7 @@ class SharedBehavior:
         }, clear=True))
         self.open_backend()
         self.reader = self.registry.provision('reader', 'synthetic', WORKSPACE, 'agent', token=READER)
-        self.registry.provision('writer', 'synthetic', WORKSPACE, 'admin', token=WRITER)
+        self.writer = self.registry.provision('writer', 'synthetic', WORKSPACE, 'admin', token=WRITER)
         self.client = self.stack.enter_context(TestClient(
             self.app(), base_url='http://127.0.0.1:15300', client=('127.0.0.1', 12345),
         ))
@@ -183,6 +184,62 @@ class SharedBehavior:
         self.assertEqual(self.recall(), [(winner['id'], winner['content'], SOURCE)])
         self.assertEqual(self.recall(as_of=START), [(row['id'], ORIGINAL, SOURCE)])
 
+    def test_same_instant_multihop_lineage_boundaries_and_receipts(self):
+        original = self.remember()
+        first_source, final_source = 'synthetic://orchid/confirmed', 'synthetic://orchid/archived'
+        first_args = {**self.correction_args(original), 'source': first_source, 'request_id': 'orchid-edit-1'}
+        middle = self.call('correct', first_args)
+        self.assertEqual(self.call('correct', first_args), middle)
+        self.assertEqual(self.recall(as_of=EDIT, token=READER), [(middle['id'], CORRECTED, first_source)])
+        final_content = 'Copper Orchid status is archived'
+        offset_edit = '2025-01-31T19:00:00-05:00'
+        second_args = {**self.correction_args(middle, final_content), 'source': final_source,
+                       't_valid': offset_edit, 'request_id': 'orchid-edit-2'}
+        final = self.call('correct', second_args)
+        self.assertEqual(self.call('correct', second_args), final)
+        self.refused('correct', dict(second_args, content='Copper Orchid conflicting replay'),
+                     reason='idempotency key conflict|revision conflict')
+        self.assert_revision_lineage(original, middle, final)
+
+        history_args = {'id': final['id']}
+        history = self.call('correction_history', history_args, token=READER)
+        self.assertEqual(history['scope'], {'namespace': NAMESPACE, 'workspace': WORKSPACE})
+        self.assertEqual((history['fact_id'], history['chain_root']), (final['id'], original['id']))
+        self.assertEqual((history['event_count'], history['truncated']), (2, False))
+        events = history['events']
+        self.assertEqual(len({event['event_id'] for event in events}), 2)
+        for event, before, after, args in zip(events, (original, middle), (middle, final),
+                                              (first_args, second_args), strict=True):
+            self.assertEqual(event['request_id'], args['request_id'])
+            self.assertEqual(event['actor'], self.correction_actor())
+            self.assertEqual(datetime.fromisoformat(event['effective_at']), datetime.fromisoformat(EDIT))
+            self.assertEqual(event['old_content_sha256'], sha256(before['content'].encode()).hexdigest())
+            self.assertEqual(event['new_content_sha256'], sha256(after['content'].encode()).hexdigest())
+            self.assertEqual((event['old_source'], event['source_ref']), (before['source'], args['source']))
+            self.assertEqual(event['field_diff']['status'], 'available')
+        self.assert_event_identity(events, original, middle, final)
+        bounded = self.call('correction_history', {**history_args, 'limit': 1}, token=READER)
+        self.assertEqual((bounded['event_count'], bounded['truncated']), (2, True))
+        self.assertEqual(bounded['events'], events[:1])
+
+        before = (original['id'], ORIGINAL, SOURCE)
+        after = (final['id'], final_content, final_source)
+        for window, expected in (
+            ({'as_of': '2025-01-31T23:59:59.999999Z'}, [before]),
+            ({'as_of': EDIT}, [after]),
+            ({'overlap_end': EDIT}, [before]),
+            ({'overlap_start': EDIT}, [after]),
+            ({'overlap_start': START, 'overlap_end': '2025-03-01T00:00:00Z'}, [before, after]),
+        ):
+            with self.subTest(window=window):
+                self.assertCountEqual(self.recall(token=READER, **window), expected)
+        self.assertEqual(self.recall(token=READER), [after])
+        self.call('forget', {'id': final['id'], **self.revision_arg(final)})
+        for window in ({}, {'overlap_start': START}, {'as_of': START}, {'as_of': EDIT}):
+            with self.subTest(forgotten_window=window):
+                self.assertEqual(self.recall(token=READER, **window), [])
+        self.assert_forgotten_correction_history(history_args, events)
+
     def test_provenance_revalidation_replays_and_suppresses_stale_evidence(self):
         source = self.remember()
         evidence = self.bind_evidence(source)
@@ -201,6 +258,35 @@ class SharedBehavior:
 
 
 class SQLiteSharedBackendTests(SharedBehavior, unittest.TestCase):
+    def correction_actor(self):
+        return 'writer:synthetic'
+
+    def assert_revision_lineage(self, original, middle, final):
+        self.assertEqual(len({original['id'], middle['id'], final['id']}), 3)
+        inspected = self.call('inspect', {'id': final['id']}, token=READER)
+        history = inspected['history']
+        self.assertEqual([(r['id'], r['content'], r['status']) for r in history], [
+            (original['id'], original['content'], 'superseded'),
+            (middle['id'], middle['content'], 'superseded'),
+            (final['id'], final['content'], 'active'),
+        ])
+        self.assertEqual(datetime.fromisoformat(history[1]['t_valid']),
+                         datetime.fromisoformat(history[1]['t_invalid']))
+
+    def assert_event_identity(self, events, original, middle, final):
+        self.assertEqual([(e['old_fact_id'], e['new_fact_id']) for e in events],
+                         [(original['id'], middle['id']), (middle['id'], final['id'])])
+        self.assertEqual([e['event_id'] for e in events],
+                         [middle['correction_event_id'], final['correction_event_id']])
+
+    def assert_forgotten_correction_history(self, args, events):
+        # SQLite retains the event metadata, but no longer exposes the diff.
+        forgotten = self.call('correction_history', args, token=READER)
+        self.assertEqual(forgotten['event_count'], 2)
+        self.assertEqual([e['event_id'] for e in forgotten['events']], [e['event_id'] for e in events])
+        self.assertEqual([(e['field_diff']['status'], e['field_diff']['fields']) for e in forgotten['events']],
+                         [('unavailable', {}), ('unavailable', {})])
+
     def open_backend(self):
         self.store = Store(self.home / 'memory.sqlite3', namespace=NAMESPACE, workspace=WORKSPACE)
         self.registry = self.service().security
@@ -260,6 +346,27 @@ class SQLiteSharedBackendTests(SharedBehavior, unittest.TestCase):
 
 
 class OpenSearchSharedBackendTests(SharedBehavior, unittest.TestCase):
+    def correction_actor(self):
+        return self.writer['principal_id']
+
+    def assert_revision_lineage(self, original, middle, final):
+        self.assertEqual(original['id'], middle['id'])
+        self.assertEqual(middle['id'], final['id'])
+        inspected = self.call('inspect', {'id': final['id']}, token=READER)
+        self.assertEqual([(r['revision'], r['content']) for r in [*inspected['history'], inspected]],
+                         [(1, original['content']), (2, middle['content']), (3, final['content'])])
+        self.assertEqual([original['revision'], middle['revision'], final['revision']], [1, 2, 3])
+
+    def assert_event_identity(self, events, original, middle, final):
+        # The public events use one stable fact ID; inspect exposes the revisions.
+        self.assertEqual([(e['old_fact_id'], e['new_fact_id'], e['created_at']) for e in events], [
+            (original['id'], middle['id'], middle['updated_at']),
+            (middle['id'], final['id'], final['updated_at']),
+        ])
+
+    def assert_forgotten_correction_history(self, args, events):
+        self.refused('correction_history', args, token=READER, reason='memory unavailable')
+
     def setUp(self):
         port = os.environ.get(PORT_VAR)
         required = os.environ.get(REQUIRED_VAR)
