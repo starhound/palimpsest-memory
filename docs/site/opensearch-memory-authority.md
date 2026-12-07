@@ -33,11 +33,11 @@ explicit `--db`, and rejects a separate vector selector.
 | Vector indexing | Optional derived projection selected separately | The `vector` field in the same authoritative document |
 | Main interfaces | Local CLI/Python, JSON HTTP, MCP, viewer | MCP HTTP (`/mcp`); separate, bounded read-only viewer bridge |
 | Capture/review candidates | Yes | Opt-in writer-only candidate queue; approved items are promoted to ordinary authority records and hybrid recall; no automatic capture |
-| Source evidence and retrieval attribution | Yes | Opt-in evidence tools bind to current source revisions; ordinary recall does not return SQLite's provenance graph or retrieval attribution |
-| Correction history | Full correction lineage | Prior revisions since the history mapping upgrade; active-record inspection only |
-| Source connectors and document sync | Yes | No |
-| Retention preview/execute, audit checkpoints | Yes | Scoped expiry, preview, and confirmation-bound tombstones; no signed audit checkpoints |
-| Automatic Hermes memory capture | Yes, against the local SQLite service | Not shipped |
+| Source evidence and retrieval attribution | Yes | Opt-in current-revision evidence references and separate owned retrieval receipts; no historical attribution |
+| Correction history | Full correction lineage | Durable metadata for new corrections while the record remains eligible; no reconstructed events for older snapshots. |
+| Source connectors and document sync | Yes | Opt-in operator-managed Git sync and grant-checked reads; no general connector parity. |
+| Retention preview/execute, audit checkpoints | Yes | Scoped expiry and confirmation-bound tombstones; opt-in signed audit checkpoints |
+| Automatic Hermes memory capture | Yes, against the local SQLite service | Opt-in consent-gated capture from primary Hermes CLI turns; not equivalent to gateway/background capture |
 | Backup tooling | [Identity-bound SQLite backup and restore drill](recovery.md), including required evidence key sidecars | No application-level backup; use OpenSearch snapshots |
 | Supervised drain (`--drain-on-exit`) | Supported | Opt in on POSIX |
 | Status | Default, full feature set | Experimental, bounded core |
@@ -471,6 +471,14 @@ Restoring a snapshot can reintroduce records forgotten after the snapshot was
 taken. Reconcile post-snapshot corrections and forgets before promoting a
 restore. A tombstone in the current index is not a retroactive erasure order for
 older snapshots, replicas or backups.
+
+The live recovery tests also restore scoped credential and audit indexes into
+separate indexes. A credential rotated before the snapshot stays rotated, but
+rotations and revocations after the snapshot must be reconciled before serving.
+The restored audit chain retains its event hashes. An existing signed checkpoint
+is tied to the original index identity and is not valid against the restored
+index; verify the recorded head and issue a new checkpoint for the new identity.
+This is not a coordinated restore of every optional index and sidecar.
 
 Index recreation is an operator action, not a tool. There is no `memory_*` tool
 to delete, reindex, resize or change mappings. If the index or cluster UUID

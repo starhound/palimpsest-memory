@@ -25,6 +25,64 @@ _EDIT = '2026-02-01T00:00:00Z'
 
 @unittest.skipUnless(_PORT, 'requires explicit opt-in to disposable snapshot/restore')
 class OpenSearchSnapshotRestoreTests(unittest.TestCase):
+    def _auxiliary(self, kind):
+        fixture = RestoreFixture(self, _PORT, os.environ.get(
+            'PALIMPSEST_TEST_OPENSEARCH_RESTORE_HOST', '127.0.0.1'))
+        fixture.assert_absent('/' + fixture.source.index, 'index_not_found_exception')
+        self.addCleanup(fixture.cleanup, '/' + fixture.source.index, 'index_not_found_exception')
+        source = kind(fixture.source, 'restore-test', 'synthetic')
+        source.initialize()
+        self.assertIs(fixture.source._request('PUT', '/_settings', {
+            'index': {'number_of_replicas': 0},
+        })['acknowledged'], True)
+        return fixture, source
+
+    def test_restored_registry_preserves_rotated_credential_and_workspace_denial(self):
+        from palimpsest.opensearch_credentials import OpenSearchCredentialRegistry
+        from palimpsest.security import AuthenticationError
+
+        fixture, registry = self._auxiliary(OpenSearchCredentialRegistry)
+        admin_receipt = registry.provision('admin', 'synthetic', 'synthetic', 'admin')
+        admin = registry.authenticate(admin_receipt['token'], workspace='synthetic')
+        original = registry.provision('agent', 'synthetic', 'synthetic')
+        rotated = registry.rotate(original['credential_id'], actor=admin)
+        old_principal = registry.authenticate(rotated['token'], workspace='synthetic')
+        expected = fixture.documents(fixture.source)
+        fixture.snapshot()
+        registry.provision('later-agent', 'synthetic', 'synthetic')
+        fixture.restore()
+        fixture.assert_distinct_indices()
+        restored = OpenSearchCredentialRegistry(fixture.destination, 'restore-test', 'synthetic')
+        self.assertEqual(fixture.documents(fixture.destination), expected)
+        self.assertEqual(restored.authenticate(rotated['token'], workspace='synthetic'), old_principal)
+        with self.assertRaises(AuthenticationError):
+            restored.authenticate(original['token'], workspace='synthetic')
+        with self.assertRaises(AuthenticationError):
+            restored.authenticate(rotated['token'], workspace='foreign')
+        self.assertEqual(len(expected), 2)
+
+    def test_restored_audit_preserves_events_but_rejects_old_index_anchor(self):
+        from palimpsest.opensearch_audit import OpenSearchAuditChain
+        from tests.test_opensearch_audit_live import LiveOpenSearchAuditTests
+
+        fixture, source = self._auxiliary(OpenSearchAuditChain)
+        source.append(LiveOpenSearchAuditTests.event('before-snapshot'))
+        private, public = LiveOpenSearchAuditTests.signing_keys()
+        original = source.checkpoint(private)
+        self.assertTrue(source.verify(original, public)['anchored'])
+        expected = source.read()
+        fixture.snapshot()
+        source.append(LiveOpenSearchAuditTests.event('after-snapshot'))
+        fixture.restore()
+        fixture.assert_distinct_indices()
+        restored = OpenSearchAuditChain(fixture.destination, 'restore-test', 'synthetic')
+        self.assertEqual(restored.read(), expected)
+        self.assertEqual(len(source.read()), 2)
+        self.assertFalse(restored.verify(original, public)['valid'])
+        replacement = restored.checkpoint(private)
+        self.assertEqual(replacement['payload']['head_hash'], original['payload']['head_hash'])
+        self.assertTrue(restored.verify(replacement, public)['anchored'])
+
     def test_native_snapshot_restores_point_in_time_authority_to_separate_index(self):
         fixture = RestoreFixture(self, _PORT, os.environ.get(
             'PALIMPSEST_TEST_OPENSEARCH_RESTORE_HOST', '127.0.0.1'))
