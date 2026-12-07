@@ -570,6 +570,40 @@ class DocumentRuntimeTests(GitFixture):
             self.assertEqual(json.loads(config_path.read_text()), self.config(self.index))
             registry.authenticate.assert_called_with(token, workspace=SCOPE[1])
 
+            read = ('--read-authority-sync-history', SOURCE)
+            factory.reset_mock()
+            for conflict in (sync, ('--initialize-authority',), ('--bootstrap-admin',),
+                             ('--drain-on-exit',), ('--_supervised-server-child',)):
+                self.assertIn('cannot initialize, bootstrap, sync, or serve', cli(*conflict, *read, env=env, status=2))
+            self.assertIn('requires serving', cli('--authority-exact-revision-metadata', *read, env=env, status=2))
+            self.assertIn(f'{history} requires --sync-authority-source', cli(history, *read, env=env, status=2))
+            self.assertIn('requires PALIMPSEST_DOCUMENT_SYNC_TOKEN', cli(*read, status=2))
+            factory.assert_not_called()
+
+            from palimpsest.security import AuthenticationError
+
+            registry.authenticate.side_effect = AuthenticationError('synthetic private details')
+            error = cli(*read, env=env, status=2)
+            self.assertIn('source history read failed', error)
+            self.assertNotIn('synthetic private details', error)
+            registry.authenticate.side_effect = None
+            registry.authenticate.return_value = replace(ACTOR, role='read-only')
+            self.assertIn('source history read failed', cli(*read, env=env, status=2))
+            registry.authenticate.return_value = ACTOR
+            self.assertIn('source history read failed', cli(read[0], 'unknown-source', env=env, status=2))
+
+            before = slot.read_bytes()
+            self.backend.calls.clear()
+            with patch('subprocess.Popen', side_effect=AssertionError('history invoked Git')), \
+                    patch.object(type(runtime), 'sync_source', side_effect=AssertionError('history invoked sync')):
+                self.assertEqual(cli(*read, env=env), {'source_id': SOURCE, 'completed': envelope['completed']})
+            registry.authenticate.assert_called_with(token, workspace=SCOPE[1])
+            self.assertTrue(self.backend.calls)
+            self.assertTrue(all(method == 'GET' and path in ('/', '')
+                                for _, method, path, _ in self.backend.calls))
+            self.assertEqual(slot.read_bytes(), before)
+            self.assertEqual(lock.stat().st_ino, inode)
+
     def test_opt_in_history_only_confirms_after_verified_sync(self):
         runtime = self.runtime()
         runtime.initialize()
@@ -795,6 +829,22 @@ class LiveDocumentRuntimeTests(GitFixture):
         self.assertEqual(json.loads(synced.stdout)['target_commit'], target)
         self.assertEqual(document._request('GET', '/_count')['count'], 1)
         self.assertNotIn('indexed_commit', json.loads(path.read_text())['sources'][0])
+        read = ('--read-authority-sync-history', SOURCE)
+        (slot,) = self.sync_state.glob('*.json')
+        before = slot.read_bytes()
+        expected = json.loads(before)
+        self.assertEqual(expected.pop('phase'), 'confirmed')
+        for token in ('synthetic-invalid-token', registry.provision(
+                'other-agent', 'other-deployment', ACTOR.workspace, role='read-write')['token']):
+            denied = cli(*read, token=token)
+            self.assertEqual(denied.returncode, 2)
+            self.assertEqual(denied.stdout, '')
+            self.assertIn('source history read failed', denied.stderr)
+        receipts = cli(*read, token=owned['token'])
+        self.assertEqual(receipts.returncode, 0, receipts.stderr)
+        self.assertEqual(json.loads(receipts.stdout), {'source_id': SOURCE, 'completed': [expected]})
+        self.assertEqual(slot.read_bytes(), before)
+        self.assertEqual(document._request('GET', '/_count')['count'], 1)
         (self.repo / 'cli.txt').unlink()
         next_target = self.snapshot(target)
         cfg['sources'][0]['indexed_commit'] = target

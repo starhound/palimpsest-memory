@@ -544,6 +544,8 @@ def main():
                     help='enable native document reads for an operator-owned JSON source configuration')
     ap.add_argument('--sync-authority-source',
                     help='offline: refresh a configured Git source using PALIMPSEST_DOCUMENT_SYNC_TOKEN')
+    ap.add_argument('--read-authority-sync-history', metavar='SOURCE',
+                    help='offline: read verified plan receipts using PALIMPSEST_DOCUMENT_SYNC_TOKEN')
     ap.add_argument('--sync-authority-checkpoint-history', action='store_true',
                     help='opt in to versioned local checkpoints with --sync-authority-source')
     ap.add_argument('--authority-attribution-index',
@@ -559,10 +561,19 @@ def main():
     ap.add_argument('--admin-deployment', help='deployment identity for --bootstrap-admin')
     args = ap.parse_args()
     authority = args.storage_backend == 'opensearch'
+    read_history = args.read_authority_sync_history is not None
+    if read_history and (
+        args.initialize_authority or args.bootstrap_admin or args.sync_authority_source is not None
+        or args.drain_on_exit or args._supervised_server_child
+    ):
+        ap.error('--read-authority-sync-history cannot initialize, bootstrap, sync, or serve')
+    if read_history and args.authority_document_config is None:
+        ap.error('--read-authority-sync-history requires document config')
     if args.sync_authority_checkpoint_history and args.sync_authority_source is None:
         ap.error('--sync-authority-checkpoint-history requires --sync-authority-source')
     if args.authority_exact_revision_metadata and (
         not authority or args.initialize_authority or args.bootstrap_admin or args.sync_authority_source is not None
+        or read_history
     ):
         ap.error('--authority-exact-revision-metadata requires serving OpenSearch MCP HTTP')
     if authority and (args.db_explicit or args.host not in ('127.0.0.1', '::1')):
@@ -696,15 +707,17 @@ def main():
             ap.error(f'admin bootstrap failed: {type(exc).__name__}')
         print(json.dumps(created, sort_keys=True))
         return 0
-    if args.sync_authority_source is not None:
+    if read_history or args.sync_authority_source is not None:
         import json
+        from dataclasses import asdict
 
         from palimpsest.opensearch_authority import OpenSearchAuthority
         from palimpsest.security import AuthenticationError
 
+        action = '--read-authority-sync-history' if read_history else '--sync-authority-source'
         token = os.environ.get('PALIMPSEST_DOCUMENT_SYNC_TOKEN')
         if not token:
-            ap.error('--sync-authority-source requires PALIMPSEST_DOCUMENT_SYNC_TOKEN')
+            ap.error(f'{action} requires PALIMPSEST_DOCUMENT_SYNC_TOKEN')
         try:
             store = OpenSearchAuthority.from_environment(os.environ, args.namespace, args.workspace)
             candidates = _authority_candidates(store, args.authority_candidate_index)
@@ -718,10 +731,17 @@ def main():
             if registry is None or documents is None:
                 raise ValueError('source sync requires the native registry and document configuration')
             principal = registry.authenticate(token, workspace=store.workspace)
-            store.verify()
-            receipt = documents.sync_source(principal, args.sync_authority_source,
-                                            checkpoint_history=args.sync_authority_checkpoint_history)
+            if read_history:
+                source_id = args.read_authority_sync_history
+                completed = documents.read_sync_history(principal, source_id)
+                receipt = {'source_id': source_id, 'completed': [asdict(item) for item in completed]}
+            else:
+                store.verify()
+                receipt = documents.sync_source(principal, args.sync_authority_source,
+                                                checkpoint_history=args.sync_authority_checkpoint_history)
         except (AuthenticationError, PermissionError, RuntimeError, ValueError, OSError):
+            if read_history:
+                ap.error('source history read failed; verify the configured grant and checkpoint')
             ap.error('source sync failed or incomplete; verify the configured grant and checkpoint before retrying')
         print(json.dumps(receipt, sort_keys=True))
         return 0

@@ -633,6 +633,25 @@ writers without history enabled (including older maintainers) refuse it. Keep
 passing the flag on retries and future CLI syncs for that slot, and do not upgrade
 slots that must remain writable by legacy maintainers. Preserve the same state
 directory and lock. There is no remote history tool or automatic downgrade.
+
+To inspect history without refreshing, run the offline action with the same
+OpenSearch workspace, document configuration, native registry, and
+`PALIMPSEST_DOCUMENT_SYNC_TOKEN` used for sync:
+
+```sh
+palimpsest-mcp-http --storage-backend opensearch \
+  --authority-document-config /path/to/documents.json \
+  --credential-registry-index credentials \
+  --read-authority-sync-history engineering-notes
+```
+
+Use the same namespace and workspace options as for sync if they are not the
+defaults. The action exits without serving and cannot be combined with
+initialization, bootstrap, sync, or the sync history opt-in flag. It prints one
+JSON object with `source_id` and `completed`: up to four receipts, each with
+`binding`, `base` (possibly null), `target`, and `plan`. An empty `completed`
+array means no confirmed plans. Failures exit nonzero without a JSON receipt.
+
 Trusted Python operators can call `OpenSearchDocumentRuntime.read_sync_history(principal, source_id)`
 with a principal authenticated by the native credential registry. This uses
 exact source grants and a write-capable role, verifies the configured index
