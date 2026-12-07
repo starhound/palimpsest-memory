@@ -1,4 +1,5 @@
 import json
+import threading
 import unittest
 from unittest.mock import patch
 
@@ -10,6 +11,31 @@ from tests.test_opensearch_authority import Embeddings, OpenSearchFixture
 
 
 class NativeMcpTests(unittest.TestCase):
+    def test_middleware_and_tool_authorization_offload_to_worker(self):
+        import anyio
+
+        class TrackedCredentials(AuthorityCredentials):
+            def authenticate(self, token, workspace=None):
+                threads.append(threading.get_ident())
+                # A worker launched via AnyIO has access to the running portal;
+                # an event-loop thread would reject from_thread.run_sync().
+                anyio.from_thread.run_sync(lambda: None)
+                return super().authenticate(token, workspace)
+
+        threads = []
+        store = OpenSearchAuthority(OpenSearchFixture(), Embeddings(), 'vm', 'default')
+        store.initialize()
+        app = create_authority_app(store, TrackedCredentials('r' * 32, 'w' * 32, 'default'))
+        with TestClient(app, base_url='http://127.0.0.1:15301', client=('127.0.0.1', 12345)) as client:
+            response = client.post('/mcp', headers={'Accept': 'application/json, text/event-stream',
+                                   'Authorization': 'Bearer ' + 'r' * 32}, json={'jsonrpc': '2.0', 'id': 1,
+                                   'method': 'tools/call', 'params': {'name': 'memory_health', 'arguments': {}}})
+        result = response.json()['result']
+        self.assertFalse(result.get('isError'), result)
+        value = result.get('structuredContent') or json.loads(result['content'][0]['text'])
+        self.assertTrue(value['authoritative'])
+        self.assertEqual(len(threads), 2)
+
     def test_temporal_recall_through_registered_http_tool(self):
         reader, writer = 'r' * 32, 'w' * 32
         store = OpenSearchAuthority(OpenSearchFixture(), Embeddings(), 'vm', 'default')

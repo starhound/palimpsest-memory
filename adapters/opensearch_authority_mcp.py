@@ -95,7 +95,7 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
                          body_timeout=10., shutdown_event=None, candidate_service=None,
                          provenance_service=None, audit_chain=None,
                          audit_checkpoint_signer=None, audit_checkpoint_verifier=None,
-                         attribution_service=None, literal_bsc=None):
+                         attribution_service=None, literal_bsc=None, document_runtime=None):
     from .palimpsest_mcp_http import RegistryAuthMiddleware, _request_authorization
 
     validate_worker_limit(max_requests, 'max_requests')
@@ -107,6 +107,10 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
     server = AuthorityToolServer('palimpsest-opensearch', stateless_http=True, json_response=True)
     limiter = anyio.CapacityLimiter(max_requests)
     usage = AuthorityUsage()
+
+    async def authenticate(token):
+        return await anyio.to_thread.run_sync(partial(credentials.authenticate, workspace=store.workspace),
+                                              token, limiter=limiter)
     if audit_chain is not None:
         if (audit_chain.namespace, audit_chain.workspace) != (store.namespace, store.workspace):
             raise ValueError('audit chain scope must match authority scope')
@@ -124,11 +128,12 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
         audit_write = write and operation not in (None, 'candidate_inspect', 'evidence_read', 'evidence_verify')
         principal = credentials.writer_label
         if (correction_actor or (audit_write and audit_chain is not None)) and hasattr(credentials, 'authenticate_principal'):
-            actor = credentials.authenticate_principal(context[1], store.workspace)
+            actor = await anyio.to_thread.run_sync(credentials.authenticate_principal, context[1], store.workspace,
+                                                  limiter=limiter)
             principal = actor.principal_id
             role = 'write' if actor.role in ('admin', 'read-write') else 'read'
         else:
-            role = credentials.authenticate(context[1], workspace=store.workspace)
+            role = await authenticate(context[1])
         if write and role != 'write':
             raise ToolError('write credential required')
         if correction_actor:
@@ -166,7 +171,8 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
             outcome = 'empty' if operation in ('prefetch','search') and not result else 'ok'
             if audit is not None:
                 confirmed = {**audit, 'phase': 'confirmed'}
-                if isinstance(result, dict):
+                # Attribution result IDs are private receipt handles, not audit record IDs.
+                if operation not in ('retrieve_attribution', 'attribution_feedback') and isinstance(result, dict):
                     if isinstance(result.get('id'), str):
                         confirmed['record_id'] = result['id']
                     if type(result.get('revision')) is int:
@@ -390,6 +396,11 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
         OpenSearchAuthorityCredentialAdapter,
         register_credential_management_tools,
     )
+    if document_runtime is not None and (
+        not isinstance(credentials, OpenSearchAuthorityCredentialAdapter)
+        or document_runtime.scope != (store.namespace, store.workspace)
+    ):
+        raise ValueError('document tools require matching native credentials and authority scope')
     if isinstance(credentials, OpenSearchAuthorityCredentialAdapter):
         registry = credentials.registry
         if (registry.namespace, registry.workspace) != (store.namespace, store.workspace):
@@ -402,6 +413,20 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
             return credentials.authenticate_principal(context[1], store.workspace)
 
         register_credential_management_tools(server, registry, current_principal, workspace=store.workspace)
+        if document_runtime is not None:
+            from .opensearch_document_mcp import register_opensearch_document_tools
+
+            async def run_document_reader(reader):
+                try:
+                    return await anyio.to_thread.run_sync(reader, limiter=limiter)
+                except (AuthenticationError, PermissionError, ValueError, LookupError, RuntimeError, OSError):
+                    raise ToolError('source or document unavailable') from None
+
+            register_opensearch_document_tools(
+                server, resolve_source=document_runtime.resolve_source,
+                read_documents=document_runtime.read_documents, read_document=document_runtime.read_document,
+                current_principal=current_principal, invoke=run_document_reader,
+            )
 
         from palimpsest.opensearch_retrieval_controls import OpenSearchRetrievalControls
 
@@ -463,7 +488,7 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
     # not start the server or alter request handling.
     app.state.authority_mcp_server = server
     app.add_middleware(McpBodyAdmissionMiddleware, max_body_bytes=max_body_bytes, body_timeout=body_timeout)
-    app.add_middleware(RegistryAuthMiddleware, service=service)
+    app.add_middleware(RegistryAuthMiddleware, service=service, authenticate_async=authenticate)
     app.add_middleware(McpHttpAdmissionMiddleware, max_requests=max_requests, shutdown_event=shutdown_event)
     app.add_middleware(LoopbackOnly)
     return app

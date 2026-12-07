@@ -76,6 +76,23 @@ class BackendParityInventoryTests(unittest.TestCase):
         self.assertFalse(report["full_parity_claim_allowed"])
         self.assertIn("unverified capability: runtime_behavior", full_parity_claim_blockers(report))
 
+    def test_opt_in_authority_schemas_are_discovered_separately(self):
+        from unittest.mock import patch
+
+        from scripts.backend_parity_inventory import collect_inventory
+
+        with patch('palimpsest.native_search_backends.NativeOpenSearchVectorStore._request',
+                   side_effect=AssertionError('inventory must not contact OpenSearch')):
+            report = collect_inventory()
+        default = set(report['inventory']['authority_tool_names'])
+        enabled = report['opt_in_authority_inventory']
+        for name in ('source_documents', 'source_document', 'memory_bsc_put_sequence',
+                     'memory_retrieve_with_attribution', 'memory_search_hybrid_page'):
+            self.assertNotIn(name, default)
+            self.assertIn(name, enabled['authority_tool_names'])
+        self.assertTrue(default.issubset(enabled['authority_tool_names']))
+        self.assertFalse(report['full_parity_claim_allowed'])
+
 
 def load_tests(_loader, _tests, _pattern):
     return unittest.defaultTestLoader.loadTestsFromTestCase(BackendParityInventoryTests)

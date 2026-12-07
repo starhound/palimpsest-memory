@@ -510,42 +510,97 @@ a bug and rotate the exposed credential.
 
 | Capability | SQLite mode | OpenSearch authority |
 | --- | --- | --- |
-| Active record CRUD | Yes; SQLite transactions and correction lineage | Yes; current record only, with required `expected_revision` for correct/forget |
+| Active record CRUD | Yes; SQLite transactions and correction lineage | Yes; correct/forget require `expected_revision`. Separate records are not updated atomically. |
 | Hybrid recall | Lexical, BSC and entity; optional embedding rerank of admitted candidates | Lexical, k-NN and entity candidate retrieval, then BSC fusion with provisional weights |
 | Browse and inspect | Yes | Yes, bounded |
-| Request-ID replay for creation | Yes | Yes, for creation only |
-| Capture turns and review candidates | Yes | Explicit candidate tools with a separate index; reviewed items promote into ordinary hybrid recall; no automatic capture, consent workflow, or principal ownership |
+| Request-ID replay | Yes | Creation and current-revision correction replay are supported; semantics and scope differ from SQLite. |
+| Capture turns and review candidates | Yes | Opt-in candidate tools and actor-scoped capture consent. Approved candidates can enter ordinary hybrid recall. This does not wire up automatic Hermes capture. |
 | Evidence records, provenance graph, stale revalidation | Yes | Scoped evidence storage and bound revalidation are available; no provenance graph in ordinary recall |
 | Revision history | Yes | New corrections record lineage, actor and optional request ID in the same conditional write. Exact per-record replay works while the corrected revision remains current. History is withheld after expiry or forget; older snapshots are not reconstructed as ledger events. |
 | Temporal recall | SQLite eligibility and ranking policies | Bounded vector-candidate recall via `as_of`, `overlap_start`, or `overlap_end` for revisions with stored validity and embeddings |
 | Literal BSC associations and sequences | Yes | Opt in with `--authority-literal-bsc-index`. Linked projections require a current source and are suppressed after its revision changes or expires. Pagination is not a snapshot; SQLite-specific support and visibility fields are not implemented. |
-| Retrieval attribution | Yes | Custom apps can opt into scoped receipts and feedback for current evidence with native credentials. Receipt reads are owner-scoped and never return historical content. No stock CLI configuration or historical attribution. |
+| Retrieval attribution | Yes | Opt in with `--authority-attribution-index`, `--authority-attribution-key-file` (a private file with 32 raw bytes), and native credentials. Receipts and feedback cover current evidence and are owner-scoped. No historical attribution. |
 | Retention preview/execute and expiry | Yes | Bounded preview and per-record conditional writes; partial batches are reported, not rolled back |
-| Source connectors and `memory_doc_sync` | Yes | Library-only local Git snapshot sync and ACL-checked document reads; no equivalent `memory_doc_sync` or ordinary recall integration |
+| Source connectors and `memory_doc_sync` | Yes | Opt-in ACL-checked Git document reads through `source_documents` and `source_document`; Git sync is operator-side. No equivalent generic `memory_doc_sync` or ordinary recall integration. |
 | Scoped audit chain and checkpoints | Yes | Opt in with `--authority-audit-index`. For signing and anchored verification, configure matching Ed25519 PEM files with `PALIMPSEST_AUDIT_SIGNING_KEY` and `PALIMPSEST_AUDIT_VERIFY_KEY`. The signing file must be owned by the server user and not accessible to group or others. Signing requires a native registry admin; audit appends are not atomic with memory writes. |
 | SQLite schema migrations | Yes | Not applicable; mapping is fixed |
 | Credential provisioning/rotation API | Yes | Opt-in native registry via `--credential-registry-index`; offline `--bootstrap-admin` requires `--admin-agent` and `--admin-deployment` and returns a credential once on stdout. Protect that output. Static tokens remain the default. |
 | JSON HTTP `/v1/dispatch` and full viewer backend | Yes | No; separate read-only MCP viewer bridge only |
 | Supervised drain | Yes | No |
-| Hermes built-in/background memory flows | Yes, against SQLite | **Not shipped; local-only integration** |
+| Hermes built-in/background memory flows | Yes, against SQLite | In a configured primary Hermes CLI session, an explicit `Remember that …` statement can enter the candidate queue with active capture consent. Review is separate. Gateway and general background capture are not equivalent. |
 | Derived vector projections | Yes | Not used; the vector is authoritative |
 
-Hermes's built-in and background memory capture is implemented against the
-local SQLite service. No equivalent integration is shipped for authority mode.
-Attaching a compatible MCP client gives it the tools above; it does
-not enable automatic background capture, transcript ingestion or context
-injection through the built-in memory path. Treat those as separate,
-unimplemented work.
+The native Hermes provider does not persist the raw transcript or tool output
+through turn capture. Attaching an MCP client alone does not install the Hermes
+provider or enable capture. See the Hermes integration's setup instructions for
+scope, credentials, and workflow limits.
+
+### Operator-managed Git documents
+
+Provision a native `read-write` principal before binding a document source.
+Pass `--authority-document-config /path/to/documents.json` and the matching
+`--credential-registry-index` to the OpenSearch authority CLI. The config names
+approved local repositories, a fixed ref, a dedicated concrete index, and the
+exact principal granted access to each source. Use a regular JSON file owned by
+the user running the CLI, not writable by group or others. For example:
+
+```json
+{
+  "repositories": {"notes": "/srv/git/notes"},
+  "list_limit": 20,
+  "sync_state_dir": "/var/lib/palimpsest/git-sync",
+  "sources": [{
+    "source_id": "engineering-notes",
+    "alias": "notes",
+    "ref": "refs/heads/main",
+    "index": "palimpsest-engineering-notes",
+    "principal": {
+      "principal_id": "<ID returned by credential provisioning>",
+      "agent": "notes-owner",
+      "deployment": "operator",
+      "workspace": "default"
+    }
+  }]
+}
+```
+
+Initialize the document index once with `--initialize-authority`. To apply a
+Git snapshot, set `PALIMPSEST_DOCUMENT_SYNC_TOKEN` from a secret store and run
+the same CLI with `--sync-authority-source engineering-notes` instead. Offline
+sync requires `sync_state_dir`: a pre-created, maintainer-owned `0700` directory
+outside the repository, on a persistent local POSIX filesystem with locking,
+atomic rename, and file and directory `fsync`. Use the same directory and user
+for every invocation. Preserve the journal and lock files across restarts.
+
+The journal records the exact base, target, and plan before the first document
+write. If sync fails or returns no receipt, retry with the original config and
+state directory, keeping both Git commits available locally. Only after a
+receipt is confirmed should you set `indexed_commit` to the returned
+`target_commit` to admit a newer snapshot. The CLI never edits the config. If
+the journal or required commits are lost, stop and reconcile the index or
+rebuild into a new dedicated index. Writes are conditional per document, not a
+batch transaction; a read may see partial progress.
+
+When serving, the granted principal can call `source_documents` and
+`source_document`. Neither tool accepts filesystem paths or Git refs. Reads
+recheck current ACLs, and withdrawn documents are not returned. The list is
+bounded and reports `truncated` when it finds more candidates than the limit.
+Git sync is not exposed as a remote write tool. These tools do not make indexed
+documents part of ordinary memory recall.
 
 ### Migration
 
 The current-record export writes to a dedicated export index. A separate
 operator-only Python entry point, `palimpsest.sqlite_authority_import.import_current_records`,
-imports a supported subset of scoped current facts into a pre-initialized,
-dedicated authority index. It preserves valid, unlinked fact intervals, but
-refuses records with correction links. Fence source and destination writers, use a separate
-checkpoint path, and dry-run first. The import refuses unsupported state rather
-than copying history, evidence, candidates or credentials. It embeds each new
+imports a supported subset of scoped facts into a pre-initialized, dedicated
+authority index. It preserves valid intervals and verified linear correction
+chains, including historical vectors and correction event metadata. The
+private checkpoint records the original SQLite fact and event IDs; SQLite
+request receipts do not become native retries. Fence both sets of writers, use
+a separate checkpoint path, and dry-run first. The import refuses unsupported
+state, including evidence, candidates and credentials. If an operator enables
+`allow_source_vector_cleanup=True`, eligible pending vector-cleanup jobs are
+counted and remain on SQLite; the import does not complete them. It embeds each new
 batch before writing and saves it in the private checkpoint. Resume reuses that
 batch without re-embedding, and refuses records that differ from the saved digest.
 The checkpoint can hold pending fact text and vectors; restrict access to it.

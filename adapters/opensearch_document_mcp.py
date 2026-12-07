@@ -1,6 +1,7 @@
 """Registration contract for authenticated OpenSearch source/document MCP reads."""
 from __future__ import annotations
 
+from functools import partial, wraps
 from typing import Any
 
 
@@ -52,7 +53,7 @@ class OpenSearchDocumentMCPRegistration:
             raise PermissionError("source is not configured or granted")
         return principal, source
 
-    def register(self, server):
+    def register(self, server, *, invoke=None):
         """Register ``source_documents`` and ``source_document`` on an MCP server.
 
         The authenticated principal is obtained per invocation, not captured at
@@ -60,7 +61,6 @@ class OpenSearchDocumentMCPRegistration:
         ACL reader is called. The tool schemas intentionally expose no path, ref,
         credential, principal, workspace, or ACL arguments.
         """
-        @server.tool()
         def source_documents(source_id: str) -> dict[str, Any]:
             """List current, visible documents for an authorized source."""
             principal, source = self._authorized_source(source_id)
@@ -69,7 +69,6 @@ class OpenSearchDocumentMCPRegistration:
                 raise RuntimeError("invalid ACL document-list response")
             return result
 
-        @server.tool()
         def source_document(source_id: str, document_id: str) -> dict[str, Any]:
             """Read one current document after source and document ACL checks."""
             principal, source = self._authorized_source(source_id)
@@ -78,11 +77,19 @@ class OpenSearchDocumentMCPRegistration:
                 raise RuntimeError("invalid ACL document response")
             return result
 
-        return {"source_documents": source_documents, "source_document": source_document}
+        def wrap(reader, runner):
+            @wraps(reader)
+            async def bounded(*args, **kwargs):
+                return await runner(partial(reader, *args, **kwargs))
+
+            return bounded
+
+        return {reader.__name__: server.tool()(reader if invoke is None else wrap(reader, invoke))
+                for reader in (source_documents, source_document)}
 
 
 def register_opensearch_document_tools(
-    server, *, resolve_source, read_documents, read_document, current_principal
+    server, *, resolve_source, read_documents, read_document, current_principal, invoke=None
 ):
     """Explicit app/CLI integration hook for authenticated OpenSearch readers.
 
@@ -95,4 +102,4 @@ def register_opensearch_document_tools(
     """
     return OpenSearchDocumentMCPRegistration(
         resolve_source, read_documents, read_document, current_principal
-    ).register(server)
+    ).register(server, invoke=invoke)

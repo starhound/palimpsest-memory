@@ -1,0 +1,669 @@
+"""Dedicated operator-config runtime checks with synthetic Git and OpenSearch state."""
+import copy
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from dataclasses import replace
+from pathlib import Path
+from unittest.mock import patch
+from uuid import uuid4
+
+from adapters.opensearch_document_runtime import OpenSearchDocumentRuntime
+from palimpsest.native_search_backends import NativeOpenSearchVectorStore
+from palimpsest.security import Principal
+from tests.test_opensearch_document_sync import Backend
+
+ROOT = Path(__file__).resolve().parents[1]
+SCOPE = ("synthetic-namespace", "synthetic-workspace")
+ACTOR = Principal("synthetic-owner-id", "synthetic-owner", "synthetic-deployment", SCOPE[1],
+                  "read-write", "synthetic-credential")
+SOURCE = "fixture-source"
+REF = "refs/heads/operator-tracked"
+CLUSTER = "palimpsest-authority-contract-test"
+PORT = os.environ.get("PALIMPSEST_TEST_OPENSEARCH_PORT")
+
+
+class SyntheticBackend(NativeOpenSearchVectorStore):
+    def __init__(self):
+        super().__init__("http://127.0.0.1:19273", "fixture-authority", 2, auth_mode="none")
+        self.indexes, self.calls, self.search_override = {}, [], {}
+
+    def _request(self, method, path, body=None, **kwargs):
+        self.calls.append((self.index, method, path, body))
+        if kwargs.get("root"):
+            return {"cluster_uuid": "synthetic-cluster", "version": {"distribution": "opensearch"}}
+        fixture = self.indexes.get(self.index)
+        if path == "" and fixture is None:
+            if method == "GET":
+                return {"status": 404, "error": {"type": "index_not_found_exception", "index": self.index}}
+            fixture = self.indexes[self.index] = Backend()
+            fixture.index = self.index
+        if fixture is None:
+            raise AssertionError("no synthetic index for request")
+        if path.startswith("/_search?"):
+            # The native search transport in the runtime must ask for IDs only.
+            assert isinstance(body, dict) and body["_source"] is False
+            if self.index in self.search_override:
+                ids = self.search_override[self.index]
+            else:
+                def matches(row, clause):
+                    (field, value), = clause["term"].items()
+                    actual = row.get(field)
+                    return value in actual if isinstance(actual, list) else actual == value
+
+                ids = [ident for ident, doc in fixture.docs.items()
+                       if all(matches(doc["_source"], clause) for clause in body["query"]["bool"]["filter"])]
+                ids = ids[:body["size"]]
+            return {"timed_out": False, "_shards": {"failed": 0},
+                    "hits": {"hits": [{"_id": ident, "_index": self.index} for ident in ids]}}
+        return fixture._request(method, path, body, **kwargs)
+
+
+class GitFixture(unittest.TestCase):
+    def make_repo(self):
+        temp = tempfile.TemporaryDirectory(prefix=".document-runtime-fixture-", dir=ROOT)
+        self.addCleanup(temp.cleanup)
+        fixture = Path(temp.name)
+        self.repo = fixture / "repo"
+        self.repo.mkdir()
+        self.sync_state = fixture / "sync-state"
+        self.sync_state.mkdir(mode=0o700)
+        self.git("init", "-q", "--template=")
+        self.git("symbolic-ref", "HEAD", "refs/heads/not-the-configured-ref")
+
+    def git(self, *args):
+        result = subprocess.run(
+            ["git", *args], cwd=self.repo, check=True, capture_output=True, text=True,
+            env={"PATH": os.environ["PATH"], "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1",
+                 "GIT_AUTHOR_NAME": "Synthetic Fixture", "GIT_COMMITTER_NAME": "Synthetic Fixture",
+                 "GIT_AUTHOR_EMAIL": "fixture@example.invalid", "GIT_COMMITTER_EMAIL": "fixture@example.invalid"},
+        )
+        return result.stdout.strip()
+
+    def snapshot(self, parent=None):
+        self.git("add", "-A")
+        tree = self.git("write-tree")
+        parents = ("-p", parent) if parent else ()
+        target = self.git("commit-tree", tree, *parents, "-m", "Synthetic document snapshot")
+        self.git("update-ref", REF, target)
+        return target
+
+    def config(self, index, **options):
+        grant = {key: getattr(ACTOR, key) for key in ("principal_id", "agent", "deployment", "workspace")}
+        return {"repositories": {"approved": str(self.repo)}, "list_limit": 1,
+                "sync_state_dir": str(self.sync_state),
+                "sources": [{"source_id": SOURCE, "alias": "approved", "ref": REF, "index": index,
+                             "principal": grant, **options}]}
+
+
+class DocumentRuntimeTests(GitFixture):
+    def setUp(self):
+        self.make_repo()
+        self.backend = SyntheticBackend()
+        self.index = "fixture-documents"
+        self.configured = self.config(self.index)
+
+    def runtime(self, config=None, **kwargs):
+        return OpenSearchDocumentRuntime(self.backend, *SCOPE, self.configured if config is None else config, **kwargs)
+
+    def test_authenticated_mcp_document_reads_use_current_grant(self):
+        from starlette.testclient import TestClient
+
+        from adapters.opensearch_authority_mcp import (
+            AuthorityCredentials,
+            create_authority_app,
+        )
+        from adapters.opensearch_credential_integration import (
+            OpenSearchAuthorityCredentialAdapter,
+        )
+        from palimpsest.opensearch_authority import OpenSearchAuthority
+        from palimpsest.security import AuthenticationError
+        from tests.test_opensearch_authority import Embeddings, OpenSearchFixture
+
+        runtime = self.runtime()
+        runtime.initialize()
+        (self.repo / 'note.txt').write_text('Synthetic project document', encoding='utf-8')
+        first = self.snapshot()
+        runtime.sync_source(ACTOR, SOURCE)
+        store = OpenSearchAuthority(OpenSearchFixture(), Embeddings(), *SCOPE)
+        store.initialize()
+
+        class Registry:
+            namespace, workspace = SCOPE
+
+            def authenticate(self, token, *, workspace):
+                if workspace != SCOPE[1] or token not in {'granted', 'other'}:
+                    raise AuthenticationError('unauthorized')
+                return replace(ACTOR, role='agent', principal_id=ACTOR.principal_id if token == 'granted' else 'other')
+
+        with self.assertRaisesRegex(ValueError, 'native credentials'):
+            create_authority_app(store, AuthorityCredentials('r' * 32, 'w' * 32, SCOPE[1]), document_runtime=runtime)
+        app = create_authority_app(store, OpenSearchAuthorityCredentialAdapter(Registry()), document_runtime=runtime)
+        with patch('sqlite3.connect', side_effect=AssertionError('no SQLite')), TestClient(
+                app, base_url='http://127.0.0.1:15301', client=('127.0.0.1', 45100)) as client:
+            def call(name, token, **arguments):
+                response = client.post('/mcp', headers={'Accept': 'application/json, text/event-stream',
+                    'Authorization': 'Bearer ' + token}, json={'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call',
+                    'params': {'name': name, 'arguments': arguments}})
+                self.assertEqual(response.status_code, 200)
+                return response.json()['result']
+
+            calls = len(self.backend.calls)
+            self.assertTrue(call('source_documents', 'other', source_id=SOURCE)['isError'])
+            self.assertEqual(len(self.backend.calls), calls)
+            self.assertTrue(call('source_documents', 'granted', source_id=SOURCE, ref='HEAD')['isError'])
+            self.assertEqual(len(self.backend.calls), calls)
+            documents = call('source_documents', 'granted', source_id=SOURCE)['structuredContent']['documents']
+            ident = documents[0]['document_id']
+            self.assertEqual(call('source_document', 'granted', source_id=SOURCE,
+                                  document_id=ident)['structuredContent']['content'], 'Synthetic project document')
+            (self.repo / 'note.txt').unlink()
+            self.snapshot(first)
+            self.runtime(self.config(self.index, indexed_commit=first)).sync_source(ACTOR, SOURCE)
+            self.assertTrue(call('source_document', 'granted', source_id=SOURCE, document_id=ident)['isError'])
+
+    def test_cli_requires_native_registry_for_document_config(self):
+        result = subprocess.run([sys.executable, '-m', 'adapters.palimpsest_mcp_http',
+                                 '--storage-backend', 'opensearch', '--authority-document-config', 'unused.json'],
+                                env={**os.environ, 'PALIMPSEST_OPENSEARCH_AUTHORITY_CREDENTIAL_INDEX': ''},
+                                cwd=ROOT, capture_output=True, text=True, timeout=12)
+        self.assertEqual(result.returncode, 2)
+        self.assertIn('--authority-document-config requires --credential-registry-index', result.stderr)
+
+    def test_document_config_refuses_fifo_without_waiting_for_writer(self):
+        from adapters.palimpsest_mcp_http import _authority_documents
+
+        fifo = self.repo / 'source-config.fifo'
+        os.mkfifo(fifo)
+        with self.assertRaisesRegex(ValueError, 'invalid authority document configuration file'):
+            _authority_documents(None, str(fifo), None, None, None, None, None)
+
+    def test_repository_subprocess_has_only_local_isolated_git_environment(self):
+        from palimpsest.knowledge_git import _git_env
+
+        with patch.dict(os.environ, {'GIT_DIR': 'another-repo', 'GIT_WORK_TREE': 'another-tree',
+                                    'GIT_CONFIG_COUNT': '1', 'GIT_ALLOW_PROTOCOL': 'file:https'}):
+            settings = _git_env()
+        self.assertFalse({'GIT_DIR', 'GIT_WORK_TREE', 'GIT_CONFIG_COUNT'} & settings.keys())
+        self.assertEqual(settings['GIT_ALLOW_PROTOCOL'], '')
+        self.assertEqual(settings['GIT_NO_LAZY_FETCH'], '1')
+
+    def test_rejects_config_collisions_and_malformed_grants_without_io(self):
+        for mutation in (
+            {"index": self.backend.index}, {"index": self.backend.index + "-bsc"},
+            {"index": "fixture-candidates"}, {"index": "fixture-evidence"}, {"index": "fixture-credentials"},
+            {"index": "fixture%2fother"}, {"principal": {"role": "admin"}},
+            {"alias": str(self.repo)}, {"ref": "HEAD~1"}, {"path": str(self.repo)},
+            {"indexed_commit": "HEAD"},
+        ):
+            with self.subTest(mutation=mutation), self.assertRaises(ValueError):
+                self.runtime({**self.configured, "sources": [{**self.configured["sources"][0], **mutation}]},
+                             reserved_indexes=("fixture-candidates", "fixture-evidence", "fixture-credentials"))
+        for duplicate in ({"index": "other-index"}, {"source_id": "other-source"}):
+            with self.subTest(duplicate=duplicate), self.assertRaisesRegex(ValueError, "collision"):
+                entry = self.configured["sources"][0]
+                self.runtime({**self.configured, "sources": [entry, {**entry, **duplicate}]})
+        self.assertEqual(self.backend.calls, [])
+        with self.assertRaisesRegex(TypeError, "native OpenSearch"):
+            OpenSearchDocumentRuntime(Backend(), *SCOPE, self.configured)
+
+    def test_preflights_all_indexes_and_reads_never_create(self):
+        entry = self.configured["sources"][0]
+        runtime = self.runtime({**self.configured, "sources": [entry, {**entry, "source_id": "other",
+                                                                         "index": "existing-wrong-schema"}]})
+        other = self.backend.indexes["existing-wrong-schema"] = Backend()
+        other.index = "existing-wrong-schema"
+        other.mapping = {"dynamic": "strict"}
+        with self.assertRaisesRegex(ValueError, "schema"):
+            runtime.initialize()
+        self.assertNotIn(self.index, self.backend.indexes)
+        with self.assertRaisesRegex(ValueError, "explicit initialization"):
+            runtime.read_documents(ACTOR, runtime.resolve_source(ACTOR, SOURCE))
+        with self.assertRaisesRegex(ValueError, "explicit initialization"):
+            runtime.sync_source(ACTOR, SOURCE)
+        with self.assertRaisesRegex(ValueError, "new document index"):
+            self.runtime(self.config(self.index, indexed_commit="0" * 40)).initialize()
+        self.assertTrue(all(method == "GET" for _, method, _, _ in self.backend.calls))
+
+    def test_handles_are_runtime_owned_and_rechecked_against_native_principal(self):
+        runtime = self.runtime()
+        handle = runtime.resolve_source(ACTOR, SOURCE)
+        forged = type(handle)(SOURCE)
+        foreign = self.runtime().resolve_source(ACTOR, SOURCE)
+        for outsider in (None, "write", ACTOR.__dict__, replace(ACTOR, principal_id="other"),
+                         replace(ACTOR, agent="other"), replace(ACTOR, deployment="other"),
+                         replace(ACTOR, workspace="other"), replace(ACTOR, role="owner")):
+            with self.subTest(outsider=outsider):
+                with self.assertRaises(PermissionError):
+                    runtime.resolve_source(outsider, SOURCE)
+                with self.assertRaises(PermissionError):
+                    runtime.read_documents(outsider, handle)
+                with self.assertRaises(PermissionError):
+                    runtime.read_document(outsider, handle, "0" * 64)
+        for bad in (forged, foreign, SOURCE):
+            with self.assertRaises(PermissionError):
+                runtime.read_documents(ACTOR, bad)
+        with self.assertRaises(PermissionError):
+            runtime.resolve_source(ACTOR, "unconfigured")
+        with self.assertRaises(PermissionError):
+            runtime.sync_source(replace(ACTOR, role="agent"), SOURCE)
+        for caller_override in ({"ref": "HEAD"}, {"path": str(self.repo)}, {"indexed_commit": "0" * 40}):
+            with self.assertRaises(TypeError):
+                runtime.sync_source(ACTOR, SOURCE, **caller_override)
+        with self.assertRaises(ValueError):
+            runtime.read_document(ACTOR, handle, "../one.txt")
+        self.assertEqual(self.backend.calls, [])
+
+    def test_list_is_bounded_and_rereads_stale_candidates(self):
+        runtime = self.runtime()
+        runtime.initialize()
+        (self.repo / "a.txt").write_text("Synthetic first document", encoding="utf-8")
+        (self.repo / "b.txt").write_text("Synthetic second document", encoding="utf-8")
+        first = self.snapshot()
+        self.assertEqual(runtime.sync_source(ACTOR, SOURCE)["created"], 2)
+        reader = replace(ACTOR, role="agent", credential_id="rotated-credential")
+        handle = runtime.resolve_source(reader, SOURCE)
+        initial = runtime.read_documents(reader, handle)
+        self.assertTrue(initial["truncated"])
+        self.assertEqual([doc["title"] for doc in initial["documents"]], ["a.txt"])
+        ident = initial["documents"][0]["document_id"]
+        self.assertNotIn("content", initial["documents"][0])
+        self.assertEqual(runtime.read_document(reader, handle, ident)["content"], "Synthetic first document")
+        self.backend.search_override[self.index] = [ident]
+        (self.repo / "a.txt").unlink()
+        self.snapshot(first)
+        maintainer = self.runtime(self.config(self.index, indexed_commit=first))
+        self.assertEqual(maintainer.sync_source(ACTOR, SOURCE)["deleted"], 1)
+        self.assertEqual(runtime.read_documents(reader, handle)["documents"], [])
+        with self.assertRaisesRegex(LookupError, "not visible"):
+            runtime.read_document(reader, handle, ident)
+        requests = [body for _, _, path, body in self.backend.calls if path.startswith("/_search?")]
+        self.assertTrue(all(body["size"] <= 2 for body in requests))
+
+    def test_current_document_acl_overrides_stale_list_candidates(self):
+        runtime = self.runtime()
+        runtime.initialize()
+        (self.repo / "notes.txt").write_text("Synthetic private notes", encoding="utf-8")
+        first = self.snapshot()
+        runtime.sync_source(ACTOR, SOURCE)
+        handle = runtime.resolve_source(ACTOR, SOURCE)
+        ident = runtime.read_documents(ACTOR, handle)["documents"][0]["document_id"]
+        self.backend.search_override[self.index] = [ident]
+        (self.repo / "notes.txt").write_text("Revised private notes", encoding="utf-8")
+        next_revision = self.snapshot(first)
+        # Simulate the authority changing the row's ACL after search admitted it.
+        binding = runtime._sources[SOURCE]
+        binding.authority.sync([{"external_id": "notes.txt", "revision": next_revision, "title": "notes.txt",
+                                 "content": "Revised private notes", "acl": ["another principal"]}],
+                               principal="another principal")
+        self.assertEqual(runtime.read_documents(ACTOR, handle)["documents"], [])
+        with self.assertRaisesRegex(LookupError, "not visible"):
+            runtime.read_document(ACTOR, handle, ident)
+
+    def test_oversized_git_plan_fails_without_writes(self):
+        with patch("adapters.opensearch_document_runtime._MAX_ITEMS", 1):
+            runtime = self.runtime()
+            runtime.initialize()
+            for name in ("a.txt", "b.txt"):
+                (self.repo / name).write_text("Synthetic text", encoding="utf-8")
+            self.snapshot()
+            self.backend.calls.clear()
+            with self.assertRaisesRegex(ValueError, "Git refresh path limit exceeded"):
+                runtime.sync_source(ACTOR, SOURCE)
+        self.assertFalse(any(method == "PUT" for _, method, _, _ in self.backend.calls))
+
+    def test_config_and_index_identity_are_pinned_and_missing_baselines_fail_closed(self):
+        runtime = self.runtime()
+        runtime.initialize()
+        (self.repo / "a.txt").write_text("Synthetic checkpoint document", encoding="utf-8")
+        target = self.snapshot()
+        runtime.sync_source(ACTOR, SOURCE)
+        legacy_state = self.repo.parent / "legacy-state"
+        legacy_state.mkdir(mode=0o700)
+        with self.assertRaisesRegex(ValueError, "operator Git checkpoint"):
+            self.runtime({**self.configured, "sync_state_dir": str(legacy_state)}).sync_source(ACTOR, SOURCE)
+        with self.assertRaisesRegex(ValueError, "checkpoint is unavailable"):
+            missing = self.config(self.index, indexed_commit="0" * 40)
+            self.runtime({**missing, "sync_state_dir": str(legacy_state)}).sync_source(ACTOR, SOURCE)
+        self.assertEqual(self.runtime().sync_source(ACTOR, SOURCE)["target_commit"], target)
+        with self.assertRaisesRegex(ValueError, "last confirmed target"):
+            self.runtime(self.config(self.index, indexed_commit="0" * 40)).sync_source(ACTOR, SOURCE)
+        self.assertEqual(self.runtime(self.config(self.index, indexed_commit=target)).sync_source(ACTOR, SOURCE)["created"], 0)
+        changed = copy.deepcopy(self.configured)
+        changed["sources"][0]["principal"]["principal_id"] = "different-id"
+        with self.assertRaisesRegex(ValueError, "schema"):
+            self.runtime(changed).verify()
+        self.backend.indexes.pop(self.index)
+        with self.assertRaisesRegex(ValueError, "missing"):
+            runtime.read_documents(ACTOR, runtime.resolve_source(ACTOR, SOURCE))
+        with self.assertRaisesRegex(ValueError, "missing"):
+            runtime.initialize()
+        self.assertNotIn(self.index, self.backend.indexes)
+
+    def test_interrupted_sync_replays_exact_target_before_config_can_advance(self):
+        (self.repo / "a.txt").write_text("Original synthetic text", encoding="utf-8")
+        first = self.snapshot()
+        runtime = self.runtime()
+        runtime.initialize()
+        runtime.sync_source(ACTOR, SOURCE)
+        fixture = self.backend.indexes[self.index]
+        remote = self.repo.parent / "synthetic-remote.json"
+        remote.write_text(json.dumps(vars(fixture)))
+        config_file = self.repo.parent / "config.json"
+
+        def run(commit, mode="sync"):
+            config = self.config(self.index, indexed_commit=commit)
+            config_file.write_text(json.dumps(config))
+            return subprocess.run([sys.executable, '-m', __name__, str(config_file), str(remote), mode],
+                                  cwd=ROOT, capture_output=True, text=True, timeout=15,
+                                  env={"PATH": os.environ["PATH"], "PYTHONDONTWRITEBYTECODE": "1"})
+
+        (self.repo / "a.txt").write_text("Interrupted synthetic text", encoding="utf-8")
+        (self.repo / "b.txt").write_text("Second synthetic document", encoding="utf-8")
+        second = self.snapshot(first)
+        # The competing process must not alter either the checkpoint or the index.
+        from fcntl import LOCK_EX, flock
+
+        (lock_path,) = self.sync_state.glob("*.lock")
+        before_lock_test = remote.read_bytes()
+        with lock_path.open("rb") as lock:
+            flock(lock, LOCK_EX)
+            busy = run(first)
+        self.assertNotEqual(busy.returncode, 0)
+        self.assertIn("another maintainer holds the Git sync lock", busy.stderr)
+        self.assertEqual(remote.read_bytes(), before_lock_test)
+
+        crash = run(first, "crash")
+        self.assertEqual(crash.returncode, 91, crash.stderr)
+        (journal_path,) = self.sync_state.glob("*.json")
+        pending = json.loads(journal_path.read_text())
+        self.assertEqual((pending["base"], pending["target"], pending["phase"]), (first, second, "pending"))
+        rows = [doc["_source"] for doc in json.loads(remote.read_text())["docs"].values()]
+        self.assertEqual([(row["external_id"], row["source_revision"]) for row in rows], [("a.txt", second)])
+
+        # A direct first→third delta would omit a.txt, leaving the partial update alive.
+        (self.repo / "a.txt").write_text("Original synthetic text", encoding="utf-8")
+        (self.repo / "b.txt").unlink()
+        (self.repo / "c.txt").write_text("Third synthetic document", encoding="utf-8")
+        third = self.snapshot(second)
+        before = remote.read_bytes()
+        for wrong_base in (second, third):
+            denied = run(wrong_base)
+            self.assertNotEqual(denied.returncode, 0)
+            self.assertIn("pending Git sync requires its original configured checkpoint", denied.stderr)
+            self.assertEqual(remote.read_bytes(), before)
+
+        resumed = run(first)
+        self.assertEqual(resumed.returncode, 0, resumed.stderr)
+        self.assertEqual(json.loads(resumed.stdout), {"source_id": SOURCE, "target_commit": second,
+                         "created": 1, "updated": 0, "unchanged": 1, "stale": 0, "deleted": 0})
+        repeated = run(first)
+        self.assertEqual(repeated.returncode, 0, repeated.stderr)
+        self.assertEqual(json.loads(repeated.stdout)["target_commit"], second)
+
+        advanced = run(second)
+        self.assertEqual(advanced.returncode, 0, advanced.stderr)
+        self.assertEqual(json.loads(advanced.stdout)["target_commit"], third)
+        rows = {row["_source"]["external_id"]: row["_source"]
+                for row in json.loads(remote.read_text())["docs"].values()}
+        self.assertEqual(rows["a.txt"]["content"], "Original synthetic text")
+        self.assertEqual(rows["b.txt"]["state"], "withdrawn")
+        self.assertEqual(rows["c.txt"]["source_revision"], third)
+
+    def test_checkpoint_durability_failure_precedes_any_document_write(self):
+        runtime = self.runtime()
+        runtime.initialize()
+        (self.repo / "a.txt").write_text("Synthetic document", encoding="utf-8")
+        self.snapshot()
+        self.backend.calls.clear()
+        real_fsync = os.fsync
+
+        def fail_directory_fsync(fd):
+            import stat
+
+            if stat.S_ISDIR(os.fstat(fd).st_mode):
+                raise OSError("synthetic directory fsync failure")
+            real_fsync(fd)
+
+        with patch("adapters.opensearch_document_checkpoint.os.fsync", side_effect=fail_directory_fsync):
+            with self.assertRaisesRegex(OSError, "synthetic directory fsync failure"):
+                runtime.sync_source(ACTOR, SOURCE)
+        self.assertFalse(any(method == "PUT" for _, method, _, _ in self.backend.calls))
+        self.assertEqual(self.runtime().sync_source(ACTOR, SOURCE)["created"], 1)
+
+    def test_restarted_maintainer_rejects_different_index_uuid_and_source_config(self):
+        runtime = self.runtime()
+        runtime.initialize()
+        (self.repo / "a.txt").write_text("Synthetic document", encoding="utf-8")
+        target = self.snapshot()
+        runtime.sync_source(ACTOR, SOURCE)
+        config = self.config(self.index, indexed_commit=target)
+        alias = self.repo.parent / "aliased-repo"
+        alias.symlink_to(self.repo, target_is_directory=True)
+        different_config = {**config, "repositories": {"approved": str(alias)}}
+        self.backend.calls.clear()
+        with self.assertRaisesRegex(ValueError, "does not match the configured source or index identity"):
+            self.runtime(different_config).sync_source(ACTOR, SOURCE)
+        fixture = self.backend.indexes[self.index]
+        request = fixture._request
+
+        def replacement(method, path, *args, **kwargs):
+            response = request(method, path, *args, **kwargs)
+            if method == "GET" and path == "":
+                response[self.index]["settings"]["index"]["uuid"] = "new-index-uuid"
+            return response
+
+        with patch.object(fixture, "_request", side_effect=replacement):
+            with self.assertRaisesRegex(ValueError, "does not match the configured source or index identity"):
+                self.runtime(config).sync_source(ACTOR, SOURCE)
+        self.assertTrue(all(method == "GET" for _, method, _, _ in self.backend.calls))
+
+    def test_late_revision_collision_does_not_write_earlier_documents(self):
+        runtime = self.runtime()
+        runtime.initialize()
+        (self.repo / "b.txt").write_text("Initial synthetic content", encoding="utf-8")
+        first = self.snapshot()
+        runtime.sync_source(ACTOR, SOURCE)
+        (self.repo / "a.txt").write_text("New synthetic document", encoding="utf-8")
+        (self.repo / "b.txt").write_text("Revised synthetic content", encoding="utf-8")
+        second = self.snapshot(first)
+        binding = runtime._sources[SOURCE]
+        binding.authority.sync([{"external_id": "b.txt", "revision": second, "title": "b.txt",
+                                 "content": "Conflicting synthetic content", "acl": [binding.token]}],
+                               principal=binding.token)
+        before = copy.deepcopy(self.backend.indexes[self.index].docs)
+        self.backend.calls.clear()
+        with self.assertRaisesRegex(ValueError, "revision replay"):
+            self.runtime(self.config(self.index, indexed_commit=first)).sync_source(ACTOR, SOURCE)
+        self.assertEqual(self.backend.indexes[self.index].docs, before)
+        self.assertFalse(any(method == "PUT" for _, method, _, _ in self.backend.calls))
+
+
+@unittest.skipUnless(PORT, "requires disposable loopback OpenSearch")
+class LiveDocumentRuntimeTests(GitFixture):
+    def test_cli_initialization_and_operator_sync(self):
+        import json
+
+        from palimpsest.opensearch_credentials import OpenSearchCredentialRegistry
+
+        self.assertEqual(PORT, '19273')
+        self.make_repo()
+        base = 'palimpsest-doc-cli-' + uuid4().hex
+        names = {key: f'{base}-{key}' for key in ('authority', 'credentials', 'document')}
+        backend = NativeOpenSearchVectorStore('http://127.0.0.1:19273', names['authority'], 2, auth_mode='none')
+        root = backend._request('GET', '/', root=True)
+        self.assertEqual(root['cluster_name'], CLUSTER)
+        self.assertEqual(root['version']['distribution'], 'opensearch')
+        for name in names.values():
+            client = copy.copy(backend)
+            client.index = name
+            self.assertEqual(client._request('GET', '', allow_not_found=True)['status'], 404)
+            template = '/_index_template/' + name
+            self.addCleanup(client._request, 'DELETE', template, root=True, allow_not_found=True)
+            self.addCleanup(client._request, 'DELETE', '', allow_not_found=True)
+            client._request('PUT', template, {'index_patterns': [name],
+                            'template': {'settings': {'number_of_replicas': 0}}}, root=True)
+        cfg = self.config(names['credentials'])
+        path = self.repo.parent / (base + '.json')
+        self.addCleanup(path.unlink, missing_ok=True)
+        path.write_text(json.dumps(cfg), encoding='utf-8')
+        path.chmod(0o600)
+        env = {key: os.environ[key] for key in ('HOME', 'PATH', 'TMPDIR') if key in os.environ}
+        env.update(PALIMPSEST_OPENSEARCH_AUTHORITY_URL='http://127.0.0.1:19273',
+                   PALIMPSEST_OPENSEARCH_AUTHORITY_INDEX=names['authority'],
+                   PALIMPSEST_OPENSEARCH_AUTHORITY_DIMENSION='2',
+                   PALIMPSEST_OPENSEARCH_AUTHORITY_CREDENTIAL_INDEX=names['credentials'],
+                   PALIMPSEST_OPENSEARCH_AUTHORITY_AUTH_MODE='none',
+                   REMOTE_GPU_EMBEDDING_URL='http://127.0.0.1:9', REMOTE_GPU_EMBEDDING_MODEL='synthetic')
+        command = [sys.executable, '-m', 'adapters.palimpsest_mcp_http', '--storage-backend', 'opensearch',
+                   '--namespace', SCOPE[0], '--workspace', SCOPE[1],
+                   '--authority-document-config', str(path)]
+
+        def cli(*args, token=None):
+            scoped = env if token is None else {**env, 'PALIMPSEST_DOCUMENT_SYNC_TOKEN': token}
+            return subprocess.run([*command, *args], cwd=ROOT, env=scoped, text=True, capture_output=True, timeout=25)
+
+        denied = cli('--initialize-authority')
+        self.assertIn('index collision', denied.stderr)
+        self.assertEqual(backend._request('GET', '', allow_not_found=True)['status'], 404)
+        registry_client = copy.copy(backend)
+        registry_client.index = names['credentials']
+        self.assertEqual(registry_client._request('GET', '', allow_not_found=True)['status'], 404)
+        cfg['sources'][0]['index'] = names['document']
+        path.write_text(json.dumps(cfg), encoding='utf-8')
+        registry = OpenSearchCredentialRegistry(registry_client, *SCOPE)
+        registry.initialize()
+        owned = registry.provision(ACTOR.agent, ACTOR.deployment, ACTOR.workspace, role='read-write')
+        cfg['sources'][0]['principal']['principal_id'] = owned['principal_id']
+        document = copy.copy(backend)
+        document.index = names['document']
+        path.write_text(json.dumps(cfg), encoding='utf-8')
+        initialized = cli('--initialize-authority')
+        self.assertEqual(initialized.returncode, 0, initialized.stderr)
+        (self.repo / 'cli.txt').write_text('Synthetic CLI-only reference', encoding='utf-8')
+        target = self.snapshot()
+        denied = cli('--sync-authority-source', SOURCE, token='synthetic-invalid-token')
+        self.assertEqual(denied.returncode, 2)
+        self.assertIn('source sync failed', denied.stderr)
+        self.assertEqual(document._request('GET', '/_count')['count'], 0)
+        synced = cli('--sync-authority-source', SOURCE, token=owned['token'])
+        self.assertEqual(synced.returncode, 0, synced.stderr)
+        self.assertEqual(json.loads(synced.stdout)['target_commit'], target)
+        self.assertEqual(document._request('GET', '/_count')['count'], 1)
+        self.assertNotIn('indexed_commit', json.loads(path.read_text())['sources'][0])
+        (self.repo / 'cli.txt').unlink()
+        next_target = self.snapshot(target)
+        cfg['sources'][0]['indexed_commit'] = target
+        path.write_text(json.dumps(cfg), encoding='utf-8')
+        synced = cli('--sync-authority-source', SOURCE, token=owned['token'])
+        self.assertEqual(synced.returncode, 0, synced.stderr)
+        self.assertEqual(json.loads(synced.stdout)['target_commit'], next_target)
+        self.assertEqual(json.loads(synced.stdout)['deleted'], 1)
+
+    def test_attribution_index_cannot_also_be_a_document_index(self):
+        from types import SimpleNamespace
+
+        from adapters.palimpsest_mcp_http import _authority_documents
+
+        self.make_repo()
+        config_path = self.repo.parent / 'documents.json'
+        config_path.write_text(json.dumps(self.config('fixture-attribution')), encoding='utf-8')
+        config_path.chmod(0o600)
+        store = SimpleNamespace(backend=SyntheticBackend(), namespace=SCOPE[0], workspace=SCOPE[1])
+        with self.assertRaisesRegex(ValueError, 'index collision'):
+            _authority_documents(store, str(config_path), None, None, None, None, None,
+                                 attribution_index='fixture-attribution')
+        self.assertEqual(store.backend.calls, [])
+
+    def test_native_git_rename_withdrawal_update_and_checkpoint_restart(self):
+        self.assertEqual(PORT, "19273")
+        self.make_repo()
+        name = "palimpsest-document-runtime-contract-" + uuid4().hex
+        backend = NativeOpenSearchVectorStore("http://127.0.0.1:19273", name + "-authority", 2, auth_mode="none")
+        index = copy.copy(backend)
+        index.index = name
+        root = index._request("GET", "/", root=True)
+        self.assertEqual(root["cluster_name"], CLUSTER)
+        self.assertEqual(root["version"]["distribution"], "opensearch")
+        self.assertTrue(root["cluster_uuid"] and root["cluster_uuid"] != "_na_")
+
+        def assert_missing():
+            missing = index._request("GET", "", allow_not_found=True)
+            self.assertEqual(missing["status"], 404)
+            self.assertEqual(missing["error"]["type"], "index_not_found_exception")
+            self.assertEqual(missing["error"]["index"], name)
+
+        assert_missing()
+
+        def clean():
+            current_root = index._request("GET", "/", root=True)
+            self.assertEqual((current_root["cluster_name"], current_root["cluster_uuid"]),
+                             (CLUSTER, root["cluster_uuid"]))
+            current = index._request("GET", "", allow_not_found=True)
+            if current.get("status") != 404:
+                self.assertEqual(set(current), {name})
+                self.assertIs(index._request("DELETE", "")["acknowledged"], True)
+            assert_missing()
+
+        self.addCleanup(clean)
+        runtime = OpenSearchDocumentRuntime(backend, *SCOPE, self.config(name))
+        runtime.initialize()
+        runtime.verify()
+        original = self.repo / "original.txt"
+        renamed = self.repo / "renamed.txt"
+        original.write_text("Original synthetic cobalt document", encoding="utf-8")
+        first = self.snapshot()
+        self.assertEqual(runtime.sync_source(ACTOR, SOURCE)["target_commit"], first)
+        handle = runtime.resolve_source(ACTOR, SOURCE)
+        original_id = runtime.read_documents(ACTOR, handle)["documents"][0]["document_id"]
+        original.rename(renamed)
+        second = self.snapshot(first)
+        result = OpenSearchDocumentRuntime(backend, *SCOPE, self.config(name, indexed_commit=first)).sync_source(ACTOR, SOURCE)
+        self.assertEqual((result["created"], result["deleted"], result["target_commit"]), (1, 1, second))
+        with self.assertRaises(LookupError):
+            runtime.read_document(ACTOR, handle, original_id)
+        self.assertEqual([doc["title"] for doc in runtime.read_documents(ACTOR, handle)["documents"]], [renamed.name])
+        runtime = OpenSearchDocumentRuntime(backend, *SCOPE, self.config(name, indexed_commit=second))
+        runtime.verify()
+        renamed.write_text("Updated synthetic amber document", encoding="utf-8")
+        third = self.snapshot(second)
+        self.assertEqual(runtime.sync_source(ACTOR, SOURCE)["updated"], 1)
+        handle = runtime.resolve_source(ACTOR, SOURCE)
+        ident = runtime.read_documents(ACTOR, handle)["documents"][0]["document_id"]
+        self.assertEqual(runtime.read_document(ACTOR, handle, ident)["content"], "Updated synthetic amber document")
+        renamed.unlink()
+        self.snapshot(third)
+        maintainer = OpenSearchDocumentRuntime(backend, *SCOPE, self.config(name, indexed_commit=third))
+        self.assertEqual(maintainer.sync_source(ACTOR, SOURCE)["deleted"], 1)
+        self.assertEqual(runtime.read_documents(ACTOR, handle)["documents"], [])
+        with self.assertRaises(LookupError):
+            runtime.read_document(ACTOR, handle, ident)
+        self.assertEqual(index._request("GET", f"/_doc/{ident}")["_source"]["state"], "withdrawn")
+
+
+def _run_synthetic_sync_worker(config_path, remote_path, mode):
+    config = json.loads(Path(config_path).read_text())
+    remote = Path(remote_path)
+
+    class WorkerBackend(SyntheticBackend):
+        def _request(self, method, path, body=None, **kwargs):
+            result = super()._request(method, path, body, **kwargs)
+            if method == "PUT" and path.startswith(("/_doc/", "/_create/")):
+                remote.write_text(json.dumps(vars(self.indexes[self.index])))
+                if mode == "crash":
+                    os._exit(91)  # After server-side CAS, before client acknowledgment/readback.
+            return result
+
+    backend = WorkerBackend()
+    fixture = Backend()
+    vars(fixture).update(json.loads(remote.read_text()))
+    backend.indexes[fixture.index] = fixture
+    runtime = OpenSearchDocumentRuntime(backend, *SCOPE, config)
+    print(json.dumps(runtime.sync_source(ACTOR, SOURCE)))
+
+
+if __name__ == "__main__":
+    _run_synthetic_sync_worker(*sys.argv[1:])

@@ -8,8 +8,8 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
-from pathlib import Path
 import sys
+from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -127,14 +127,62 @@ def full_parity_claim_blockers(inventory):
     return sorted(blockers)
 
 
-def _collect_authority_tools():
+def _collect_authority_tools(*, opt_in=False):
     """Build the real FastMCP registration without starting or contacting services."""
     from types import SimpleNamespace
-    from adapters.opensearch_authority_mcp import AuthorityCredentials, create_authority_app
+
+    from adapters.opensearch_authority_mcp import (
+        AuthorityCredentials,
+        create_authority_app,
+    )
 
     store = SimpleNamespace(workspace="inventory", namespace="inventory")
     credentials = AuthorityCredentials("r" * 32, "w" * 32, "inventory")
-    app = create_authority_app(store, credentials)
+    options = {}
+    if opt_in:
+        import tempfile
+        from pathlib import Path
+
+        from adapters.opensearch_credential_integration import (
+            OpenSearchAuthorityCredentialAdapter,
+        )
+        from adapters.opensearch_document_runtime import OpenSearchDocumentRuntime
+        from palimpsest.native_search_backends import NativeOpenSearchVectorStore
+        from palimpsest.opensearch_aggregate import OpenSearchAggregate
+        from palimpsest.opensearch_attribution import OpenSearchRetrievalAttribution
+        from palimpsest.opensearch_audit import OpenSearchAuditChain
+        from palimpsest.opensearch_authority import OpenSearchAuthority
+        from palimpsest.opensearch_candidates import OpenSearchCandidateService
+        from palimpsest.opensearch_credentials import OpenSearchCredentialRegistry
+        from palimpsest.opensearch_literal_bsc import OpenSearchLiteralBSC
+        from palimpsest.opensearch_provenance import OpenSearchProvenanceService
+
+        def backend(name):
+            return NativeOpenSearchVectorStore('http://127.0.0.1:9', name, 2, auth_mode='none')
+
+        scope = store.namespace, store.workspace
+        store = OpenSearchAuthority(backend('inventory-authority'), SimpleNamespace(model_id='inventory'), *scope)
+        credentials = OpenSearchAuthorityCredentialAdapter(OpenSearchCredentialRegistry(backend('inventory-credentials'), *scope))
+        # Source registration only needs callable, scope-bound readers. It
+        # never dereferences the operator path while listing schemas.
+        with tempfile.TemporaryDirectory() as repository:
+            (Path(repository) / '.git').mkdir()
+            document_runtime = OpenSearchDocumentRuntime(store.backend, *scope, {
+                'repositories': {'fixture': repository}, 'sources': [{
+                    'source_id': 'fixture', 'alias': 'fixture', 'ref': 'refs/heads/main',
+                    'index': 'inventory-document', 'principal': {'principal_id': 'inventory',
+                     'agent': 'inventory', 'deployment': 'inventory', 'workspace': store.workspace},
+                }],
+            })
+        options = {
+            'candidate_service': OpenSearchCandidateService(OpenSearchAggregate(backend('inventory-candidates'), *scope)),
+            'provenance_service': OpenSearchProvenanceService(backend('inventory-evidence'), *scope),
+            'audit_chain': OpenSearchAuditChain(backend('inventory-audit'), *scope),
+            'attribution_service': OpenSearchRetrievalAttribution(store, backend('inventory-attribution'), key=bytes(32)),
+            'literal_bsc': OpenSearchLiteralBSC(OpenSearchAggregate(backend('inventory-bsc'), *scope), store),
+            'document_runtime': document_runtime,
+        }
+    app = create_authority_app(store, credentials, **options)
     server = app.state.authority_mcp_server
     return asyncio.run(server.list_tools())
 
@@ -151,9 +199,12 @@ def collect_inventory():
         authority_tools=authority_tools,
         unverified_capabilities=contract["unverified_capabilities"],
     )
-    blockers = full_parity_claim_blockers(inventory)
+    enabled = build_inventory(public_tools=public_tools, authority_tools=_collect_authority_tools(opt_in=True),
+                              unverified_capabilities=contract["unverified_capabilities"])
+    blockers = full_parity_claim_blockers(enabled)
     return {
         "inventory": inventory,
+        "opt_in_authority_inventory": enabled,
         "full_parity_claim_allowed": not blockers,
         "full_parity_claim_blockers": blockers,
         "scope_note": contract["scope_note"],

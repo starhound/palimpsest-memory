@@ -66,9 +66,10 @@ class RequestAuthorizedService:
 
 
 class RegistryAuthMiddleware:
-    def __init__(self, app, service):
+    def __init__(self, app, service, *, authenticate_async=None):
         self.app = app
         self.service = service
+        self.authenticate_async = authenticate_async
 
     async def __call__(self, scope, receive, send):
         if scope['type'] != 'http':
@@ -86,7 +87,10 @@ class RegistryAuthMiddleware:
                 except UnicodeDecodeError:
                     pass
         try:
-            self.service.security.authenticate(token, workspace=self.service.store.workspace)
+            if self.authenticate_async is None:
+                self.service.security.authenticate(token, workspace=self.service.store.workspace)
+            else:
+                await self.authenticate_async(token)
         except AuthenticationError:
             await JSONResponse({'error': 'unauthorized'}, status_code=401,
                                headers={'WWW-Authenticate': 'Bearer'})(scope, receive, send)
@@ -409,6 +413,43 @@ def _authority_literal_bsc(store, index, candidates, evidence, registry, audit):
     return OpenSearchLiteralBSC(OpenSearchAggregate(backend, store.namespace, store.workspace), store)
 
 
+def _authority_documents(store, path, candidates, evidence, registry, audit, literal_bsc, *, attribution_index=None):
+    if path is None:
+        return None
+    import json
+
+    from adapters.opensearch_document_runtime import OpenSearchDocumentRuntime
+
+    def mapping(pairs):
+        result = dict(pairs)
+        if len(result) != len(pairs):
+            raise ValueError('duplicate document configuration key')
+        return result
+
+    try:
+        flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+        with os.fdopen(os.open(path, flags), 'rb') as config_file:
+            info = os.fstat(config_file.fileno())
+            if (not stat.S_ISREG(info.st_mode) or not 0 < info.st_size <= 1_048_576
+                    or info.st_uid != os.geteuid() or info.st_mode & 0o022):
+                raise ValueError('document config must be a regular operator-owned file')
+            data = config_file.read(1_048_577)
+        if len(data) != info.st_size:
+            raise ValueError('document config changed during read')
+        config = json.loads(data, object_pairs_hook=mapping)
+    except (OSError, ValueError, RecursionError):
+        raise ValueError('invalid authority document configuration file') from None
+    reserved = {component.backend.index for component in (evidence, registry, audit) if component is not None}
+    if candidates is not None:
+        reserved.add(candidates.aggregates.backend.index)
+    if literal_bsc is not None:
+        reserved.add(literal_bsc.repo.backend.index)
+    if attribution_index is not None:
+        reserved.add(attribution_index)
+    return OpenSearchDocumentRuntime(store.backend, store.namespace, store.workspace, config,
+                                    reserved_indexes=reserved)
+
+
 def _read_audit_key_file(path, *, private=False):
     flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
     with os.fdopen(os.open(path, flags), 'rb') as stream:
@@ -443,6 +484,14 @@ def _audit_callbacks(chain):
     except (KeyError, OSError, ValueError, TypeError):
         raise ValueError('audit requires matching operator-owned Ed25519 key files') from None
     return lambda: chain.checkpoint(private), lambda checkpoint: chain.verify(checkpoint, public)
+
+
+def _authority_attribution(store, config):
+    if config is None:
+        return None
+    from palimpsest.opensearch_attribution import OpenSearchRetrievalAttribution
+
+    return OpenSearchRetrievalAttribution.for_index(store, *config)
 
 
 def main():
@@ -480,6 +529,14 @@ def main():
                     help='opt in to a dedicated scoped OpenSearch audit index')
     ap.add_argument('--authority-literal-bsc-index',
                     help='enable literal BSC operations using a dedicated scoped index')
+    ap.add_argument('--authority-document-config',
+                    help='enable native document reads for an operator-owned JSON source configuration')
+    ap.add_argument('--sync-authority-source',
+                    help='offline: refresh a configured Git source using PALIMPSEST_DOCUMENT_SYNC_TOKEN')
+    ap.add_argument('--authority-attribution-index',
+                    help='enable retrieval attribution using a dedicated scoped OpenSearch receipt index')
+    ap.add_argument('--authority-attribution-key-file',
+                    help='operator-owned private file containing the durable raw 32-byte attribution key')
     ap.add_argument('--credential-registry-index', default=os.environ.get(
         'PALIMPSEST_OPENSEARCH_AUTHORITY_CREDENTIAL_INDEX'),
         help='opt in to native OpenSearch credentials using a dedicated registry index')
@@ -503,6 +560,15 @@ def main():
         ap.error('--authority-audit-index requires --storage-backend opensearch')
     if args.authority_literal_bsc_index is not None and not authority:
         ap.error('--authority-literal-bsc-index requires --storage-backend opensearch')
+    if args.authority_document_config is not None:
+        if not authority:
+            ap.error('--authority-document-config requires --storage-backend opensearch')
+        if not args.credential_registry_index:
+            ap.error('--authority-document-config requires --credential-registry-index')
+    if args.sync_authority_source is not None and (
+        args.authority_document_config is None or args.initialize_authority or args.bootstrap_admin
+    ):
+        ap.error('--sync-authority-source requires document config and cannot initialize or bootstrap')
     if args.initialize_authority and not authority:
         ap.error('--initialize-authority requires --storage-backend opensearch')
     if (args.credential_registry_index is not None or args.bootstrap_admin) and not authority:
@@ -524,6 +590,30 @@ def main():
             raise ValueError("invalid MCP total shutdown deadline; require integer milliseconds from 0 to 61000")
     except ValueError as exc:
         ap.error(str(exc))
+    attribution_config = None
+    if args.authority_attribution_index is not None or args.authority_attribution_key_file is not None:
+        if not authority:
+            ap.error('attribution requires --storage-backend opensearch')
+        if args.authority_attribution_index is None:
+            ap.error('--authority-attribution-key-file requires --authority-attribution-index')
+        if args.authority_attribution_key_file is None:
+            ap.error('--authority-attribution-index requires --authority-attribution-key-file')
+        if not args.credential_registry_index:
+            ap.error('attribution requires a native --credential-registry-index')
+        from palimpsest.opensearch_attribution import load_attribution_configuration
+        from palimpsest.opensearch_authority import PREFIX
+
+        try:
+            attribution_config = load_attribution_configuration(
+                args.authority_attribution_index, args.authority_attribution_key_file,
+                authority_index=os.environ.get(PREFIX + 'INDEX', ''),
+                reserved_indexes=(args.authority_candidate_index, args.authority_evidence_index,
+                                  args.credential_registry_index, args.authority_audit_index,
+                                  args.authority_literal_bsc_index),
+            )
+        except ValueError as exc:
+            ap.error(str(exc))
+    attribution_index = attribution_config[0] if attribution_config is not None else None
     if args.initialize_authority:
         from palimpsest.opensearch_authority import OpenSearchAuthority
         try:
@@ -533,6 +623,10 @@ def main():
             registry = _credential_registry(store, args.credential_registry_index, candidates, evidence)
             audit = _authority_audit(store, args.authority_audit_index, candidates, evidence, registry)
             literal_bsc = _authority_literal_bsc(store, args.authority_literal_bsc_index, candidates, evidence, registry, audit)
+            documents = _authority_documents(store, args.authority_document_config, candidates, evidence,
+                                              registry, audit, literal_bsc, attribution_index=attribution_index)
+            if documents is not None:
+                documents.initialize()
             if registry is not None:
                 registry.initialize()
             store.initialize()
@@ -544,6 +638,9 @@ def main():
                 audit.initialize()
             if literal_bsc is not None:
                 literal_bsc.repo.initialize()
+            attribution = _authority_attribution(store, attribution_config)
+            if attribution is not None:
+                attribution.initialize()
         except (RuntimeError, ValueError) as exc:
             ap.error(str(exc))
         print('OpenSearch authority index verified')
@@ -558,7 +655,9 @@ def main():
             evidence = _authority_evidence(store, args.authority_evidence_index, candidates)
             registry = _credential_registry(store, args.credential_registry_index, candidates, evidence)
             audit = _authority_audit(store, args.authority_audit_index, candidates, evidence, registry)
-            _authority_literal_bsc(store, args.authority_literal_bsc_index, candidates, evidence, registry, audit)
+            literal_bsc = _authority_literal_bsc(store, args.authority_literal_bsc_index, candidates, evidence, registry, audit)
+            _authority_documents(store, args.authority_document_config, candidates, evidence,
+                                 registry, audit, literal_bsc, attribution_index=attribution_index)
             registry.initialize()
             created = registry.provision(args.admin_agent, args.admin_deployment,
                                          args.workspace, role='admin')
@@ -566,6 +665,33 @@ def main():
             # Never interpolate backend response details into operator output.
             ap.error(f'admin bootstrap failed: {type(exc).__name__}')
         print(json.dumps(created, sort_keys=True))
+        return 0
+    if args.sync_authority_source is not None:
+        import json
+
+        from palimpsest.opensearch_authority import OpenSearchAuthority
+        from palimpsest.security import AuthenticationError
+
+        token = os.environ.get('PALIMPSEST_DOCUMENT_SYNC_TOKEN')
+        if not token:
+            ap.error('--sync-authority-source requires PALIMPSEST_DOCUMENT_SYNC_TOKEN')
+        try:
+            store = OpenSearchAuthority.from_environment(os.environ, args.namespace, args.workspace)
+            candidates = _authority_candidates(store, args.authority_candidate_index)
+            evidence = _authority_evidence(store, args.authority_evidence_index, candidates)
+            registry = _credential_registry(store, args.credential_registry_index, candidates, evidence)
+            audit = _authority_audit(store, args.authority_audit_index, candidates, evidence, registry)
+            literal_bsc = _authority_literal_bsc(store, args.authority_literal_bsc_index, candidates, evidence, registry, audit)
+            documents = _authority_documents(store, args.authority_document_config, candidates, evidence,
+                                              registry, audit, literal_bsc, attribution_index=attribution_index)
+            if registry is None or documents is None:
+                raise ValueError('source sync requires the native registry and document configuration')
+            principal = registry.authenticate(token, workspace=store.workspace)
+            store.verify()
+            receipt = documents.sync_source(principal, args.sync_authority_source)
+        except (AuthenticationError, PermissionError, RuntimeError, ValueError, OSError):
+            ap.error('source sync failed or incomplete; verify the configured grant and checkpoint before retrying')
+        print(json.dumps(receipt, sort_keys=True))
         return 0
     if args.drain_on_exit and os.name != 'posix':
         ap.error('bounded MCP CLI process shutdown requires POSIX process groups')
@@ -591,7 +717,11 @@ def main():
             audit = _authority_audit(store, args.authority_audit_index, candidates, evidence, registry)
             signer, verifier = _audit_callbacks(audit) if audit is not None else (None, None)
             literal_bsc = _authority_literal_bsc(store, args.authority_literal_bsc_index, candidates, evidence, registry, audit)
+            documents = _authority_documents(store, args.authority_document_config, candidates, evidence,
+                                              registry, audit, literal_bsc, attribution_index=attribution_index)
             store.verify()
+            if documents is not None:
+                documents.verify()
             if literal_bsc is not None:
                 literal_bsc.repo.verify()
             if candidates is not None:
@@ -610,13 +740,17 @@ def main():
                 credentials = AuthorityCredentials(os.environ.get(PREFIX + 'READ_TOKEN'),
                                                    os.environ.get(PREFIX + 'WRITE_TOKEN'), store.workspace,
                                                    writer_label=os.environ.get(PREFIX + 'WRITER_LABEL', 'authority-writer'))
+            attribution = _authority_attribution(store, attribution_config)
+            if attribution is not None:
+                attribution.verify()
         except (RuntimeError, ValueError) as exc:
             ap.error(str(exc))
         def app_factory(**kwargs):
             return create_authority_app(store, credentials, candidate_service=candidates,
                                         provenance_service=evidence, audit_chain=audit,
                                         audit_checkpoint_signer=signer,
-                                        audit_checkpoint_verifier=verifier, literal_bsc=literal_bsc, **kwargs)
+                                        audit_checkpoint_verifier=verifier, literal_bsc=literal_bsc,
+                                        attribution_service=attribution, document_runtime=documents, **kwargs)
     else:
         service = Service.open_database(args.db, namespace=args.namespace,
                                         workspace=args.workspace, require_principal=True)

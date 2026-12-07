@@ -5,6 +5,10 @@ separate NativeOpenSearchVectorStore targeting a dedicated concrete index,
 and a durable, random 32-byte operator key kept outside both indices. Call
 initialize() explicitly to provision or verify, or verify() for read-only
 readiness. Do not construct/register a hook when attribution is disabled.
+The HTTP CLI takes --authority-attribution-index and
+--authority-attribution-key-file together with a native credential registry.
+Keep the operator-provisioned raw key file private to the server user (e.g.
+0600 in a trusted directory). The CLI never creates or rewrites this file.
 
 Dispatch retrieve() as a write, only after authentication, write-role and
 scope admission. Pass a server-derived Identity (stable agent/deployment,
@@ -36,11 +40,15 @@ import hashlib
 import hmac
 import json
 import math
+import os
 import re
+import stat
 from contextlib import contextmanager
+from copy import copy
 from uuid import uuid4
 
 from .identity import Identity
+from .native_search_backends import _index_name
 from .opensearch_aggregate import AggregateConflict, OpenSearchAggregate, _digest
 from .opensearch_authority import _ID, _MAX_QUERY_SIZE, OpenSearchAuthority, _string
 from .retrieval import RequestQuerySupport, negative_match
@@ -112,8 +120,36 @@ class _AttributionIndex(OpenSearchAggregate):
         return mapping
 
 
+def load_attribution_configuration(index, key_file, *, authority_index, reserved_indexes=()):
+    """Preflight the concrete receipt index and operator key without touching OpenSearch."""
+    index = _index_name(index)
+    if index in (authority_index, authority_index + '-bsc', *reserved_indexes):
+        raise ValueError('configure a distinct attribution index')
+    try:
+        flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+        with os.fdopen(os.open(key_file, flags), 'rb') as stream:
+            info = os.fstat(stream.fileno())
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+                    or info.st_mode & 0o077 or info.st_nlink != 1 or info.st_size != 32):
+                raise ValueError()
+            key = stream.read(33)
+            after = os.fstat(stream.fileno())
+            if len(key) != 32 or after.st_ctime_ns != info.st_ctime_ns:
+                raise ValueError()
+    except (OSError, ValueError):
+        raise ValueError('attribution requires an operator-owned private raw 32-byte key file') from None
+    return index, key
+
+
 class OpenSearchRetrievalAttribution:
     """Persist minimal receipts; re-run and revalidate recall even on replay."""
+
+    @classmethod
+    def for_index(cls, authority: OpenSearchAuthority, index: str, key: bytes):
+        """Use the authority's native transport and a separately configured index."""
+        backend = copy(authority.backend)
+        backend.index = _index_name(index)
+        return cls(authority, backend, key=key)
 
     def __init__(self, authority: OpenSearchAuthority, backend, *, key: bytes):
         if backend.index == authority.backend.index:
