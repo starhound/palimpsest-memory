@@ -14,7 +14,7 @@ from tests.test_opensearch_aggregate import Fixture
 
 class SearchFixture(Fixture):
     def _request(self, method, path, body=None, **kwargs):
-        if method == "POST" and path == "/_search":
+        if method == "POST" and path in ("/_search", "/_search?allow_partial_search_results=false"):
             terms = {term: value for clause in body["query"]["bool"]["filter"]
                      for term, value in clause.get("term", {}).items()}
             after = body.get("search_after", [None])[0]
@@ -25,7 +25,8 @@ class SearchFixture(Fixture):
                        for field, value in terms.items()) and (after is None or src["resource_id"] > after):
                     rows.append({"_id": ident, "_index": self.index, "_source": copy.deepcopy(src), "sort": [src["resource_id"]]})
             rows.sort(key=lambda hit: hit["_source"]["resource_id"])
-            return {"hits": {"hits": rows[:body["size"]]}}
+            return {"timed_out": False, "_shards": {"total": 1, "successful": 1, "failed": 0},
+                    "hits": {"hits": rows[:body["size"]]}}
         return super()._request(method, path, body, **kwargs)
 
 
@@ -71,6 +72,57 @@ class ProvenanceTests(unittest.TestCase):
         self.assertNotIn("secret-", repr(page1["results"]))
         self.assertNotIn("secret-ref", repr(page1["results"]))
         self.assertTrue(self.repo.verify()["valid"])
+
+    def _search_response(self, response):
+        request = self.backend._request
+        return patch.object(self.backend, '_request', side_effect=lambda method, path, *a, **kw:
+                            response if path.split('?')[0] == '/_search' else request(method, path, *a, **kw))
+
+    def test_enumeration_requires_complete_bounded_search(self):
+        complete = {'timed_out': False, '_shards': {'total': 1, 'successful': 1, 'failed': 0},
+                    'hits': {'hits': []}}
+        for changes in ({'timed_out': True}, {'timed_out': None}, {'terminated_early': True},
+                        {'_shards': None}, {'_shards': {'total': 2, 'successful': 1, 'failed': 0}},
+                        {'_shards': {'total': 1, 'successful': 0, 'failed': 1}},
+                        {'_shards': {'total': 1, 'successful': 1, 'failed': False}},
+                        {'_shards': {'total': 0, 'successful': 0, 'failed': 0}},
+                        {'hits': {'hits': [{}] * 501}}, {'error': {}}, {'hits': []}):
+            for operation in (self.repo.list, self.repo.verify):
+                with self.subTest(changes=list(changes), operation=operation.__name__), \
+                        self._search_response({**complete, **changes}) as request:
+                    with self.assertRaisesRegex(RuntimeError, 'search'):
+                        operation()
+                    path, query = next(c.args[1:3] for c in request.call_args_list
+                                       if c.args[1].startswith('/_search'))
+                    self.assertEqual(path, '/_search?allow_partial_search_results=false')
+                    self.assertEqual(query['size'], 500)
+
+    def test_enumeration_validates_trailing_hits_and_readbacks_before_listing(self):
+        for ident in ('a', 'b', 'c'):
+            self.repo.append(ident, content='body', source='ref', request_id=ident)
+        search = self.backend._request('POST', '/_search', {'size': 500, 'query': {'bool': {'filter': []}}})
+        tail = search['hits']['hits'][-1]
+        tail['_source']['namespace'] = 'wrong-scope'
+        with self._search_response(search), self.assertRaisesRegex(RuntimeError, 'scope mismatch'):
+            self.repo.list(limit=1)
+        doc = self.backend.docs[self.repo.aggregates._doc_id('c')]['_source']
+        doc['payload']['content'] = 'corrupt'
+        with self.assertRaisesRegex(RuntimeError, 'evidence integrity'):
+            self.repo.list(limit=1)
+        doc['namespace'] = 'wrong-scope'
+        with self._search_response({**search, 'hits': {'hits': [*search['hits']['hits'][:-1],
+                                                               {**tail, '_source': {**tail['_source'], 'namespace': self.repo.namespace}}]}}):
+            with self.assertRaisesRegex(RuntimeError, 'scope'):
+                self.repo.verify()
+
+    def test_verify_reports_digest_failure_without_weakening_list(self):
+        for ident in ('bad', 'good'):
+            self.repo.append(ident, content='private body', source='private://locator', request_id=ident)
+        self.backend.docs[self.repo.aggregates._doc_id('bad')]['_source']['payload']['content'] = 'altered'
+        self.assertEqual(self.repo.verify(), {'valid': False, 'count': 2,
+                                             'invalid_ids': ['bad'], 'content_included': False})
+        with self.assertRaisesRegex(RuntimeError, 'evidence integrity'):
+            self.repo.list()
 
     def test_stale_revalidation_stays_suppressed_on_mismatch_and_replays(self):
         self.repo.append("ev", content="evidence", source="ref", provenance={"source_hash": "good", "source_version": "v1"}, request_id="append")

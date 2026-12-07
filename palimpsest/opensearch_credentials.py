@@ -15,6 +15,7 @@ from threading import Lock
 from typing import Any
 
 from .native_search_backends import WriteConflict
+from .opensearch_search_envelope import complete_search_execution
 from .security import (
     ROLES,
     AuthenticationError,
@@ -160,12 +161,8 @@ class OpenSearchCredentialRegistry:
         if not isinstance(hits, list) or len(hits) >= limit:
             raise RuntimeError("invalid or oversized scoped credential enumeration")
         if authentication:
-            shards, total = response.get("_shards"), envelope.get("total")
-            if ("error" in response or response.get("timed_out") is not False
-                    or response.get("terminated_early", False) is not False
-                    or not isinstance(shards, dict)
-                    or any(type(shards.get(key)) is not int for key in ("total", "successful", "failed"))
-                    or shards["total"] < 1 or shards["successful"] != shards["total"] or shards["failed"] != 0
+            total = envelope.get("total")
+            if (not complete_search_execution(response)
                     or not isinstance(total, dict) or total.get("relation") != "eq"
                     or type(total.get("value")) is not int or total["value"] != len(hits)):
                 raise RuntimeError("incomplete credential enumeration")

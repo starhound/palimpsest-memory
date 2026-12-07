@@ -6,6 +6,7 @@ import json
 from typing import Any
 
 from .opensearch_aggregate import AggregateConflict, OpenSearchAggregate
+from .opensearch_search_envelope import complete_search_execution
 from .temporal import aware_timestamp, overlap_bounds
 
 _RECALL_CANDIDATE_LIMIT = 100
@@ -41,6 +42,10 @@ def _canonical(value: Any) -> str:
 
 def _sha(value: Any) -> str:
     return hashlib.sha256(_canonical(value).encode("utf-8")).hexdigest()
+
+
+class _EvidenceIntegrityError(RuntimeError):
+    """A scoped evidence payload failed integrity validation."""
 
 
 class _EvidenceAggregate(OpenSearchAggregate):
@@ -128,7 +133,7 @@ class OpenSearchProvenanceService:
                 or payload.get('stale_status') not in ('current', 'superseded', 'unverifiable', 'revalidated')
                 or _sha([self.namespace, self.workspace, payload.get('source'), payload.get('content'),
                          payload.get('source_id'), payload.get('provenance')]) != payload.get('evidence_digest')):
-            raise RuntimeError('evidence integrity verification failed')
+            raise _EvidenceIntegrityError('evidence integrity verification failed')
         return row
 
     def read(self, evidence_id: str, *, authoritative_source: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -305,40 +310,52 @@ class OpenSearchProvenanceService:
                                  "stale_status": payload["stale_status"], "review_status": "unreviewed"}})
         return graph
 
-    def list(self, *, limit: int = 50, after: str | None = None,
-             include_ineligible: bool = False) -> dict[str, Any]:
-        if type(limit) is not int or not 1 <= limit <= 500 or type(include_ineligible) is not bool:
-            raise ValueError("invalid evidence list limit or lifecycle selector")
+    def _scoped_id_pages(self, after: str | None = None):
         self.aggregates.verify()
         cursor = after
-        rows = []
-        while len(rows) <= limit:
-            query = {"size": 500, "query": {"bool": {"filter": [
+        size = 500
+        while True:
+            query = {"size": size, "query": {"bool": {"filter": [
                 {"term": {"namespace": self.namespace}}, {"term": {"workspace": self.workspace}}]}},
                 "sort": [{"resource_id": "asc"}], "_source": ["namespace", "workspace", "resource_id"]}
             if cursor is not None:
                 query["search_after"] = [cursor]
-            response = self.backend._request("POST", "/_search", query)
-            hits = response.get("hits", {}).get("hits") if isinstance(response, dict) else None
-            if not isinstance(hits, list):
-                raise RuntimeError("invalid scoped evidence enumeration")
+            response = self.backend._request("POST", "/_search?allow_partial_search_results=false", query)
+            if not complete_search_execution(response):
+                raise RuntimeError("OpenSearch evidence enumeration search was incomplete")
+            envelope = response.get("hits")
+            hits = envelope.get("hits") if isinstance(envelope, dict) else None
+            if not isinstance(hits, list) or len(hits) > size:
+                raise RuntimeError("invalid or oversized evidence enumeration search page")
+            ids = []
             for hit in hits:
-                src = hit.get("_source", {})
-                if (hit.get("_index") != self.backend.index or not isinstance(hit.get("_id"), str)
+                src = hit.get("_source") if isinstance(hit, dict) else None
+                if (not isinstance(src, dict) or hit.get("_index") != self.backend.index
                         or src.get("namespace") != self.namespace or src.get("workspace") != self.workspace
                         or not isinstance(src.get("resource_id"), str)
-                        or hit['_id'] != self.aggregates._doc_id(src['resource_id'])
+                        or hit.get('_id') != self.aggregates._doc_id(src['resource_id'])
+                        or hit.get('sort') != [src['resource_id']]
                         or (cursor is not None and src["resource_id"] <= cursor)):
                     raise RuntimeError("evidence enumeration scope mismatch")
                 cursor = src["resource_id"]
-                current = self._verified_row(cursor)
+                ids.append(cursor)
+            yield ids
+            if len(hits) < size:
+                return
+
+    def list(self, *, limit: int = 50, after: str | None = None,
+             include_ineligible: bool = False) -> dict[str, Any]:
+        if type(limit) is not int or not 1 <= limit <= 500 or type(include_ineligible) is not bool:
+            raise ValueError("invalid evidence list limit or lifecycle selector")
+        rows = []
+        for page in self._scoped_id_pages(after):
+            for ident in page:
+                current = self._verified_row(ident)
                 payload = current['payload']
-                if include_ineligible or (payload['status'] == 'active'
-                                          and payload['stale_status'] in ('current', 'revalidated')):
+                if len(rows) <= limit and (include_ineligible or (payload['status'] == 'active'
+                                          and payload['stale_status'] in ('current', 'revalidated'))):
                     rows.append(self._public(current))
-                    if len(rows) > limit:
-                        break
-            if len(rows) > limit or len(hits) < 500:
+            if len(rows) > limit:
                 break
         more = len(rows) > limit
         rows = rows[:limit]
@@ -348,20 +365,13 @@ class OpenSearchProvenanceService:
     def verify(self) -> dict[str, Any]:
         checked = 0
         invalid = []
-        # Verification enumerates all scoped evidence using stable keyset pages.
-        cursor = None
-        while True:
-            page = self.list(limit=500, after=cursor, include_ineligible=True)
-            ids = [r["id"] for r in page["results"]]
-            for ident in ids:
+        for page in self._scoped_id_pages():
+            for ident in page:
                 try:
                     self._verified_row(ident)
-                except (RuntimeError, ValueError):
+                except _EvidenceIntegrityError:
                     invalid.append(ident)
                 checked += 1
-            if page["next_after"] is None:
-                break
-            cursor = page["next_after"]
         return {"valid": not invalid, "count": checked, "invalid_ids": invalid,
                 "content_included": False}
 
