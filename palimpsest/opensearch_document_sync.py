@@ -78,8 +78,9 @@ class OpenSearchDocumentSync:
             raise RuntimeError("OpenSearch document authority identity changed")
         self._identity = identity
 
-    def _read(self, ident):
-        doc = self.backend._request("GET", f"/_doc/{ident}", allow_not_found=True)
+    def _read(self, ident, *, realtime=True):
+        query = "" if realtime else "?realtime=false"
+        doc = self.backend._request("GET", f"/_doc/{ident}{query}", allow_not_found=True)
         if (isinstance(doc, dict) and doc.get("found") is False
                 and doc.get("_id") == ident and doc.get("_index") == self.backend.index):
             return None
@@ -180,6 +181,11 @@ class OpenSearchDocumentSync:
             digest = _hash(content, title, mime, acl, metadata) if not deleted else _hash("withdrawn", revision, acl)
             if old and revision == old["source_revision"]:
                 if old.get("content_hash") == digest and old.get("state") == ("withdrawn" if deleted else "active"):
+                    # A timed-out PUT may be readable in realtime before its
+                    # refresh=wait_for condition has been met. Do not confirm it
+                    # as unchanged until the same document version is visible.
+                    if self._read(ident, realtime=False) != previous:
+                        raise RuntimeError("document replay lacks matching refresh-visible readback")
                     counts["unchanged"] += 1
                     continue
                 raise ValueError("source revision replay has different content")

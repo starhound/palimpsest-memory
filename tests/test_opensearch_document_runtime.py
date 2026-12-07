@@ -531,6 +531,44 @@ class DocumentRuntimeTests(GitFixture):
                           "b.txt": (second, "Synthetic added document")})
         self.assertEqual((slot.read_bytes(), remote.read_bytes()), before)
 
+    def test_pending_replay_waits_for_refresh_visible_readback(self):
+        runtime = self.runtime()
+        runtime.initialize()
+        (self.repo / "a.txt").write_text("Synthetic document", encoding="utf-8")
+        target = self.snapshot()
+        fixture = self.backend.indexes[self.index]
+        request = fixture._request
+
+        def lose_write_response(method, path, *args, **kwargs):
+            response = request(method, path, *args, **kwargs)
+            if method == "PUT" and path.startswith("/_create/"):
+                raise TimeoutError("lost response before refresh")
+            return response
+
+        with patch.object(fixture, "_request", side_effect=lose_write_response):
+            with self.assertRaisesRegex(TimeoutError, "lost response"):
+                runtime.sync_source(ACTOR, SOURCE, checkpoint_history=True)
+        (slot,) = self.sync_state.glob("*.json")
+        pending = slot.read_bytes()
+        self.assertEqual(json.loads(pending)["active"]["phase"], "pending")
+        (ident,) = fixture.docs
+
+        def before_refresh(method, path, *args, **kwargs):
+            if method == "GET" and path == f"/_doc/{ident}?realtime=false":
+                return {"_id": ident, "_index": self.index, "found": False}
+            return request(method, path, *args, **kwargs)
+
+        self.backend.calls.clear()
+        with patch.object(fixture, "_request", side_effect=before_refresh):
+            with self.assertRaisesRegex(RuntimeError, "refresh-visible readback"):
+                self.runtime().sync_source(ACTOR, SOURCE, checkpoint_history=True)
+        self.assertEqual(slot.read_bytes(), pending)
+        self.assertEqual(self.runtime().read_sync_history(ACTOR, SOURCE), ())
+        recovered = self.runtime().sync_source(ACTOR, SOURCE, checkpoint_history=True)
+        self.assertEqual((recovered["target_commit"], recovered["unchanged"]), (target, 1))
+        self.assertEqual([receipt.target for receipt in self.runtime().read_sync_history(ACTOR, SOURCE)], [target])
+        self.assertFalse(any(method == "PUT" for _, method, _, _ in self.backend.calls))
+
     def test_pending_replay_rejects_async_translog_durability(self):
         runtime = self.runtime()
         runtime.initialize()

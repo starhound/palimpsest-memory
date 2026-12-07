@@ -15,8 +15,10 @@ native window without topping up; pagination filters the native top 20 before
 slicing. Pagination is complete only for that bounded native window, not the
 corpus. It does not reproduce SQLite ranking, visibility, provenance, freshness,
 conflict resolution, relationship witnesses, or exhaustive lexical snapshots.
-Temporal/as-of/overlap, prefetch, resolve, normalization, typo, diversity and
-expansion controls are unsupported (unexpected arguments are rejected).
+Explicit ``prefetch=True`` uses the native prefetch category gate during
+ranking and snapshot readback. A continuation must repeat the same setting.
+Temporal/as-of/overlap, resolve, normalization, typo, diversity and expansion
+controls are unsupported (unexpected arguments are rejected).
 
 Work is bounded by native chunk/channel/read sizes and transport timeouts, not
 SQLite's VM or request deadline. Revalidation is a live read, not a lock or a
@@ -84,7 +86,9 @@ class OpenSearchRetrievalControls:
         message = json.dumps(parts, ensure_ascii=True, separators=(',', ':')).encode('ascii')
         return hmac.new(self._key, message, hashlib.sha256).hexdigest()
 
-    def _inputs(self, query, limit, negative, principal, max_limit):
+    def _inputs(self, query, limit, negative, principal, max_limit, prefetch):
+        if type(prefetch) is not bool:
+            raise ValueError('prefetch must be boolean')
         _string(query, 'query', _MAX_QUERY_SIZE)
         if len(query.encode('utf-8')) > 8192:
             raise ValueError('query exceeds 8192 bytes')
@@ -104,10 +108,10 @@ class OpenSearchRetrievalControls:
             actor = owner = ('local', *identity)
         return tuple(sorted({term.lower() for term in negative or ()})), actor, owner
 
-    def _binding(self, query, limit, negative, actor):
+    def _binding(self, query, limit, negative, actor, prefetch):
         authority = self.authority
         return self._mac('binding', ORDER_VERSION, authority._pin, authority.namespace, authority.workspace,
-                         authority.model, query, limit, negative, actor)
+                         authority.model, query, limit, negative, actor, prefetch)
 
     def _token(self, ident, offset, binding):
         return f'{ident}.{offset}.{self._mac("cursor", ident, offset, binding)}'
@@ -117,24 +121,24 @@ class OpenSearchRetrievalControls:
         for ident in [key for key, snap in self._snapshots.items() if snap.deadline <= now]:
             del self._snapshots[ident]
 
-    def _read_current(self, ids):
+    def _read_current(self, ids, prefetch):
         authority = self.authority
         live = {}
         for start in range(0, len(ids), NATIVE_WINDOW):
             batch = ids[start:start + NATIVE_WINDOW]
             for ident, doc in zip(batch, authority._recall_docs(batch), strict=True):
-                if authority._current(doc, ident) and authority._not_expired(doc['_source']):
+                if authority._current_recall_eligible(doc, ident, prefetch=prefetch):
                     live[ident] = (authority._public(ident, doc['_source']), (doc['_seq_no'], doc['_primary_term']))
         authority.verify()
         return live
 
-    def _materialize(self, query, window, negative):
+    def _materialize(self, query, window, negative, prefetch):
         # Use the authority's native ranking with its actual hit CAS versions.
         # Public search strips CAS. Preserve its single-chunk truncation and
         # multi-chunk max-score fusion without ever ranking a replacement row.
         chunks = _query_chunks(query)
         try:
-            runs = [self.authority._search_chunk(chunk, window) for chunk in chunks]
+            runs = [self.authority._search_chunk(chunk, window, prefetch=prefetch) for chunk in chunks]
             if len(runs) == 1:
                 ranked = runs[0][:window]
             else:
@@ -146,7 +150,7 @@ class OpenSearchRetrievalControls:
                             best[key] = row
                 ranked = [(row, key[1]) for key, row in best.items()]
                 ranked.sort(key=lambda pair: (-pair[0]['score'], pair[0]['id']))
-            live = self._read_current(list(dict.fromkeys(row['id'] for row, _ in ranked)))
+            live = self._read_current(list(dict.fromkeys(row['id'] for row, _ in ranked)), prefetch)
             admitted = [(row['id'], version, row) for row, version in ranked if row['id'] in live
                         and live[row['id']][1] == version][:window]
             return tuple(_Item(ident, version, {key: rank[key] for key in _RANK_FIELDS})
@@ -154,9 +158,9 @@ class OpenSearchRetrievalControls:
         except Exception:
             raise RuntimeError('OpenSearch retrieval controls unavailable') from None
 
-    def _hydrate(self, items, negative):
+    def _hydrate(self, items, negative, prefetch):
         try:
-            live = self._read_current([item.ident for item in items])
+            live = self._read_current([item.ident for item in items], prefetch)
         except Exception:
             raise RuntimeError('OpenSearch retrieval controls unavailable') from None
         results = []
@@ -167,14 +171,14 @@ class OpenSearchRetrievalControls:
             results.append({**current[0], **item.ranks})
         return results
 
-    def search(self, query, limit=5, *, principal, negative=None):
+    def search(self, query, limit=5, *, principal, negative=None, prefetch=False):
         """Filter the requested native current window, preserving order and scores."""
-        excluded, _, _ = self._inputs(query, limit, negative, principal, NATIVE_WINDOW)
-        return self._hydrate(self._materialize(query, limit, excluded), excluded)
+        excluded, _, _ = self._inputs(query, limit, negative, principal, NATIVE_WINDOW, prefetch)
+        return self._hydrate(self._materialize(query, limit, excluded, prefetch), excluded, prefetch)
 
-    def search_page(self, query, limit=20, cursor=None, *, principal, negative=None):
+    def search_page(self, query, limit=20, cursor=None, *, principal, negative=None, prefetch=False):
         """Return a snapshot page or refuse the continuation; never rerank it."""
-        excluded, actor, owner = self._inputs(query, limit, negative, principal, 100)
+        excluded, actor, owner = self._inputs(query, limit, negative, principal, 100, prefetch)
         offset = 0
         if cursor is not None:
             match = _CURSOR.fullmatch(cursor) if isinstance(cursor, str) and len(cursor) <= 160 else None
@@ -182,7 +186,7 @@ class OpenSearchRetrievalControls:
                 raise CursorError('invalid cursor')
             ident, raw_offset = match.groups()
             offset = int(raw_offset)
-            binding = self._binding(query, limit, excluded, actor)
+            binding = self._binding(query, limit, excluded, actor, prefetch)
             if not hmac.compare_digest(cursor, self._token(ident, offset, binding)):
                 raise CursorError('invalid cursor or search binding')
             with self._lock:
@@ -191,14 +195,14 @@ class OpenSearchRetrievalControls:
             if (snapshot is None or not hmac.compare_digest(snapshot.binding, binding)
                     or offset >= len(snapshot.items) or offset % limit):
                 raise CursorError('invalid or expired snapshot; restart search')
-            results = self._hydrate(snapshot.items, excluded)
+            results = self._hydrate(snapshot.items, excluded, prefetch)
             if time.monotonic() >= snapshot.deadline:
                 raise CursorError('snapshot expired; restart search')
         else:
-            items = self._materialize(query, NATIVE_WINDOW, excluded)
-            results = self._hydrate(items, excluded)
+            items = self._materialize(query, NATIVE_WINDOW, excluded, prefetch)
+            results = self._hydrate(items, excluded, prefetch)
             ident = secrets.token_hex(16)
-            binding = self._binding(query, limit, excluded, actor)
+            binding = self._binding(query, limit, excluded, actor, prefetch)
             owner_key = self._mac('owner', owner)
             snapshot = _Snapshot(binding, owner_key, time.monotonic() + TTL_SECONDS, time.time() + TTL_SECONDS, items)
             with self._lock:

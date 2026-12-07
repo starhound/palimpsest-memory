@@ -722,7 +722,11 @@ receipt is confirmed should you set `indexed_commit` to the returned
 `target_commit` to admit a newer snapshot. The CLI never edits the config. If
 the journal or required commits are lost, stop and reconcile the index or
 rebuild into a new dedicated index. Writes are conditional per document, not a
-batch transaction; a read may see partial progress.
+batch transaction; a read may see partial progress. If a write response was lost
+before refresh, replay does not count the revision as unchanged until a
+non-realtime read returns the same document version. If it is not yet visible,
+the checkpoint stays pending; retry after the index refreshes. Replay does not
+rewrite a matching revision or force an index refresh.
 
 To opt into a versioned local journal, add `--sync-authority-checkpoint-history`
 to `--sync-authority-source engineering-notes`. The flag is only valid with

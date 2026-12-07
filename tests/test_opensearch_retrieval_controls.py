@@ -87,6 +87,40 @@ class RetrievalControlsTests(unittest.TestCase):
                     self.assertEqual(first['retrieval_status'], 'supported' if expected else 'insufficient_evidence')
             self.assertEqual(self.search(), self.authority.search(QUERY, 20))
 
+    def test_prefetch_uses_common_eligible_candidates_and_binds_cursor(self):
+        self.authority = OpenSearchAuthority(BoundedFixture(), Embeddings(), 'test-ns', 'test-ws', operational=True)
+        self.authority.initialize()
+        self.controls = controls.OpenSearchRetrievalControls(self.authority)
+        for text in TEXTS:
+            self.authority.remember(text, 'synthetic')
+        operational = f'{QUERY} copper cabinet'
+        self.authority.remember(operational, 'synthetic', category='operational')
+        with tempfile.TemporaryDirectory(dir=Path.cwd()) as temp:
+            sqlite = Store(Path(temp) / 'memory.db', namespace='test-ns', workspace='test-ws')
+            for text in TEXTS:
+                remember_verified(sqlite, text, 'synthetic', category='general')
+            remember_verified(sqlite, operational, 'synthetic', category='operational')
+            for prefetch in (False, True):
+                with self.subTest(prefetch=prefetch):
+                    expected = self.authority.search(QUERY, 20, prefetch=prefetch)
+                    self.assertEqual({r['content'] for r in expected},
+                                     {r['content'] for r in sqlite.search(QUERY, limit=20, prefetch=prefetch)})
+                    self.assertEqual(operational in {r['content'] for r in expected}, not prefetch)
+                    self.assertEqual(self.search(prefetch=prefetch), expected)
+                    first = self.page(prefetch=prefetch, negative=['copper'])
+                    self.assertIsNotNone(first['next_cursor'])
+                    with patch.object(self.authority, '_search_chunk', side_effect=AssertionError('search rerun')):
+                        self.assertEqual(self.collect(first, prefetch=prefetch, negative=['copper']),
+                                         [r for r in expected if 'copper' not in r['content']])
+                        with self.assertRaises(CursorError):
+                            self.page(cursor=first['next_cursor'], prefetch=not prefetch, negative=['copper'])
+
+    def test_prefetch_failure_never_retries_without_the_control(self):
+        with patch.object(self.authority, '_search_chunk', side_effect=RuntimeError('synthetic')) as search:
+            with self.assertRaisesRegex(RuntimeError, '^OpenSearch retrieval controls unavailable$'):
+                self.search(prefetch=True)
+            search.assert_called_once_with(QUERY, 20, prefetch=True)
+
     def test_filters_after_native_window_without_topping_up_ordinary_search(self):
         first = self.authority.search(QUERY, 1)[0]
         self.assertEqual(self.search(limit=1, negative=[first['content']]), [])
@@ -137,7 +171,7 @@ class RetrievalControlsTests(unittest.TestCase):
                 self.page(cursor=cursor, principal=Identity('reader', 'test', 'foreign'))
             for kwargs in ({'query': ''}, {'limit': True}, {'limit': 101}, {'negative': 'maple'},
                            {'negative': [False]}, {'negative': ['x' * 257]}, {'negative': ['x'] * 17},
-                           {'as_of': '2001-01-01'}, {'prefetch': True}, {'resolve': False}, {'expansion_policy': {}}):
+                           {'as_of': '2001-01-01'}, {'prefetch': 1}, {'resolve': False}, {'expansion_policy': {}}):
                 with self.subTest(kwargs=kwargs), self.assertRaises((ValueError, TypeError)):
                     self.page(**kwargs)
             other = controls.OpenSearchRetrievalControls(self.authority)
@@ -185,8 +219,8 @@ class RetrievalControlsTests(unittest.TestCase):
         target = self.search()[0]['id']
         original = self.authority._search_chunk
 
-        def changed(*args):
-            rows = original(*args)
+        def changed(*args, **kwargs):
+            rows = original(*args, **kwargs)
             # Same public document/revision, different CAS version (an ABA replacement).
             self.backend.documents[target]['_seq_no'] += 100
             return rows
