@@ -19,6 +19,12 @@ def _document_id(value):
     return value
 
 
+def _check_declared_source(result, source_id):
+    declared = result.get("source_id")
+    if not isinstance(declared, str) or declared != source_id:
+        raise RuntimeError("invalid ACL document response source binding")
+
+
 class OpenSearchDocumentMCPRegistration:
     """Register ACL-checked document reads against operator-configured sources.
 
@@ -27,6 +33,7 @@ class OpenSearchDocumentMCPRegistration:
     never caller-provided paths, refs, credentials, or ACLs. ``read_documents`` and
     ``read_document`` are the application's current ACL-aware reader and must
     enforce visibility and withdrawal against authoritative OpenSearch state.
+    Both readers must return a top-level ``source_id`` matching the authorized source.
     """
 
     def __init__(self, resolve_source, read_documents, read_document, current_principal):
@@ -51,7 +58,7 @@ class OpenSearchDocumentMCPRegistration:
         source = self.resolve_source(principal, source_id)
         if source is None:
             raise PermissionError("source is not configured or granted")
-        return principal, source
+        return principal, source, source_id
 
     def register(self, server, *, invoke=None):
         """Register ``source_documents`` and ``source_document`` on an MCP server.
@@ -63,18 +70,20 @@ class OpenSearchDocumentMCPRegistration:
         """
         def source_documents(source_id: str) -> dict[str, Any]:
             """List current, visible documents for an authorized source."""
-            principal, source = self._authorized_source(source_id)
+            principal, source, source_id = self._authorized_source(source_id)
             result = self.read_documents(principal, source)
             if not isinstance(result, dict) or not isinstance(result.get("documents"), list):
                 raise RuntimeError("invalid ACL document-list response")
+            _check_declared_source(result, source_id)
             return result
 
         def source_document(source_id: str, document_id: str) -> dict[str, Any]:
             """Read one current document after source and document ACL checks."""
-            principal, source = self._authorized_source(source_id)
+            principal, source, source_id = self._authorized_source(source_id)
             result = self.read_document(principal, source, _document_id(document_id))
             if not isinstance(result, dict):
                 raise RuntimeError("invalid ACL document response")
+            _check_declared_source(result, source_id)
             return result
 
         def wrap(reader, runner):

@@ -31,6 +31,43 @@ class NativeMcpRegistryErrorTests(unittest.TestCase):
                                 'Authorization': 'Bearer fixture-token'}, json={'jsonrpc': '2.0', 'id': 1,
                                 'method': 'tools/call', 'params': {'name': name, 'arguments': arguments or {}}})
 
+    def test_native_document_results_require_matching_source_on_the_wire(self):
+        admission = SimpleNamespace(role='agent')
+        principal = SimpleNamespace(role='agent', workspace='default')
+        handle = object()
+        document = {'document_id': 'fixture-document', 'content': 'fixture-private-body',
+                    'path': 'fixture-private-path'}
+        for name, reader, extra, payload in (
+            ('source_documents', self.runtime.read_documents, {}, {'documents': [document]}),
+            ('source_document', self.runtime.read_document, {'document_id': 'fixture-document'}, document),
+        ):
+            for binding in ({}, {'source_id': 'other'}, {'source_id': None},
+                            {'source_id': ['fixture']}, {'source_id': 'fixture'}):
+                with self.subTest(tool=name, binding=binding):
+                    self.registry.authenticate.reset_mock()
+                    self.registry.authenticate.side_effect = [admission, principal]
+                    self.runtime.resolve_source.reset_mock()
+                    self.runtime.resolve_source.return_value = handle
+                    reader.reset_mock()
+                    reader.return_value = {**payload, **binding}
+                    response = self.call(name, {'source_id': 'fixture', **extra})
+                    self.assertEqual(response.status_code, 200, response.text)
+                    self.assertEqual([entry.kwargs for entry in self.registry.authenticate.call_args_list],
+                                     [{'workspace': 'default'}] * 2)
+                    self.assertEqual([entry.args for entry in self.registry.authenticate.call_args_list],
+                                     [('fixture-token',)] * 2)
+                    self.runtime.resolve_source.assert_called_once_with(principal, 'fixture')
+                    reader.assert_called_once_with(principal, handle, *extra.values())
+                    if binding == {'source_id': 'fixture'}:
+                        self.assertEqual(response.json()['result']['structuredContent'], reader.return_value)
+                    else:
+                        self.assertEqual(response.json(), {
+                            'jsonrpc': '2.0', 'id': 1, 'result': {
+                                'isError': True, 'content': [{'type': 'text', 'text':
+                                    f'Error executing tool {name}: source or document unavailable'}],
+                            },
+                        })
+
     def test_admission_distinguishes_unavailable_registry_from_denial(self):
         for error, status, body, challenge in (
             (CredentialRegistryUnavailable, 503, 'authority_unavailable', None),

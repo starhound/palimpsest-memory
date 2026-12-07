@@ -30,13 +30,13 @@ class OpenSearchDocumentMCPTests(unittest.TestCase):
 
         def list_docs(principal, source):
             self.calls.append(("list", principal, source))
-            return {"documents": list(self.docs)}
+            return {"source_id": source["source_id"], "documents": list(self.docs)}
 
         def read_doc(principal, source, document_id):
             self.calls.append(("read", principal, source, document_id))
             for document in self.docs:
                 if document["document_id"] == document_id:
-                    return document
+                    return {**document, "source_id": source["source_id"]}
             raise LookupError("document unavailable")
 
         self.handlers = register_opensearch_document_tools(
@@ -47,8 +47,10 @@ class OpenSearchDocumentMCPTests(unittest.TestCase):
     def test_registration_exposes_only_acl_read_tools_and_no_untrusted_scope_inputs(self):
         self.assertEqual(set(self.server.tools), {"source_documents", "source_document"})
         self.assertEqual(set(self.handlers), set(self.server.tools))
-        self.assertEqual(self.handlers["source_documents"]("configured-source"), {"documents": self.docs})
-        self.assertEqual(self.handlers["source_document"]("configured-source", "doc-a"), self.docs[0])
+        self.assertEqual(self.handlers["source_documents"]("configured-source"),
+                         {"source_id": "configured-source", "documents": self.docs})
+        self.assertEqual(self.handlers["source_document"]("configured-source", "doc-a"),
+                         {**self.docs[0], "source_id": "configured-source"})
         self.assertEqual([call[0] for call in self.calls], ["authorize", "list", "authorize", "read"])
         self.assertNotIn("path", self.handlers["source_documents"].__annotations__)
 
@@ -73,11 +75,33 @@ class OpenSearchDocumentMCPTests(unittest.TestCase):
     def test_withdrawn_documents_disappear_from_current_acl_reader(self):
         self.handlers["source_documents"]("configured-source")
         self.docs.clear()
-        self.assertEqual(self.handlers["source_documents"]("configured-source"), {"documents": []})
+        self.assertEqual(self.handlers["source_documents"]("configured-source"),
+                         {"source_id": "configured-source", "documents": []})
         with self.assertRaises(LookupError):
             self.handlers["source_document"]("configured-source", "doc-a")
         self.assertEqual([call[0] for call in self.calls],
                          ["authorize", "list", "authorize", "list", "authorize", "read"])
+
+    def test_declared_source_must_match_authorized_source(self):
+        for declared in ("configured-source", "other-source", None, ["configured-source"]):
+            with self.subTest(declared=declared):
+                row = {"source_id": declared, "document_id": "doc-a", "content": "sample"}
+                listing = {"source_id": declared, "documents": [row]}
+                tools = register_opensearch_document_tools(
+                    FakeServer(), resolve_source=lambda *_: object(),
+                    read_documents=lambda *_, listing=listing: listing,
+                    read_document=lambda *_, row=row: row,
+                    current_principal=lambda: self.principal,
+                )
+                for name, args, expected in (
+                    ("source_documents", ("configured-source",), listing),
+                    ("source_document", ("configured-source", "doc-a"), row),
+                ):
+                    if declared == "configured-source":
+                        self.assertEqual(tools[name](*args), expected)
+                    else:
+                        with self.assertRaisesRegex(RuntimeError, "source binding"):
+                            tools[name](*args)
 
     def test_missing_request_principal_fails_before_source_resolution(self):
         server = FakeServer()
