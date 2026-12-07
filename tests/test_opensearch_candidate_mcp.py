@@ -113,7 +113,7 @@ class CandidateToolTests(unittest.TestCase):
                                  'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call',
                                  'params': {'name': name, 'arguments': args}}).json()['result']
         if result.get('isError'):
-            raise RuntimeError('MCP request rejected')
+            raise RuntimeError(result['content'][0]['text'])
         return result.get('structuredContent') or json.loads(result['content'][0]['text'])
 
     def consent(self, client, version, *, token='w', state='active', retention='durable', denied=()):
@@ -132,7 +132,13 @@ class CandidateToolTests(unittest.TestCase):
         client = self.automatic_client()
         inspect = 'capture_consent_inspect'
         self.assertEqual(self.rpc(client, inspect, {})['version'], 500)
-        for token, version, state in (('b', 500, 'revoked'), ('r', 500, 'revoked'),
+        with patch.object(self.service, 'capture_consent_set', wraps=self.service.capture_consent_set) as setter:
+            # A reader at version zero must be stopped by the MCP write gate,
+            # not by a mismatch between the reader's own history and v500.
+            with self.assertRaisesRegex(RuntimeError, 'write credential required'):
+                self.consent(client, 0, token='r', state='revoked')
+            setter.assert_not_called()
+        for token, version, state in (('b', 500, 'revoked'),
                                       ('w', 499, 'revoked'), ('w', 500, 'active'),
                                       ('w', 500, 'paused')):
             with self.subTest(token=token, version=version, state=state), self.assertRaises(RuntimeError):
