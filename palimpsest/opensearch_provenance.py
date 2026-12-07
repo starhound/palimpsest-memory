@@ -6,8 +6,9 @@ import json
 from typing import Any
 
 from .opensearch_aggregate import AggregateConflict, OpenSearchAggregate
+from .opensearch_authority import _ID
 from .opensearch_search_envelope import complete_search_execution
-from .temporal import aware_timestamp, overlap_bounds
+from .temporal import aware_timestamp, instant_value, overlap_bounds
 
 _RECALL_CANDIDATE_LIMIT = 100
 _SOURCE_ID_FIELD = "evidence_source_id"
@@ -252,22 +253,45 @@ class OpenSearchProvenanceService:
         self.aggregates.verify()
         return {**graph, "edges": edges}
 
+    @staticmethod
+    def _eligible_temporal_bindings(authority, ident, bindings, *, point, start, end):
+        if not _ID.fullmatch(ident):
+            return set()
+        authority.verify()
+        doc, = authority._recall_docs([ident], include_history=True)
+        authority.verify()
+        if not authority._current(doc, ident) or not authority._not_expired(doc['_source']):
+            return set()
+        selected = {}
+        for item in authority._temporal_revisions(doc['_source']):
+            version = str(item['revision'])
+            if version in bindings:
+                # Duplicate retained revisions are ambiguous, even if only one
+                # of them has the expected digest or overlaps the selector.
+                selected[version] = None if version in selected else item
+        return {version for version, item in selected.items() if item is not None
+                and authority._temporal_eligible(item, point, start, end)
+                and hashlib.sha256(item['content'].encode('utf-8')).hexdigest() == bindings[version]}
+
     def _recall_temporal_graph(self, authority, rows: list[dict[str, Any]], *,
                                as_of=None, overlap_start=None, overlap_end=None) -> dict[str, Any]:
         """Join selected temporal rows to reference-only evidence; not a body-read grant.
 
         Time selectors apply to memory validity, not the evidence creation time.
-        Evidence must be eligible now, and the memory history still retained now.
+        All revisions of one record share one realtime authority read and expiry
+        check. These checks do not make a snapshot across records or indices.
         The existing source-ID index bounds discovery, so other revisions of the
         same ID can consume the candidate budget; report that as truncation.
         """
         if (authority.namespace, authority.workspace) != (self.namespace, self.workspace):
             raise ValueError("provenance and authority scopes must match")
         bounds = overlap_bounds(overlap_start, overlap_end, as_of)
+        point = None
         if as_of is not None:
-            aware_timestamp(as_of, 'as_of')
+            point = instant_value(aware_timestamp(as_of, 'as_of').isoformat())
         elif bounds is None:
             raise ValueError("explicit temporal selector required")
+        start, end = (instant_value(bound) for bound in bounds) if bounds else (None, None)
         if len(rows) > _RECALL_CANDIDATE_LIMIT:
             raise ValueError("too many temporal rows")
 
@@ -296,15 +320,12 @@ class OpenSearchProvenanceService:
             version, digest = saved["source_version"], saved["source_hash"]
             if not isinstance(version, str) or version not in bindings[source_id] or bindings[source_id][version] != digest:
                 continue
-            revision = int(version)
-            key = (source_id, revision, digest)
-            if key not in eligible:
-                eligible[key] = authority._revalidate_temporal_revision(
-                    source_id, revision, digest, as_of=as_of,
-                    overlap_start=overlap_start, overlap_end=overlap_end)
-            if eligible[key]:
+            if source_id not in eligible:
+                eligible[source_id] = self._eligible_temporal_bindings(
+                    authority, source_id, bindings[source_id], point=point, start=start, end=end)
+            if version in eligible[source_id]:
                 graph["edges"].append({"relation": "evidence_for",
-                    "record": {"id": source_id, "revision": revision, "content_sha256": digest},
+                    "record": {"id": source_id, "revision": int(version), "content_sha256": digest},
                     "evidence": {"id": evidence["resource_id"], "revision": evidence["revision"],
                                  "stale_status": payload["stale_status"], "review_status": "unreviewed"}})
         return graph

@@ -113,6 +113,34 @@ class SyntheticTemporalJoinTests(TemporalJoinChecks):
         self.assertTrue(read['isError'], read)
         self.assertNotIn('synthetic evidence body', repr(read))
 
+    def test_same_record_revisions_share_one_retention_decision(self):
+        old = self.remember()
+        middle = self.correct(old)
+        tip = self.authority.correct(old['id'], old['content'], 'third', middle['revision'],
+                                     t_valid='2026-03-01T00:00:00Z')
+        self.append('first', row=old)
+        self.append('second', row=middle)
+        expiry = '2099-01-01T00:00:00Z'
+        self.authority.set_retention(old['id'], expiry, expected_revision=tip['revision'])
+        backend = self.authority.backend
+        evidence = self.provenance.backend
+        with (patch('palimpsest.opensearch_authority._now',
+                    side_effect=['2098-12-31T23:59:59Z', expiry]) as clock,
+              patch.object(backend, '_request', wraps=backend._request) as requests,
+              patch.object(evidence, '_request', wraps=evidence._request) as evidence_requests):
+            graph = self.join([old, middle], overlap_start=self.first)
+        self.assertEqual([(edge['evidence']['id'], edge['record']['revision']) for edge in graph['edges']],
+                         [('first', 1), ('second', 2)])
+        clock.assert_called_once_with()
+        self.assertEqual([call.args for call in requests.call_args_list if call.args[1].startswith('/_mget')],
+                         [('POST', '/_mget?realtime=true', {'ids': [old['id']]})])
+        for call in requests.call_args_list + evidence_requests.call_args_list:
+            method, path = call.args[:2]
+            self.assertTrue(method == 'GET' or (method == 'POST' and path in (
+                '/_mget?realtime=true', '/_search?allow_partial_search_results=false')), (method, path))
+        with patch('palimpsest.opensearch_authority._now', return_value=expiry):
+            self.assertEqual(self.join([old, middle], overlap_start=self.first)['edges'], [])
+
     def test_historical_join_rejects_incomplete_discovery_before_authorization(self):
         old = self.remember()
         self.append('old', row=old)
@@ -127,10 +155,10 @@ class SyntheticTemporalJoinTests(TemporalJoinChecks):
             return response
 
         with (patch.object(backend, '_request', side_effect=incomplete),
-              patch.object(self.authority, '_revalidate_temporal_revision') as authorize):
+              patch.object(self.authority, '_recall_docs') as read_authority):
             with self.assertRaisesRegex(RuntimeError, 'search was incomplete'):
                 self.join([old], as_of=self.first)
-            authorize.assert_not_called()
+            read_authority.assert_not_called()
 
     def test_mcp_withholds_exact_retained_evidence_without_visibility_policy(self):
         old = self.authority.remember('Copper Orchid is a synthetic project.', 'fixture', t_valid=self.first)
