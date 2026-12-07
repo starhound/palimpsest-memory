@@ -433,6 +433,60 @@ class DocumentRuntimeTests(GitFixture):
         self.assertEqual(rows["b.txt"]["state"], "withdrawn")
         self.assertEqual(rows["c.txt"]["source_revision"], third)
 
+    def test_opt_in_receipt_readback_after_partial_write_and_restart(self):
+        runtime = self.runtime()
+        runtime.initialize()
+        (self.repo / "a.txt").write_text("Synthetic first revision", encoding="utf-8")
+        first = self.snapshot()
+        runtime.sync_source(ACTOR, SOURCE, checkpoint_history=True)
+        (self.repo / "a.txt").write_text("Synthetic second revision", encoding="utf-8")
+        (self.repo / "b.txt").write_text("Synthetic added document", encoding="utf-8")
+        second = self.snapshot(first)
+        remote = self.repo.parent / "synthetic-remote.json"
+        remote.write_text(json.dumps(vars(self.backend.indexes[self.index])))
+        config = {**self.config(self.index, indexed_commit=first), "list_limit": 2}
+        config_file = self.repo.parent / "config.json"
+        config_file.write_text(json.dumps(config))
+
+        def run(mode):
+            return subprocess.run([sys.executable, '-m', 'tests.test_opensearch_document_runtime',
+                                   str(config_file), str(remote), mode],
+                                  cwd=ROOT, capture_output=True, text=True, timeout=15,
+                                  env={"PATH": os.environ["PATH"], "PYTHONDONTWRITEBYTECODE": "1"})
+
+        def readback():
+            from dataclasses import asdict
+
+            vars(self.backend.indexes[self.index]).update(json.loads(remote.read_text()))
+            reader = self.runtime(config)
+            with self.assertRaises(PermissionError):
+                reader.read_sync_history(replace(ACTOR, deployment="other"), SOURCE)
+            history = [asdict(receipt) for receipt in reader.read_sync_history(ACTOR, SOURCE)]
+            handle = reader.resolve_source(ACTOR, SOURCE)
+            docs = reader.read_documents(ACTOR, handle)["documents"]
+            return history, [reader.read_document(ACTOR, handle, doc["document_id"]) for doc in docs]
+
+        crashed = run("history-crash")
+        self.assertEqual(crashed.returncode, 91, crashed.stderr)
+        (slot,) = self.sync_state.glob("*.json")
+        pending = json.loads(slot.read_bytes())
+        self.assertEqual((pending["active"]["phase"], pending["active"]["target"]), ("pending", second))
+        history, docs = readback()
+        self.assertEqual([receipt["target"] for receipt in history], [first])
+        self.assertEqual([(doc["title"], doc["source_revision"]) for doc in docs], [("a.txt", second)])
+
+        resumed = run("history-sync")
+        self.assertEqual(resumed.returncode, 0, resumed.stderr)
+        self.assertEqual(json.loads(resumed.stdout)["target_commit"], second)
+        before = (slot.read_bytes(), remote.read_bytes())
+        completed, docs = readback()
+        self.assertEqual(completed[:1], history)
+        self.assertEqual(completed[1:], [{k: pending["active"][k] for k in ("binding", "base", "target", "plan")}])
+        self.assertEqual({doc["title"]: (doc["source_revision"], doc["content"]) for doc in docs},
+                         {"a.txt": (second, "Synthetic second revision"),
+                          "b.txt": (second, "Synthetic added document")})
+        self.assertEqual((slot.read_bytes(), remote.read_bytes()), before)
+
     def test_checkpoint_durability_failure_precedes_any_document_write(self):
         runtime = self.runtime()
         runtime.initialize()
@@ -944,7 +998,7 @@ def _run_synthetic_sync_worker(config_path, remote_path, mode):
             result = super()._request(method, path, body, **kwargs)
             if method == "PUT" and path.startswith(("/_doc/", "/_create/")):
                 remote.write_text(json.dumps(vars(self.indexes[self.index])))
-                if mode == "crash":
+                if mode in {"crash", "history-crash"}:
                     os._exit(91)  # After server-side CAS, before client acknowledgment/readback.
             return result
 
@@ -953,7 +1007,7 @@ def _run_synthetic_sync_worker(config_path, remote_path, mode):
     vars(fixture).update(json.loads(remote.read_text()))
     backend.indexes[fixture.index] = fixture
     runtime = OpenSearchDocumentRuntime(backend, *SCOPE, config)
-    print(json.dumps(runtime.sync_source(ACTOR, SOURCE)))
+    print(json.dumps(runtime.sync_source(ACTOR, SOURCE, checkpoint_history=mode.startswith("history-"))))
 
 
 if __name__ == "__main__":
