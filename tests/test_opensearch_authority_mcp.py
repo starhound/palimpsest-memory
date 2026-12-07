@@ -176,6 +176,53 @@ class NativeMcpTests(unittest.TestCase):
                                      {key: expected[key] for key in ('type', 'minimum', 'maximum')})
                     self.assertEqual(schema['default'], 8192)
 
+    def test_literal_bsc_dimension_validation_precedes_dispatch_for_all_tools(self):
+        from contextlib import ExitStack
+
+        from palimpsest.opensearch_aggregate import OpenSearchAggregate
+        from palimpsest.opensearch_literal_bsc import OpenSearchLiteralBSC
+        from tests.test_opensearch_literal_bsc import SearchFixture
+
+        store = OpenSearchAuthority(OpenSearchFixture(), Embeddings(), 'vm', 'default')
+        store.initialize()
+        repo = OpenSearchAggregate(SearchFixture(), 'vm', 'default')
+        repo.initialize()
+        bsc = OpenSearchLiteralBSC(repo, store)
+        app = create_authority_app(store, AuthorityCredentials('r' * 32, 'w' * 32, 'default'), literal_bsc=bsc)
+        operations = {
+            'bsc_put_association': {'subject': 'copper', 'relation': 'color', 'value': 'red'},
+            'bsc_query_association': {'subject': 'copper', 'relation': 'color', 'candidates': ['red']},
+            'bsc_put_sequence': {'items': ['copper', 'red']},
+            'bsc_query_sequence': {'sequence': ['copper', 'red']},
+        }
+        with ExitStack() as stack:
+            methods = {name: stack.enter_context(patch.object(bsc, name, return_value=(
+                [] if name.startswith('bsc_query_') else {'id': 'fixture'}))) for name in operations}
+            client = stack.enter_context(TestClient(app, base_url='http://127.0.0.1:15301',
+                                                   client=('127.0.0.1', 12345)))
+            for name, arguments in operations.items():
+                token = ('r' if name.startswith('bsc_query_') else 'w') * 32
+                for dimensions in (True, '256', 255, 256, 65536, 65537, None):
+                    with self.subTest(name=name, dimensions=dimensions):
+                        call = methods[name]
+                        call.reset_mock()
+                        options = {} if dimensions is None else {'dimensions': dimensions}
+                        response = client.post('/mcp', headers={'Accept': 'application/json, text/event-stream',
+                                               'Authorization': 'Bearer ' + token}, json={'jsonrpc': '2.0', 'id': 1,
+                                               'method': 'tools/call', 'params': {'name': f'memory_{name}',
+                                               'arguments': arguments | options}})
+                        self.assertEqual(response.status_code, 200)
+                        result = response.json()['result']
+                        if dimensions is None or (type(dimensions) is int and 256 <= dimensions <= 65536):
+                            self.assertFalse(result.get('isError', False), result)
+                            self.assertEqual(call.call_count, 1)
+                            position = {'bsc_put_association': 5, 'bsc_query_association': 4,
+                                        'bsc_put_sequence': 2, 'bsc_query_sequence': 1}[name]
+                            self.assertEqual(call.call_args.args[position], 8192 if dimensions is None else dimensions)
+                        else:
+                            self.assertTrue(result['isError'])
+                            call.assert_not_called()
+
     def test_middleware_and_tool_authorization_offload_to_worker(self):
         import anyio
 
