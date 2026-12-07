@@ -30,8 +30,10 @@ from .vector_identity import batch_vectors, unit_vector
 
 SCHEMA = 'palimpsest-authority-v1'
 PREFIX = 'PALIMPSEST_OPENSEARCH_AUTHORITY_'
+_OPERATIONAL_SCHEMA = 'palimpsest-authority-v2'
 _CATEGORIES = frozenset({'general', 'user_pref', 'fact', 'procedure', 'preference'})
-_PREFETCH_CATEGORIES = _CATEGORIES - {'operational'}
+_OPERATIONAL_CATEGORIES = _CATEGORIES | {'operational'}
+_PREFETCH_CATEGORIES = _CATEGORIES
 _ID = re.compile(r'[a-f0-9]{32,64}\Z')
 _MAX_TEXT = 4096
 # Keep active documents readable inside the transport's response-size limit.
@@ -85,7 +87,10 @@ def _temporal_value(value, name):
 
 
 class OpenSearchAuthority:
-    def __init__(self, backend, embedder, namespace, workspace):
+    def __init__(self, backend, embedder, namespace, workspace, *, operational=False):
+        if type(operational) is not bool:
+            raise ValueError('operational authority opt-in must be a boolean')
+        self._operational = operational
         self.backend = backend
         self.embedder = embedder
         self.namespace = _string(namespace, 'namespace', 128)
@@ -99,15 +104,26 @@ class OpenSearchAuthority:
         if type(backend.dimension) is not int or not 1 <= backend.dimension <= 4096:
             raise ValueError('authority vector dimension must be 1 through 4096')
 
+    @property
+    def schema(self):
+        return _OPERATIONAL_SCHEMA if self._operational else SCHEMA
+
+    @property
+    def _categories(self):
+        return _OPERATIONAL_CATEGORIES if self._operational else _CATEGORIES
+
     @classmethod
     def from_environment(cls, env, namespace, workspace):
+        operational = env.get(PREFIX + 'OPERATIONAL', 'false')
+        if operational not in ('true', 'false'):
+            raise ValueError('OpenSearch authority OPERATIONAL must be true or false')
         if env.get('PALIMPSEST_NATIVE_VECTOR_BACKEND'):
             raise ValueError('authoritative OpenSearch does not accept a separate vector backend')
         if not env.get('REMOTE_GPU_EMBEDDING_URL') or not env.get('REMOTE_GPU_EMBEDDING_MODEL'):
             raise ValueError('authoritative OpenSearch requires an explicit embedding endpoint and model')
         env_keys = {'URL', 'INDEX', 'DIMENSION', 'API_KEY', 'USERNAME', 'PASSWORD', 'AUTH_MODE',
                     'CA_FILE', 'TIMEOUT', 'ALLOW_REMOTE'}
-        cli_keys = {'READ_TOKEN', 'WRITE_TOKEN', 'WRITER_LABEL', 'CREDENTIAL_INDEX'}
+        cli_keys = {'READ_TOKEN', 'WRITE_TOKEN', 'WRITER_LABEL', 'CREDENTIAL_INDEX', 'OPERATIONAL'}
         if any(k.startswith(PREFIX) and k[len(PREFIX):] not in env_keys | cli_keys for k in env):
             raise ValueError('unknown OpenSearch authority environment setting')
         if any(not env.get(PREFIX + key) for key in ('URL', 'INDEX', 'DIMENSION')):
@@ -130,7 +146,8 @@ class OpenSearchAuthority:
         embedding_endpoint = urlsplit(env['REMOTE_GPU_EMBEDDING_URL'])
         if embedding_endpoint.hostname not in loopbacks and embedding_endpoint.scheme != 'https':
             raise ValueError('remote embedding requests require TLS')
-        return cls(backend, RemoteGPUEmbeddingProvider.from_environment(environ=env), namespace, workspace)
+        return cls(backend, RemoteGPUEmbeddingProvider.from_environment(environ=env), namespace, workspace,
+                   operational=operational == 'true')
 
     def _mapping(self):
         fields = {key: {'type': 'keyword'} for key in ('namespace', 'workspace', 'entity_keys',
@@ -149,7 +166,7 @@ class OpenSearchAuthority:
                               'method': {'name': 'hnsw', 'engine': 'lucene', 'space_type': 'cosinesimil'}}}},
                       vector={'type': 'knn_vector', 'dimension': self.backend.dimension,
                               'method': {'name': 'hnsw', 'engine': 'lucene', 'space_type': 'cosinesimil'}})
-        return {'dynamic': 'strict', '_meta': {'schema': SCHEMA, 'model': self.model, **self.scope},
+        return {'dynamic': 'strict', '_meta': {'schema': self.schema, 'model': self.model, **self.scope},
                 'properties': fields}
 
     def _check_mapping(self, result, *, allow_legacy=False):
@@ -172,7 +189,7 @@ class OpenSearchAuthority:
         upgradeable = ('history', 'temporal_history', 'valid_from', 'valid_to', 'expires_at',
                        'retention_request_id', 'retention_receipt', 'correction_events')
         legacy = False
-        for mask in range(1, 1 << len(upgradeable)):
+        for mask in range(1, 1 if self._operational else 1 << len(upgradeable)):
             removed = {key for index, key in enumerate(upgradeable) if mask & (1 << index)}
             if fields == {key: value for key, value in expected['properties'].items() if key not in removed}:
                 legacy = True
@@ -190,7 +207,9 @@ class OpenSearchAuthority:
         return settings.get('uuid'), legacy
 
     def verify(self):
-        index_id, _ = self._check_mapping(self.backend._request('GET', ''))
+        result = self.backend._request('GET', '')
+        index_id, _ = self._check_mapping(result)
+        verified_schema = result[self.backend.index]['mappings']['_meta']['schema']
         root = self.backend._request('GET', '/', root=True)
         cluster_id = root.get('cluster_uuid')
         if root.get('version', {}).get('distribution') != 'opensearch' or any(
@@ -203,6 +222,7 @@ class OpenSearchAuthority:
                 self._pin = observed
             elif self._pin != observed:
                 raise RuntimeError('OpenSearch authority index or cluster changed; restart only after operator verification')
+        return verified_schema
 
     def initialize(self):
         """Explicit create or verify; never adapt a legacy vector-only index."""
@@ -236,7 +256,7 @@ class OpenSearchAuthority:
     def _active(self, content, source, category, revision, creation_digest, history=None, valid_from=None, valid_to=None, expires_at=None):
         _string(content, 'content', _MAX_TEXT)
         _string(source, 'source', 256)
-        if category not in _CATEGORIES:
+        if category not in self._categories:
             raise ValueError('unsupported authoritative memory category')
         return {**self.scope, 'state': 'active', 'revision': revision, 'updated_at': _now(),
                 'valid_from': valid_from or _now(), 'valid_to': valid_to, 'expires_at': expires_at,
@@ -277,7 +297,8 @@ class OpenSearchAuthority:
                     and 1 <= receipt['count'] <= _RETENTION_BATCH_MAX)
         if not (row.get('state') == 'active' and row.get('model') == self.model
                 and isinstance(row.get('content'), str) and 0 < len(row['content']) <= _MAX_TEXT
-                and row.get('category') in _CATEGORIES and isinstance(row.get('entity_keys'), list)
+                and isinstance(row.get('category'), str) and row['category'] in self._categories
+                and isinstance(row.get('entity_keys'), list)
                 and len(row['entity_keys']) <= 16 and all(isinstance(e, str) for e in row['entity_keys'])
                 and isinstance(row.get('source'), str) and 0 < len(row['source']) <= 256
                 and isinstance(row.get('updated_at'), str) and 0 < len(row['updated_at']) <= 64
@@ -297,7 +318,8 @@ class OpenSearchAuthority:
                        or not isinstance(item.get('updated_at'), str) or not 0 < len(item['updated_at']) <= 64
                        or not isinstance(item.get('content'), str) or not 0 < len(item['content']) <= _MAX_TEXT
                        or not isinstance(item.get('source'), str) or not 0 < len(item['source']) <= 256
-                       or item.get('category') not in _CATEGORIES for item in history)):
+                       or not isinstance(item.get('category'), str)
+                       or item['category'] not in self._categories for item in history)):
             return False
         temporal_history = row.get('temporal_history', [])
         events = row.get('correction_events', [])

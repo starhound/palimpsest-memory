@@ -150,6 +150,17 @@ class OpenSearchServiceTests(unittest.TestCase):
     def make_authority(self):
         return OpenSearchAuthority(self.backend, self.embedder, _NAMESPACE, _WORKSPACE)
 
+    def test_health_reports_only_the_verified_generation(self):
+        self.assertEqual(self.service.dispatch('health', {}, _READ)['schema'], 'palimpsest-authority-v1')
+        backend = OpenSearchFixture()
+        authority = OpenSearchAuthority(backend, self.embedder, _NAMESPACE, _WORKSPACE, operational=True)
+        authority.initialize()
+        service = OpenSearchService(authority)
+        self.assertEqual(service.dispatch('health', {}, _READ)['schema'], 'palimpsest-authority-v2')
+        backend.mapping['_meta']['schema'] = 'palimpsest-authority-v1'
+        with self.assertRaises(AuthorityUnavailable):
+            service.dispatch('health', {}, _READ)
+
     def test_core_lifecycle_without_sqlite(self):
         with patch('sqlite3.connect', side_effect=AssertionError('must not open SQLite')):
             service = OpenSearchService(self.make_authority())

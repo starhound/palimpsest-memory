@@ -51,7 +51,12 @@ stay on SQLite.
 
 ## What the authority mode actually stores
 
-The index mapping is `palimpsest-authority-v1`. Each document has:
+The default index mapping is `palimpsest-authority-v1`. To enable native
+`operational` writes, set `PALIMPSEST_OPENSEARCH_AUTHORITY_OPERATIONAL=true`,
+choose a new dedicated concrete index, and run `--initialize-authority` to
+create `palimpsest-authority-v2`. Keep the same opt-in on every handle to that
+index. A generation mismatch fails verification; initialization does not
+convert a v1 index or repair an incomplete v2 mapping. Each document has:
 
 | Field | Type | Meaning |
 | --- | --- | --- |
@@ -61,7 +66,7 @@ The index mapping is `palimpsest-authority-v1`. Each document has:
 | `updated_at` | date | Server-generated UTC timestamp |
 | `content` | text | At most 4096 characters |
 | `source` | keyword | At most 256 characters; a label, not a full evidence record |
-| `category` | keyword | One of `general`, `user_pref`, `fact`, `procedure`, `preference` |
+| `category` | keyword | One of `general`, `user_pref`, `fact`, `procedure`, `preference`, `operational`. The native authority accepts explicit `operational` writes and can return them in ordinary recall; prefetch excludes them. |
 | `entity_keys` | keyword | Case-folded entity keys extracted from content (at most 16) |
 | `model` | keyword | Pinned embedding model ID |
 | `creation_digest` | keyword | Stable digest used to validate idempotent replay |
@@ -706,6 +711,13 @@ automated migration/backfill, no tested restore path for the authority index,
 or no rollback plan for writes accepted only in authority mode. Reverting to
 SQLite does not merge authority-mode writes back; those records must be
 reconciled explicitly.
+
+SQLite import does not admit `operational` records, and the OpenClaw authority
+client does not accept explicit writes in that category. A v1 handle (including
+an older runtime) rejects the v2 index, including for retention operations.
+Switching back to a separate v1 index does not reconcile v2 writes; keep a v2
+handle available for reconciliation. Prefetch exclusion does not exempt
+operational records from retention.
 
 ## Production readiness checklist
 

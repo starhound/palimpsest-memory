@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from itertools import pairwise
 
 from . import schema
-from .opensearch_authority import _CATEGORIES, _string
+from .opensearch_authority import _string
 from .sqlite_opensearch_migration import (
     MigrationRefused,
     _canonical,
@@ -15,6 +15,8 @@ from .store import extract_entities
 from .temporal import instant_value
 
 _POLICY = 'correction-lineage-v1'
+# Keep source admission versioned independently of native write categories.
+_IMPORT_CATEGORIES = frozenset({'general', 'user_pref', 'fact', 'procedure', 'preference'})
 _EVENT_COLUMNS = frozenset(['event_id', 'namespace', 'workspace', 'old_fact_id', 'new_fact_id', 'old_source', 'source_ref', 'old_content_sha256', 'new_content_sha256', 'actor', 'request_id', 'policy_version', 'effective_at', 'created_at'])
 _STORE_DEFAULTS = dict(document_name=None, support_score='1.0', provenance_complete='1',
                        threshold_version='support-v1', rejection_reason=None, visibility='global',
@@ -92,7 +94,7 @@ def _check_record(row):
     _string(row['id'], 'id', 4096)
     _string(row['content'], 'content', 4096)
     _string(row['source'], 'source', 256)
-    if (row['category'] not in _CATEGORIES or row['memory_type'] != 'fact'
+    if (row['category'] not in _IMPORT_CATEGORIES or row['memory_type'] != 'fact'
             or row['preference_state'] is not None or row['source'] == 'canary'
             or row['status'] not in ('active', 'superseded')):
         _outside_scope()

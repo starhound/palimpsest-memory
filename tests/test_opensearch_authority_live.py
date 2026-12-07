@@ -44,7 +44,9 @@ class LiveOpenSearchAuthorityTests(unittest.TestCase):
         self.store.initialize()
 
     def open_store(self):
-        return OpenSearchAuthority(self.backend, Embeddings(), 'contract-test', 'synthetic-fixtures')
+        return OpenSearchAuthority(
+            self.backend, Embeddings(), 'contract-test', 'synthetic-fixtures',
+            operational=self._testMethodName == 'test_operational_records_are_recalled_but_excluded_from_prefetch')
 
     def test_write_readback_search_and_forget(self):
         content = 'Copper Orchid is a synthetic project.'
@@ -80,6 +82,18 @@ class LiveOpenSearchAuthorityTests(unittest.TestCase):
                 self.assertEqual([row['id'] for row in reopened.search('Copper Orchid', 1, prefetch=prefetch)],
                                  [eligible['id']])
         self.assertEqual(reopened.inspect(canaries[0]['id'])['source'], 'canary')
+
+    def test_operational_records_are_recalled_but_excluded_from_prefetch(self):
+        content = 'Copper Orchid operational recovery procedure.'
+        operational = [self.store.remember(content, f'ops-{i}', category='operational') for i in range(4)]
+        eligible = self.store.remember('Copper Orchid durable note.', 'synthetic')
+        reopened = self.open_store()
+        expected = {record['id']: 'operational' for record in operational}
+        expected[eligible['id']] = 'general'
+        self.assertEqual({row['id']: row['category'] for row in reopened.search('Copper Orchid', len(expected))},
+                         expected)
+        self.assertEqual([row['id'] for row in reopened.search('Copper Orchid', 1, prefetch=True)],
+                         [eligible['id']])
 
     def test_live_retention_expiry_preview_and_cas_tombstone(self):
         record = self.store.remember('Copper Orchid retention fixture.', 'synthetic',

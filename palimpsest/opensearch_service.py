@@ -18,7 +18,7 @@ from contracts.operations import (
 )
 
 from .authority_usage import AuthorityUsage
-from .opensearch_authority import SCHEMA, OpenSearchAuthority, WriteConflict
+from .opensearch_authority import OpenSearchAuthority, WriteConflict
 from .opensearch_literal_bsc import OpenSearchLiteralBSC
 from .opensearch_retention_receipt import retention_receipt
 from .opensearch_revision import (
@@ -146,7 +146,7 @@ class OpenSearchService:
 
     def _verify(self):
         try:
-            self._authority.verify()
+            return self._authority.verify()
         except (RuntimeError, ValueError, OSError):
             raise AuthorityUnavailable('OpenSearch authority verification failed') from None
 
@@ -181,10 +181,10 @@ class OpenSearchService:
         if operation == 'usage':
             return self._usage.report()
         if operation == 'health':
-            self._verify()
+            verified_schema = self._verify()
             namespace, workspace = self._scope
             return {'status': 'ok', 'engine': 'Palimpsest', 'memory_backend': 'opensearch',
-                    'authoritative': True, 'schema': SCHEMA, 'namespace': namespace, 'workspace': workspace,
+                    'authoritative': True, 'schema': verified_schema, 'namespace': namespace, 'workspace': workspace,
                     'embedding_dimension': self._authority.backend.dimension, 'credential_role': principal.role}
 
         metric = operation

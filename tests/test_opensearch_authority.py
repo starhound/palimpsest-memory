@@ -107,12 +107,45 @@ class AuthorityTests(unittest.TestCase):
             self.assertIn('embedding_score', rows[0])
             self.assertIn('entity_score', rows[0])
 
+    def test_generation_mismatch_precedes_embedding_and_mutation(self):
+        for operational in (False, True):
+            backend = OpenSearchFixture()
+            writer = OpenSearchAuthority(backend, self.provider, 'vm', 'default', operational=operational)
+            writer.initialize()
+            self.assertEqual(backend.mapping['_meta']['schema'],
+                             'palimpsest-authority-v2' if operational else 'palimpsest-authority-v1')
+            wrong = OpenSearchAuthority(backend, self.provider, 'vm', 'default', operational=not operational)
+            with (patch.object(self.provider, 'embed', side_effect=AssertionError('unexpected embedding')),
+                  patch.object(backend, '_request', wraps=backend._request) as requests):
+                for action in (wrong.initialize, wrong.retention_preview,
+                               lambda wrong=wrong: wrong.remember('Synthetic fixture.', 'test', category='operational')):
+                    with self.assertRaisesRegex(ValueError, 'schema, model or scope'):
+                        action()
+                self.assertTrue(all(call.args[0] == 'GET' for call in requests.call_args_list))
+            if operational:
+                del backend.mapping['properties']['history']
+                with self.assertRaisesRegex(ValueError, 'schema, model or scope'):
+                    writer.initialize()
+                self.assertNotIn('history', backend.mapping['properties'])
+            else:
+                with self.assertRaisesRegex(ValueError, 'unsupported authoritative memory category'):
+                    writer.remember('Synthetic fixture.', 'test', category='operational')
+            self.assertEqual(backend.documents, {})
+
+    def enable_operational(self):
+        self.backend = OpenSearchFixture()
+        self.store = OpenSearchAuthority(self.backend, self.provider, 'vm', 'default', operational=True)
+        self.store.initialize()
+
     def test_prefetch_filters_each_channel_before_its_candidate_window(self):
+        self.enable_operational()
         documents = self.backend.documents
         for number in range(5):
             self.store.remember(f'Copper Orchid canary fixture {number}.', 'canary')
-        operational = self.store.remember('Copper Orchid operational fixture.', 'test')['id']
-        documents[operational]['_source']['category'] = 'operational'
+        operational = [self.store.remember(f'Copper Orchid operational fixture {number}.', 'test',
+                                           category='operational')['id'] for number in range(3)]
+        reopened = OpenSearchAuthority(self.backend, self.provider, 'vm', 'default', operational=True)
+        self.assertEqual(reopened.inspect(operational[0])['category'], 'operational')
         eligible = self.store.remember('Copper Orchid eligible fixture.', 'test')['id']
         request = self.backend._request
         channels = []
@@ -142,23 +175,26 @@ class AuthorityTests(unittest.TestCase):
             hits = hits[:size]
             self.assertNotIn('canary', [hit['_source']['source'] for hit in hits], channels[-1])
             self.assertEqual([hit['_id'] for hit in hits], [eligible] if checking_prefetch else
-                             [operational, eligible], channels[-1])
+                             [*operational, eligible], channels[-1])
             return {'timed_out': False, '_shards': {'failed': 0}, 'hits': {'hits': hits}}
 
         checking_prefetch = False
         with patch.object(self.backend, '_request', side_effect=bounded):
-            self.assertEqual([row['id'] for row in self.store.search('Copper Orchid', 1)], [eligible])
+            ordinary = reopened.search('Copper Orchid', len(operational) + 1)
+            self.assertEqual({row['id']: row['category'] for row in ordinary},
+                             dict.fromkeys(operational, 'operational') | {eligible: 'general'})
             self.assertEqual(channels, ['match', 'semantic', 'terms'])
             channels.clear()
             checking_prefetch = True
-            rows = self.store.search('Copper Orchid', 1, prefetch=True)
+            rows = reopened.search('Copper Orchid', 1, prefetch=True)
         self.assertEqual(channels, ['match', 'semantic', 'terms'])
         self.assertEqual([row['id'] for row in rows], [eligible])
         self.assertEqual((rows[0]['lexical_rank'], rows[0]['semantic_rank'], rows[0]['entity_score']), (1, 1, 1.))
-        with self.assertRaises(ValueError):
-            self.store.remember('Copper Orchid operational admission.', 'test', category='operational')
+        with self.assertRaisesRegex(ValueError, 'unsupported authoritative memory category'):
+            self.store.remember('Copper Orchid unsupported category.', 'test', category='tool')
 
     def test_prefetch_rechecks_each_fresh_readback_even_with_matching_cas(self):
+        self.enable_operational()
         record = self.remember()
         request = self.backend._request
         for field, value in [('source', 'canary'), ('category', 'operational')]:
@@ -175,11 +211,7 @@ class AuthorityTests(unittest.TestCase):
                                 response['docs'][0]['_source'][field] = value
                         return response
 
-                    # Simulate structural admission of operational in this fixture only,
-                    # so _current cannot mask a missing prefetch-specific category check.
-                    from palimpsest.opensearch_authority import _CATEGORIES
-                    with (patch('palimpsest.opensearch_authority._CATEGORIES', _CATEGORIES | {'operational'}),
-                          patch.object(self.backend, '_request', side_effect=changed_readback)):
+                    with patch.object(self.backend, '_request', side_effect=changed_readback):
                         self.assertEqual(self.store.search(query, 1, prefetch=True), [])
                     self.assertEqual(reads, [[record['id']]] * (3 if final_only else 1))
 
@@ -300,6 +332,48 @@ class AuthorityTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'already bound|expired'):
             self.store.remember('Copper Orchid project charter', 'test', request_id='expiry-create',
                                 t_valid='2026-01-01T00:00:00Z')
+
+    def test_operational_lifecycle_and_retention_reject_v1_handle(self):
+        self.enable_operational()
+        old = OpenSearchAuthority(self.backend, self.provider, 'vm', 'default')
+        ident = self.store.remember('Copper Orchid operational fixture.', 'test', category='operational',
+                                   t_valid='2026-01-01T00:00:00Z')['id']
+        self.store.correct(ident, 'Copper Orchid revised fixture.', 'test', 1,
+                           t_valid='2026-01-02T00:00:00Z')
+        row = self.store.inspect(ident)
+        self.assertEqual(row['category'], 'operational')
+        self.assertEqual([item['category'] for item in row['history']], ['operational'])
+        self.store.set_retention(ident, '2026-01-03T00:00:00Z', expected_revision=2)
+        preview = self.store.retention_preview('2026-01-04T00:00:00Z')
+        self.assertEqual(preview['counts']['eligible'], 1)
+        args = (preview['now'], preview['policy_version'], preview['preview_hash'], True, 'ops-expire')
+        with patch.object(self.backend, '_request', wraps=self.backend._request) as requests:
+            for action in (lambda: old.inspect(ident), lambda: old.forget(ident, 3),
+                           lambda: old.retention_execute(*args)):
+                with self.assertRaisesRegex(ValueError, 'schema, model or scope'):
+                    action()
+            self.assertTrue(all(call.args[0] == 'GET' for call in requests.call_args_list))
+        result = self.store.retention_execute(*args)
+        self.assertEqual(result['counts']['tombstoned'], 1)
+        tombstone = self.backend.documents[ident]['_source']
+        self.assertEqual(tombstone['state'], 'expired')
+        self.assertTrue({'content', 'category', 'history', 'temporal_history', 'vector'}.isdisjoint(tombstone))
+        self.assertEqual(self.store.retention_execute(*args), result)
+
+    def test_current_and_history_categories_are_validated_for_each_generation(self):
+        for operational in (False, True):
+            backend = OpenSearchFixture()
+            store = OpenSearchAuthority(backend, self.provider, 'vm', 'default', operational=operational)
+            store.initialize()
+            ident = store.remember('Copper Orchid fixture.', 'test')['id']
+            store.correct(ident, 'Copper Orchid revision.', 'test', 1)
+            row = backend.documents[ident]['_source']
+            for target in (row, row['history'][0]):
+                for invalid in ('tool', []) if operational else ('operational', 'tool', []):
+                    with self.subTest(operational=operational, historical=target is not row, category=invalid):
+                        with patch.dict(target, category=invalid):
+                            with self.assertRaisesRegex(RuntimeError, 'invalid OpenSearch authority readback'):
+                                store.inspect(ident)
 
     def test_retention_preview_is_bounded_and_apply_uses_revision_guarded_tombstones(self):
         expired = self.store.remember('Copper Orchid record', 'test')['id']

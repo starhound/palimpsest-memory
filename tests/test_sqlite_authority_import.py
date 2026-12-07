@@ -183,6 +183,18 @@ class ImportTests(unittest.TestCase):
                 self.assertEqual(self.backend.next_sequence, sequence)
                 self.assertFalse(self.checkpoint.exists())
 
+    def test_operational_category_does_not_widen_sqlite_import_scope(self):
+        with closing(sqlite3.connect(self.source)) as db, db:
+            db.execute("UPDATE memories SET category='operational' WHERE id='m1'")
+        sequence = self.backend.next_sequence
+        for dry_run in (True, False):
+            with self.subTest(dry_run=dry_run):
+                with self.assertRaisesRegex(MigrationRefused, 'outside.*migration scope'):
+                    self.run_import(dry_run=dry_run)
+                self.assertEqual(self.backend.documents, {})
+                self.assertEqual(self.backend.next_sequence, sequence)
+                self.assertFalse(self.checkpoint.exists())
+
     def test_store_unrepresented_state_refused_before_any_writes(self):
         self.source.unlink()
         corrected_store(self.source)
