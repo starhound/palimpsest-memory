@@ -32,6 +32,7 @@ jobs:
           PALIMPSEST_REQUIRE_LIVE_OPENSEARCH: '1'
           PALIMPSEST_TEST_NATIVE_SERVICE_LIVE: '1'
           PALIMPSEST_REQUIRE_ISOLATED_RESTORE: '1'
+          PALIMPSEST_TEST_OPENSEARCH_CROSS_CLUSTER: '1'
           PALIMPSEST_TEST_OPENSEARCH_RESTORE_HOST: '127.0.0.2'
           OPENSEARCH_JAVA_OPTS: '-Xms512m -Xmx512m'
         run: |
@@ -101,7 +102,7 @@ jobs:
             fi
             return 1
           }
-          start_node contract 127.0.0.1 19373
+          start_node contract 127.0.0.1 19373 -Epath.repo="$runtime/repository"
           wait_node contract 127.0.0.1 "${pids[0]}"
           start_node restore "$PALIMPSEST_TEST_OPENSEARCH_RESTORE_HOST" 19374 -Epath.repo="$runtime/repository"
           wait_node restore "$PALIMPSEST_TEST_OPENSEARCH_RESTORE_HOST" "${pids[1]}"
@@ -119,6 +120,7 @@ jobs:
             tests.test_opensearch_audit_cli tests.test_opensearch_audit_cli_live \
             tests.test_opensearch_document_mcp tests.test_hermes_turn_capture \
             tests.test_opensearch_restore_fixture tests.test_opensearch_snapshot_restore_live tests.test_shared_backend_contract \
+            tests.test_opensearch_cross_cluster_fixture tests.test_opensearch_cross_cluster_snapshot_live \
             tests.test_authority_retrieval_bench tests.test_opensearch_query_support_gate \
             tests.test_opensearch_retrieval_controls tests.test_opensearch_service \
             tests.test_opensearch_durable_correction tests.test_opensearch_candidate_mcp \
