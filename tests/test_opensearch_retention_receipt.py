@@ -84,6 +84,33 @@ class RetentionReceiptTests(unittest.TestCase):
         self.assertTrue(calls[3].args[1].startswith('/_mget?realtime=true&_source_includes='))
         self.assertNotIn(_REQUEST_ID, repr(calls[2:4]))
 
+    def test_pre_cutover_preview_fails_closed_on_simulated_backend_denial(self):
+        # Offline client regression only: this fixture cannot enforce backend privileges.
+        (ident,), args = self.prepare(1)
+        before = copy.deepcopy(self.backend.documents)
+        previous = before[ident]
+        request = self.backend._request
+        attempted = []
+
+        def deny_writes(method, path, body=None, **kwargs):
+            if method == 'PUT':
+                attempted.append((path, body))
+                raise RuntimeError('OpenSearch vector request failed')
+            return request(method, path, body, **kwargs)
+
+        with patch.object(self.backend, '_request', side_effect=deny_writes):
+            with self.assertRaisesRegex(RuntimeError, 'OpenSearch vector request failed'):
+                self.authority.retention_execute(*args)
+
+        [(path, tombstone)] = attempted
+        target, _, query = path.partition('?')
+        self.assertEqual(target, f'/_doc/{ident}')
+        self.assertIn(f'if_seq_no={previous["_seq_no"]}', query.split('&'))
+        self.assertIn(f'if_primary_term={previous["_primary_term"]}', query.split('&'))
+        self.assertEqual(tombstone['state'], 'expired')
+        self.assertEqual(self.backend.documents, before)
+        self.assertEqual(retention_receipt(self.authority, _REQUEST_ID)['status'], 'not_found')
+
     def test_interrupted_execute_reports_only_the_persisted_tombstone(self):
         ids, args = self.prepare(2)
         write = self.authority._write
