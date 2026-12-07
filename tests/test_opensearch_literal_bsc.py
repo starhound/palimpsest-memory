@@ -173,6 +173,38 @@ class SQLiteLiteralBSCBehaviorTests(unittest.TestCase):
 
 
 class LiteralBSCTests(unittest.TestCase):
+    def test_association_dimension_ceiling_differs_from_sqlite(self):
+        from palimpsest.store import Store
+
+        repo = OpenSearchAggregate(SearchFixture(), 'synthetic', 'workspace')
+        repo.initialize()
+        native = OpenSearchLiteralBSC(repo, None)
+        with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parents[1]) as directory:
+            sqlite = Store(Path(directory) / 'synthetic.sqlite3',
+                           namespace='synthetic', workspace='workspace')
+            for name, bsc in (('sqlite', sqlite), ('native', native)):
+                for options in ({}, {'dimensions': 65536}):
+                    with self.subTest(backend=name, options=options):
+                        projection = bsc.bsc_put_association('Cedar', 'owner', 'Mira', **options)
+                        self.assertEqual(projection['dimensions'], options.get('dimensions', 8192))
+                        self.assertEqual(
+                            bsc.bsc_query_association('Cedar', 'owner', ['Mira'], **options),
+                            [('Mira', 1.0)],
+                        )
+
+            # SQLite supports an odd width just above the native resource bound.
+            wider = {'dimensions': 65537}
+            sqlite.bsc_put_association('Cedar', 'owner', 'Mira', **wider)
+            self.assertEqual(sqlite.bsc_query_association('Cedar', 'owner', ['Mira'], **wider),
+                             [('Mira', 1.0)])
+            with patch.object(repo, 'create') as create, patch.object(native, '_rows') as rows:
+                with self.assertRaisesRegex(ValueError, '^invalid dimensions$'):
+                    native.bsc_put_association('Cedar', 'owner', 'Mira', **wider)
+                with self.assertRaisesRegex(ValueError, '^invalid dimensions$'):
+                    native.bsc_query_association('Cedar', 'owner', ['Mira'], **wider)
+                create.assert_not_called()
+                rows.assert_not_called()
+
     def test_service_without_native_actor_binding_rejects_strict_mode(self):
         from palimpsest.opensearch_service import OpenSearchService
 
