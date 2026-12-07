@@ -380,7 +380,15 @@ class DocumentRuntimeTests(GitFixture):
         crash = run(first, "crash")
         self.assertEqual(crash.returncode, 91, crash.stderr)
         (journal_path,) = self.sync_state.glob("*.json")
+        from adapters.opensearch_document_checkpoint import maintain_git_sync
+
         pending = json.loads(journal_path.read_text())
+
+        def receipt(binding=pending["binding"]):
+            with maintain_git_sync(self.sync_state, self.index, binding) as journal:
+                return journal.completed_receipt()
+
+        self.assertIsNone(receipt())
         self.assertEqual((pending["base"], pending["target"], pending["phase"]), (first, second, "pending"))
         rows = [doc["_source"] for doc in json.loads(remote.read_text())["docs"].values()]
         self.assertEqual([(row["external_id"], row["source_revision"]) for row in rows], [("a.txt", second)])
@@ -401,13 +409,24 @@ class DocumentRuntimeTests(GitFixture):
         self.assertEqual(resumed.returncode, 0, resumed.stderr)
         self.assertEqual(json.loads(resumed.stdout), {"source_id": SOURCE, "target_commit": second,
                          "created": 1, "updated": 0, "unchanged": 1, "stale": 0, "deleted": 0})
+        completed = receipt()
+        self.assertIsNotNone(completed)
+        self.assertEqual((completed.base, completed.target), (first, second))
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            receipt("0" * 64)
         repeated = run(first)
         self.assertEqual(repeated.returncode, 0, repeated.stderr)
         self.assertEqual(json.loads(repeated.stdout)["target_commit"], second)
+        self.assertEqual(receipt(), completed)
 
         advanced = run(second)
         self.assertEqual(advanced.returncode, 0, advanced.stderr)
         self.assertEqual(json.loads(advanced.stdout)["target_commit"], third)
+        latest = receipt()
+        self.assertIsNotNone(latest)
+        self.assertNotEqual(latest, completed)
+        self.assertEqual((latest.base, latest.target), (second, third))
+        self.assertEqual(list(self.sync_state.glob("*.json")), [journal_path])
         rows = {row["_source"]["external_id"]: row["_source"]
                 for row in json.loads(remote.read_text())["docs"].values()}
         self.assertEqual(rows["a.txt"]["content"], "Original synthetic text")
@@ -434,6 +453,53 @@ class DocumentRuntimeTests(GitFixture):
                 runtime.sync_source(ACTOR, SOURCE)
         self.assertFalse(any(method == "PUT" for _, method, _, _ in self.backend.calls))
         self.assertEqual(self.runtime().sync_source(ACTOR, SOURCE)["created"], 1)
+
+    def test_confirmed_receipt_requires_directory_fsync_after_rename(self):
+        import stat
+
+        from adapters.opensearch_document_checkpoint import maintain_git_sync
+
+        runtime = self.runtime()
+        runtime.initialize()
+        (self.repo / "a.txt").write_text("Synthetic document", encoding="utf-8")
+        target = self.snapshot()
+        real_fsync = os.fsync
+        durable_phases = []
+        fsync_available = False
+        failure = "synthetic confirmed directory fsync failure"
+
+        def sync_directory_unless_confirmed(fd):
+            if not stat.S_ISDIR(os.fstat(fd).st_mode):
+                return real_fsync(fd)
+            (slot,) = self.sync_state.glob("*.json")
+            phase = json.loads(slot.read_text())["phase"]
+            if phase == "confirmed" and not fsync_available:
+                raise OSError(failure)
+            real_fsync(fd)
+            durable_phases.append(phase)
+
+        with patch("adapters.opensearch_document_checkpoint.os.fsync", side_effect=sync_directory_unless_confirmed):
+            with self.assertRaisesRegex(OSError, failure):
+                runtime.sync_source(ACTOR, SOURCE)
+            self.assertEqual(durable_phases, ["pending"])
+            (slot,) = self.sync_state.glob("*.json")
+            confirmed = json.loads(slot.read_text())
+            self.assertEqual((confirmed["phase"], confirmed["target"]), ("confirmed", target))
+
+            def receipt():
+                with maintain_git_sync(self.sync_state, self.index, confirmed["binding"]) as journal:
+                    return journal.completed_receipt()
+
+            with self.assertRaisesRegex(OSError, failure):
+                receipt()
+            self.assertEqual(durable_phases, ["pending"])
+            fsync_available = True
+            recovered = receipt()
+            assert recovered is not None
+            self.assertEqual(durable_phases, ["pending", "confirmed"])
+            self.assertEqual((recovered.binding, recovered.base, recovered.target, recovered.plan),
+                             tuple(confirmed[key] for key in ("binding", "base", "target", "plan")))
+            self.assertEqual(json.loads(slot.read_text()), confirmed)
 
     def test_restarted_maintainer_rejects_different_index_uuid_and_source_config(self):
         runtime = self.runtime()

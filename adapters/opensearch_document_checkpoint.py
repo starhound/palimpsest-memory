@@ -26,6 +26,15 @@ class GitSyncCheckpoint:
     phase: str
 
 
+@dataclass(frozen=True)
+class _CompletedGitSyncReceipt:
+    # This tuple identifies a verified plan, not an individual invocation.
+    binding: str
+    base: str | None
+    target: str
+    plan: str
+
+
 def _private(info, kind):
     return (kind(info.st_mode) and info.st_uid == os.geteuid() and not info.st_mode & 0o077)
 
@@ -62,6 +71,19 @@ class _Journal:
         if record.binding != self.binding:
             raise ValueError("Git sync checkpoint does not match the configured source or index identity")
         return record
+
+    def completed_receipt(self) -> _CompletedGitSyncReceipt | None:
+        """Read only the current confirmed slot under the maintainer lock.
+
+        Pending work (including replay) hides the previous completion. This is
+        not history or a claim that the live index still matches the plan.
+        """
+        record = self.read()
+        if record is None or record.phase != "confirmed":
+            return None
+        # A prior replace may be visible even if its directory fsync failed.
+        os.fsync(self.directory)
+        return _CompletedGitSyncReceipt(record.binding, record.base, record.target, record.plan)
 
     def save(self, record):
         temp = f".{self.name}.{uuid4().hex}.tmp"
