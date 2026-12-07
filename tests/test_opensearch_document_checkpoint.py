@@ -97,6 +97,41 @@ class GitJournalHistoryTest(unittest.TestCase):
         self.assertLessEqual(len(raw), 2048)
         self.assertEqual(checkpoint._decode_history(raw, self.binding), (self.active, receipts))
 
+    def test_history_decoder_accepts_exact_byte_limit_only(self):
+        raw = checkpoint._encode_history(self.active, (self.receipt,))
+        limit = 2048
+        self.assertLess(len(raw), limit)
+        at_limit = raw.ljust(limit)
+        self.assertEqual(len(at_limit), limit)
+        self.assertEqual(checkpoint._decode_history(at_limit, self.binding), (self.active, (self.receipt,)))
+        with self.assertRaisesRegex(ValueError, 'invalid Git sync checkpoint'):
+            checkpoint._decode_history(at_limit + b' ', self.binding)
+
+    def test_retained_receipt_does_not_authorize_replay_of_an_older_plan(self):
+        with tempfile.TemporaryDirectory(dir=Path.cwd()) as directory:
+            with checkpoint.maintain_git_sync(directory, 'test', self.binding, history=True) as journal:
+                first = replace(self.active, phase='pending')
+                journal.save(first)
+                journal.save(self.active)
+                second = replace(first, base=first.target, target='e' * 64, plan='f' * 64)
+                confirmed = replace(second, phase='confirmed')
+                journal.save(second)
+                journal.save(confirmed)
+                expected = (self.receipt, checkpoint._receipt(confirmed))
+                slot = Path(directory) / journal.name
+                before = slot.read_bytes()
+                with patch.object(checkpoint.os, 'replace', wraps=checkpoint.os.replace) as replace_slot:
+                    with self.assertRaisesRegex(ValueError, 'advance from the confirmed target'):
+                        journal.save(first)
+                    replace_slot.assert_not_called()
+                self.assertEqual(slot.read_bytes(), before)
+                self.assertEqual(journal.completed_history(), expected)
+                journal.save(second)
+                self.assertEqual(journal.completed_history(), expected)
+                journal.save(confirmed)
+                self.assertEqual(slot.read_bytes(), before)
+                self.assertEqual(journal.completed_history(), expected)
+
     def test_rejects_invalid_envelopes(self):
         receipt = asdict(self.receipt)
         active = asdict(self.active)
