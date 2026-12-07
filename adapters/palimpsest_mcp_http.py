@@ -395,7 +395,7 @@ def _authority_audit(store, index, candidates, evidence, registry):
     return OpenSearchAuditChain(backend, store.namespace, store.workspace)
 
 
-def _authority_literal_bsc(store, index, candidates, evidence, registry, audit):
+def _authority_literal_bsc(store, index, candidates, evidence, registry, audit, *, strict_sources=False):
     if index is None:
         return None
     from copy import copy
@@ -412,7 +412,8 @@ def _authority_literal_bsc(store, index, candidates, evidence, registry, audit):
     reserved.update(component.backend.index for component in (evidence, registry, audit) if component is not None)
     if backend.index in reserved:
         raise ValueError('configure a distinct literal BSC index')
-    return OpenSearchLiteralBSC(OpenSearchAggregate(backend, store.namespace, store.workspace), store)
+    return OpenSearchLiteralBSC(OpenSearchAggregate(backend, store.namespace, store.workspace), store,
+                                strict_sources=strict_sources)
 
 
 def _authority_documents(store, path, candidates, evidence, registry, audit, literal_bsc, *, attribution_index=None):
@@ -531,6 +532,8 @@ def main():
                     help='opt in to a dedicated scoped OpenSearch audit index')
     ap.add_argument('--authority-literal-bsc-index',
                     help='enable literal BSC operations using a dedicated scoped index')
+    ap.add_argument('--authority-literal-bsc-strict-sources', action='store_true',
+                    help='require admin-attested revision-bound policy for linked literal BSC projections')
     ap.add_argument('--authority-document-config',
                     help='enable native document reads for an operator-owned JSON source configuration')
     ap.add_argument('--sync-authority-source',
@@ -566,6 +569,11 @@ def main():
         ap.error('--authority-audit-index requires --storage-backend opensearch')
     if args.authority_literal_bsc_index is not None and not authority:
         ap.error('--authority-literal-bsc-index requires --storage-backend opensearch')
+    if args.authority_literal_bsc_strict_sources and (
+        not authority or not args.authority_literal_bsc_index or not args.credential_registry_index
+    ):
+        ap.error('--authority-literal-bsc-strict-sources requires OpenSearch, --authority-literal-bsc-index '
+                 'and --credential-registry-index')
     if args.authority_document_config is not None:
         if not authority:
             ap.error('--authority-document-config requires --storage-backend opensearch')
@@ -628,7 +636,8 @@ def main():
             evidence = _authority_evidence(store, args.authority_evidence_index, candidates)
             registry = _credential_registry(store, args.credential_registry_index, candidates, evidence)
             audit = _authority_audit(store, args.authority_audit_index, candidates, evidence, registry)
-            literal_bsc = _authority_literal_bsc(store, args.authority_literal_bsc_index, candidates, evidence, registry, audit)
+            literal_bsc = _authority_literal_bsc(store, args.authority_literal_bsc_index, candidates, evidence, registry, audit,
+                                                  strict_sources=args.authority_literal_bsc_strict_sources)
             documents = _authority_documents(store, args.authority_document_config, candidates, evidence,
                                               registry, audit, literal_bsc, attribution_index=attribution_index)
             if documents is not None:
@@ -661,7 +670,8 @@ def main():
             evidence = _authority_evidence(store, args.authority_evidence_index, candidates)
             registry = _credential_registry(store, args.credential_registry_index, candidates, evidence)
             audit = _authority_audit(store, args.authority_audit_index, candidates, evidence, registry)
-            literal_bsc = _authority_literal_bsc(store, args.authority_literal_bsc_index, candidates, evidence, registry, audit)
+            literal_bsc = _authority_literal_bsc(store, args.authority_literal_bsc_index, candidates, evidence, registry, audit,
+                                                  strict_sources=args.authority_literal_bsc_strict_sources)
             _authority_documents(store, args.authority_document_config, candidates, evidence,
                                  registry, audit, literal_bsc, attribution_index=attribution_index)
             registry.initialize()
@@ -687,7 +697,8 @@ def main():
             evidence = _authority_evidence(store, args.authority_evidence_index, candidates)
             registry = _credential_registry(store, args.credential_registry_index, candidates, evidence)
             audit = _authority_audit(store, args.authority_audit_index, candidates, evidence, registry)
-            literal_bsc = _authority_literal_bsc(store, args.authority_literal_bsc_index, candidates, evidence, registry, audit)
+            literal_bsc = _authority_literal_bsc(store, args.authority_literal_bsc_index, candidates, evidence, registry, audit,
+                                                  strict_sources=args.authority_literal_bsc_strict_sources)
             documents = _authority_documents(store, args.authority_document_config, candidates, evidence,
                                               registry, audit, literal_bsc, attribution_index=attribution_index)
             if registry is None or documents is None:
@@ -722,7 +733,8 @@ def main():
             registry = _credential_registry(store, args.credential_registry_index, candidates, evidence)
             audit = _authority_audit(store, args.authority_audit_index, candidates, evidence, registry)
             signer, verifier = _audit_callbacks(audit) if audit is not None else (None, None)
-            literal_bsc = _authority_literal_bsc(store, args.authority_literal_bsc_index, candidates, evidence, registry, audit)
+            literal_bsc = _authority_literal_bsc(store, args.authority_literal_bsc_index, candidates, evidence, registry, audit,
+                                                  strict_sources=args.authority_literal_bsc_strict_sources)
             documents = _authority_documents(store, args.authority_document_config, candidates, evidence,
                                               registry, audit, literal_bsc, attribution_index=attribution_index)
             store.verify()

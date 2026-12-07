@@ -121,6 +121,8 @@ class OpenSearchService:
         if literal_bsc is not None:
             if not isinstance(literal_bsc, OpenSearchLiteralBSC) or not self._literal_bsc_matches(literal_bsc):
                 raise ValueError('literal BSC requires a separate scoped index and matching authority')
+            if literal_bsc.strict_sources:
+                raise ValueError('strict literal BSC requires native principal dispatch')
             self._literal_bsc_binding = (literal_bsc.repo, literal_bsc.repo.backend, literal_bsc.repo.backend.index)
         self._verify()
 
@@ -166,7 +168,7 @@ class OpenSearchService:
                 raise AuthorizationError('stable authenticated principal ID required for correction')
             call_args['actor'] = actor
         if bsc is not None and operation in _LITERAL_BSC_ARGUMENTS:
-            if (not self._literal_bsc_matches(bsc)
+            if (bsc.strict_sources or not self._literal_bsc_matches(bsc)
                     or (bsc.repo, bsc.repo.backend, bsc.repo.backend.index) != self._literal_bsc_binding):
                 raise AuthorizationError('literal BSC binding changed')
 

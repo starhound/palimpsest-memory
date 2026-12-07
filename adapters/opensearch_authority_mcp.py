@@ -380,18 +380,41 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
                 or literal_bsc.repo.backend.index in (store.backend.index, store.backend.index + '-bsc')):
             raise ValueError('literal BSC requires a separate scoped index and matching authority')
 
-        def projection_actor():
+        if literal_bsc.strict_sources and not callable(getattr(credentials, 'authenticate_principal', None)):
+            raise ValueError('strict BSC sources require authenticated scoped principals')
+
+        async def projection_actor():
             context = _request_authorization.get()
             if context is None or context[0] is not service:
                 raise ToolError('unauthorized')
-            return (credentials.authenticate_principal(context[1], store.workspace)
-                    if hasattr(credentials, 'authenticate_principal') else None)
+            if not hasattr(credentials, 'authenticate_principal'):
+                return None
+            return await anyio.to_thread.run_sync(credentials.authenticate_principal, context[1], store.workspace,
+                                                  limiter=limiter)
+
+        if literal_bsc.strict_sources:
+            @server.tool(annotations=ToolAnnotations(readOnlyHint=False))
+            async def memory_bsc_set_source_policy(memory_id: str, policy: dict[str, Any] | None,
+                                                    expected_source_revision: StrictInt, expected_revision: StrictInt,
+                                                    request_id: str) -> dict[str, Any]:
+                """Admin only: attest a linked source revision. Use policy revision 0 to create, or null policy to revoke.
+
+                Policy fields: visibility, owner_agent, owner_deployment, support_score, provenance_complete,
+                provenance_status, stale_status, conflict_status. Private/agent policy requires both owner fields;
+                global/workspace policy is limited to the authority scope and requires null owners.
+                """
+                actor = await projection_actor()
+                if actor is None or actor.role != 'admin' or actor.workspace != store.workspace:
+                    raise ToolError('admin credential required')
+                return await run(partial(literal_bsc.set_source_policy, principal=actor, request_id=request_id,
+                                         expected_source_revision=expected_source_revision, expected_revision=expected_revision),
+                                 memory_id, policy, write=True, operation='bsc_set_source_policy')
 
         @server.tool(annotations=ToolAnnotations.model_validate({'readOnlyHint': False}))
         async def memory_bsc_put_association(subject: str, relation: str, value: str, role: str | None = None,
                                              memory_id: str | None = None, dimensions: StrictInt = 8192,
                                              expires_at: str | None = None, request_id: str | None = None) -> dict[str, Any]:
-            return await run(partial(literal_bsc.bsc_put_association, principal=projection_actor()),
+            return await run(partial(literal_bsc.bsc_put_association, principal=await projection_actor()),
                              subject, relation, value, role, memory_id, dimensions, expires_at, request_id,
                              write=True, operation='bsc_put_association')
 
@@ -399,19 +422,19 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
         async def memory_bsc_put_sequence(items: list[str], memory_id: str | None = None,
                                           dimensions: StrictInt = 8192, expires_at: str | None = None,
                                           request_id: str | None = None) -> dict[str, Any]:
-            return await run(partial(literal_bsc.bsc_put_sequence, principal=projection_actor()),
+            return await run(partial(literal_bsc.bsc_put_sequence, principal=await projection_actor()),
                              items, memory_id, dimensions, expires_at, request_id,
                              write=True, operation='bsc_put_sequence')
 
         @server.tool(annotations=ToolAnnotations.model_validate({'readOnlyHint': True}))
         async def memory_bsc_query_association(subject: str, relation: str, candidates: list[str],
                                                role: str | None = None, dimensions: StrictInt = 8192) -> list[tuple[str, float]]:
-            return await run(partial(literal_bsc.bsc_query_association, principal=projection_actor()),
+            return await run(partial(literal_bsc.bsc_query_association, principal=await projection_actor()),
                              subject, relation, candidates, role, dimensions)
 
         @server.tool(annotations=ToolAnnotations.model_validate({'readOnlyHint': True}))
         async def memory_bsc_query_sequence(sequence: list[str], dimensions: StrictInt = 8192) -> list[dict[str, Any]]:
-            return await run(partial(literal_bsc.bsc_query_sequence, principal=projection_actor()), sequence, dimensions)
+            return await run(partial(literal_bsc.bsc_query_sequence, principal=await projection_actor()), sequence, dimensions)
     if candidate_service is not None:
         from .opensearch_candidate_mcp import register_candidate_tools
 

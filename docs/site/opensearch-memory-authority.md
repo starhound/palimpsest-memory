@@ -528,7 +528,7 @@ a bug and rotate the exposed credential.
 | Evidence records, provenance graph, stale revalidation | Yes | With `--authority-evidence-index`, current hybrid recall filters evidence by returned record ID before checking up to 100 candidates against the exact revision and content. Older evidence indexes require OpenSearch derived-field search. No historical graph or persisted review verdicts. |
 | Revision history | Yes | New corrections record lineage, actor and optional request ID in the same conditional write. Exact per-record replay works while the corrected revision remains current. History is withheld after expiry or forget; older snapshots are not reconstructed as ledger events. |
 | Temporal recall | SQLite eligibility and ranking policies | Bounded vector-candidate recall via `as_of`, `overlap_start`, or `overlap_end` for revisions with stored validity and embeddings |
-| Literal BSC associations and sequences | Yes | Opt in with `--authority-literal-bsc-index`. Linked projections require a current source and are suppressed after its revision changes or expires. Pagination is not a snapshot; SQLite-specific support and visibility fields are not implemented. |
+| Literal BSC associations and sequences | Yes | Opt in with `--authority-literal-bsc-index`. Linked projections require a current source. Strict mode adds admin-attested support and visibility checks for linked projections only. Pagination is not a snapshot. |
 | Retrieval attribution | Yes | Opt in with `--authority-attribution-index`, `--authority-attribution-key-file` (a private file with 32 raw bytes), and native credentials. Receipts and feedback cover current evidence and are owner-scoped. No historical attribution. |
 | Retention preview/execute and expiry | Yes | Bounded preview and per-record conditional writes; partial batches are reported, not rolled back |
 | Source connectors and `memory_doc_sync` | Yes | Opt-in ACL-checked Git document reads through `source_documents` and `source_document`; Git sync is operator-side. No equivalent generic `memory_doc_sync` or ordinary recall integration. |
@@ -544,6 +544,24 @@ The native Hermes provider does not persist the raw transcript or tool output
 through turn capture. Attaching an MCP client alone does not install the Hermes
 provider or enable capture. See the Hermes integration's setup instructions for
 scope, credentials, and workflow limits.
+
+### Strict policy for linked literal BSC projections
+
+Start the OpenSearch MCP authority with `--authority-literal-bsc-index`,
+`--credential-registry-index`, and `--authority-literal-bsc-strict-sources`.
+A registry admin uses `memory_bsc_set_source_policy` to attest support and
+visibility for an exact current memory revision. Use policy revision `0` for
+the first attestation; use the returned policy revision for updates. Passing a
+null policy revokes admission. A source revision change invalidates the previous
+attestation. Linked sources without an eligible attestation are filtered before
+scoring and rechecked before results are returned. Private or agent-scoped
+attestations require the matching authenticated agent and deployment.
+
+This policy covers linked literal projections, not ordinary memory recall or
+unlinked literals. Use a fresh literal BSC index for a strict deployment rather
+than sharing it with a legacy-mode server: legacy-mode projections retain their
+previous behavior if served without strict mode. Support fields are operator
+attestations, not automatically imported SQLite provenance or visibility.
 
 ### Operator-managed Git documents
 
