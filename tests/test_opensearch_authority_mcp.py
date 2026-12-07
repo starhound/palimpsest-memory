@@ -148,6 +148,34 @@ class NativeMcpTests(unittest.TestCase):
                                         else ['memory_health', tool])
                     self.assertEqual(calls, [('Bearer ' + write, name) for name in expected])
 
+    def test_literal_bsc_dimension_schema_reports_native_bounds(self):
+        from contracts.operations import argument_schema
+        from palimpsest.opensearch_aggregate import OpenSearchAggregate
+        from palimpsest.opensearch_literal_bsc import OpenSearchLiteralBSC
+        from tests.test_opensearch_literal_bsc import SearchFixture
+
+        store = OpenSearchAuthority(OpenSearchFixture(), Embeddings(), 'vm', 'default')
+        store.initialize()
+        repo = OpenSearchAggregate(SearchFixture(), 'vm', 'default')
+        repo.initialize()
+        bsc = OpenSearchLiteralBSC(repo, store)
+        app = create_authority_app(store, AuthorityCredentials('r' * 32, 'w' * 32, 'default'),
+                                   literal_bsc=bsc)
+        with TestClient(app, base_url='http://127.0.0.1:15301', client=('127.0.0.1', 12345)) as client:
+            response = client.post('/mcp', headers={'Accept': 'application/json, text/event-stream',
+                                   'Authorization': 'Bearer ' + 'r' * 32}, json={'jsonrpc': '2.0', 'id': 1,
+                                   'method': 'tools/list', 'params': {}})
+        tools = {tool['name']: tool['inputSchema'] for tool in response.json()['result']['tools']}
+        for kind in ('sequence', 'association'):
+            for action in ('put', 'query'):
+                operation = f'bsc_{action}_{kind}'
+                with self.subTest(operation=operation):
+                    schema = tools[f'memory_{operation}']['properties']['dimensions']
+                    expected = argument_schema(operation, 'dimensions') | {'minimum': 256}
+                    self.assertEqual({key: schema.get(key) for key in ('type', 'minimum', 'maximum')},
+                                     {key: expected[key] for key in ('type', 'minimum', 'maximum')})
+                    self.assertEqual(schema['default'], 8192)
+
     def test_middleware_and_tool_authorization_offload_to_worker(self):
         import anyio
 

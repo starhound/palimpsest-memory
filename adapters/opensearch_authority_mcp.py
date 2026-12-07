@@ -38,6 +38,8 @@ from .mcp_http_admission import (
 )
 
 _AUDIT = logging.getLogger('palimpsest.authority.audit')
+# Advertise the literal backend's existing bounds, not SQLite's lower minimum.
+LiteralBSCDimensions = Annotated[StrictInt, Field(ge=256, le=65536)]
 
 
 class AuthorityCredentials:
@@ -436,7 +438,7 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
 
         @server.tool(annotations=ToolAnnotations.model_validate({'readOnlyHint': False}))
         async def memory_bsc_put_association(subject: str, relation: str, value: str, role: str | None = None,
-                                             memory_id: str | None = None, dimensions: StrictInt = 8192,
+                                             memory_id: str | None = None, dimensions: LiteralBSCDimensions = 8192,
                                              expires_at: str | None = None, request_id: str | None = None) -> dict[str, Any]:
             return await run(partial(literal_bsc.bsc_put_association, principal=await projection_actor()),
                              subject, relation, value, role, memory_id, dimensions, expires_at, request_id,
@@ -444,7 +446,7 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
 
         @server.tool(annotations=ToolAnnotations.model_validate({'readOnlyHint': False}))
         async def memory_bsc_put_sequence(items: list[str], memory_id: str | None = None,
-                                          dimensions: StrictInt = 8192, expires_at: str | None = None,
+                                          dimensions: LiteralBSCDimensions = 8192, expires_at: str | None = None,
                                           request_id: str | None = None) -> dict[str, Any]:
             return await run(partial(literal_bsc.bsc_put_sequence, principal=await projection_actor()),
                              items, memory_id, dimensions, expires_at, request_id,
@@ -452,12 +454,12 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
 
         @server.tool(annotations=ToolAnnotations.model_validate({'readOnlyHint': True}))
         async def memory_bsc_query_association(subject: str, relation: str, candidates: list[str],
-                                               role: str | None = None, dimensions: StrictInt = 8192) -> list[tuple[str, float]]:
+                                               role: str | None = None, dimensions: LiteralBSCDimensions = 8192) -> list[tuple[str, float]]:
             return await run(partial(literal_bsc.bsc_query_association, principal=await projection_actor()),
                              subject, relation, candidates, role, dimensions)
 
         @server.tool(annotations=ToolAnnotations.model_validate({'readOnlyHint': True}))
-        async def memory_bsc_query_sequence(sequence: list[str], dimensions: StrictInt = 8192) -> list[dict[str, Any]]:
+        async def memory_bsc_query_sequence(sequence: list[str], dimensions: LiteralBSCDimensions = 8192) -> list[dict[str, Any]]:
             return await run(partial(literal_bsc.bsc_query_sequence, principal=await projection_actor()), sequence, dimensions)
     if candidate_service is not None:
         from .opensearch_candidate_mcp import register_candidate_tools
