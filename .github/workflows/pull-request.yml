@@ -64,7 +64,8 @@ jobs:
           python -m unittest tests.test_opensearch_authority_live \
             tests.test_opensearch_authority_temporal tests.test_opensearch_aggregate_live \
             tests.test_opensearch_candidates tests.test_opensearch_hms_live \
-            tests.test_opensearch_provenance tests.test_opensearch_credentials_live -v
+            tests.test_opensearch_provenance tests.test_opensearch_credentials_live \
+            tests.test_opensearch_document_sync_live -v
 
   benchmark-reproducibility:
     runs-on: ${{ vars.PALIMPSEST_CI_RUNNER || 'ubuntu-24.04' }}

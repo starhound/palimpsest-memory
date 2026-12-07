@@ -257,6 +257,22 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
     if provenance_service is not None:
         from .opensearch_provenance_mcp import register_provenance_tools
         register_provenance_tools(server, provenance_service, store, invoke=run)
+    from .opensearch_credential_integration import (
+        OpenSearchAuthorityCredentialAdapter,
+        register_credential_management_tools,
+    )
+    if isinstance(credentials, OpenSearchAuthorityCredentialAdapter):
+        registry = credentials.registry
+        if (registry.namespace, registry.workspace) != (store.namespace, store.workspace):
+            raise ValueError('credential registry scope must match authority scope')
+
+        def current_principal():
+            context = _request_authorization.get()
+            if context is None or context[0] is not service:
+                raise AuthenticationError('unauthorized')
+            return credentials.authenticate_principal(context[1], store.workspace)
+
+        register_credential_management_tools(server, registry, current_principal, workspace=store.workspace)
 
     app = server.streamable_http_app()
     # Expose the exact registered server for local schema inventory; this does

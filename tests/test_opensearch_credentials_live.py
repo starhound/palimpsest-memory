@@ -68,6 +68,57 @@ class LiveOpenSearchCredentialTests(unittest.TestCase):
         self.assertEqual(principal.credential_id, created["credential_id"])
         self.assertEqual(principal.role, "read-write")
 
+    def test_authority_mcp_uses_current_request_principal_and_revocation(self):
+        from starlette.testclient import TestClient
+
+        from adapters.opensearch_authority_mcp import create_authority_app
+        from adapters.opensearch_credential_integration import (
+            OpenSearchAuthorityCredentialAdapter,
+        )
+        from tests.test_opensearch_authority import AuthorityTests
+
+        fixture = AuthorityTests()
+        fixture.setUp()
+        store = fixture.store
+        store.namespace, store.workspace = self.registry.namespace, self.registry.workspace
+        self.registry.provision("reader", "test", store.workspace, "agent", token="test-reader")
+        self.registry.provision("writer", "test", store.workspace, "read-write", token="test-writer")
+        app = create_authority_app(store, OpenSearchAuthorityCredentialAdapter(self.registry))
+
+        with TestClient(app, base_url="http://127.0.0.1:15301", client=("127.0.0.1", 45100)) as client:
+            def invoke(token, name, **arguments):
+                headers = {"Accept": "application/json, text/event-stream"}
+                if token is not None:
+                    headers["Authorization"] = "Bearer " + token
+                return client.post("/mcp", headers=headers, json={"jsonrpc": "2.0", "id": 1,
+                                   "method": "tools/call", "params": {"name": name, "arguments": arguments}})
+
+            def call(token, name, **arguments):
+                response = invoke(token, name, **arguments)
+                self.assertEqual(response.status_code, 200)
+                return response.json()["result"]
+
+            for token in ("test-reader", "test-writer"):
+                self.assertFalse(call(token, "memory_usage")["isError"])
+                self.assertTrue(call(token, "credential_list")["isError"])
+            self.assertEqual(invoke(None, "credential_list").status_code, 401)
+            self.assertTrue(call("admin-token", "credential_create", agent="other", deployment="test",
+                                 role="admin")["isError"])
+            creation = call("admin-token", "credential_create", agent="other", deployment="test")
+            if creation["isError"]:
+                self.fail(str(creation["content"]))
+            created = creation["structuredContent"]
+            listing = call("admin-token", "credential_list")["structuredContent"]
+            self.assertTrue(any(row["credential_id"] == created["credential_id"] for row in listing["results"]))
+            self.assertNotIn("token_hash", str(listing))
+            self.assertNotIn(created["token"], str(listing))
+            self.assertFalse(call(created["token"], "memory_usage")["isError"])
+            rotated = call("admin-token", "credential_rotate", credential_id=created["credential_id"])["structuredContent"]
+            self.assertEqual(invoke(created["token"], "memory_usage").status_code, 401)
+            self.assertFalse(call(rotated["token"], "memory_usage")["isError"])
+            self.assertFalse(call("admin-token", "credential_revoke", credential_id=rotated["credential_id"])["isError"])
+            self.assertEqual(invoke(rotated["token"], "memory_usage").status_code, 401)
+
     def test_concurrent_rotation_has_one_winner(self):
         created = self.registry.provision("racer", "test", "workspace-a", "read-write", token="race-token")
         barrier = Barrier(2)

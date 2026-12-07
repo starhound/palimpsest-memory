@@ -80,16 +80,20 @@ class OpenSearchDocumentSync:
 
     def _read(self, ident):
         doc = self.backend._request("GET", f"/_doc/{ident}", allow_not_found=True)
-        if isinstance(doc, dict) and doc.get("found") is False and doc.get("_id") == ident:
+        if (isinstance(doc, dict) and doc.get("found") is False
+                and doc.get("_id") == ident and doc.get("_index") == self.backend.index):
             return None
         row = doc.get("_source") if isinstance(doc, dict) else None
-        if (doc.get("_index") != self.backend.index or doc.get("_id") != ident
+        if (not isinstance(doc, dict) or doc.get("_index") != self.backend.index or doc.get("_id") != ident
                 or doc.get("found") is not True or not isinstance(row, dict)
                 or any(row.get(k) != v for k, v in self.scope.items())
                 or type(doc.get("_seq_no")) is not int or type(doc.get("_primary_term")) is not int
                 or row.get("state") not in {"active", "withdrawn"}
                 or not isinstance(row.get("source_revision"), str) or not row["source_revision"]
                 or not isinstance(row.get("external_id"), str) or not row["external_id"]
+                or ident != _hash(self.namespace, self.workspace, self.source_id, row["external_id"])
+                or not isinstance(row.get("acl"), list) or not row["acl"]
+                or any(not isinstance(grant, str) or not grant for grant in row["acl"])
                 or not isinstance(row.get("revision_history"), list)
                 or len(row["revision_history"]) > 10000
                 or any(not isinstance(revision, str) or not revision
@@ -98,10 +102,15 @@ class OpenSearchDocumentSync:
                 or row["source_revision"] in row["revision_history"]
                 or (row["state"] == "active" and
                     (not isinstance(row.get("content"), str) or not row["content"]
-                     or not isinstance(row.get("chunks"), list)
-                     or not isinstance(row.get("acl"), list)))
+                     or not isinstance(row.get("title"), str) or not row["title"]
+                     or not isinstance(row.get("mime_type"), str) or not row["mime_type"]
+                     or not isinstance(row.get("metadata"), dict)
+                     or row.get("chunks") != chunk_text(row["content"])
+                     or row.get("content_hash") != _hash(row["content"], row["title"], row["mime_type"],
+                                                         row["acl"], row["metadata"])))
                 or (row["state"] == "withdrawn" and
-                    any(key in row for key in ("content", "chunks", "title", "metadata")))):
+                    (any(key in row for key in ("content", "chunks", "title", "metadata", "mime_type"))
+                     or row.get("content_hash") != _hash("withdrawn", row["source_revision"], row["acl"])))):
             raise RuntimeError("invalid document authority readback")
         return doc
 
@@ -168,7 +177,7 @@ class OpenSearchDocumentSync:
             if old and revision in old["revision_history"] and revision != old["source_revision"]:
                 counts["stale"] += 1
                 continue
-            digest = _hash(content, title, mime, acl, metadata) if not deleted else _hash("withdrawn", revision)
+            digest = _hash(content, title, mime, acl, metadata) if not deleted else _hash("withdrawn", revision, acl)
             if old and revision == old["source_revision"]:
                 if old.get("content_hash") == digest and old.get("state") == ("withdrawn" if deleted else "active"):
                     counts["unchanged"] += 1

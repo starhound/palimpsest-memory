@@ -65,6 +65,18 @@ class DocumentSyncTests(unittest.TestCase):
         row = next(iter(self.backend.docs.values()))["_source"]
         self.assertEqual((row["namespace"], row["workspace"], row["source_id"]), ("n", "w", "source-1"))
 
+    def test_replay_rejects_document_with_corrupt_readback(self):
+        for field, value in (("content", "other content"), ("acl", ["other-reader"]),
+                             ("chunks", []), ("title", "other title"),
+                             ("external_id", "other document")):
+            with self.subTest(field=field):
+                self.backend.docs.clear()
+                self.sync.sync([self.item()], principal="agent-a")
+                row = next(iter(self.backend.docs.values()))["_source"]
+                row[field] = value
+                with self.assertRaisesRegex(RuntimeError, "invalid document authority readback"):
+                    self.sync.sync([self.item()], principal="agent-a")
+
     def test_rejects_unapproved_principal_and_invalid_item_before_mutation(self):
         with self.assertRaises(PermissionError):
             self.sync.sync([self.item()], principal="agent-b")
