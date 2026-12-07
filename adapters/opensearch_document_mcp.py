@@ -60,7 +60,7 @@ class OpenSearchDocumentMCPRegistration:
             raise PermissionError("source is not configured or granted")
         return principal, source, source_id
 
-    def register(self, server, *, invoke=None):
+    def register(self, server, *, invoke=None, read_sync_status=None):
         """Register ``source_documents`` and ``source_document`` on an MCP server.
 
         The authenticated principal is obtained per invocation, not captured at
@@ -93,12 +93,20 @@ class OpenSearchDocumentMCPRegistration:
 
             return bounded
 
+        readers = [source_documents, source_document]
+        if read_sync_status is not None:
+            def source_sync_status(source_id: str) -> dict[str, Any]:
+                """Read the current confirmed Git target for a source granted to this writer."""
+                principal, _, source_id = self._authorized_source(source_id)
+                return read_sync_status(principal, source_id)
+
+            readers.append(source_sync_status)
         return {reader.__name__: server.tool()(reader if invoke is None else wrap(reader, invoke))
-                for reader in (source_documents, source_document)}
+                for reader in readers}
 
 
 def register_opensearch_document_tools(
-    server, *, resolve_source, read_documents, read_document, current_principal, invoke=None
+    server, *, resolve_source, read_documents, read_document, current_principal, invoke=None, read_sync_status=None
 ):
     """Explicit app/CLI integration hook for authenticated OpenSearch readers.
 
@@ -111,4 +119,4 @@ def register_opensearch_document_tools(
     """
     return OpenSearchDocumentMCPRegistration(
         resolve_source, read_documents, read_document, current_principal
-    ).register(server, invoke=invoke)
+    ).register(server, invoke=invoke, read_sync_status=read_sync_status)

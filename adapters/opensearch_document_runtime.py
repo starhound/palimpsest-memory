@@ -195,7 +195,10 @@ class OpenSearchDocumentRuntime:
         namespace = _text(namespace, "namespace", 128)
         workspace = _text(workspace, "workspace", 128)
         self.scope = namespace, workspace
-        _fields(config, ("repositories", "sources"), ("list_limit", "sync_state_dir"))
+        _fields(config, ("repositories", "sources"), ("list_limit", "sync_state_dir", "expose_sync_status"))
+        self.expose_sync_status = config.get("expose_sync_status", False)
+        if type(self.expose_sync_status) is not bool or (self.expose_sync_status and "sync_state_dir" not in config):
+            raise ValueError("expose_sync_status must be boolean and requires sync_state_dir when enabled")
         self._sync_state_dir = None
         if "sync_state_dir" in config:
             state_path = Path(_text(config["sync_state_dir"], "sync state directory", 4096))
@@ -376,6 +379,14 @@ class OpenSearchDocumentRuntime:
             with maintain_git_sync(self._sync_state_dir, source.authority.backend.index, binding,
                                    history=checkpoint_history) as journal:
                 yield source, journal, binding
+
+    def read_sync_status(self, principal, source_id):
+        """Read the current durable Git confirmation, not live document state."""
+        with self._locked_sync_journal(principal, source_id) as (source, journal, _):
+            receipt = journal.completed_receipt()
+            source.authority.verify()
+            return {"source_id": source.handle.source_id,
+                    "confirmed_target_commit": receipt.target if receipt is not None else None}
 
     def read_sync_history(self, principal, source_id):
         """Return bounded verified plan receipts, not runs or live index contents.

@@ -123,7 +123,7 @@ class DocumentRuntimeTests(GitFixture):
         from palimpsest.security import AuthenticationError
         from tests.test_opensearch_authority import Embeddings, OpenSearchFixture
 
-        runtime = self.runtime()
+        runtime = self.runtime({**self.configured, 'expose_sync_status': True})
         runtime.initialize()
         (self.repo / 'note.txt').write_text('Synthetic project document', encoding='utf-8')
         first = self.snapshot()
@@ -135,13 +135,27 @@ class DocumentRuntimeTests(GitFixture):
             namespace, workspace = SCOPE
 
             def authenticate(self, token, *, workspace):
-                if workspace != SCOPE[1] or token not in {'granted', 'other'}:
+                if workspace != SCOPE[1] or token not in {'granted', 'other', 'writer'}:
                     raise AuthenticationError('unauthorized')
-                return replace(ACTOR, role='agent', principal_id=ACTOR.principal_id if token == 'granted' else 'other')
+                return replace(ACTOR, role='read-write' if token != 'granted' else 'agent',
+                               principal_id='other' if token == 'other' else ACTOR.principal_id)
 
         with self.assertRaisesRegex(ValueError, 'native credentials'):
             create_authority_app(store, AuthorityCredentials('r' * 32, 'w' * 32, SCOPE[1]), document_runtime=runtime)
-        app = create_authority_app(store, OpenSearchAuthorityCredentialAdapter(Registry()), document_runtime=runtime)
+        credentials = OpenSearchAuthorityCredentialAdapter(Registry())
+
+        def list_tools(client):
+            response = client.post('/mcp', headers={'Accept': 'application/json, text/event-stream',
+                'Authorization': 'Bearer writer'}, json={'jsonrpc': '2.0', 'id': 1, 'method': 'tools/list'})
+            self.assertEqual(response.status_code, 200)
+            return {tool['name']: tool for tool in response.json()['result']['tools']}
+
+        default_app = create_authority_app(store, credentials, document_runtime=self.runtime())
+        with TestClient(default_app, base_url='http://127.0.0.1:15301', client=('127.0.0.1', 45100)) as client:
+            default_tools = list_tools(client)
+            self.assertNotIn('source_sync_status', default_tools)
+
+        app = create_authority_app(store, credentials, document_runtime=runtime)
         with patch('sqlite3.connect', side_effect=AssertionError('no SQLite')), TestClient(
                 app, base_url='http://127.0.0.1:15301', client=('127.0.0.1', 45100)) as client:
             def call(name, token, **arguments):
@@ -150,6 +164,27 @@ class DocumentRuntimeTests(GitFixture):
                     'params': {'name': name, 'arguments': arguments}})
                 self.assertEqual(response.status_code, 200)
                 return response.json()['result']
+
+            status = 'source_sync_status'
+            tools = list_tools(client)
+            schema = tools.pop(status)['inputSchema']
+            self.assertEqual(tools, default_tools)
+            self.assertEqual(set(schema['properties']), {'source_id'})
+            self.assertEqual(schema['required'], ['source_id'])
+            calls = len(self.backend.calls)
+            for verb in ('source_sync', 'source_refresh_history', 'memory_source_refresh_history'):
+                self.assertTrue(call(verb, 'writer', source_id=SOURCE)['isError'])
+            for token in ('granted', 'other'):
+                self.assertTrue(call(status, token, source_id=SOURCE)['isError'])
+            self.assertTrue(call(status, 'writer', source_id=SOURCE, ref='HEAD')['isError'])
+            self.assertEqual(len(self.backend.calls), calls)
+            (slot,) = self.sync_state.glob('*.json')
+            before = slot.read_bytes()
+            self.assertEqual(call(status, 'writer', source_id=SOURCE)['structuredContent'],
+                             {'source_id': SOURCE, 'confirmed_target_commit': first})
+            self.assertEqual(slot.read_bytes(), before)
+            self.assertTrue(all(method == 'GET' and path in ('/', '')
+                                for _, method, path, _ in self.backend.calls[calls:]))
 
             calls = len(self.backend.calls)
             self.assertTrue(call('source_documents', 'other', source_id=SOURCE)['isError'])
@@ -161,8 +196,17 @@ class DocumentRuntimeTests(GitFixture):
             self.assertEqual(call('source_document', 'granted', source_id=SOURCE,
                                   document_id=ident)['structuredContent']['content'], 'Synthetic project document')
             (self.repo / 'note.txt').unlink()
-            self.snapshot(first)
-            self.runtime(self.config(self.index, indexed_commit=first)).sync_source(ACTOR, SOURCE)
+            second = self.snapshot(first)
+            maintainer = self.runtime(self.config(self.index, indexed_commit=first))
+            with patch('adapters.opensearch_document_runtime._DocumentAuthority.sync',
+                       side_effect=RuntimeError('interrupted')):
+                with self.assertRaisesRegex(RuntimeError, 'interrupted'):
+                    maintainer.sync_source(ACTOR, SOURCE, checkpoint_history=True)
+            self.assertEqual(call(status, 'writer', source_id=SOURCE)['structuredContent'],
+                             {'source_id': SOURCE, 'confirmed_target_commit': None})
+            maintainer.sync_source(ACTOR, SOURCE, checkpoint_history=True)
+            self.assertEqual(call(status, 'writer', source_id=SOURCE)['structuredContent'],
+                             {'source_id': SOURCE, 'confirmed_target_commit': second})
             self.assertTrue(call('source_document', 'granted', source_id=SOURCE, document_id=ident)['isError'])
 
     def test_cli_requires_native_registry_for_document_config(self):
@@ -884,7 +928,15 @@ class LiveDocumentRuntimeTests(GitFixture):
     def test_cli_initialization_and_operator_sync(self):
         import json
 
+        from starlette.testclient import TestClient
+
+        from adapters.opensearch_authority_mcp import create_authority_app
+        from adapters.opensearch_credential_integration import (
+            OpenSearchAuthorityCredentialAdapter,
+        )
+        from palimpsest.opensearch_authority import OpenSearchAuthority
         from palimpsest.opensearch_credentials import OpenSearchCredentialRegistry
+        from tests.test_opensearch_authority import Embeddings
 
         self.assertEqual(PORT, '19273')
         self.make_repo()
@@ -965,6 +1017,24 @@ class LiveDocumentRuntimeTests(GitFixture):
         receipts = cli(*read, token=owned['token'])
         self.assertEqual(receipts.returncode, 0, receipts.stderr)
         self.assertEqual(json.loads(receipts.stdout), {'source_id': SOURCE, 'completed': [expected]})
+        self.assertEqual(slot.read_bytes(), before)
+        self.assertEqual(document._request('GET', '/_count')['count'], 1)
+        cfg['expose_sync_status'] = True
+        authority = OpenSearchAuthority(backend, Embeddings(), *SCOPE)
+        return_app = create_authority_app(authority, OpenSearchAuthorityCredentialAdapter(registry),
+                                          document_runtime=OpenSearchDocumentRuntime(backend, *SCOPE, cfg))
+        with TestClient(return_app, base_url='http://127.0.0.1:15301', client=('127.0.0.1', 45100)) as client:
+            def read_status(token):
+                response = client.post('/mcp', headers={'Accept': 'application/json, text/event-stream',
+                    'Authorization': f'Bearer {token}'}, json={'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call',
+                    'params': {'name': 'source_sync_status', 'arguments': {'source_id': SOURCE}}})
+                self.assertEqual(response.status_code, 200)
+                return response.json()['result']
+
+            foreign = registry.provision('status-other', 'fixture', ACTOR.workspace, role='read-write')
+            self.assertTrue(read_status(foreign['token'])['isError'])
+            self.assertEqual(read_status(owned['token'])['structuredContent'],
+                             {'source_id': SOURCE, 'confirmed_target_commit': target})
         self.assertEqual(slot.read_bytes(), before)
         self.assertEqual(document._request('GET', '/_count')['count'], 1)
         (self.repo / 'cli.txt').unlink()

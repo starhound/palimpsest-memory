@@ -510,10 +510,12 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
                 except (AuthenticationError, PermissionError, ValueError, LookupError, RuntimeError, OSError):
                     raise ToolError('source or document unavailable') from None
 
+            expose_sync_status = getattr(document_runtime, 'expose_sync_status', False) is True
             register_opensearch_document_tools(
                 server, resolve_source=document_runtime.resolve_source,
                 read_documents=document_runtime.read_documents, read_document=document_runtime.read_document,
                 current_principal=current_principal, invoke=run_document_reader,
+                read_sync_status=document_runtime.read_sync_status if expose_sync_status else None,
             )
 
         from palimpsest.opensearch_retrieval_controls import OpenSearchRetrievalControls

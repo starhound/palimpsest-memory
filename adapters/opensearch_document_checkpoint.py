@@ -169,8 +169,11 @@ class _Journal:
         Pending work (including replay) hides the previous completion. This is
         not history or a claim that the live index still matches the plan.
         """
-        record = self.read()
-        if record is None or record.phase != "confirmed":
+        data = self._read_slot()
+        if data is None:
+            return None
+        record, _ = _decode_history(data, self.binding)
+        if record.phase != "confirmed":
             return None
         # A prior replace may be visible even if its directory fsync failed.
         os.fsync(self.directory)

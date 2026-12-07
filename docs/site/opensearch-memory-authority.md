@@ -764,6 +764,26 @@ bounded and reports `truncated` when it finds more candidates than the limit.
 Git sync is not exposed as a remote write tool. These tools do not make indexed
 documents part of ordinary memory recall.
 
+For the scoped OpenSearch HTTP MCP server, set `"expose_sync_status": true`
+explicitly in the JSON passed to `palimpsest-mcp-http --storage-backend opensearch
+--authority-document-config /path/to/documents.json --credential-registry-index credentials`.
+The setting defaults to false and requires `sync_state_dir` when true. It adds
+only `source_sync_status(source_id)`; the existing tool schemas are unchanged.
+The request's own native bearer credential must have the exact source grant and
+an `admin` or `read-write` role. The server does not substitute the offline
+sync token or elevate a read credential. No remote sync or history action is added.
+
+The response contains only `source_id` and `confirmed_target_commit`. The latter
+is the existing confirmed checkpoint's Git target, or null if no checkpoint is
+confirmed or a plan is pending (even if the journal retains older receipts).
+Trusted Python callers can read it directly via
+`OpenSearchDocumentRuntime.read_sync_status(principal, source_id)`; the opt-in
+controls MCP registration, not that Python method. The read checks index identity
+and uses the existing journal lock and durability checks. It may create a local
+lock file but does not rewrite the checkpoint, invoke Git, read documents, or
+refresh or mutate OpenSearch. The result is not live document state, refresh
+history, or evidence that document writes were atomic.
+
 ### Migration
 
 The current-record export writes to a dedicated export index. A separate
