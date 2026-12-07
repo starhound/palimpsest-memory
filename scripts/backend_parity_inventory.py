@@ -194,6 +194,8 @@ def _collect_authority_tools(*, opt_in=False):
         with tempfile.TemporaryDirectory() as repository:
             (Path(repository) / '.git').mkdir()
             document_runtime = OpenSearchDocumentRuntime(store.backend, *scope, {
+                'sync_state_dir': str(Path(repository) / 'sync-state'),
+                'expose_sync_status': True,
                 'repositories': {'fixture': repository}, 'sources': [{
                     'source_id': 'fixture', 'alias': 'fixture', 'ref': 'refs/heads/main',
                     'index': 'inventory-document', 'principal': {'principal_id': 'inventory',
@@ -207,6 +209,7 @@ def _collect_authority_tools(*, opt_in=False):
             'attribution_service': OpenSearchRetrievalAttribution(store, backend('inventory-attribution'), key=bytes(32)),
             'literal_bsc': OpenSearchLiteralBSC(OpenSearchAggregate(backend('inventory-bsc'), *scope), store),
             'document_runtime': document_runtime,
+            'enable_exact_revision_metadata': True,
         }
     app = create_authority_app(store, credentials, **options)
     server = app.state.authority_mcp_server
