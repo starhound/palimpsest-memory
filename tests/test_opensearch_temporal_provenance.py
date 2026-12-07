@@ -91,6 +91,28 @@ class SyntheticTemporalJoinTests(TemporalJoinChecks):
     def setUp(self):
         self.initialize(OpenSearchFixture(), RetrievalEvidenceFixture())
 
+    def test_historical_references_omit_owner_claims_and_stale_binding_cannot_read_body(self):
+        old = self.remember()
+        claims = {'visibility': 'private', 'owner_agent': 'claimed-agent',
+                  'owner_deployment': 'claimed-deployment'}
+        binding = {'source_id': old['id'], 'source_hash': self.source_hash(old), 'source_version': '1'}
+        appended = self.call('memory_evidence_append', {
+            'id': 'claimed', 'content': 'synthetic evidence body', 'source': 'fixture:claim',
+            'request_id': 'claimed', 'provenance_data': claims, **binding,
+        }, writer=True)
+        self.assertFalse(appended['isError'], appended)
+        saved = self.provenance._verified_row('claimed')['payload']['provenance']
+        self.assertEqual({key: saved[key] for key in claims}, claims)
+        self.correct(old)
+        graph = self.join([old], as_of=self.first)
+        self.assertEqual([edge['evidence']['id'] for edge in graph['edges']], ['claimed'])
+        for key, value in claims.items():
+            self.assertNotIn(key, repr(graph))
+            self.assertNotIn(value, repr(graph))
+        read = self.call('memory_evidence_read', {'id': 'claimed', **binding}, writer=True)
+        self.assertTrue(read['isError'], read)
+        self.assertNotIn('synthetic evidence body', repr(read))
+
     def test_scope_selectors_and_row_budget_checked_before_lookup(self):
         old = self.remember()
         with patch.object(self.provenance, '_recall_candidates') as lookup:
