@@ -118,10 +118,11 @@ def install(client, path=None, db=None, namespace=None, workspace=None, *, endpo
             try:
                 with tempfile.TemporaryDirectory(prefix='palimpsest-hermes-') as temporary:
                     assets = Path(temporary)
-                    for name, source in (('hermes_authority.py', PROJECT / 'adapters'),
-                                         ('hermes_authority_store.py', PROJECT / 'adapters'),
-                                         ('authority_client.py', PROJECT / 'palimpsest')):
-                        shutil.copyfile(source / name, assets / name)
+                    provider = PROJECT / 'integrations' / 'hermes'
+                    for source, name in ((provider / 'authority.py', 'hermes_authority.py'),
+                                         (provider / 'authority_store.py', 'hermes_authority_store.py'),
+                                         (PROJECT / 'palimpsest' / 'authority_client.py', 'authority_client.py')):
+                        shutil.copyfile(source, assets / name)
                     return install_hermes(home=home, endpoint=endpoint, namespace=namespace, workspace=workspace,
                                           read_token_file=read_token_file, write_token_file=write_token_file,
                                           assets=assets, executable=host_command or 'hermes')

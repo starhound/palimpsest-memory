@@ -40,7 +40,16 @@ FIXED_SOURCE = frozenset({
     "adapters/local_ui_assets/providers/gitlab.svg",
     "adapters/local_ui_assets/providers/google-drive.png",
     "adapters/local_ui_assets/providers/onedrive.svg",
+    "integrations/__init__.py", "integrations/README.md",
+    "integrations/hermes/__init__.py", "integrations/hermes/README.md",
+    "integrations/hermes/authority.py", "integrations/hermes/authority_store.py",
+    "integrations/hermes/setup.py", "integrations/hermes/patch.py",
+    "integrations/hermes/data/hermes-memory-provider-store-a428f534.patch",
+    "integrations/opencode/__init__.py", "integrations/opencode/config.py", "integrations/opencode/README.md",
+    "integrations/claude_code/__init__.py", "integrations/claude_code/config.py", "integrations/claude_code/README.md",
+    "integrations/codex/__init__.py", "integrations/codex/config.py", "integrations/codex/README.md",
     "integrations/openclaw/README.md",
+    "integrations/openclaw/__init__.py", "integrations/openclaw/setup.py",
     "integrations/openclaw/index.js",
     "integrations/openclaw/lib/authority.js",
     "integrations/openclaw/lib/config.js",
@@ -51,7 +60,6 @@ FIXED_SOURCE = frozenset({
     "integrations/openclaw/openclaw.plugin.json",
     "integrations/openclaw/package.json",
     "palimpsest/data/coding_corpus.json",
-    "palimpsest/data/hermes-memory-provider-store-a428f534.patch",
     "palimpsest/data/service-extensions-v1.json",
     "palimpsest/data/store-legacy-predecessors.json",
     "palimpsest/data/store-legacy-v2-reconstruction-v1.json",
@@ -198,8 +206,20 @@ import adapters.palimpsest_mcp_http as mcp_http
 import contracts
 import palimpsest.cli as cli
 import palimpsest.service as engine
+from integrations.hermes.patch import PATCH
+from integrations.hermes import setup as hermes_setup
+from integrations.openclaw import setup as openclaw_setup
+import palimpsest.hermes_setup as legacy_hermes_setup
+import palimpsest.openclaw_setup as legacy_openclaw_setup
+from palimpsest.client_setup import config_path
 
-for module in (ui, mcp, mcp_http, contracts, cli):
+assert hermes_setup is legacy_hermes_setup
+assert openclaw_setup is legacy_openclaw_setup
+assert PATCH.is_file() and PATCH.is_relative_to(target / 'integrations' / 'hermes')
+for host in ('claude', 'codex', 'opencode'):
+    assert config_path(host)
+
+for module in (ui, mcp, mcp_http, contracts, cli, engine, hermes_setup, openclaw_setup):
     if not Path(module.__file__).resolve().is_relative_to(target):
         raise RuntimeError(f'not imported from the artifact: {module.__file__}')
 dist = distribution('palimpsest-memory')

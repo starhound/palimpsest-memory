@@ -58,9 +58,19 @@ class RetirementInventoryTests(unittest.TestCase):
                 self.assertFalse((ROOT / rel).exists(), f'{rel} must be removed')
 
     def test_packaging_has_no_upstream_extras_or_bridge_data(self):
+        try:
+            import tomllib
+        except ModuleNotFoundError:
+            import tomli as tomllib
+
         text = (ROOT / 'pyproject.toml').read_text()
-        for marker in ('langfuse', 'mem0ai', 'qdrant-client', 'graphiti-core', 'neo4j', 'integrations =', '*.cjs', 'promptfoo'):
+        for marker in ('langfuse', 'mem0ai', 'qdrant-client', 'graphiti-core', 'neo4j', '*.cjs', 'promptfoo'):
             self.assertNotIn(marker, text, marker)
+        manifest = tomllib.loads(text)
+        # The first-party directory index is documentation, not the retired JS bridge.
+        packages = manifest['tool']['setuptools']
+        self.assertEqual(packages['package-data'].get('integrations', []), ['README.md'])
+        self.assertNotIn('integrations.node', packages['packages'])
         self.assertRegex(text, r'(?m)^version = "\d+\.\d+\.\d+"$')
 
     def test_ci_and_container_do_not_install_upstream_runtimes(self):
