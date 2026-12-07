@@ -96,7 +96,7 @@ async function stopFixture(fixture){
    const baselineVisibleLinks=Number(await canvas.getAttribute('data-visible-links'));
    assert(baselineLinks>=2,'verified memory has stored entity and provenance edges');
    await panel.locator('.atlas-relation-filter button').filter({hasText:'tagged entity'}).first().click();
-   await page.waitForFunction(()=>Number(document.querySelector('.whole-stage canvas').dataset.visibleLinks)<Number(document.querySelector('.whole-stage canvas').dataset.availableLinks));
+   await page.waitForFunction(baseline=>Number(document.querySelector('.whole-stage canvas')?.dataset.visibleLinks)!==baseline,baselineVisibleLinks);
    assert.equal(Number(await canvas.getAttribute('data-available-links')),baselineLinks,'relation filter leaves eligible graph count intact');
    assert(Number(await canvas.getAttribute('data-visible-links'))<baselineVisibleLinks,'relation filter also changes sphere edges');
    assert(await page.getByRole('button',{name:/Relationship union/}).count());
