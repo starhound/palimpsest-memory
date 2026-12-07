@@ -590,6 +590,40 @@ The transport-independent `OpenSearchService` likewise requires explicit
 both dispatch spellings return `unknown_operation` for an authorized principal.
 This service does not register a JSON HTTP listener.
 
+### Historical and interval evidence references: parity blocked
+
+Point and interval selectors choose memory revisions; they do not authorize
+returning evidence IDs for those revisions. Native MCP deliberately attaches
+`source_provenance` only for current recall in `adapters/opensearch_authority_mcp.py`.
+The internal `OpenSearchProvenance._recall_temporal_graph`
+checks exact revision and content digest against retained memory and checks
+present-day evidence status. It does not establish which callers may learn
+that an evidence reference exists. The MCP regression
+`test_mcp_withholds_exact_retained_evidence_without_visibility_policy` covers
+both point and interval recall, even when the internal join finds an exact match.
+
+SQLite has no equivalent authoritative evidence-to-revision binding.
+`contracts/operations.py` accepts temporal selectors for recall but only
+memory IDs and a relation for evidence links, alongside caller-supplied
+provenance. SQLite's `MemoryImprovements.evidence_append` stores links keyed by
+`(evidence_id, memory_id, relation)`, with no bound revision or content digest.
+A correction does not make an ID-only link proof of a predecessor binding, and
+caller metadata cannot supply that proof. SQLite's temporal search paths do not
+establish evidence visibility either.
+
+A shared contract needs an authority-attested revision binding at write time
+and a read policy for reference visibility, including who can see an ID after
+correction, expiry, forget, or evidence revocation. Existing ID-only links
+must not be attributed to past revisions by inference. The SQLite link key
+starts with `evidence_id`, not `memory_id`; adding a `LIMIT` to a reverse
+lookup would bound the returned rows, not the work. A future implementation
+needs an indexed scoped revision lookup, a fixed discovery budget with an
+overflow signal, and tests that verify the read plan and fail-closed behavior.
+Native discovery already caps candidates with a sentinel hit in
+`OpenSearchProvenance._recall_candidates`; it budgets by source ID, so
+other revisions can consume that budget. Do not attach the current graph to
+historical results or expose the internal temporal join as a fallback.
+
 ### Strict policy for linked literal BSC projections
 
 Start the OpenSearch MCP authority with `--authority-literal-bsc-index`,
