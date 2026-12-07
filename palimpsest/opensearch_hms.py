@@ -137,8 +137,10 @@ class OpenSearchBSC:
             return None
         return row, binding, value_vector
 
+    _candidate_limit = min(MAX_CANDIDATES, 20)
+
     def _candidates(self, query, *, prefetch):
-        return self.authority.search(query, min(MAX_CANDIDATES, 20), prefetch=prefetch)
+        return self.authority.search(query, self._candidate_limit, prefetch=prefetch)
 
     def _still_current(self, rows):
         current = []
@@ -185,6 +187,7 @@ class OpenSearchBSC:
         results = self._still_current(results)
         values = {r["value"] for r in results}
         return {"results": results[:limit], "observed_result_count": len(results),
+                "version": ASSOCIATION_VERSION, "candidate_limit": self._candidate_limit,
                 "omitted_result_count": max(0, len(results)-limit),
                 "observed_value_count": len(values),
                 "value_ambiguity": "observed_multiple" if len(values)>1 else "not_observed",
@@ -222,6 +225,7 @@ class OpenSearchBSC:
             by_position.setdefault(row["position"], set()).add(row["value"])
         positions = sorted(by_position)
         return {"results": results[:limit], "observed_result_count": len(results),
+                "version": SEQUENCE_VERSION, "candidate_limit": self._candidate_limit,
                 "omitted_result_count": max(0, len(results)-limit),
                 "observed_positions": positions,
                 "missing_interior_positions": [p for p in range(positions[0], positions[-1]) if p not in by_position] if positions else [],

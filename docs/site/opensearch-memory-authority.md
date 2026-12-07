@@ -885,6 +885,10 @@ again before expecting its new revision in structured recall. The separate
 `-bsc` index stores derived bindings and digests, not literal role fields.
 Its credentials and index settings must allow explicit creation and writes.
 Suppression of stale or forgotten sources does not erase derived vectors.
+Both recall packets report the literal contract `version` and the configured
+`candidate_limit` (20 for native OpenSearch, 64 for SQLite). The shared fields
+do not imply identical candidate discovery, projection requirements, or
+exhaustive results.
 
 ### Optional evidence index
 
