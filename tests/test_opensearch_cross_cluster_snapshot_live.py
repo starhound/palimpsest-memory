@@ -23,6 +23,61 @@ from tests.opensearch_cross_cluster_fixture import CrossClusterFixture
 from tests.test_opensearch_authority import Embeddings
 
 
+def _assert_nested_revision_hit(case, response, index, ident, revision):
+    case.assertIs(response['timed_out'], False)
+    shards = response['_shards']
+    for counter in ('total', 'successful', 'skipped', 'failed'):
+        case.assertIs(type(shards[counter]), int, counter)
+    case.assertGreater(shards['total'], 0)
+    case.assertEqual(shards['successful'], shards['total'])
+    case.assertEqual(shards['skipped'], 0)
+    case.assertEqual(shards['failed'], 0)
+
+    parents = response['hits']['hits']
+    case.assertEqual(len(parents), 1)
+    parent = parents[0]
+    children = parent['inner_hits']['matched_revision']['hits']['hits']
+    case.assertEqual(len(children), 1)
+    child = children[0]
+    for hit in (parent, child):
+        case.assertEqual((hit['_index'], hit['_id']), (index, ident))
+    case.assertEqual(child['_nested']['field'], 'temporal_history')
+    revisions = child['fields']['temporal_history.revision']
+    case.assertEqual(revisions, [revision])
+    case.assertIs(type(revisions[0]), int)
+    # Lucene cosine scores identical vectors as 1.0 and orthogonal vectors as 0.5.
+    score = child['_score']
+    case.assertIn(type(score), (int, float))
+    case.assertAlmostEqual(score, 1.0, places=6)
+
+
+class NestedRevisionResponseTests(unittest.TestCase):
+    def test_rejects_same_parent_with_wrong_child_or_score_and_incomplete_shards(self):
+        shards = {'total': 1, 'successful': 1, 'skipped': 0, 'failed': 0}
+        child = {'_index': 'restored', '_id': 'record', '_nested': {'field': 'temporal_history', 'offset': 1},
+                 '_score': 1.0, 'fields': {'temporal_history.revision': [2]}}
+        parent = {'_index': 'restored', '_id': 'record',
+                  'inner_hits': {'matched_revision': {'hits': {'hits': [child]}}}}
+        response = {'timed_out': False, '_shards': shards, 'hits': {'hits': [parent]}}
+        _assert_nested_revision_hit(self, response, 'restored', 'record', 2)
+
+        for target, key, value in (
+            (child, 'fields', {'temporal_history.revision': [1]}),
+            (child, 'fields', {'temporal_history.revision': [3]}),
+            (child, '_score', 0.5),
+            (response, 'timed_out', True),
+            (shards, 'total', 2),
+            (shards, 'total', 1.0),
+            (shards, 'successful', True),
+            (shards, 'skipped', 1),
+            (shards, 'failed', False),
+            (shards, 'failed', 1),
+        ):
+            with self.subTest(key=key, value=value), patch.dict(target, {key: value}):
+                with self.assertRaises(AssertionError):
+                    _assert_nested_revision_hit(self, response, 'restored', 'record', 2)
+
+
 @unittest.skipUnless(os.environ.get('PALIMPSEST_TEST_OPENSEARCH_CROSS_CLUSTER') == '1',
                      'requires explicit opt-in to disposable cross-cluster restore')
 class CrossClusterSnapshotTests(unittest.TestCase):
@@ -78,6 +133,23 @@ class CrossClusterSnapshotTests(unittest.TestCase):
         self.assertEqual(restored.inspect(ident), expected_row)
         self.assertEqual(correction_history(restored, ident), expected_history)
         self.assertEqual(restored.browse()['results'], [acknowledged])
+        # Isolate candidate discovery from temporal reranking: neither the
+        # tip vector nor lexical matching can satisfy this nested-only query.
+        # Reverse the probe for a same-parent negative control: the Orchid
+        # vector must select revision 1, not revision 2 or the Orchid tip.
+        for query, revision in (('Steel Otter archive', 2), ('Copper Orchid charter', 1)):
+            with self.subTest(nested_query=query):
+                nested_hits = restored.backend._request('POST', '/_search?allow_partial_search_results=false', {
+                    'size': 3, '_source': False, 'query': {'nested': {
+                        'path': 'temporal_history', 'query': {'knn': {'temporal_history.vector': {
+                            'vector': restored._vector(query), 'k': 3,
+                            'filter': {'bool': {'filter': restored._active_filters()}},
+                        }}},
+                        'inner_hits': {'name': 'matched_revision', '_source': False,
+                                       'fields': ['temporal_history.revision']},
+                    }},
+                })
+                _assert_nested_revision_hit(self, nested_hits, restored.backend.index, ident, revision)
         for when, query, revision in (
             (start, 'Copper Orchid charter', original),
             (first_edit, 'Steel Otter archive', middle),
