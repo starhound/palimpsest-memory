@@ -274,8 +274,16 @@ class CandidateToolTests(unittest.TestCase):
                 provider.sync_turn(proposal, '', session_id='session')
             self.assertEqual(calls, [])
             self.assertEqual(self.capture_docs(), {})
+            provider.initialize('previous-session', hermes_home='synthetic-home', platform='cli', agent_context='primary')
             provider.initialize('session', hermes_home='synthetic-home', platform='cli', agent_context='primary')
+            # A delayed callback from a previous session must not borrow the current route.
+            for callback_session in ('previous-session', '', 'unrelated-session'):
+                provider.sync_turn(proposal, '', session_id=callback_session)
+            self.assertEqual(calls, [])
+            self.assertEqual(self.capture_docs(), {})
             provider.sync_turn(proposal, '', session_id='session')
+            provider.shutdown()
+            provider.sync_turn('Remember that I prefer synthetic coffee.', '', session_id='session')
 
         self.assertEqual([(tool, token) for tool, _, token in calls],
                          [('capture_consent_inspect', 'w'), ('candidate_capture_automatic', 'w')])

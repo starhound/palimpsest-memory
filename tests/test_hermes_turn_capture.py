@@ -1,8 +1,11 @@
 import importlib.util
+import json
 import sys
 import types
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Event
 from unittest.mock import Mock, patch
 
 
@@ -38,6 +41,244 @@ def load_provider():
     with patch.dict(sys.modules, targets):
         spec.loader.exec_module(module)
     return module
+
+
+class RecallLifecycleTests(unittest.TestCase):
+    def setUp(self):
+        module = load_provider()
+        self.provider = module.PalimpsestProvider()
+        self.old, self.new = Mock(), Mock()
+        self.provider._probe = lambda home: (types.SimpleNamespace(
+            scope=home.name, write_token_file=None), "")
+        self.build = Mock(side_effect={"old": self.old, "new": self.new}.__getitem__)
+        self.enterContext(patch.object(module, "build_authority_client",
+                                       lambda settings: self.build(settings.scope)))
+        self.enterContext(patch.object(module, "_host_trivial", return_value=False))
+        self.enterContext(patch.dict(sys.modules, {
+            "tools.threat_patterns": types.SimpleNamespace(scan_for_threats=lambda *a, **kw: []),
+        }))
+        self.bind("old")
+
+    def bind(self, scope):
+        self.provider.initialize(scope, hermes_home=scope)
+
+    def recall(self):
+        return self.provider.prefetch("synthetic query", session_id="same")
+
+    def run_race(self, method, blocked, transition, *, start=None):
+        entered, release = Event(), Event()
+
+        def pause(*args):
+            entered.set()
+            if not release.wait(5):
+                raise AssertionError("barrier timed out")
+            return blocked(*args)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            method.side_effect = pause
+            old = pool.submit(start or self.recall)
+            try:
+                self.assertTrue(entered.wait(5))
+                pool.submit(transition).result(timeout=5)
+            finally:
+                release.set()
+            return old.result(timeout=5)
+
+    def test_old_health_cannot_verify_replacement(self):
+        def replace():
+            self.bind("new")
+            self.new.health.side_effect = RuntimeError("wrong scope")
+
+        self.run_race(self.old.health, lambda: None, replace)
+        self.assertEqual(self.recall(), "")
+        self.new.health.assert_called_once_with()
+        self.new.call.assert_not_called()
+        self.old.call.assert_not_called()
+
+    def test_shutdown_recall_does_not_rebuild(self):
+        self.run_race(self.old.health, lambda: None, self.provider.shutdown)
+        self.assertEqual(self.recall(), "")
+        self.build.assert_called_once_with("old")
+        self.old.call.assert_not_called()
+        self.assertIsNone(self.provider._client)
+        self.assertFalse(self.provider._scope_verified)
+
+    def test_admitted_failure_cannot_overwrite_new_recall_status(self):
+        def fail(*args):
+            raise RuntimeError("old request failed")
+
+        def replace_and_recall():
+            self.bind("new")
+            self.new.call.return_value = {"results": [{"id": "new", "content": "new scope"}]}
+            self.assertIn("new scope", self.recall())
+
+        self.run_race(self.old.call, fail, replace_and_recall)
+        self.old.call.assert_called_once()
+        self.new.health.assert_called_once_with()
+        self.assertEqual(self.provider.recall_status(), ("Palimpsest", 1))
+
+
+    def explicit_recall(self):
+        return json.loads(self.provider.handle_tool_call(
+            "palimpsest_recall", {"query": " synthetic query ", "limit": 1}))
+
+    def test_successful_explicit_recall_cannot_publish_after_rebind(self):
+        current = {"id": "new", "content": "new scope", "revision": 2, "source": ""}
+
+        def replace_and_recall():
+            self.bind("new")
+            self.new.call.return_value = {"results": [current]}
+            self.assertIn("new scope", self.recall())
+            self.assertEqual(self.explicit_recall(), {
+                "results": [current], "count": 1, "retrieval_status": "supported",
+            })
+
+        self.check_stale_explicit_recall(replace_and_recall)
+        self.new.health.assert_called_once_with()
+        self.new.call.assert_called_with("memory_search_hybrid", {"query": "synthetic query", "limit": 1})
+        self.assertEqual(self.provider.recall_status(), ("Palimpsest", 1))
+
+    def test_successful_explicit_recall_cannot_publish_after_shutdown(self):
+        self.check_stale_explicit_recall(self.provider.shutdown)
+        self.assertEqual(self.explicit_recall()["results"], [])
+        self.build.assert_called_once_with("old")
+        self.assertEqual(self.provider.recall_status(), ("Palimpsest", 0))
+        self.assertIsNone(self.provider._client)
+        self.assertFalse(self.provider._scope_verified)
+
+    def check_stale_explicit_recall(self, transition):
+        result = self.run_race(
+            self.old.call,
+            lambda *_: {"results": [{"id": "old", "content": "old scope", "revision": 1}]},
+            transition, start=self.explicit_recall,
+        )
+        self.old.call.assert_called_once_with("memory_search_hybrid", {"query": "synthetic query", "limit": 1})
+        self.assertEqual(result, {
+            "error": "Palimpsest recall is unavailable for this profile", "results": [], "count": 0,
+        })
+
+
+class CaptureLifecycleTests(unittest.TestCase):
+    def setUp(self):
+        module = load_provider()
+        self.provider = module.PalimpsestProvider()
+        self.provider._probe = lambda home: (types.SimpleNamespace(write_token_file=True, home=home), "")
+        self.entered, self.release = Event(), Event()
+        self.calls = []
+        self.builder = Mock(side_effect=lambda client: self.hook(client))
+        self.enterContext(patch.object(module, "_build_turn_capture", self.builder))
+        self.enterContext(patch.object(module, "build_authority_client", lambda settings: settings.home.name))
+
+    def hook(self, client):
+        return lambda session, *_: self.calls.append((client, session))
+
+    def bind(self, session):
+        self.provider.initialize(session, hermes_home=session, platform="cli", agent_context="primary")
+
+    def sync(self, session):
+        self.provider.sync_turn("synthetic turn", "", session_id=session)
+
+    def pause(self):
+        self.entered.set()
+        if not self.release.wait(5):
+            raise TimeoutError("test did not release barrier")
+
+    def test_shutdown_invalidates_initializer_before_publication(self):
+        self.check_stale_initializer(rebind=False)
+
+    def test_rebind_invalidates_initializer_before_publication(self):
+        self.check_stale_initializer(rebind=True)
+
+    def check_stale_initializer(self, *, rebind):
+        def build(client):
+            if client == "old":
+                self.pause()
+            return self.hook(client)
+
+        self.builder.side_effect = build
+        self.bind("previous")
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            stale = pool.submit(self.bind, "old")
+            try:
+                self.assertTrue(self.entered.wait(5))
+                self.assertFalse(pool.submit(self.provider.is_available).result(timeout=5))
+                self.assertEqual(self.provider.unavailable_reason(), "Palimpsest authority is initializing.")
+                transition = (lambda: self.bind("new")) if rebind else self.provider.shutdown
+                pool.submit(transition).result(timeout=5)
+            finally:
+                self.release.set()
+            stale.result(timeout=5)
+        self.sync("old")
+        self.sync("new")
+        self.assertEqual(self.calls, [("new", "new")] if rebind else [])
+
+    def test_store_fallback_only_when_configuration_is_missing(self):
+        module = load_provider()
+        provider = module.PalimpsestProvider()
+        options = dict(hermes_home="synthetic", memory_char_limit=100, user_char_limit=100,
+                       memory_enabled=True, user_profile_enabled=True)
+        with patch.object(module, "load_authority_settings", return_value=None) as load:
+            with self.assertLogs(module.log, level="WARNING"):
+                self.assertIsNone(provider.create_memory_store(**options))
+            load.side_effect = module.AuthorityConfigError("invalid authority configuration")
+            with self.assertRaisesRegex(module.AuthorityConfigError, "invalid authority configuration"):
+                provider.create_memory_store(**options)
+
+    def test_stale_availability_probe_cannot_publish_after_transition(self):
+        for rebind in (True, False):
+            for old_available in (True, False):
+                with self.subTest(rebind=rebind, old_available=old_available):
+                    self.entered.clear()
+                    self.release.clear()
+                    original_probe = self.provider._probe
+                    self.bind("old")
+
+                    def probe(home, original_probe=original_probe, old_available=old_available):
+                        if home.name == "old":
+                            self.pause()
+                            return original_probe(home) if old_available else (None, "old profile error")
+                        return None, "new profile error"
+
+                    with patch.object(self.provider, "_probe", probe), ThreadPoolExecutor(max_workers=2) as pool:
+                        stale = pool.submit(self.provider.is_available)
+                        try:
+                            self.assertTrue(self.entered.wait(5))
+                            transition = (lambda: self.bind("new")) if rebind else self.provider.shutdown
+                            pool.submit(transition).result(timeout=5)
+                            expected = (
+                                "Palimpsest has no usable authority configuration for this profile: new profile error"
+                                if rebind else "Palimpsest authority is shut down."
+                            )
+                        finally:
+                            self.release.set()
+                        available = stale.result(timeout=5)
+                    self.assertEqual(self.provider.unavailable_reason(), expected)
+                    self.assertFalse(available)
+
+    def test_admitted_callback_finishes_on_old_binding_but_later_callbacks_cannot(self):
+        def build(client):
+            def capture(session, *_):
+                if client == "old":
+                    self.pause()
+                self.calls.append((client, session))
+            return capture
+
+        self.builder.side_effect = build
+        self.bind("old")
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            admitted = pool.submit(self.sync, "old")
+            try:
+                self.assertTrue(self.entered.wait(5))
+                pool.submit(self.provider.shutdown).result(timeout=5)
+                pool.submit(self.sync, "old").result(timeout=5)
+                pool.submit(self.bind, "new").result(timeout=5)
+                pool.submit(self.sync, "old").result(timeout=5)
+                pool.submit(self.sync, "new").result(timeout=5)
+                self.assertEqual(self.calls, [("new", "new")])
+            finally:
+                self.release.set()
+            admitted.result(timeout=5)
+        self.assertEqual(self.calls, [("new", "new"), ("old", "old")])
 
 
 class TurnCaptureTests(unittest.TestCase):

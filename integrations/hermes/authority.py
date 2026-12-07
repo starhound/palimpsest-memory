@@ -234,15 +234,32 @@ class PalimpsestProvider(MemoryProvider):
     def __init__(self, *, turn_capture_hook=None) -> None:
         self._injected_turn_capture_hook = turn_capture_hook
         self._turn_capture_hook = turn_capture_hook
+        self._capture_lock = threading.Lock()
+        self._capture_generation = 0
         self._home: Path | None = None
         self._settings: AuthoritySettings | None = None
         self._settings_error = ""
         self._available = False
+        self._availability_blocked = ""
         self._client = None
         self._scope_verified = False
         self._last_count = 0
         self._recall_cache: dict[str, tuple[str, str, int]] = {}
-        self._recall_lock = threading.Lock()
+
+    def _invalidate_binding(self, reason: str) -> int:
+        """Reset binding state under the lifecycle lock and reserve a generation."""
+        self._capture_generation += 1
+        self._home = None
+        self._settings = None
+        self._settings_error = ""
+        self._available = False
+        self._availability_blocked = reason
+        self._turn_capture_hook = None
+        self._client = None
+        self._scope_verified = False
+        self._last_count = 0
+        self._recall_cache.clear()
+        return self._capture_generation
 
     @property
     def name(self) -> str:
@@ -250,12 +267,12 @@ class PalimpsestProvider(MemoryProvider):
 
     # -- availability -------------------------------------------------------
 
-    def _probe(self, hermes_home: str | Path | None = None):
+    def _probe(self, hermes_home: str | Path | None):
         """``(settings, reason)``; validated configuration and readable credentials only.
 
         No network call: this gates activation and runs during plugin discovery.
         """
-        home = hermes_home if hermes_home is not None else self._home
+        home = hermes_home
         if home is None:
             try:
                 from hermes_constants import get_hermes_home
@@ -277,42 +294,73 @@ class PalimpsestProvider(MemoryProvider):
                           f"({type(exc).__name__})")
 
     def is_available(self) -> bool:
-        settings, reason = self._probe()
-        self._settings_error = reason
-        self._available = settings is not None
-        return self._available
+        with self._capture_lock:
+            if self._availability_blocked:
+                return False
+            generation, home = self._capture_generation, self._home
+        settings, reason = self._probe(home)
+        with self._capture_lock:
+            if generation == self._capture_generation:
+                self._settings_error = reason
+                self._available = settings is not None
+            return self._available
 
     def unavailable_reason(self) -> str:
-        if self._available:
+        with self._capture_lock:
+            available, error, home = self._available, self._settings_error, self._home
+            blocked = self._availability_blocked
+        if blocked:
+            return blocked
+        if available:
             return ""
-        if self._settings_error:
+        if error:
             return (f"Palimpsest has no usable authority configuration for this profile: "
-                    f"{self._settings_error}")
+                    f"{error}")
         return ("Palimpsest authority is not installed for this profile (expected "
-                f"{authority_config_path(self._home) if self._home else 'authority.json'} "
+                f"{authority_config_path(home) if home else 'authority.json'} "
                 "with owner-only token files).")
 
     def initialize(self, session_id: str, **kwargs) -> None:
-        home = kwargs.get("hermes_home")
-        self._home = Path(home) if home else None
-        self._settings, self._settings_error = self._probe(self._home)
-        self._available = self._settings is not None
-        self._client = None
-        self._scope_verified = False
-        self._turn_capture_hook = self._injected_turn_capture_hook
+        with self._capture_lock:
+            generation = self._invalidate_binding("Palimpsest authority is initializing.")
+
+        profile_home = kwargs.get("hermes_home")
+        home = Path(profile_home) if profile_home else None
+        settings, settings_error = self._probe(home)
+        client = None
+        hook = self._injected_turn_capture_hook
         try:
-            if self._settings is not None:
-                self._client = build_authority_client(self._settings)
+            if settings is not None:
+                client = build_authority_client(settings)
         except AuthorityConfigError as exc:
-            self._settings, self._settings_error, self._available = None, str(exc), False
-        if (self._turn_capture_hook is None and home and self._client is not None
-                and self._settings is not None and self._settings.write_token_file is not None
+            settings, settings_error = None, str(exc)
+        if (hook is None and home and client is not None
+                and settings is not None and settings.write_token_file is not None
                 and kwargs.get("platform") == "cli" and kwargs.get("agent_context") == "primary"
-                and not kwargs.get("parent_session_id")):
+                and not kwargs.get("parent_session_id") and session_id):
             try:
-                self._turn_capture_hook = _build_turn_capture(self._client)
+                capture = _build_turn_capture(client)
+
+                def capture_initialized_session(callback_session_id, user_content, assistant_content):
+                    # A queued completion from another session cannot borrow this binding.
+                    if callback_session_id == session_id:
+                        return capture(callback_session_id, user_content, assistant_content)
+                    return None
+
+                hook = capture_initialized_session
             except Exception as exc:
                 log.debug("Palimpsest turn capture startup unavailable (%s)", type(exc).__name__)
+
+        with self._capture_lock:
+            # Construction is outside the lock; only the current initializer may publish.
+            if generation != self._capture_generation:
+                return
+            self._home = home
+            self._settings, self._settings_error = settings, settings_error
+            self._available = settings is not None
+            self._availability_blocked = ""
+            self._client = client
+            self._turn_capture_hook = hook
 
     # -- store ownership ----------------------------------------------------
 
@@ -341,7 +389,7 @@ class PalimpsestProvider(MemoryProvider):
 
     # -- recall -------------------------------------------------------------
 
-    def _authority(self):
+    def _authority(self, generation: int):
         """The client bound by ``initialize()``, with its exact scope proven before use.
 
         Deliberately no implicit re-probe: a call must never bind a profile the instance was
@@ -351,26 +399,29 @@ class PalimpsestProvider(MemoryProvider):
         prove them is not used, so a mis-scoped profile never searches another scope or a
         write-role credential.
         """
-        if self._client is None and self._settings is not None:
-            try:
-                self._client = build_authority_client(self._settings)
-            except AuthorityConfigError:
+        with self._capture_lock:
+            if generation != self._capture_generation or self._client is None:
                 return None
-        if self._client is None:
+            client = self._client
+            if self._scope_verified:
+                return client
+        try:
+            client.health()
+        except TRANSPORT_ERRORS as exc:
+            log.debug("Palimpsest recall authority scope was not confirmed (%s)",
+                      type(exc).__name__)
             return None
-        if not self._scope_verified:
-            try:
-                self._client.health()
-            except TRANSPORT_ERRORS as exc:
-                log.debug("Palimpsest recall authority scope was not confirmed (%s)",
-                          type(exc).__name__)
+        with self._capture_lock:
+            if generation != self._capture_generation or client is not self._client:
                 return None
             self._scope_verified = True
-        return self._client
+            # Returning the snapshot admits the search. A later transition cannot
+            # cancel it, but it can prevent publication into the new binding.
+            return client
 
-    def _recall(self, query: str) -> tuple[str, int]:
+    def _recall(self, query: str, generation: int) -> tuple[str, int]:
         """Bounded recall: formatted prompt text and how many memories it carries."""
-        client = self._authority()
+        client = self._authority(generation)
         if client is None:
             return "", 0
         try:
@@ -411,34 +462,43 @@ class PalimpsestProvider(MemoryProvider):
 
     def prefetch(self, query: str, *, session_id: str = "") -> str:
         """Recall context for this turn, or "" when the prompt carries no signal."""
-        self._last_count = 0
-        if not query or _host_trivial(query):
-            return ""
-        key = self._cache_key(session_id)
-        cached_query = cached_text = ""
-        cached_count = 0
-        with self._recall_lock:
-            cached = self._recall_cache.pop(key, None)
-        if cached is not None:
-            cached_query, cached_text, cached_count = cached
-        if cached_query == query and cached_text:
-            self._last_count = cached_count
-            return cached_text
-        text, count = self._recall(query)
-        self._last_count = count
-        return text
+        with self._capture_lock:
+            generation = self._capture_generation
+        trivial = not query or _host_trivial(query)
+        with self._capture_lock:
+            if generation != self._capture_generation:
+                return ""
+            self._last_count = 0
+            if trivial:
+                return ""
+            cached = self._recall_cache.pop(self._cache_key(session_id), None)
+            if cached is not None and cached[0] == query:
+                _, text, self._last_count = cached
+                return text
+        text, count = self._recall(query, generation)
+        with self._capture_lock:
+            if generation != self._capture_generation:
+                return ""
+            self._last_count = count
+            return text
 
     def queue_prefetch(self, query: str, *, session_id: str = "") -> None:
         """Warm the next turn's recall in the background under this profile's context."""
+        with self._capture_lock:
+            generation = self._capture_generation
+            if self._client is None:
+                return
         if not query or _host_trivial(query):
             return
         key = self._cache_key(session_id)
 
         def _work() -> None:
-            text, count = self._recall(query)
+            text, count = self._recall(query, generation)
             if not text:
                 return
-            with self._recall_lock:
+            with self._capture_lock:
+                if generation != self._capture_generation:
+                    return
                 self._recall_cache[key] = (query, text, count)
                 if len(self._recall_cache) > RECALL_CACHE_SIZE:
                     self._recall_cache.pop(next(iter(self._recall_cache)))
@@ -446,7 +506,9 @@ class PalimpsestProvider(MemoryProvider):
         spawn_context_thread(_work, name="palimpsest-prefetch").start()
 
     def recall_status(self):
-        return RecallStatus("Palimpsest", self._last_count)
+        with self._capture_lock:
+            count = self._last_count
+        return RecallStatus("Palimpsest", count)
 
     # -- tools --------------------------------------------------------------
 
@@ -478,7 +540,9 @@ class PalimpsestProvider(MemoryProvider):
             return json.dumps({"error": "query is required"})
         if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= MAX_RECALL_ROWS:
             return json.dumps({"error": f"limit must be 1 through {MAX_RECALL_ROWS}"})
-        client = self._authority()
+        with self._capture_lock:
+            generation = self._capture_generation
+        client = self._authority(generation)
         if client is None:
             return json.dumps({"error": "Palimpsest recall is unavailable for this profile",
                                "results": [], "count": 0})
@@ -499,9 +563,15 @@ class PalimpsestProvider(MemoryProvider):
                    if isinstance(row, dict) and isinstance(row.get("id"), str)
                    and isinstance(row.get("content"), str)
                    and type(row.get("revision")) is int]
-        return json.dumps({"results": results, "count": len(results),
-                           "retrieval_status": "supported" if results else "insufficient_evidence"},
-                          ensure_ascii=False)
+        payload = json.dumps({"results": results, "count": len(results),
+                              "retrieval_status": "supported" if results else "insufficient_evidence"},
+                             ensure_ascii=False)
+        # An admitted search can finish, but only the current binding can publish it.
+        with self._capture_lock:
+            if generation == self._capture_generation:
+                return payload
+        return json.dumps({"error": "Palimpsest recall is unavailable for this profile",
+                           "results": [], "count": 0})
 
     def sync_turn(self, user_content: str, assistant_content: str, *, session_id: str = "",
                   messages: list[dict[str, Any]] | None = None,
@@ -511,8 +581,11 @@ class PalimpsestProvider(MemoryProvider):
         Do not forward the transcript or capture non-human turns. The queue never
         promotes a captured proposal, even with active capture consent.
         """
-        hook = self._turn_capture_hook
-        if hook is None or turn_author is not None:
+        if turn_author is not None:
+            return None
+        with self._capture_lock:
+            hook = self._turn_capture_hook
+        if hook is None:
             return None
         try:
             hook(session_id, user_content, assistant_content)
@@ -526,11 +599,8 @@ class PalimpsestProvider(MemoryProvider):
         return None
 
     def shutdown(self) -> None:
-        with self._recall_lock:
-            self._recall_cache.clear()
-        self._turn_capture_hook = None
-        self._client = None
-        self._scope_verified = False
+        with self._capture_lock:
+            self._invalidate_binding("Palimpsest authority is shut down.")
 
     # -- configuration ------------------------------------------------------
 
