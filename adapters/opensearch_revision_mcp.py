@@ -6,9 +6,13 @@ from typing import Annotated, Any
 from mcp.types import ToolAnnotations
 from pydantic import Field
 
-from palimpsest.opensearch_revision import correction_history, inspect_retained
+from palimpsest.opensearch_revision import (
+    correction_history,
+    inspect_retained,
+    select_retained_revision,
+)
 
-__all__ = ['correction_history', 'inspect_retained', 'register_revision_tools']
+__all__ = ['correction_history', 'inspect_retained', 'register_exact_revision_tool', 'register_revision_tools']
 
 
 def register_revision_tools(server, authority, *, invoke):
@@ -27,3 +31,12 @@ def register_revision_tools(server, authority, *, invoke):
     ) -> dict[str, Any]:
         """Read retained correction edges in the current authority scope."""
         return await invoke(correction_history, authority, id, limit)
+
+
+def register_exact_revision_tool(server, authority, *, invoke):
+    @server.tool(annotations=ToolAnnotations.model_validate({'readOnlyHint': True}))
+    async def memory_select_retained_revision(
+        id: str, revision: Annotated[int, Field(ge=1, strict=True)],
+    ) -> dict[str, Any]:
+        """Read metadata for one exact retained audit revision, without its body."""
+        return await invoke(select_retained_revision, authority, id, revision)

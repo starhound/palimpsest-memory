@@ -125,8 +125,11 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
                          provenance_service=None, audit_chain=None,
                          audit_checkpoint_signer=None, audit_checkpoint_verifier=None,
                          attribution_service=None, literal_bsc=None, document_runtime=None,
-                         drain_on_exit=False, drain_timeout_ms=1000):
+                         drain_on_exit=False, drain_timeout_ms=1000, enable_exact_revision_metadata=False):
     from .palimpsest_mcp_http import RegistryAuthMiddleware, _request_authorization
+
+    if type(enable_exact_revision_metadata) is not bool:
+        raise ValueError('invalid exact revision metadata option; require boolean')
 
     validate_worker_limit(max_requests, 'max_requests')
     validate_body_limit(max_body_bytes)
@@ -387,9 +390,15 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
                 raise ToolError('checkpoint signer not configured')
             return await run(audit_checkpoint_signer)
 
-    from .opensearch_revision_mcp import inspect_retained, register_revision_tools
+    from .opensearch_revision_mcp import (
+        inspect_retained,
+        register_exact_revision_tool,
+        register_revision_tools,
+    )
 
     register_revision_tools(server, store, invoke=run)
+    if enable_exact_revision_metadata:
+        register_exact_revision_tool(server, store, invoke=run)
     if literal_bsc is not None:
         if (literal_bsc.authority is not store or literal_bsc.repo.scope != store.scope
                 or literal_bsc.repo.backend.index in (store.backend.index, store.backend.index + '-bsc')):

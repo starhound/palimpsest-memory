@@ -110,7 +110,7 @@ def install_fixture():
 
 @unittest.skipUnless(os.name == 'posix', 'requires POSIX process groups')
 class OpenSearchSupervisedDrainTests(unittest.TestCase):
-    def _start(self, mode, drain_ms, shutdown_ms, *, live=None):
+    def _start(self, mode, drain_ms, shutdown_ms, *, live=None, exact_revision_metadata=False):
         temporary = tempfile.TemporaryDirectory(prefix='authority-drain-', dir=ROOT)
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
@@ -134,6 +134,7 @@ class OpenSearchSupervisedDrainTests(unittest.TestCase):
             '--namespace', 'synthetic/drain', '--workspace', 'fixture',
             '--drain-on-exit', '--drain-timeout-ms', str(drain_ms),
             '--shutdown-timeout-ms', str(shutdown_ms),
+            *(['--authority-exact-revision-metadata'] if exact_revision_metadata else []),
         ], cwd=ROOT, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self.addCleanup(self._cleanup, self.process)
         self.root, self.port = root, port
@@ -238,6 +239,19 @@ class OpenSearchSupervisedDrainTests(unittest.TestCase):
         self.assertEqual(len((self.root / 'create-attempts').read_text().splitlines()), 1)
         self.assertEqual(commits[0]['_source']['content'], self._write_args('admitted')['content'])
         return stderr
+
+    def test_cli_exact_revision_option_reaches_the_served_native_app(self):
+        self._start('exact-revision', drain_ms=1500, shutdown_ms=5000, exact_revision_metadata=True)
+        (self.root / 'release').touch()
+        status, result = self._post('memory_remember', self._write_args('exact-revision'))
+        self.assertEqual(status, 200)
+        record = self._tool_data(result)
+        status, result = self._post('memory_select_retained_revision',
+                                    {'id': record['id'], 'revision': record['revision']}, token=READ)
+        self.assertEqual(status, 200)
+        selected = self._tool_data(result)
+        self.assertEqual((selected['id'], selected['revision']), (record['id'], 1))
+        self.assertNotIn('content', selected)
 
     def test_sigterm_fences_new_http_and_undispatched_tools_but_drains_an_active_write(self):
         self._start('grace', drain_ms=1500, shutdown_ms=5000)

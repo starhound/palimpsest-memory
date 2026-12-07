@@ -532,6 +532,8 @@ def main():
                     help='enable writer-only candidate review against a dedicated scoped OpenSearch index')
     ap.add_argument('--authority-evidence-index',
                     help='enable provenance tools against a dedicated scoped OpenSearch index')
+    ap.add_argument('--authority-exact-revision-metadata', action='store_true',
+                    help='enable exact retained audit revision metadata reads on native OpenSearch MCP')
     ap.add_argument('--authority-audit-index',
                     help='opt in to a dedicated scoped OpenSearch audit index')
     ap.add_argument('--authority-literal-bsc-index',
@@ -555,6 +557,10 @@ def main():
     ap.add_argument('--admin-deployment', help='deployment identity for --bootstrap-admin')
     args = ap.parse_args()
     authority = args.storage_backend == 'opensearch'
+    if args.authority_exact_revision_metadata and (
+        not authority or args.initialize_authority or args.bootstrap_admin or args.sync_authority_source is not None
+    ):
+        ap.error('--authority-exact-revision-metadata requires serving OpenSearch MCP HTTP')
     if authority and (args.db_explicit or args.host not in ('127.0.0.1', '::1')):
         ap.error('OpenSearch authority is loopback-only and does not use --db')
     if authority and args.shutdown_timeout_ms is not None and not args.drain_on_exit:
@@ -773,6 +779,7 @@ def main():
                                         audit_checkpoint_signer=signer,
                                         audit_checkpoint_verifier=verifier, literal_bsc=literal_bsc,
                                         attribution_service=attribution, document_runtime=documents,
+                                        enable_exact_revision_metadata=args.authority_exact_revision_metadata,
                                         drain_on_exit=args.drain_on_exit, drain_timeout_ms=args.drain_timeout_ms, **kwargs)
     else:
         service = Service.open_database(args.db, namespace=args.namespace,

@@ -526,7 +526,7 @@ a bug and rotate the exposed credential.
 | Request-ID replay | Yes | Creation and current-revision correction replay are supported; semantics and scope differ from SQLite. |
 | Capture turns and review candidates | Yes | Opt-in candidate tools and actor-scoped capture consent. Approved candidates can enter ordinary hybrid recall. This does not wire up automatic Hermes capture. |
 | Evidence records, provenance graph, stale revalidation | Yes | With `--authority-evidence-index`, current hybrid recall filters evidence by returned record ID before checking up to 100 candidates against the exact revision and content. Older evidence indexes require OpenSearch derived-field search. No historical graph or persisted review verdicts. |
-| Revision history | Yes | New corrections record lineage, actor and optional request ID in the same conditional write. Exact per-record replay works while the corrected revision remains current. History is withheld after expiry or forget; older snapshots are not reconstructed as ledger events. |
+| Revision history | Yes | New corrections record lineage, actor and optional request ID in the same conditional write. Exact per-record replay works while the corrected revision remains current. Exact audit metadata lookup is opt-in. History is withheld after expiry or forget; older snapshots are not reconstructed as ledger events. |
 | Temporal recall | SQLite eligibility and ranking policies | Bounded vector-candidate recall via `as_of`, `overlap_start`, or `overlap_end` for revisions with stored validity and embeddings |
 | Literal BSC associations and sequences | Yes | Opt in with `--authority-literal-bsc-index`. Linked projections require a current source. Strict mode adds admin-attested support and visibility checks for linked projections only. Pagination is not a snapshot. |
 | Retrieval attribution | Yes | Opt in with `--authority-attribution-index`, `--authority-attribution-key-file` (a private file with 32 raw bytes), and native credentials. Receipts and feedback cover current evidence and are owner-scoped. No historical attribution. |
@@ -544,6 +544,17 @@ The native Hermes provider does not persist the raw transcript or tool output
 through turn capture. Attaching an MCP client alone does not install the Hermes
 provider or enable capture. See the Hermes integration's setup instructions for
 scope, credentials, and workflow limits.
+
+### Exact audit revision metadata
+
+Add `--authority-exact-revision-metadata` when serving MCP with
+`--storage-backend opensearch` to register `memory_select_retained_revision`.
+An authenticated reader can call it with `id` and a positive integer `revision`.
+It returns metadata and the content digest, not the snapshot text, vectors, or
+evidence bodies. It never substitutes the latest revision for a missing one.
+A retained revision that opened and closed at the same instant remains
+selectable here, but is excluded from temporal recall. The lookup does not
+expose historical evidence or attribution.
 
 ### Strict policy for linked literal BSC projections
 

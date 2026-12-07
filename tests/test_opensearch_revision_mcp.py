@@ -1,7 +1,10 @@
 """Synthetic authenticated MCP and SQLite correction-history contract tests."""
 import copy
+import hashlib
 import json
 import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from contextlib import ExitStack
@@ -96,6 +99,68 @@ class RevisionMcpTests(unittest.TestCase):
         self.assertEqual(empty['event_count'], 0)
         self.assertFalse(empty['truncated'])
         self.assertEqual(self.payload(self.call(TOOL, {'id': ident}, WRITER)), empty)
+
+    def test_opt_in_exact_revision_metadata(self):
+        name = 'memory_select_retained_revision'
+        ident = self.remember()
+        self.store.correct(ident, 'Orchid phase silver', 'fixture:corrected', 1, t_valid=START)
+        args = {'id': ident, 'revision': 1}
+        default_tools = self.rpc('tools/list', {}).json()['result']['tools']
+        self.assertNotIn(name, {tool['name'] for tool in default_tools})
+        self.assertTrue(self.call(name, args)['isError'])
+
+        app = create_authority_app(self.store, AuthorityCredentials(READER, WRITER, 'revision'),
+                                   enable_exact_revision_metadata=True)
+        self.client = self.resources.enter_context(TestClient(app, base_url='http://127.0.0.1:15321',
+                                                             client=('127.0.0.1', 12345)))
+        tools = self.rpc('tools/list', {}).json()['result']['tools']
+        self.assertEqual([tool for tool in tools if tool['name'] != name], default_tools)
+        tool = next(tool for tool in tools if tool['name'] == name)
+        schema = tool['inputSchema']
+        self.assertIs(tool['annotations']['readOnlyHint'], True)
+        self.assertIs(schema['additionalProperties'], False)
+        self.assertEqual(set(schema['required']), set(args))
+        self.assertEqual(set(schema['properties']), set(args))
+        params = {'name': name, 'arguments': args}
+        with patch.object(self.store, '_read', wraps=self.store._read) as read:
+            self.assertEqual(self.rpc('tools/call', params, None).status_code, 401)
+            self.assertEqual(self.rpc('tools/call', params, **{'x-palimpsest-workspace': 'spoof'}).status_code, 403)
+            for invalid in ({'id': ident}, *({**args, 'revision': v} for v in (0, True, '1', 1.0)),
+                            *({**args, k: v} for k, v in (('namespace', 'spoof'), ('workspace', 'spoof'),
+                                                           ('as_of', START), ('include_content', True)))):
+                self.assertTrue(self.call(name, invalid)['isError'], invalid)
+            read.assert_not_called()
+
+        foreign = OpenSearchAuthority(OpenSearchFixture(), Embeddings(), 'contract', 'foreign')
+        foreign.initialize()
+        foreign_id = foreign.remember('Orchid foreign body', 'fixture:foreign', t_valid=START)['id']
+        # Simulate a foreign document being returned by the scoped index.
+        self.backend.documents[foreign_id] = foreign.backend.documents[foreign_id]
+        with patch.object(self.store, 'search', side_effect=AssertionError('no search fallback')) as search:
+            snapshot = self.payload(self.call(name, args))
+            self.assertEqual(set(snapshot), {'id', 'revision', 'updated_at', 'source', 'category',
+                                            'status', 't_valid', 't_invalid', 'content_sha256'})
+            self.assertEqual((snapshot['id'], snapshot['revision'], snapshot['status'],
+                              snapshot['t_valid'], snapshot['t_invalid']), (ident, 1, 'superseded', START, START))
+            self.assertEqual(snapshot['content_sha256'], hashlib.sha256(b'Orchid phase copper').hexdigest())
+            for unavailable in ({**args, 'revision': 3}, {**args, 'id': foreign_id}):
+                result = self.call(name, unavailable)
+                self.assertTrue(result['isError'], result)
+                self.assertNotIn('structuredContent', result)
+                self.assertNotIn('Orchid', json.dumps(result))
+            search.assert_not_called()
+        recalled = self.payload(self.call('memory_search_hybrid', {'query': 'Orchid phase silver', 'as_of': START}))
+        self.assertEqual([(row['id'], row['revision']) for row in recalled['results']], [(ident, 2)])
+
+    def test_cli_exact_metadata_opt_in_rejects_sqlite_and_offline_authority(self):
+        command = [sys.executable, '-m', 'adapters.palimpsest_mcp_http', '--authority-exact-revision-metadata']
+        for args in ([], ['--storage-backend', 'opensearch', '--initialize-authority']):
+            with self.subTest(args=args):
+                result = subprocess.run(command + args, env={'PATH': os.defpath}, text=True, capture_output=True,
+                                        timeout=12, check=False)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn('--authority-exact-revision-metadata requires serving OpenSearch MCP HTTP',
+                              result.stderr)
 
     def test_correction_records_authenticated_actor_and_request(self):
         ident = self.remember()
