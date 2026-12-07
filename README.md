@@ -33,7 +33,7 @@ every capability claim as tied to a specific revision.
 | Keep bounded task context, export a handoff, resume in a later session | [Sessions and handoffs](docs/site/sessions.md) |
 | Index an authorized repository and ground a coding task in cited evidence | [Code intelligence](docs/site/coding.md) |
 | Connect documents and Git sources with freshness checks | [Connected sources](docs/site/sources.md) |
-| Attach Claude Code, Codex, OpenCode or Hermes over MCP | [Agent setup](docs/site/agents.md) |
+| Attach Claude Code, Codex or OpenCode over MCP, or use a native Hermes/OpenClaw integration | [Host integrations](integrations/README.md) |
 | Browse inventory, search, proposals and the memory sphere in a local viewer | [Local viewer](docs/site/local-ui.md) · [Brain map](docs/site/brain-map.md) |
 | Deploy, secure and recover an authenticated service | [Operations](docs/site/operations.md) · [Deployment](docs/site/deployment.md) |
 | Judge claims: implemented, fixture-verified or deployment-verified | [Evidence](docs/site/evidence.md) · [Acceptance matrix](docs/site/feature-acceptance.md) |

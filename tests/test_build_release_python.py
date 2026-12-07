@@ -77,6 +77,22 @@ class ArchiveValidationTests(unittest.TestCase):
         self.assertIn("plugin_package['license'] == 'MIT'", release.SMOKE)
 
 
+class BundledHostLayoutsTests(unittest.TestCase):
+    def test_openclaw_setup_and_legacy_import_refer_to_same_module(self):
+        from importlib import import_module
+
+        self.assertTrue((ROOT / 'integrations/openclaw/setup.py').is_file())
+        self.assertIs(import_module('palimpsest.openclaw_setup'), import_module('integrations.openclaw.setup'))
+
+    def test_release_requires_each_host_payload(self):
+        for name in ('openclaw', 'hermes', 'opencode', 'claude_code', 'codex'):
+            with self.subTest(host=name):
+                self.assertIn(f'integrations/{name}/README.md', release.FIXED_SOURCE)
+        self.assertIn('integrations/openclaw/setup.py', release.FIXED_SOURCE)
+        self.assertIn('integrations/hermes/data/hermes-memory-provider-store-a428f534.patch', release.FIXED_SOURCE)
+        self.assertNotIn('palimpsest/data/hermes-memory-provider-store-a428f534.patch', release.FIXED_SOURCE)
+
+
 class BundledOpenClawPackageTests(unittest.TestCase):
     def test_plugin_package_declares_engine_license_and_supported_node_range(self):
         package = json.loads((PLUGIN / "package.json").read_text(encoding="utf-8"))
@@ -104,6 +120,8 @@ class BundledOpenClawPackageTests(unittest.TestCase):
         bundled = {name for name in release.FIXED_SOURCE if name.startswith("integrations/openclaw/")}
         self.assertEqual(bundled, {
             "integrations/openclaw/README.md",
+            "integrations/openclaw/__init__.py",
+            "integrations/openclaw/setup.py",
             "integrations/openclaw/index.js",
             "integrations/openclaw/lib/authority.js",
             "integrations/openclaw/lib/config.js",
