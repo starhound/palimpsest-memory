@@ -33,7 +33,7 @@ class ReceiptFixture(OpenSearchFixture):
             hits = [{k: doc[k] for k in ('_index', '_id', '_seq_no', '_primary_term')}
                     for doc in self.documents.values()
                     if all(doc['_source'].get(k) == v for k, v in filters.items())]
-            return {'timed_out': False, '_shards': {'total': 1, 'successful': 1, 'failed': 0},
+            return {'timed_out': False, '_shards': {'total': 1, 'successful': 1, 'skipped': 0, 'failed': 0},
                     'hits': {'hits': hits[:body['size']]}}
         result: Any = super()._request(method, path, body, **kwargs)
         if path.startswith('/_mget?realtime=true&_source_includes='):

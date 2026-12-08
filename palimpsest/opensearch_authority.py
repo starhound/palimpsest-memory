@@ -29,6 +29,7 @@ from .opensearch_relationship import (
     RelationshipRecall,
     recall_relationships,
 )
+from .opensearch_search_envelope import complete_search_execution
 from .relationship_policy import OPENSEARCH_RELATIONSHIP_CANDIDATE_MAX, validate_policy
 from .retrieval import normalize_query_support_input, query_support_decision
 from .store import extract_entities
@@ -697,7 +698,7 @@ class OpenSearchAuthority:
             body.update({'from': offset, 'sort': sort})
         response = self.backend._request('POST', '/_search?allow_partial_search_results=false',
                                          body)
-        if not isinstance(response, dict) or response.get('timed_out') is not False or response.get('_shards', {}).get('failed') != 0:
+        if not complete_search_execution(response):
             raise RuntimeError('OpenSearch recall was incomplete')
         hits = response.get('hits', {}).get('hits')
         if not isinstance(hits, list) or len(hits) > size:

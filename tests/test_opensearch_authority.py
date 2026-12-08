@@ -233,7 +233,8 @@ class AuthorityTests(unittest.TestCase):
             self.assertNotIn('canary', [hit['_source']['source'] for hit in hits], channels[-1])
             self.assertEqual([hit['_id'] for hit in hits], [eligible] if checking_prefetch else
                              [*operational, eligible], channels[-1])
-            return {'timed_out': False, '_shards': {'failed': 0}, 'hits': {'hits': hits}}
+            return {'timed_out': False, '_shards': {'total': 1, 'successful': 1, 'skipped': 0, 'failed': 0},
+                    'hits': {'hits': hits}}
 
         checking_prefetch = False
         with patch.object(self.backend, '_request', side_effect=bounded):
@@ -249,6 +250,45 @@ class AuthorityTests(unittest.TestCase):
         self.assertEqual((rows[0]['lexical_rank'], rows[0]['semantic_rank'], rows[0]['entity_score']), (1, 1, 1.))
         with self.assertRaisesRegex(ValueError, 'unsupported authoritative memory category'):
             self.store.remember('Copper Orchid unsupported category.', 'test', category='tool')
+
+    def test_recall_refuses_incomplete_semantic_search_after_a_valid_lexical_hit(self):
+        ident = self.remember()['id']
+        self.assertEqual([row['id'] for row in self.store.search('Copper Orchid')], [ident])
+        request = self.backend._request
+        shards = {'total': 2, 'successful': 2, 'skipped': 0, 'failed': 0}
+        for mutation in ({'_shards': {**shards, 'successful': 1}},
+                         {'_shards': {**shards, 'failed': False}},
+                         {'_shards': {key: value for key, value in shards.items() if key != 'skipped'}},
+                         {'_shards': {**shards, 'skipped': False}},
+                         {'_shards': {**shards, 'skipped': -1}},
+                         {'_shards': {**shards, 'skipped': 3}},
+                         {'_shards': {**shards, 'failures': [{'reason': 'synthetic-shard-error'}]}},
+                         {'_shards': {'failed': 0}}, {'terminated_early': True},
+                         {'error': 'synthetic-incomplete'}):
+            def incomplete(method, path, body=None, *, mutation=mutation, **kwargs):
+                result = request(method, path, body, **kwargs)
+                if path.startswith('/_search?') and body is not None and 'knn' in body['query']:
+                    return {**result, **mutation}
+                return result
+
+            with self.subTest(mutation=mutation), patch.object(self.backend, '_request', side_effect=incomplete) as calls:
+                with self.assertRaisesRegex(RuntimeError, 'OpenSearch recall was incomplete'):
+                    self.store.search('Copper Orchid')
+                queries = [entry.args[2]['query'] for entry in calls.call_args_list
+                           if entry.args[1].startswith('/_search?')]
+                self.assertEqual(len(queries), 2)
+                self.assertIn('match', queries[0]['bool']['must'][0])
+                self.assertIn('knn', queries[1])
+                self.assertFalse(any(entry.args[1].startswith('/_mget') for entry in calls.call_args_list))
+
+        def with_can_match_skip(method, path, body=None, **kwargs):
+            result = request(method, path, body, **kwargs)
+            if path.startswith('/_search?'):
+                return {**result, '_shards': {**shards, 'skipped': 1}}
+            return result
+
+        with patch.object(self.backend, '_request', side_effect=with_can_match_skip):
+            self.assertEqual([row['id'] for row in self.store.search('Copper Orchid')], [ident])
 
     def test_prefetch_rechecks_each_fresh_readback_even_with_matching_cas(self):
         self.enable_operational()

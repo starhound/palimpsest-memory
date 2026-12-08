@@ -15,7 +15,7 @@ class CredentialAuthenticationTests(unittest.TestCase):
         self.registry.verify = Mock()
         self.token = "synthetic-bearer"
         self.docs = {}
-        self.response = {"timed_out": False, "_shards": {"total": 1, "successful": 1, "failed": 0},
+        self.response = {"timed_out": False, "_shards": {"total": 1, "successful": 1, "skipped": 0, "failed": 0},
                          "hits": {"total": {"value": 0, "relation": "eq"}, "hits": []}}
         self.backend._request.side_effect = self.request
         self.add_principal("one")

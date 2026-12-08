@@ -26,7 +26,7 @@ class SearchFixture(Fixture):
                     rows.append({"_id": ident, "_index": self.index, "_source": copy.deepcopy(src), "sort": [src["resource_id"]]})
             rows.sort(key=lambda hit: hit["_source"]["resource_id"])
             page = [hit for hit in rows if after is None or hit["sort"][0] > after]
-            return {"timed_out": False, "_shards": {"total": 1, "successful": 1, "failed": 0},
+            return {"timed_out": False, "_shards": {"total": 1, "successful": 1, "skipped": 0, "failed": 0},
                     "hits": {"hits": page[:body["size"]], "total": {"relation": "eq", "value": len(rows)}}}
         return super()._request(method, path, body, **kwargs)
 
@@ -80,7 +80,7 @@ class ProvenanceTests(unittest.TestCase):
                             response if path.split('?')[0] == '/_search' else request(method, path, *a, **kw))
 
     def test_enumeration_requires_complete_bounded_search(self):
-        complete = {'timed_out': False, '_shards': {'total': 1, 'successful': 1, 'failed': 0},
+        complete = {'timed_out': False, '_shards': {'total': 1, 'successful': 1, 'skipped': 0, 'failed': 0},
                     'hits': {'hits': []}}
         for changes in ({'timed_out': True}, {'timed_out': None}, {'terminated_early': True},
                         {'_shards': None}, {'_shards': {'total': 2, 'successful': 1, 'failed': 0}},

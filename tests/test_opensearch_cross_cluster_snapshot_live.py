@@ -238,7 +238,7 @@ class AuthenticatedRecoveryProtocolTests(unittest.TestCase):
                 if '_source' in body:
                     for hit in hits:
                         hit['_source'] = {key: hit['_source'][key] for key in body['_source']}
-                return {'timed_out': False, '_shards': {'total': 1, 'successful': 1, 'failed': 0},
+                return {'timed_out': False, '_shards': {'total': 1, 'successful': 1, 'skipped': 0, 'failed': 0},
                         'hits': {'hits': hits, 'total': {'value': len(hits), 'relation': 'eq'}}}
 
         scope = ('cross-cluster-credential-test', 'synthetic')

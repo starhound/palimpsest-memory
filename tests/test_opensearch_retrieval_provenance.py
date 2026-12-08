@@ -41,7 +41,7 @@ class RetrievalEvidenceFixture(SearchFixture):
                     'payload': {'source_id': source_id}}})
             hits.sort(key=lambda hit: hit['_source']['resource_id'])
             return {'hits': {'hits': hits[:body['size']]}, 'timed_out': False,
-                    '_shards': {'total': 1, 'successful': 1, 'failed': 0}}
+                    '_shards': {'total': 1, 'successful': 1, 'skipped': 0, 'failed': 0}}
         if method == 'POST' and path == '/_mget?realtime=true':
             assert body is not None
             return {'docs': [copy.deepcopy(self.docs.get(ident, {'_id': ident, '_index': self.index, 'found': False}))
