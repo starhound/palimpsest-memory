@@ -292,6 +292,94 @@ class AuthorityClientTests(unittest.TestCase):
                 self.assertEqual(client.retention_receipt(execution['request_id'])['status'], 'applied')
                 self.assertFalse(client.call('memory_search_hybrid', {'query': 'Tin Petal'})['results'])
 
+    def test_native_correction_edge_resolves_exact_retained_selectors_over_http(self):
+        try:
+            import uvicorn
+
+            from adapters.opensearch_authority_mcp import (
+                AuthorityCredentials,
+                create_authority_app,
+            )
+        except ModuleNotFoundError as error:
+            if error.name in {'mcp', 'uvicorn'}:
+                self.skipTest('install the MCP extra to exercise the real HTTP envelope')
+            raise
+        from palimpsest.opensearch_authority import OpenSearchAuthority
+        from tests.test_opensearch_authority import Embeddings, OpenSearchFixture
+
+        scope = ('agent/default', 'profile')
+        store = OpenSearchAuthority(OpenSearchFixture(), Embeddings(), *scope)
+        store.initialize()
+        instant = '2026-01-01T00:00:00Z'
+        ident = store.remember('private original body', 'fixture:original', t_valid=instant)['id']
+        store.correct(ident, 'private second body', 'fixture:second', 1, t_valid=instant)
+        store.correct(ident, 'private current body', 'fixture:third', 2, t_valid=instant)
+        credentials = AuthorityCredentials('r' * 32, 'w' * 32, scope[1])
+        tool = 'memory_select_correction_edge'
+        bearer = 'Bearer ' + 'r' * 32
+        health = (bearer, {'name': 'memory_health', 'arguments': {}})
+
+        for enabled, workspace in ((True, scope[1]), (False, scope[1]), (True, 'other')):
+            options = {'enable_exact_revision_metadata': True} if enabled else {}
+            app = create_authority_app(store, credentials, **options)
+            with (self.subTest(enabled=enabled, workspace=workspace),
+                  native_authority_listener(app, uvicorn) as url,
+                  patch('sqlite3.connect', side_effect=AssertionError('native authority used SQLite'))):
+                reader = self.client(url, write=None)
+                event_id = reader.correction_history(ident)['events'][0]['event_id']
+                args = {'id': ident, 'event_id': event_id}
+                select = (bearer, {'name': tool, 'arguments': args})
+                client = AuthorityClient(url, scope[0], workspace, 'r' * 32, 'w' * 32)
+                with patch.object(client._opener, 'open', wraps=client._opener.open) as opened:
+                    if not enabled or workspace != scope[1]:
+                        with self.assertRaises(AuthorityClientError):
+                            client.select_correction_edge(ident, event_id=event_id)
+                    else:
+                        edge = client.select_correction_edge(ident, event_id=event_id)
+                        self.assertEqual(edge, {
+                            'contract_version': 'correction-edge-v1', 'event_id': event_id,
+                            'before': {'id': ident, 'revision': 1}, 'after': {'id': ident, 'revision': 2},
+                        })
+                        for selector, source in ((edge['before'], 'fixture:original'),
+                                                 (edge['after'], 'fixture:second')):
+                            metadata = reader.select_retained_revision(selector['id'], revision=selector['revision'])
+                            self.assertEqual((metadata['source'], metadata['status']), (source, 'superseded'))
+                            self.assertNotIn('content', metadata)
+                        with self.assertRaises(AuthorityClientError):
+                            reader.select_correction_edge(ident, event_id='0' * 32)
+                self.assertEqual(self.wire_calls(opened), [health, select] if workspace == scope[1] else [health])
+
+    def test_correction_edge_refuses_malformed_selectors_before_transport(self):
+        valid = 'a' * 32
+        error = 'invalid correction edge selector'
+        client = self.client('http://127.0.0.1:15301/mcp')
+        for ident, event_id in (('A' * 32, valid), (valid, ''), (valid, 'b' * 65), ('a' * 31, valid),
+                                (valid, 'b' * 32 + '\n'), (valid, 'b' * 31 + 'g')):
+            with self.subTest(ident=ident, event_id=event_id), patch.object(client, 'health') as health, \
+                    patch.object(client, '_rpc', return_value={
+                        'contract_version': 'correction-edge-v1', 'event_id': event_id,
+                        'before': {'id': ident, 'revision': 1}, 'after': {'id': ident, 'revision': 2},
+                    }) as rpc:
+                with self.assertRaisesRegex(ValueError, error):
+                    client.select_correction_edge(ident, event_id=event_id)
+                health.assert_not_called()
+                rpc.assert_not_called()
+
+    def test_correction_edge_client_rejects_unbound_or_body_bearing_results(self):
+        ident, event_id = 'a' * 32, 'b' * 32
+        before, after = {'id': ident, 'revision': 1}, {'id': ident, 'revision': 2}
+        valid = {'contract_version': 'correction-edge-v1', 'event_id': event_id, 'before': before, 'after': after}
+        for data in ({**valid, 'event_id': 'c' * 32}, {**valid, 'contract_version': 'other'},
+                     {**valid, 'after': {'id': 'c' * 32, 'revision': 2}}, {**valid, 'after': before},
+                     {**valid, 'after': {**after, 'revision': 3}},
+                     {**valid, 'before': {**before, 'revision': True}},
+                     {**valid, 'before': {**before, 'content': 'private body'}},
+                     {**valid, 'evidence': {'content': 'private evidence body'}}):
+            with self.subTest(data=data), authority_fixture(tool_result={'structuredContent': data}) as (url, calls):
+                with self.assertRaises(AuthorityClientError):
+                    self.client(url).select_correction_edge(ident, event_id=event_id)
+                self.assertEqual([call[2] for call in calls], ['memory_health', 'memory_select_correction_edge'])
+
     def test_native_literal_sequence_query_fails_closed_when_disabled(self):
         try:
             import uvicorn

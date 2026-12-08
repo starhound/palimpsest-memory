@@ -633,10 +633,22 @@ A retained revision that opened and closed at the same instant remains
 selectable here, but is excluded from temporal recall. The lookup does not
 expose historical evidence or attribution.
 
+The same MCP opt-in also registers the read-only
+`memory_select_correction_edge` tool. Pass a memory `id` and a committed
+`event_id` from `memory_correction_history`. The response contains only the
+versioned edge, its event ID, and the exact `before` and `after` revision
+selectors for that memory. Both endpoints must still be retained; it does not
+reconstruct missing endpoints. The loopback `AuthorityClient` exposes
+`select_correction_edge(id, event_id=...)` and confirms scope and read role
+before sending the selectors. It refuses unbound responses and does not fall
+back to another operation or backend.
+
 The transport-independent `OpenSearchService` likewise requires explicit
-`enable_exact_revision_metadata=True` at construction. With the option off,
-both dispatch spellings return `unknown_operation` for an authorized principal.
-This service does not register a JSON HTTP listener.
+`enable_exact_revision_metadata=True` at construction for
+`select_retained_revision`. With the option off, both dispatch spellings
+return `unknown_operation` for an authorized principal. Correction-edge
+selection is MCP-only; it is not part of trusted dispatch or the JSON adapter.
+The service does not register a JSON HTTP listener.
 
 ### Historical and interval evidence references: parity blocked
 

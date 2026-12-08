@@ -6,7 +6,7 @@ import json
 import math
 import re
 import secrets
-from typing import TypedDict, cast
+from typing import Literal, TypedDict, cast
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
@@ -14,6 +14,18 @@ from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_ope
 
 class AuthorityClientError(RuntimeError):
     """Authority could not be identified or the requested operation did not complete."""
+
+
+class RetainedRevisionSelector(TypedDict):
+    id: str
+    revision: int
+
+
+class CorrectionEdge(TypedDict):
+    contract_version: Literal['correction-edge-v1']
+    event_id: str
+    before: RetainedRevisionSelector
+    after: RetainedRevisionSelector
 
 
 class SourceSyncStatus(TypedDict):
@@ -184,6 +196,24 @@ class AuthorityClient:
     def select_retained_revision(self, ident: str, *, revision: int) -> dict:
         """Read body-free metadata for one exact revision when enabled by the authority."""
         return self.call('memory_select_retained_revision', {'id': ident, 'revision': revision})
+
+    def select_correction_edge(self, ident: str, *, event_id: str) -> CorrectionEdge:
+        """Read the exact retained endpoints of a committed correction, without bodies."""
+        if not all(isinstance(value, str) and re.fullmatch(r'[0-9a-f]{32,64}', value)
+                   for value in (ident, event_id)):
+            raise ValueError('invalid correction edge selector')
+        self.health()
+        result = self._rpc('memory_select_correction_edge', {'id': ident, 'event_id': event_id}, self._read_token)
+        if (result.keys() == CorrectionEdge.__required_keys__
+                and result['contract_version'] == 'correction-edge-v1'
+                and isinstance(result['event_id'], str) and result['event_id'] == event_id):
+            before, after = result['before'], result['after']
+            if (all(isinstance(selector, dict) and selector.keys() == RetainedRevisionSelector.__required_keys__
+                    and isinstance(selector['id'], str) and selector['id'] == ident
+                    and type(selector['revision']) is int and selector['revision'] > 0
+                    for selector in (before, after)) and after['revision'] == before['revision'] + 1):
+                return cast(CorrectionEdge, result)
+        raise AuthorityClientError('Authority returned an invalid correction edge.')
 
     def correction_history(self, ident: str, *, limit: int = 50) -> dict:
         """Read committed correction events for a retained memory."""

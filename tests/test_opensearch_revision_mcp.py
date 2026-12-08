@@ -114,7 +114,12 @@ class RevisionMcpTests(unittest.TestCase):
         self.client = self.resources.enter_context(TestClient(app, base_url='http://127.0.0.1:15321',
                                                              client=('127.0.0.1', 12345)))
         tools = self.rpc('tools/list', {}).json()['result']['tools']
-        self.assertEqual([tool for tool in tools if tool['name'] != name], default_tools)
+        edge_name = 'memory_select_correction_edge'
+        self.assertEqual([tool for tool in tools if tool['name'] not in (name, edge_name)], default_tools)
+        edge_tool = next(tool for tool in tools if tool['name'] == edge_name)
+        self.assertIs(edge_tool['annotations']['readOnlyHint'], True)
+        self.assertIs(edge_tool['inputSchema']['additionalProperties'], False)
+        self.assertEqual(set(edge_tool['inputSchema']['required']), {'id', 'event_id'})
         tool = next(tool for tool in tools if tool['name'] == name)
         schema = tool['inputSchema']
         self.assertIs(tool['annotations']['readOnlyHint'], True)
@@ -149,6 +154,16 @@ class RevisionMcpTests(unittest.TestCase):
                 self.assertNotIn('structuredContent', result)
                 self.assertNotIn('Orchid', json.dumps(result))
             search.assert_not_called()
+        event_id = self.history(ident)['events'][0]['event_id']
+        edge_args = {'id': ident, 'event_id': event_id}
+        edge_result = self.call(edge_name, edge_args)
+        self.assertEqual(self.payload(edge_result), {
+            'contract_version': 'correction-edge-v1', 'event_id': event_id,
+            'before': {'id': ident, 'revision': 1}, 'after': {'id': ident, 'revision': 2},
+        })
+        self.assertNotIn('Orchid', json.dumps(edge_result))
+        self.assertTrue(self.call(edge_name, {**edge_args, 'include_content': True})['isError'])
+        self.assertTrue(self.call(edge_name, {**edge_args, 'id': foreign_id})['isError'])
         recalled = self.payload(self.call('memory_search_hybrid', {'query': 'Orchid phase silver', 'as_of': START}))
         self.assertEqual([(row['id'], row['revision']) for row in recalled['results']], [(ident, 2)])
 

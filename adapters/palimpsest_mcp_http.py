@@ -533,7 +533,7 @@ def main():
     ap.add_argument('--authority-evidence-index',
                     help='enable provenance tools against a dedicated scoped OpenSearch index')
     ap.add_argument('--authority-exact-revision-metadata', action='store_true',
-                    help='enable exact retained audit revision metadata reads on native OpenSearch MCP')
+                    help='enable exact retained audit revision metadata and correction selectors on OpenSearch MCP')
     ap.add_argument('--authority-audit-index',
                     help='opt in to a dedicated scoped OpenSearch audit index')
     ap.add_argument('--authority-literal-bsc-index',

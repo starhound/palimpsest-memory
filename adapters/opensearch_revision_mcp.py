@@ -1,4 +1,4 @@
-"""MCP registration for native correction-history reads."""
+"""MCP registration for native revision metadata and correction-history reads."""
 from __future__ import annotations
 
 from typing import Annotated, Any
@@ -9,6 +9,7 @@ from pydantic import Field
 from palimpsest.opensearch_revision import (
     correction_history,
     inspect_retained,
+    select_correction_edge,
     select_retained_revision,
 )
 
@@ -34,9 +35,15 @@ def register_revision_tools(server, authority, *, invoke):
 
 
 def register_exact_revision_tool(server, authority, *, invoke):
+    """Register the opt-in metadata lookup and its correction-edge selector."""
     @server.tool(annotations=ToolAnnotations.model_validate({'readOnlyHint': True}))
     async def memory_select_retained_revision(
         id: str, revision: Annotated[int, Field(ge=1, strict=True)],
     ) -> dict[str, Any]:
         """Read metadata for one exact retained audit revision, without its body."""
         return await invoke(select_retained_revision, authority, id, revision)
+
+    @server.tool(annotations=ToolAnnotations.model_validate({'readOnlyHint': True}))
+    async def memory_select_correction_edge(id: str, event_id: str) -> dict[str, Any]:
+        """Resolve a committed correction to its exact before/after selectors, without bodies."""
+        return await invoke(select_correction_edge, authority, id, event_id)

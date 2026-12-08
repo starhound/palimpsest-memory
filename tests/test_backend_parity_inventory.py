@@ -120,7 +120,7 @@ class BackendParityInventoryTests(unittest.TestCase):
         enabled = report['opt_in_authority_inventory']
         for name in ('source_documents', 'source_document', 'source_sync_status', 'memory_bsc_put_sequence',
                      'memory_retrieve_with_attribution', 'memory_search_hybrid_page',
-                     'memory_select_retained_revision'):
+                     'memory_select_retained_revision', 'memory_select_correction_edge'):
             self.assertNotIn(name, default)
             self.assertIn(name, enabled['authority_tool_names'])
         self.assertTrue(default.issubset(enabled['authority_tool_names']))
