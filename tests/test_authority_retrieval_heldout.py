@@ -4,6 +4,7 @@ The authority fixture delivers candidates, not OpenSearch analyzer or kNN rankin
 """
 import hashlib
 import json
+import subprocess
 import tempfile
 import unittest
 from contextlib import contextmanager
@@ -132,6 +133,48 @@ class HeldoutRetrievalTests(unittest.TestCase):
                     self.assertEqual(docs, [current_hit])
                     self.assertEqual([(hit['id'], hit['revision'], hit['content']) for hit in hits],
                                      [(row['id'], row['revision'], documents[new]) for row in expected])
+
+    def test_report_distinguishes_staged_candidate_from_same_head(self):
+        @contextmanager
+        def authority_fixture(*, expected_version):
+            store = OpenSearchAuthority(RefreshLagFixture(), bench.TokenHashEmbedder(), bench.NAMESPACE, 'heldout')
+            store.initialize()
+            yield store, {}
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+
+            def git(*args):
+                return subprocess.check_output(['git', '-C', tmp, *args]).strip().decode()
+
+            git('init', '-q', '--template=')
+            tracked = root / 'tracked.py'
+            tracked.write_text('VERSION = 1\n')
+            git('add', '--', tracked.name)
+            git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid',
+                'commit', '-qm', 'fixture')
+            with patch.object(bench, 'ROOT', root), patch.object(bench, 'disposable_authority', authority_fixture):
+                base = heldout.run_live()
+                tracked.write_text('VERSION = 2\n')
+                git('add', '--', tracked.name)
+                candidate = heldout.run_live()
+                self.assertEqual(candidate['base_revision'], base['base_revision'])
+                self.assertIsNone(base['source']['tracked_patch_sha256'])
+                self.assertRegex(candidate['source']['tracked_patch_sha256'], r'^[0-9a-f]{64}$')
+                tracked.write_text('VERSION = 3\n')
+                changed = heldout.run_live()
+                self.assertNotEqual(candidate['source']['tracked_patch_sha256'],
+                                    changed['source']['tracked_patch_sha256'])
+
+                @contextmanager
+                def changing_source(*, expected_version):
+                    with authority_fixture(expected_version=expected_version) as result:
+                        yield result
+                    tracked.write_text('VERSION = 4\n')
+
+                with patch.object(bench, 'disposable_authority', changing_source):
+                    with self.assertRaisesRegex(RuntimeError, 'tracked benchmark source changed'):
+                        heldout.run_live()
 
     def test_independent_fixture_scores_only_with_matching_frozen_bytes(self):
         @contextmanager

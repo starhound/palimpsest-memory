@@ -6,6 +6,7 @@ Default scoring compares SQLite with OpenSearch after refresh; it does not
 demonstrate stale delivery.
 Use --stale-probe to measure real search/readback divergence separately.
 Use --fixture and --fixture-sha256 together to score an independently frozen set.
+Reports identify HEAD and the tracked worktree delta (not untracked files).
 """
 import argparse
 import hashlib
@@ -105,6 +106,19 @@ def verify_stale_delivery(store, fixture):
     return {'cases': evidence, 'refreshed_replacement_id': targets[0]}
 
 
+def _tracked_source():
+    def git(*args):
+        return subprocess.check_output(['git', *args], cwd=bench.ROOT)
+
+    revision = git('rev-parse', 'HEAD').decode('ascii').strip()
+    delta = git('diff', '--binary', '--full-index', '--no-color', '--no-ext-diff',
+                '--no-textconv', '--no-renames', '--src-prefix=a/', '--dst-prefix=b/', revision, '--')
+    return {
+        'head': revision,
+        'tracked_patch_sha256': hashlib.sha256(delta).hexdigest() if delta else None,
+    }
+
+
 def run_live(*, stale_probe=False, fixture_path: Path | None = None, fixture_sha256: str | None = None):
     if 'PALIMPSEST_AUDIT_SIGNING_KEY' in os.environ:
         raise RuntimeError('refusing to use an operator audit signing key; run with a clean environment')
@@ -119,7 +133,7 @@ def run_live(*, stale_probe=False, fixture_path: Path | None = None, fixture_sha
         raise ValueError('fixture SHA-256 mismatch')
     fixture = json.loads(frozen)
     by_content = {content: key for key, content in fixture['documents'].items()}
-    revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=bench.ROOT, text=True).strip()
+    source = _tracked_source()
     with bench.disposable_authority(expected_version=OPENSEARCH_VERSION) as (store, identity):
         if stale_probe:
             evidence = {'stale_probe': verify_stale_delivery(store, fixture)}
@@ -130,7 +144,8 @@ def run_live(*, stale_probe=False, fixture_path: Path | None = None, fixture_sha
                                                                  authority=True)}
     report = {
         'fixture': {'file': path.name, 'version': fixture['version'], 'sha256': digest},
-        'base_revision': revision,
+        'base_revision': source['head'],
+        'source': source,
 
         'authority': {'status': 'live', **identity, 'index_cleanup_verified': True, **authority_result},
         'stale_candidate_delivery_verified': stale_probe,
@@ -144,6 +159,8 @@ def run_live(*, stale_probe=False, fixture_path: Path | None = None, fixture_sha
         report['configuration'] = {'k': K, 'repeats': REPEATS, 'sqlite': 'Store.search_hybrid',
                                    'authority': 'OpenSearchAuthority.search'}
         report['method'] = 'First ranking per case is scored; all rankings and search-call timings are retained.'
+    if _tracked_source() != source:
+        raise RuntimeError('tracked benchmark source changed during measurement')
     return report
 
 

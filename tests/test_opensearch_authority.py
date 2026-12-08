@@ -57,7 +57,8 @@ class OpenSearchFixture:
                     hit['_source'].get(key) == value for f in filters if 'term' in f for key, value in f['term'].items())),
                     key=lambda hit: hit['_source']['updated_at'], reverse=True)
                 hits = hits[body['from']:body['from'] + body['size']]
-            return {'timed_out': False, '_shards': {'failed': 0}, 'hits': {'hits': copy.deepcopy(hits)}}
+            return {'timed_out': False, '_shards': {'total': 1, 'successful': 1, 'skipped': 0, 'failed': 0},
+                    'hits': {'hits': copy.deepcopy(hits)}}
         if route == '/_mget':
             assert body is not None
             return {'docs': [copy.deepcopy(self.documents.get(i, {'_id': i, '_index': self.index, 'found': False})) for i in body['ids']]}
