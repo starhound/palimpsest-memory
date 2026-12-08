@@ -18,24 +18,26 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 from palimpsest.native_search_backends import NativeOpenSearchVectorStore
 
+PORT = os.environ.get("PALIMPSEST_TEST_OPENSEARCH_PORT", "")
 
 @unittest.skipUnless(
-    os.environ.get("PALIMPSEST_TEST_OPENSEARCH_PORT") == "19273",
+    PORT,
     "requires explicit disposable cluster",
 )
 class AuditCliLiveTests(unittest.TestCase):
     def test_cli_signed_audit_requests(self):
+        self.assertTrue(PORT.isascii() and PORT.isdecimal() and 1 <= int(PORT) <= 65535)
         suffix = uuid.uuid4().hex
         indexes = [
             "audit-cli-" + suffix + x for x in ("-authority", "-audit", "-credentials")
         ]
         authority, audit, registry = indexes
-        backend = NativeOpenSearchVectorStore("http://127.0.0.1:19273", authority, 2)
+        backend = NativeOpenSearchVectorStore(f"http://127.0.0.1:{PORT}", authority, 2)
         root = backend._request("GET", "/", root=True)
         self.assertEqual(root.get("cluster_name"), "palimpsest-authority-contract-test")
         self.assertEqual(root.get("version", {}).get("distribution"), "opensearch")
         for index in indexes:
-            b = NativeOpenSearchVectorStore("http://127.0.0.1:19273", index, 2)
+            b = NativeOpenSearchVectorStore(f"http://127.0.0.1:{PORT}", index, 2)
             template = "/_index_template/" + index
             self.addCleanup(
                 b._request, "DELETE", template, root=True, allow_not_found=True
@@ -97,7 +99,7 @@ class AuditCliLiveTests(unittest.TestCase):
             env = os.environ.copy()
             env.update(
                 {
-                    "PALIMPSEST_OPENSEARCH_AUTHORITY_URL": "http://127.0.0.1:19273",
+                    "PALIMPSEST_OPENSEARCH_AUTHORITY_URL": f"http://127.0.0.1:{PORT}",
                     "PALIMPSEST_OPENSEARCH_AUTHORITY_INDEX": authority,
                     "PALIMPSEST_OPENSEARCH_AUTHORITY_DIMENSION": "2",
                     "REMOTE_GPU_EMBEDDING_URL": f"http://127.0.0.1:{embed.server_port}",

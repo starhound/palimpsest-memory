@@ -10,7 +10,7 @@ import time
 from contextvars import ContextVar
 from functools import partial
 from ipaddress import ip_address
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from uuid import uuid4
 
 import anyio
@@ -226,6 +226,7 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
                          provenance_service=None, audit_chain=None,
                          audit_checkpoint_signer=None, audit_checkpoint_verifier=None,
                          attribution_service=None, literal_bsc=None, document_runtime=None,
+                         memory_documents=None,
                          drain_on_exit=False, drain_timeout_ms=1000, enable_exact_revision_metadata=False,
                          enable_relationship_recall=False, enable_native_typo_recall=False):
     from .palimpsest_mcp_http import RegistryAuthMiddleware, _request_authorization
@@ -669,6 +670,42 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
     if provenance_service is not None:
         from .opensearch_provenance_mcp import register_provenance_tools
         register_provenance_tools(server, provenance_service, store, invoke=run)
+    from .opensearch_conflict_mcp import register_conflict_tools
+    register_conflict_tools(server, store, invoke=run)
+    if memory_documents is not None and (
+        not paging_enabled or memory_documents.namespace != store.namespace
+        or memory_documents.workspace != store.workspace
+        or memory_documents.backend.index == store.backend.index
+    ):
+        raise ValueError('memory documents require a separate native index and matching credential scope')
+    if memory_documents is not None:
+        if not hasattr(credentials, 'authenticate_principal'):
+            raise ValueError('memory document tools require owner-bound native credentials')
+        # Serving never creates the authority index. Provision it explicitly,
+        # then verify its concrete identity before tools become discoverable.
+        memory_documents.verify()
+
+        def memory_document_principal(write=False):
+            context = _request_authorization.get()
+            if context is None or context[0] is not service:
+                raise ToolError('unauthorized')
+            actor = authenticate_principal(context[1])
+            if write and actor.role not in ('admin', 'read-write'):
+                raise ToolError('write credential required')
+            return actor
+
+        @server.tool(annotations=ToolAnnotations.model_validate({'readOnlyHint': True}))
+        async def memory_document(name: Literal['MEMORY.md', 'USER.md']) -> dict[str, Any] | None:
+            actor = memory_document_principal()
+            return await run(partial(memory_documents.document, principal=actor), name, operation='document')
+
+        @server.tool(annotations=ToolAnnotations.model_validate({'readOnlyHint': False}))
+        async def memory_doc_sync(name: Literal['MEMORY.md', 'USER.md'], content_b64: str,
+                                  sha256: str, expected_revision: Annotated[StrictInt, Field(ge=0)]) -> dict[str, Any]:
+            actor = memory_document_principal(write=True)
+            return await run(partial(memory_documents.sync, principal=actor), name, content_b64,
+                             sha256, expected_revision, write=True, operation='doc_sync')
+
     if document_runtime is not None and (
         not paging_enabled or document_runtime.scope != (store.namespace, store.workspace)
     ):

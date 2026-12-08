@@ -7,13 +7,14 @@ import uuid
 
 from palimpsest.native_search_backends import NativeOpenSearchVectorStore
 
-PORT = os.environ.get("PALIMPSEST_TEST_OPENSEARCH_PORT", "19273")
+PORT = os.environ.get("PALIMPSEST_TEST_OPENSEARCH_PORT", "")
 
 
-@unittest.skipUnless(os.environ.get("PALIMPSEST_TEST_OPENSEARCH_PORT") == "19273",
+@unittest.skipUnless(PORT,
                      "requires the explicitly selected disposable contract cluster")
 class OpenSearchCredentialCliTests(unittest.TestCase):
     def setUp(self):
+        self.assertTrue(PORT.isascii() and PORT.isdecimal() and 1 <= int(PORT) <= 65535)
         self.index = "palimpsest-cli-registry-" + uuid.uuid4().hex
         self.registry_index = self.index + "-credentials"
         self.namespace = "cli-ns-" + uuid.uuid4().hex

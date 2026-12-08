@@ -501,6 +501,24 @@ def _authority_attribution(store, config):
     return OpenSearchRetrievalAttribution.for_index(store, *config)
 
 
+def _authority_memory_documents(store, index, *, reserved_indexes=()):
+    """Build a separately indexed native Hermes document authority, opt-in only."""
+    if index is None:
+        return None
+    from copy import copy
+    from palimpsest.native_search_backends import NativeOpenSearchVectorStore, _index_name
+    from palimpsest.opensearch_memory_documents import OpenSearchMemoryDocuments
+
+    index = _index_name(index)
+    if (type(store.backend) is not NativeOpenSearchVectorStore
+            or index in (store.backend.index, store.backend.index + '-bsc', *reserved_indexes)):
+        raise ValueError('memory documents require a distinct valid native OpenSearch index')
+    backend = copy(store.backend)
+    backend.index = index
+    setattr(backend, '_lifecycle_pin', None)
+    return OpenSearchMemoryDocuments(backend, store.namespace, store.workspace)
+
+
 def main():
     ap = argparse.ArgumentParser(prog="palimpsest-mcp-http")
     ap.add_argument("--storage-backend", choices=('sqlite', 'opensearch'), default='sqlite',
@@ -546,6 +564,8 @@ def main():
                     help='require admin-attested revision-bound policy for linked literal BSC projections')
     ap.add_argument('--authority-document-config',
                     help='enable native document reads for an operator-owned JSON source configuration')
+    ap.add_argument('--authority-memory-documents-index',
+                    help='enable MEMORY.md and USER.md sync in a separate native OpenSearch index')
     ap.add_argument('--sync-authority-source',
                     help='offline: refresh a configured Git source using PALIMPSEST_DOCUMENT_SYNC_TOKEN')
     ap.add_argument('--read-authority-sync-history', metavar='SOURCE',
@@ -663,6 +683,16 @@ def main():
         ap.error('--authority-audit-index requires --storage-backend opensearch')
     if args.authority_literal_bsc_index is not None and not authority:
         ap.error('--authority-literal-bsc-index requires --storage-backend opensearch')
+    if args.authority_memory_documents_index is not None and not authority:
+        ap.error('--authority-memory-documents-index requires --storage-backend opensearch')
+    if args.authority_memory_documents_index is not None and not args.credential_registry_index:
+        ap.error('--authority-memory-documents-index requires --credential-registry-index')
+    reserved_memory_indexes = {value for value in (
+        args.authority_candidate_index, args.authority_evidence_index, args.authority_audit_index,
+        args.authority_literal_bsc_index, args.credential_registry_index, args.authority_attribution_index,
+    ) if value is not None}
+    if args.authority_memory_documents_index in reserved_memory_indexes:
+        ap.error('--authority-memory-documents-index must not collide with another authority index')
     if args.authority_literal_bsc_strict_sources and (
         not authority or not args.authority_literal_bsc_index or not args.credential_registry_index
     ):
@@ -760,8 +790,15 @@ def main():
                                                   strict_sources=args.authority_literal_bsc_strict_sources)
             documents = _authority_documents(store, args.authority_document_config, candidates, evidence,
                                               registry, audit, literal_bsc, attribution_index=attribution_index)
+            reserved_doc_indexes = tuple(
+                binding.authority.backend.index for binding in getattr(documents, '_sources', {}).values()
+            ) if documents is not None else ()
+            memory_documents = _authority_memory_documents(store, args.authority_memory_documents_index,
+                reserved_indexes=(*reserved_memory_indexes, *reserved_doc_indexes))
             if documents is not None:
                 documents.initialize()
+            if memory_documents is not None:
+                memory_documents.initialize()
             if registry is not None:
                 registry.initialize()
             store.initialize()
@@ -875,9 +912,16 @@ def main():
                                                   strict_sources=args.authority_literal_bsc_strict_sources)
             documents = _authority_documents(store, args.authority_document_config, candidates, evidence,
                                               registry, audit, literal_bsc, attribution_index=attribution_index)
+            reserved_doc_indexes = tuple(
+                binding.authority.backend.index for binding in getattr(documents, '_sources', {}).values()
+            ) if documents is not None else ()
+            memory_documents = _authority_memory_documents(store, args.authority_memory_documents_index,
+                reserved_indexes=(*reserved_memory_indexes, *reserved_doc_indexes))
             store.verify()
             if documents is not None:
                 documents.verify()
+            if memory_documents is not None:
+                memory_documents.verify()
             if literal_bsc is not None:
                 literal_bsc.repo.verify()
             if candidates is not None:
@@ -907,6 +951,7 @@ def main():
                                         audit_checkpoint_signer=signer,
                                         audit_checkpoint_verifier=verifier, literal_bsc=literal_bsc,
                                         attribution_service=attribution, document_runtime=documents,
+                                        memory_documents=memory_documents,
                                         enable_exact_revision_metadata=args.authority_exact_revision_metadata,
                                         enable_relationship_recall=args.authority_relationship_recall,
                                         enable_native_typo_recall=args.authority_typo_recall,

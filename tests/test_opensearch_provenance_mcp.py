@@ -55,6 +55,24 @@ class ProvenanceMcpTests(unittest.TestCase):
         self.assertEqual(evidence.backend.index, 'fixture-evidence')
         self.assertEqual(evidence.aggregates.scope, self.authority.scope)
 
+    def test_native_conflict_explain_is_registered_and_exactly_binds_two_sources(self):
+        app, reader, writer = self.app()
+        with TestClient(app, base_url='http://127.0.0.1:15302', client=('127.0.0.1', 12345)) as client:
+            def rpc(method, params):
+                return client.post('/mcp', headers={'Accept': 'application/json, text/event-stream',
+                    'Authorization': 'Bearer ' + reader}, json={'jsonrpc':'2.0','id':1,'method':method,'params':params})
+            names = {tool['name'] for tool in rpc('tools/list', {}).json()['result']['tools']}
+            self.assertIn('memory_conflict_explain', names)
+            other = self.authority.remember('Source body differs by authority.', 'fixture')
+            response = rpc('tools/call', {'name':'memory_conflict_explain',
+                'arguments':{'left':self.memory['id'],'right':other['id']}}).json()['result']
+            self.assertFalse(response['isError'], response)
+            payload = response.get('structuredContent') or json.loads(response['content'][0]['text'])
+            self.assertEqual(payload['contract_version'], 'authority-conflict-v1')
+            self.assertFalse(payload['automatic_selection'])
+            self.assertEqual(set(payload['source_evidence']), {self.memory['id'], other['id']})
+
+
     def test_authenticated_roles_schemas_append_and_bound_readback(self):
         app, reader, writer = self.app()
         with TestClient(app, base_url='http://127.0.0.1:15302', client=('127.0.0.1', 12345)) as client:
@@ -273,6 +291,73 @@ class ProvenanceMcpTests(unittest.TestCase):
             self.assertTrue(call('memory_evidence_append', {**args,'id':'evidence-3',
                 'source_hash':replaced['source_hash'],'request_id':'append-3'})['isError'])
 
+
+_LIVE_PORT = __import__('os').environ.get('PALIMPSEST_TEST_OPENSEARCH_PORT')
+
+
+@unittest.skipUnless(_LIVE_PORT, 'requires a verified disposable loopback OpenSearch node')
+class LiveConflictMcpTests(unittest.TestCase):
+    def test_conflict_explain_over_authenticated_native_mcp(self):
+        from palimpsest.embedding_provider import EmbeddingBatch
+        from palimpsest.native_search_backends import NativeOpenSearchVectorStore
+
+        class Embeddings:
+            model_id = 'conflict-fixture-v1'
+            def embed(self, texts):
+                return EmbeddingBatch(self.model_id, 2, tuple((1.0, 0.0) for _ in texts))
+
+        index = 'palimpsest-conflict-review-' + __import__('uuid').uuid4().hex
+        backend = NativeOpenSearchVectorStore(f'http://127.0.0.1:{_LIVE_PORT}', index, 2)
+        root = backend._request('GET', '/', root=True)
+        self.assertEqual((root['cluster_name'], root['name'], root['version']['number']),
+                         ('palimpsest-authority-contract-test', 'disposable-contract-node', '3.9.0'))
+        backend._request('PUT', '/_index_template/' + index, {'index_patterns':[index],
+            'template':{'settings':{'number_of_replicas':0}}}, root=True)
+        self.addCleanup(backend._request, 'DELETE', '/_index_template/' + index, root=True, allow_not_found=True)
+        self.addCleanup(backend._request, 'DELETE', '', allow_not_found=True)
+        authority = OpenSearchAuthority(backend, Embeddings(), 'vm', 'default')
+        authority.initialize()
+        left = authority.remember('Cedar retention is 30 days.', 'policy:cedar')['id']
+        right = authority.remember('Cedar retention is 60 days.', 'policy:cedar')['id']
+        reader, writer = 'reader-' + 'r' * 32, 'writer-' + 'w' * 32
+        app = create_authority_app(authority, AuthorityCredentials(reader, writer, 'default'))
+        with TestClient(app, base_url='http://127.0.0.1:15303', client=('127.0.0.1', 12346)) as client:
+            response = client.post('/mcp', headers={'Accept':'application/json, text/event-stream',
+                'Authorization':'Bearer ' + reader}, json={'jsonrpc':'2.0','id':1,'method':'tools/call',
+                'params':{'name':'memory_conflict_explain','arguments':{'left':left,'right':right}}})
+            result = response.json()['result']
+            self.assertFalse(result['isError'], result)
+            payload = result.get('structuredContent') or json.loads(result['content'][0]['text'])
+            self.assertEqual(payload['decision'], 'abstain')
+            self.assertEqual(payload['authority_comparison'], 'same_source_reference')
+            self.assertFalse(payload['automatic_selection'])
+            self.assertEqual(set(payload['source_evidence']), {left, right})
+
+            def review():
+                with patch('sqlite3.connect', side_effect=AssertionError('SQLite fallback forbidden')):
+                    response = client.post('/mcp', headers={'Accept': 'application/json, text/event-stream',
+                        'Authorization': 'Bearer ' + reader}, json={'jsonrpc': '2.0', 'id': 2,
+                        'method': 'tools/call', 'params': {'name': 'memory_conflict_review', 'arguments': {'limit': 1}}})
+                reply = response.json()['result']
+                self.assertFalse(reply['isError'], reply)
+                return reply['structuredContent']['result']
+
+            import tempfile
+            from pathlib import Path
+            from palimpsest.store import Store
+            with tempfile.TemporaryDirectory() as temp:
+                sql = Store(Path(temp) / 'reference.db', namespace='vm', workspace='default')
+                sql.remember('Cedar retention is 30 days.', 'policy:cedar')
+                sql.remember('Cedar retention is 60 days.', 'policy:cedar')
+                expected, = sql.conflict_review(limit=1)
+            actual, = review()
+            self.assertEqual({actual['left'], actual['right']}, {left, right})
+            self.assertEqual({actual['left_content'], actual['right_content']},
+                             {expected['left_content'], expected['right_content']})
+            for key in ('shared_entities', 'similarity'):
+                self.assertEqual(actual[key], expected[key])
+            authority.forget(right, 1)
+            self.assertEqual(review(), [])
 
 if __name__ == '__main__':
     unittest.main()

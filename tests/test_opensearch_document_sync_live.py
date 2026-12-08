@@ -1,7 +1,11 @@
 """Opt-in contract against the named disposable OpenSearch node only."""
+import json
 import os
+import subprocess
+import tempfile
 import unittest
 import uuid
+from pathlib import Path
 from unittest.mock import patch
 
 from palimpsest.native_search_backends import NativeOpenSearchVectorStore
@@ -128,3 +132,44 @@ class LiveDocumentSyncTests(unittest.TestCase):
             stored = self.backend._request("GET", "/_doc/" + ident)["_source"]
             self.assertEqual(stored["state"], "withdrawn")
             self.assertNotIn("content", stored)
+
+    def test_approved_local_git_connector_syncs_and_withdraws_live_documents(self):
+        from palimpsest.knowledge_git import ApprovedGitRepositories
+        from adapters.opensearch_local_git_sync import LocalGitOpenSearchAdapter
+
+        principal = {"agent": "git-agent", "deployment": "live-fixture", "workspace": "test"}
+        with tempfile.TemporaryDirectory() as temporary:
+            repository = Path(temporary) / "approved-repository"
+            repository.mkdir()
+
+            def git(*args):
+                return subprocess.run(["git", *args], cwd=repository, check=True,
+                                      capture_output=True, text=True).stdout.strip()
+
+            git("init", "-q")
+            git("config", "user.email", "fixture@example.invalid")
+            git("config", "user.name", "Synthetic Fixture")
+            (repository / "approved.txt").write_text("live connector citrine", encoding="utf-8")
+            git("add", "-A")
+            git("commit", "-q", "-m", "synthetic fixture")
+            first_commit = git("rev-parse", "HEAD")
+            repositories = ApprovedGitRepositories({"approved-source": repository})
+            adapter = LocalGitOpenSearchAdapter(
+                repositories, self.sync, alias="approved-source", namespace="synthetic",
+                workspace="test", source_id="drive-source", principal_scope=principal,
+            )
+
+            created = adapter.sync(principal=principal, ref="HEAD")
+            self.assertEqual(created["created"], 1)
+            reader = OpenSearchDocumentReader(self.backend, "synthetic", "test", "drive-source")
+            principal_token = json.dumps(principal, sort_keys=True, separators=(",", ":"))
+            rows = reader.search("connector citrine", principal=principal_token)
+            self.assertEqual([(row["external_id"], row["source_revision"]) for row in rows],
+                             [("approved.txt", first_commit)])
+
+            (repository / "approved.txt").unlink()
+            git("add", "-A")
+            git("commit", "-q", "-m", "explicit fixture deletion")
+            removed = adapter.sync(principal=principal, ref="HEAD", indexed_commit=first_commit)
+            self.assertEqual(removed["deleted"], 1)
+            self.assertEqual(reader.search("connector citrine", principal=principal_token), [])

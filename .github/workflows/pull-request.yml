@@ -142,6 +142,7 @@ jobs:
             tests.test_opensearch_literal_bsc tests.test_opensearch_document_runtime tests.test_opensearch_document_checkpoint \
             tests.test_opensearch_attribution_cli tests.test_authority_client \
             tests.test_opensearch_retrieval_provenance tests.test_opensearch_temporal_provenance \
+            tests.test_opensearch_provenance_mcp tests.test_opensearch_memory_documents \
             tests.test_opensearch_supervised_drain <<'PY'
           import sys
           import unittest
