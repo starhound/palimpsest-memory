@@ -39,7 +39,10 @@ def load_provider():
                "tools": tools, "tools.memory_tool_store": store, "tools.threat_patterns": threats,
                "hermes_authority_store": store_module}
     with patch.dict(sys.modules, targets):
-        spec.loader.exec_module(module)
+        # Execute under a registered name: a real plugin import is in sys.modules,
+        # and dataclasses/typing resolvers rely on that during class creation.
+        with patch.dict(sys.modules, {spec.name: module}):
+            spec.loader.exec_module(module)
     return module
 
 

@@ -27,6 +27,7 @@ import json
 import logging
 import threading
 from collections.abc import Callable
+from dataclasses import dataclass, field
 from importlib import import_module
 from pathlib import Path
 from typing import Any
@@ -226,6 +227,234 @@ def _build_turn_capture(client: Any) -> Callable[..., Any]:
         return None
 
     return sync
+
+
+# -- gateway turn capture ---------------------------------------------------
+#
+# ``_build_turn_capture`` is bound only for a primary CLI session. A gateway DM
+# is a different producer: the host must attest the exact admitted bytes, both
+# committed transcript rows and the final-text transport acceptance before the
+# same authenticated candidate surface may be used. This is the consumer half of
+# that contract; it is never armed by installation alone.
+
+GATEWAY_CAPTURE_VERSION = 1
+_GATEWAY_DIRECTIVE = "remember that "
+_GATEWAY_MAX_INPUT = _MAX_FACT_CHARS + len(_GATEWAY_DIRECTIVE)
+# Only the paths the host can attest end to end. Streaming, media, group and
+# synthetic turns have no agreed completion contract at the supported pin.
+_GATEWAY_PLATFORMS = ("telegram",)
+
+
+class GatewayCaptureRefused(RuntimeError):
+    """A gateway completion was not eligible; capture fails closed."""
+
+
+@dataclass(frozen=True, slots=True)
+class GatewayReceiptV1:
+    """Host-issued receipt for the original human DM at ingress."""
+
+    version: int
+    platform: str
+    sender_id: str
+    chat_id: str
+    message_id: str
+    update_id: int
+    text_sha256: str
+
+
+@dataclass(frozen=True, slots=True)
+class GatewayCommitEvidence:
+    """Readback evidence for the two durable transcript rows this turn needs."""
+
+    session_id: str
+    user_row: str
+    assistant_row: str
+    user_text_sha256: str
+    assistant_text_sha256: str
+    committed: bool
+
+
+@dataclass(frozen=True, slots=True)
+class GatewayCompletionV1:
+    """Proposed gateway completion envelope (default off; consumption is opt-in)."""
+
+    version: int
+    profile_id: str
+    admission_id: str
+    receipt: GatewayReceiptV1
+    evidence: GatewayCommitEvidence
+    original_input: str = field(repr=False)
+    assistant_output: str = field(repr=False)
+    delivery_confirmed: bool = False
+    streaming: bool = False
+    media: bool = False
+    group: bool = False
+    synthetic: bool = False
+
+
+def _gateway_identifier(value: object, *, limit: int = 200) -> bool:
+    return type(value) is str and bool(value.strip()) and len(value) <= limit and "\x00" not in value
+
+
+def _gateway_text_digest(text: object) -> str:
+    if type(text) is not str:
+        raise GatewayCaptureRefused("completion text is not exact UTF-8 text")
+    try:
+        return hashlib.sha256(text.encode("utf-8")).hexdigest()
+    except UnicodeEncodeError as exc:
+        raise GatewayCaptureRefused("completion text is not encodable UTF-8") from exc
+
+
+class GatewayTurnCapture:
+    """Consume one attested gateway completion as exactly one pending candidate.
+
+    The writer credential is the profile's own. Consent is read back from the
+    authenticated authority before every enqueue, never inferred from the DM
+    directive, the transcript, a tool argument or the installation.
+    """
+
+    def __init__(self, write_rpc: Callable[..., Any], *, profile_id: str, owner_actor: str,
+                 namespace: str, workspace: str, enabled: bool = False,
+                 generation: Callable[[], int] | None = None):
+        if not callable(write_rpc) or not _gateway_identifier(profile_id) \
+                or not _gateway_identifier(owner_actor) or not _gateway_identifier(namespace) \
+                or not _gateway_identifier(workspace):
+            raise ValueError("gateway capture requires an authenticated writer and owner")
+        self._write_rpc = write_rpc
+        self._profile_id = profile_id
+        self._owner_actor = owner_actor
+        self._namespace = namespace
+        self._workspace = workspace
+        self._enabled = enabled is True
+        self._generation = generation
+        self._armed_generation = generation() if callable(generation) else None
+        self._confirmed: dict[str, tuple[str, ...]] = {}
+
+    def __call__(self, completion: Any) -> dict[str, Any]:
+        try:
+            text, receipt_digest, turn_id, request_id = self._validate(completion)
+            actor, version = self._consent()
+            facts = [text[len(_GATEWAY_DIRECTIVE):].strip()]
+            result = self._write_rpc("candidate_capture_automatic", {
+                "turn_id": turn_id, "content": f"gateway-turn-sha256:{receipt_digest}",
+                "facts": facts, "request_id": request_id,
+                "expected_consent_actor": actor, "expected_consent_version": version,
+            })
+            identifiers = self._candidates(result)
+        except GatewayCaptureRefused as exc:
+            return {"status": "refused", "reason": str(exc)}
+        except Exception as exc:  # An unverified write is never reported as success.
+            log.debug("Palimpsest gateway capture unavailable (%s)", type(exc).__name__)
+            return {"status": "refused", "reason": "authority capture was not confirmed"}
+        previous = self._confirmed.get(request_id)
+        if previous is not None and previous != identifiers:
+            return {"status": "refused", "reason": "capture replay returned different candidates"}
+        self._confirmed[request_id] = identifiers
+        return {"status": "captured" if previous is None else "replayed",
+                "turn_id": turn_id, "request_id": request_id,
+                "candidates": list(identifiers)}
+
+    # -- validation ---------------------------------------------------------
+
+    def _registration(self) -> None:
+        if not self._enabled:
+            raise GatewayCaptureRefused("gateway capture is not enabled for this profile")
+        if self._generation is not None and self._generation() != self._armed_generation:
+            raise GatewayCaptureRefused("gateway capture registration is stale")
+
+    def _validate(self, completion: Any) -> tuple[str, str, str, str]:
+        self._registration()
+        if type(completion) is not GatewayCompletionV1:
+            raise GatewayCaptureRefused("completion is not a gateway completion v1")
+        if type(completion.version) is not int or completion.version != GATEWAY_CAPTURE_VERSION:
+            raise GatewayCaptureRefused("unsupported completion version")
+        if not _gateway_identifier(completion.profile_id) or completion.profile_id != self._profile_id:
+            raise GatewayCaptureRefused("completion belongs to another profile")
+        if not _gateway_identifier(completion.admission_id):
+            raise GatewayCaptureRefused("completion has no admission identity")
+        if (completion.streaming is not False or completion.media is not False
+                or completion.group is not False or completion.synthetic is not False):
+            raise GatewayCaptureRefused("completion path is not a supported direct message")
+        if completion.delivery_confirmed is not True:
+            raise GatewayCaptureRefused("final-text delivery is not confirmed")
+        receipt = completion.receipt
+        if type(receipt) is not GatewayReceiptV1 or type(receipt.version) is not int \
+                or receipt.version != 1:
+            raise GatewayCaptureRefused("unsupported ingress receipt")
+        if receipt.platform not in _GATEWAY_PLATFORMS:
+            raise GatewayCaptureRefused("ingress platform is not supported")
+        if not all(_gateway_identifier(value) for value in
+                   (receipt.sender_id, receipt.chat_id, receipt.message_id)):
+            raise GatewayCaptureRefused("ingress receipt is incomplete")
+        if type(receipt.update_id) is not int or receipt.update_id < 0:
+            raise GatewayCaptureRefused("ingress receipt has no update identity")
+
+        text = completion.original_input
+        if type(text) is not str or not text or len(text) > _GATEWAY_MAX_INPUT:
+            raise GatewayCaptureRefused("admitted text is missing or out of bounds")
+        if not text.isprintable() or text[:len(_GATEWAY_DIRECTIVE)].lower() != _GATEWAY_DIRECTIVE \
+                or not text[len(_GATEWAY_DIRECTIVE):].strip():
+            raise GatewayCaptureRefused("admitted text is not one capture directive")
+        digest = _gateway_text_digest(text)
+        if receipt.text_sha256 != digest:
+            raise GatewayCaptureRefused("receipt does not bind the admitted bytes")
+
+        evidence = completion.evidence
+        if type(evidence) is not GatewayCommitEvidence:
+            raise GatewayCaptureRefused("no commit evidence for the turn")
+        if evidence.committed is not True:
+            raise GatewayCaptureRefused("turn is not committed")
+        if not all(_gateway_identifier(value) for value in
+                   (evidence.session_id, evidence.user_row, evidence.assistant_row)):
+            raise GatewayCaptureRefused("commit evidence is incomplete")
+        if evidence.user_row == evidence.assistant_row:
+            raise GatewayCaptureRefused("commit evidence has one row for both roles")
+        if evidence.user_text_sha256 != digest:
+            raise GatewayCaptureRefused("committed user row is not this admitted text")
+        if evidence.assistant_text_sha256 != _gateway_text_digest(completion.assistant_output):
+            raise GatewayCaptureRefused("committed assistant row is not this reply")
+
+        admission_sha = hashlib.sha256(
+            self._profile_id.encode("utf-8") + b"\x00" + completion.admission_id.encode("utf-8")
+        ).hexdigest()
+        turn_id = f"gateway-turn:{admission_sha}"
+        request_id = "gateway-capture:" + hashlib.sha256(
+            "\x00".join((turn_id, receipt.text_sha256, evidence.assistant_text_sha256,
+                         evidence.session_id)).encode("utf-8")).hexdigest()
+        return text, digest, turn_id, request_id
+
+    # -- authenticated authority reads/writes -------------------------------
+
+    def _consent(self) -> tuple[str, int]:
+        policy = self._write_rpc("capture_consent_inspect", {})
+        if not isinstance(policy, dict):
+            raise GatewayCaptureRefused("capture consent could not be read")
+        if (policy.get("policy_version") != "capture-consent-v1" or policy.get("explicit") is not True
+                or policy.get("state") != "active" or policy.get("retention") != "durable"
+                or policy.get("denied_categories") != []):
+            raise GatewayCaptureRefused("no explicit durable capture consent")
+        if policy.get("actor") != self._owner_actor:
+            raise GatewayCaptureRefused("capture consent belongs to another writer")
+        if policy.get("namespace") != self._namespace or policy.get("workspace") != self._workspace:
+            raise GatewayCaptureRefused("capture consent is scoped elsewhere")
+        version = policy.get("version")
+        if type(version) is not int or not 1 <= version <= 500:
+            raise GatewayCaptureRefused("capture consent is not an explicit grant")
+        return self._owner_actor, version
+
+    @staticmethod
+    def _candidates(result: Any) -> tuple[str, ...]:
+        rows = result.get("candidates") if isinstance(result, dict) else None
+        if not isinstance(rows, list) or not rows:
+            raise GatewayCaptureRefused("authority returned no candidate")
+        identifiers = []
+        for row in rows:
+            if not isinstance(row, dict) or not _gateway_identifier(row.get("id")):
+                raise GatewayCaptureRefused("authority returned an unreadable candidate")
+            identifiers.append(row["id"])
+        if len(set(identifiers)) != len(identifiers):
+            raise GatewayCaptureRefused("authority returned a duplicate candidate")
+        return tuple(identifiers)
 
 
 class PalimpsestProvider(MemoryProvider):
@@ -615,4 +844,5 @@ def register(ctx) -> None:
     ctx.register_memory_provider(PalimpsestProvider())
 
 
-__all__ = ["PROVIDER_NAME", "RECALL_TOOL", "PalimpsestProvider", "register"]
+__all__ = ["PROVIDER_NAME", "RECALL_TOOL", "GatewayCompletionV1", "GatewayCommitEvidence",
+           "GatewayReceiptV1", "GatewayTurnCapture", "PalimpsestProvider", "register"]
