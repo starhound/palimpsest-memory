@@ -27,6 +27,48 @@ REPEATS = 2
 OPENSEARCH_VERSION = '3.9.0'
 
 
+def classify_candidate_source(query):
+    """Identify the shipped _search_chunk candidate query family."""
+    if not isinstance(query, dict):
+        return None
+    if 'knn' in query:
+        return 'vector'
+    if 'match' in query or 'match_phrase' in query:
+        return 'lexical'
+    if 'terms' in query and 'entity_keys' in query['terms']:
+        return 'entity'
+    for value in query.values():
+        if isinstance(value, dict):
+            found = classify_candidate_source(value)
+            if found:
+                return found
+        elif isinstance(value, list):
+            for item in value:
+                found = classify_candidate_source(item)
+                if found:
+                    return found
+    return None
+
+
+def with_candidate_sources(store, enabled):
+    """Test-only source ablation at the existing _hits candidate seam."""
+    original = store._hits
+    contributions = {'lexical': 0, 'vector': 0, 'entity': 0}
+
+    def instrumented(query, size, **kwargs):
+        source = classify_candidate_source(query)
+        if source in contributions:
+            if source not in enabled:
+                return {}
+            hits = original(query, size, **kwargs)
+            contributions[source] += len(hits)
+            return hits
+        return original(query, size, **kwargs)
+
+    store._hits = instrumented
+    return original, contributions
+
+
 def verify_stale_delivery(store, fixture):
     """Exercise the labelled cases on a fresh, disposable index only."""
     request = store.backend._request
@@ -119,9 +161,45 @@ def _tracked_source():
     }
 
 
-def run_live(*, stale_probe=False, fixture_path: Path | None = None, fixture_sha256: str | None = None):
+def run_source_ablations(fixture, by_content):
+    """Run diagnostic source masks; no production ranking or admission changes."""
+    modes = {
+        'fused': {'lexical', 'vector', 'entity'},
+        'lexical_only': {'lexical'},
+        'vector_only': {'vector'},
+        'entity_only': {'entity'},
+        'leave_lexical_out': {'vector', 'entity'},
+        'leave_vector_out': {'lexical', 'entity'},
+        'leave_entity_out': {'lexical', 'vector'},
+    }
+    reports = {}
+    for name, enabled in modes.items():
+        with bench.disposable_authority(expected_version=OPENSEARCH_VERSION) as (store, identity):
+            original, contributions = with_candidate_sources(store, enabled)
+            try:
+                result = bench.evaluate_common(store, fixture, by_content, K, REPEATS, authority=True)
+            finally:
+                store._hits = original
+            reports[name] = {
+                'enabled_candidate_sources': sorted(enabled),
+                'candidate_contributions': contributions,
+                'metrics': result['metrics'],
+                'latency_ms': result['latency_ms'],
+                'cases_with_repeat_rank_changes': result['cases_with_repeat_rank_changes'],
+                'cluster_uuid': identity['cluster_uuid'],
+            }
+    reports['bsc_only'] = {
+        'status': 'not_independently_selectable',
+        'evidence': 'OpenSearch _search_chunk first forms the lexical/vector/entity candidate union; score_candidates computes bsc_similarity only on those rows, with no independent BSC candidate query.',
+    }
+    return reports
+
+
+def run_live(*, stale_probe=False, source_ablations=False, fixture_path: Path | None = None, fixture_sha256: str | None = None):
     if 'PALIMPSEST_AUDIT_SIGNING_KEY' in os.environ:
         raise RuntimeError('refusing to use an operator audit signing key; run with a clean environment')
+    if stale_probe and source_ablations:
+        raise ValueError('stale probe and source ablations are separate runs')
     if stale_probe and (fixture_path is not None or fixture_sha256 is not None):
         raise ValueError('custom fixtures are unavailable for the stale probe')
     if (fixture_path is None) != (fixture_sha256 is None):
@@ -159,6 +237,8 @@ def run_live(*, stale_probe=False, fixture_path: Path | None = None, fixture_sha
         report['configuration'] = {'k': K, 'repeats': REPEATS, 'sqlite': 'Store.search_hybrid',
                                    'authority': 'OpenSearchAuthority.search'}
         report['method'] = 'First ranking per case is scored; all rankings and search-call timings are retained.'
+        if source_ablations:
+            report['source_ablations'] = run_source_ablations(fixture, by_content)
     if _tracked_source() != source:
         raise RuntimeError('tracked benchmark source changed during measurement')
     return report
@@ -170,11 +250,14 @@ def main():
                         help=f'opt in to {bench.CLUSTER} at {bench.ENDPOINT}')
     parser.add_argument('--stale-probe', action='store_true',
                         help='run the isolated refresh-lag acceptance probe instead of scoring')
+    parser.add_argument('--source-ablations', action='store_true',
+                        help='run test-only lexical/vector/entity candidate-source masks on the same frozen fixture')
     parser.add_argument('--fixture', type=Path, help='independently frozen scoring fixture in the bundled format')
     parser.add_argument('--fixture-sha256', help='expected lowercase SHA-256 of the exact fixture bytes')
     args = parser.parse_args()
     try:
-        report = run_live(stale_probe=args.stale_probe, fixture_path=args.fixture, fixture_sha256=args.fixture_sha256)
+        report = run_live(stale_probe=args.stale_probe, source_ablations=args.source_ablations,
+                          fixture_path=args.fixture, fixture_sha256=args.fixture_sha256)
     except ValueError as exc:
         parser.error(str(exc))
     print(json.dumps(report, indent=2))
