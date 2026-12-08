@@ -211,6 +211,7 @@ def _collect_authority_tools(*, opt_in=False):
             'literal_bsc': OpenSearchLiteralBSC(OpenSearchAggregate(backend('inventory-bsc'), *scope), store),
             'document_runtime': document_runtime,
             'enable_exact_revision_metadata': True,
+            'enable_relationship_recall': True,
         }
     app = create_authority_app(store, credentials, **options)
     server = app.state.authority_mcp_server
