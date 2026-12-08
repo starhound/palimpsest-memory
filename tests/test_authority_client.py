@@ -107,6 +107,15 @@ def native_authority_listener(app, uvicorn):
 
 
 class AuthorityClientTests(unittest.TestCase):
+    def test_usage_reads_content_free_service_counters_under_verified_read_scope(self):
+        report = {'counters': {'memory_search_hybrid': 4}, 'window': 'process'}
+        with authority_fixture(tool_result={'structuredContent': report}) as (url, calls):
+            client = AuthorityClient(url, 'agent/default', 'profile', 'r' * 32)
+            self.assertEqual(client.usage(), report)
+            self.assertEqual([(token, tool) for _, token, tool in calls], [
+                ('Bearer ' + 'r' * 32, 'memory_usage'),
+            ])
+
     def test_conflict_review_checks_scope_and_rejects_malformed_pairs(self):
         row = {'left': 'a' * 32, 'right': 'b' * 32, 'shared_entities': ['cedar'],
                'similarity': 0.5, 'left_content': 'Cedar policy A', 'right_content': 'Cedar policy B'}

@@ -658,6 +658,10 @@ class AuthorityClient:
         """Query enabled literal sequences, returning the native result envelope."""
         return self.call('memory_bsc_query_sequence', {'sequence': sequence, 'dimensions': dimensions})
 
+    def usage(self) -> dict:
+        """Read bounded, content-free operation counters for the authority process."""
+        return self.call('memory_usage', {})
+
     def browse(self, *, limit: int = 20, offset: int = 0) -> dict:
         """List active memories in the configured authority scope."""
         return self.call('memory_browse', {'limit': limit, 'offset': offset})
