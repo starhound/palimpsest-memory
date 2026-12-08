@@ -206,6 +206,10 @@ def build_parser():
     p.add_argument("--confirmed", action="store_true")
     p = sub.add_parser("retention-receipt")
     p.add_argument("--request-id", required=True)
+    p.add_argument(
+        "--authority-endpoint",
+        help="Read from an explicit loopback OpenSearch MCP URL instead of the local database",
+    )
     p = sub.add_parser("inspect")
     p.add_argument("id")
     p = sub.add_parser("provenance-inspect")
@@ -564,9 +568,62 @@ def payload_for(args):
     return {}
 
 
+def _validate_authority_retention_receipt(receipt, namespace, workspace, request_id):
+    from palimpsest.opensearch_authority import (
+        _ID,
+        _RETENTION_BATCH_MAX,
+        _RETENTION_VERSION,
+    )
+    from palimpsest.temporal import aware_timestamp
+
+    if (receipt.keys() != {'contract_version', 'scope', 'request_id', 'status', 'counts',
+                          'receipt_digest', 'receipts'}
+            or receipt['contract_version'] != _RETENTION_VERSION
+            or receipt['scope'] != {'namespace': namespace, 'workspace': workspace}
+            or receipt['request_id'] != request_id):
+        raise ValueError('invalid retention receipt')
+    counts, rows = receipt['counts'], receipt['receipts']
+    if (not isinstance(counts, dict) or counts.keys() != {'tombstoned', 'expected'}
+            or not isinstance(rows, list) or len(rows) > _RETENTION_BATCH_MAX
+            or type(counts['tombstoned']) is not int or counts['tombstoned'] != len(rows)):
+        raise ValueError('invalid retention receipt counts')
+    expected, digest = counts['expected'], receipt['receipt_digest']
+    if not rows:
+        if expected is not None or digest is not None or receipt['status'] != 'not_found':
+            raise ValueError('invalid empty retention receipt')
+        return
+    if (type(expected) is not int or not len(rows) <= expected <= _RETENTION_BATCH_MAX
+            or not isinstance(digest, str) or len(digest) != 64 or not _ID.fullmatch(digest)
+            or receipt['status'] != ('applied' if len(rows) == expected else 'partial')):
+        raise ValueError('invalid retention receipt binding')
+    seen = set()
+    for row in rows:
+        if (not isinstance(row, dict) or row.keys() != {'id', 'revision', 'expires_at'}
+                or not isinstance(row['id'], str) or not _ID.fullmatch(row['id']) or row['id'] in seen
+                or type(row['revision']) is not int or row['revision'] < 1):
+            raise ValueError('invalid retention receipt row')
+        aware_timestamp(row['expires_at'], 'expires_at')
+        seen.add(row['id'])
+
+
 def main():
     parser = build_parser()
     args = parser.parse_args()
+    if args.op == "retention-receipt" and args.authority_endpoint is not None:
+        from palimpsest.authority_client import AuthorityClient, AuthorityClientError
+
+        try:
+            client = AuthorityClient(
+                args.authority_endpoint, args.namespace, args.workspace,
+                read_token=os.environ.get("PALIMPSEST_OPENSEARCH_AUTHORITY_READ_TOKEN", ""),
+            )
+            client.health()  # Verify exact authority scope and dedicated read role first.
+            out = client.retention_receipt(args.request_id)
+            _validate_authority_retention_receipt(out, args.namespace, args.workspace, args.request_id)
+        except (AuthorityClientError, ValueError):
+            sys.exit("error: OpenSearch retention receipt unavailable or unconfirmed")
+        print(json.dumps(out, indent=2, ensure_ascii=False))
+        return
     if args.op == "session-signature-verify":
         from palimpsest.handoff_signatures import read_input, verify
         try:

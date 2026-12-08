@@ -1027,6 +1027,23 @@ expiry or execute. If a retry reports `partial`, inspect the result and preview
 the remainder under a new request ID. Tombstones remove the current payload;
 they do not erase older segments, snapshots, or backups.
 
+To inspect an OpenSearch execution receipt without writing, use the loopback
+MCP endpoint and set `PALIMPSEST_OPENSEARCH_AUTHORITY_READ_TOKEN` in the
+environment to the dedicated reader for the requested scope:
+
+```sh
+palimpsest-cli --namespace "$NAMESPACE" --workspace "$WORKSPACE" \
+  retention-receipt --authority-endpoint http://127.0.0.1:15301/mcp \
+  --request-id "$REQUEST_ID"
+```
+
+Use the exact request ID. `applied` means all expected tombstones were observed;
+`partial` means only some were observed. `not_found` means no receipt was visible,
+including after an execution that affected zero records. None of these statuses
+proves batch atomicity or authorizes a retry. The command never writes to
+OpenSearch or falls back to SQLite. Omitting `--authority-endpoint` keeps the
+existing local SQLite command.
+
 - [Authority core fixture tests](https://github.com/starhound/palimpsest-memory/blob/14668237d17816b075e2706474c03493dffbe968/tests/test_opensearch_authority.py) and [authenticated MCP fixture tests](https://github.com/starhound/palimpsest-memory/blob/14668237d17816b075e2706474c03493dffbe968/tests/test_opensearch_authority_mcp.py) exercise revision conflicts, stale-hit suppression and SQLite-free dispatch. They do not certify live OpenSearch compatibility, restore or ranking quality.
 - [Storage backends and derived projections](backends.md)
 - [Deployment](deployment.md)
