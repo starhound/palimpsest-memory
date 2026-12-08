@@ -8,6 +8,7 @@ from .opensearch_authority import (
     _digest,
     _string,
 )
+from .opensearch_search_envelope import complete_search_execution
 from .temporal import STAMP
 
 _SOURCE_FIELDS = ('namespace', 'workspace', 'state', 'revision', 'expires_at',
@@ -22,13 +23,11 @@ def _candidates(store, terms):
         'seq_no_primary_term': True,
         'query': {'bool': {'filter': [{'term': {key: value}} for key, value in terms.items()]}},
     })
-    if not isinstance(response, dict):
+    if not complete_search_execution(response):
         raise RuntimeError('OpenSearch retention receipt search was incomplete')
-    shards, result = response.get('_shards'), response.get('hits')
+    result = response.get('hits')
     hits = result.get('hits') if isinstance(result, dict) else None
-    if (response.get('timed_out') is not False or response.get('terminated_early', False) is not False
-            or not isinstance(shards, dict) or type(shards.get('failed')) is not int
-            or shards['failed'] != 0 or not isinstance(hits, list)):
+    if not isinstance(hits, list):
         raise RuntimeError('OpenSearch retention receipt search was incomplete')
     if len(hits) > _RETENTION_BATCH_MAX:
         raise RuntimeError('OpenSearch retention receipt exceeds bounded batch')

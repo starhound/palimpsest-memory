@@ -33,7 +33,8 @@ class ReceiptFixture(OpenSearchFixture):
             hits = [{k: doc[k] for k in ('_index', '_id', '_seq_no', '_primary_term')}
                     for doc in self.documents.values()
                     if all(doc['_source'].get(k) == v for k, v in filters.items())]
-            return {'timed_out': False, '_shards': {'failed': 0}, 'hits': {'hits': hits[:body['size']]}}
+            return {'timed_out': False, '_shards': {'total': 1, 'successful': 1, 'failed': 0},
+                    'hits': {'hits': hits[:body['size']]}}
         result: Any = super()._request(method, path, body, **kwargs)
         if path.startswith('/_mget?realtime=true&_source_includes='):
             assert body is not None
@@ -213,6 +214,26 @@ class RetentionReceiptTests(unittest.TestCase):
         del self.backend.documents[f'{_RETENTION_BATCH_MAX:032x}']
         self.assertEqual(retention_receipt(self.authority, _REQUEST_ID)['counts'],
                          {'tombstoned': _RETENTION_BATCH_MAX, 'expected': _RETENTION_BATCH_MAX})
+
+    def test_inconsistent_shard_counts_cannot_report_a_partial_receipt(self):
+        _, args = self.prepare(2)
+        self.authority.retention_execute(*args)
+        request = self.backend._request
+        complete = {'total': 2, 'successful': 2, 'failed': 0}
+        for mutation in ({'_shards': {**complete, 'successful': 1}},
+                         {'_shards': {**complete, 'total': True}},
+                         {'_shards': {'failed': 0}}, {'error': 'synthetic-incomplete'}):
+            def incomplete(method, path, body=None, *, mutation=mutation, **kwargs):
+                result = request(method, path, body, **kwargs)
+                if path.startswith('/_search'):
+                    result.update(mutation)
+                    result['hits']['hits'] = result['hits']['hits'][:1]
+                return result
+
+            with self.subTest(mutation=mutation), patch.object(self.backend, '_request', side_effect=incomplete) as call:
+                with self.assertRaisesRegex(RuntimeError, 'retention receipt search was incomplete'):
+                    retention_receipt(self.authority, _REQUEST_ID)
+                self.assertFalse(any(args.args[1].startswith('/_mget') for args in call.call_args_list))
 
     def test_incomplete_search_and_index_replacement_fail_closed(self):
         ids, args = self.prepare(1)

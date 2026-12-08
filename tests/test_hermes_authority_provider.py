@@ -398,7 +398,8 @@ class HermesAuthorityTests(unittest.TestCase):
         shutil.copyfile(REPO / "integrations" / "hermes" / "authority.py", plugin / "__init__.py")
         shutil.copyfile(REPO / "integrations" / "hermes" / "authority_store.py",
                         plugin / "hermes_authority_store.py")
-        shutil.copyfile(REPO / "palimpsest" / "authority_client.py", plugin / "authority_client.py")
+        for name in ('authority_client.py', 'relationship_policy.py'):
+            shutil.copyfile(REPO / 'palimpsest' / name, plugin / name)
 
     # -- host entry points --------------------------------------------------
 
