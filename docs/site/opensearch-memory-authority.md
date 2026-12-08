@@ -691,6 +691,25 @@ Native discovery already caps candidates with a sentinel hit in
 other revisions can consume that budget. Do not attach the current graph to
 historical results or expose the internal temporal join as a fallback.
 
+### Opt-in current relationship recall
+
+Start the loopback HTTP MCP server with `--storage-backend opensearch` and
+`--authority-relationship-recall`. This flag is off by default. When enabled,
+`memory_search_hybrid` accepts `relationship_policy: {}` to request the bounded
+current-only `relationship-v1` mode. Omitting the policy or passing JSON `null`
+keeps ordinary recall. A non-null policy must be a JSON object and cannot be
+combined with `as_of`, `overlap_start`, or `overlap_end`.
+
+The mode looks for one connected chain of current records with literal entity
+links and lexical support. It is not predicate proof, reviewed identity
+resolution, or historical traversal. The response includes the returned rows
+and ordered `{id, revision}` selectors for each surviving chain. A witness
+outside the row limit contributes only its selector, not its content or bridge
+labels. The server rechecks every witness before returning a chain; those
+per-record reads are not an atomic snapshot. The response reports truncation
+when a bound or failed witness revalidation affects the result. This is a
+bounded subset of SQLite relationship recall, not full parity.
+
 ### Literal BSC associations and sequences
 
 With the optional literal BSC service enabled, `AuthorityClient` exposes

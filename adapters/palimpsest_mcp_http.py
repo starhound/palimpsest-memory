@@ -534,6 +534,8 @@ def main():
                     help='enable provenance tools against a dedicated scoped OpenSearch index')
     ap.add_argument('--authority-exact-revision-metadata', action='store_true',
                     help='enable exact retained audit revision metadata and correction selectors on OpenSearch MCP')
+    ap.add_argument('--authority-relationship-recall', action='store_true',
+                    help='allow bounded current-only relationship_policy on OpenSearch MCP search (default: off)')
     ap.add_argument('--authority-audit-index',
                     help='opt in to a dedicated scoped OpenSearch audit index')
     ap.add_argument('--authority-literal-bsc-index',
@@ -576,6 +578,11 @@ def main():
         or read_history
     ):
         ap.error('--authority-exact-revision-metadata requires serving OpenSearch MCP HTTP')
+    if args.authority_relationship_recall and (
+        not authority or args.initialize_authority or args.bootstrap_admin or args.sync_authority_source is not None
+        or read_history
+    ):
+        ap.error('--authority-relationship-recall requires serving OpenSearch MCP HTTP')
     if authority and (args.db_explicit or args.host not in ('127.0.0.1', '::1')):
         ap.error('OpenSearch authority is loopback-only and does not use --db')
     if authority and args.shutdown_timeout_ms is not None and not args.drain_on_exit:
@@ -805,6 +812,7 @@ def main():
                                         audit_checkpoint_verifier=verifier, literal_bsc=literal_bsc,
                                         attribution_service=attribution, document_runtime=documents,
                                         enable_exact_revision_metadata=args.authority_exact_revision_metadata,
+                                        enable_relationship_recall=args.authority_relationship_recall,
                                         drain_on_exit=args.drain_on_exit, drain_timeout_ms=args.drain_timeout_ms, **kwargs)
     else:
         service = Service.open_database(args.db, namespace=args.namespace,

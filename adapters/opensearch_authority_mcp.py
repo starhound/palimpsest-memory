@@ -22,6 +22,7 @@ from starlette.responses import JSONResponse
 from palimpsest.authority_usage import AuthorityUsage
 from palimpsest.opensearch_authority import SCHEMA, WriteConflict
 from palimpsest.opensearch_credentials import CredentialRegistryUnavailable
+from palimpsest.relationship_policy import RELATIONSHIP_VERSION
 from palimpsest.security import AuthenticationError
 
 from .http_admission import (
@@ -115,6 +116,17 @@ class AuthorityToolServer(FastMCP):
         known = next((tool for tool in await self.list_tools() if tool.name == name), None)
         if known is None or not isinstance(arguments, dict) or set(arguments) - set(known.inputSchema.get('properties', {})):
             raise ToolError('unsupported memory operation or arguments in OpenSearch authority mode')
+        if name == 'memory_search_hybrid' and arguments.get('relationship_policy') is not None:
+            # FastMCP can decode JSON-looking strings before the tool sees them.
+            # Validate the opt-in at the raw boundary without changing legacy recall.
+            if not isinstance(arguments['relationship_policy'], dict):
+                raise ToolError('relationship_policy must be a JSON object or null')
+            if any(arguments.get(bound) is not None for bound in ('as_of', 'overlap_start', 'overlap_end')):
+                raise ToolError('relationship_policy is current-only; omit as_of, overlap_start and overlap_end')
+            if type(arguments.get('prefetch', False)) is not bool:
+                raise ToolError('prefetch must be a boolean for relationship recall')
+            if not isinstance(arguments.get('query'), str):
+                raise ToolError('query must be a string for relationship recall')
         if self._shutdown_event is None:
             return await super().call_tool(name, arguments)
         if self._shutdown_event.is_set():
@@ -131,11 +143,14 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
                          provenance_service=None, audit_chain=None,
                          audit_checkpoint_signer=None, audit_checkpoint_verifier=None,
                          attribution_service=None, literal_bsc=None, document_runtime=None,
-                         drain_on_exit=False, drain_timeout_ms=1000, enable_exact_revision_metadata=False):
+                         drain_on_exit=False, drain_timeout_ms=1000, enable_exact_revision_metadata=False,
+                         enable_relationship_recall=False):
     from .palimpsest_mcp_http import RegistryAuthMiddleware, _request_authorization
 
     if type(enable_exact_revision_metadata) is not bool:
         raise ValueError('invalid exact revision metadata option; require boolean')
+    if type(enable_relationship_recall) is not bool:
+        raise ValueError('invalid relationship recall option; require boolean')
 
     validate_worker_limit(max_requests, 'max_requests')
     validate_body_limit(max_body_bytes)
@@ -271,16 +286,29 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
         """Report bounded, content-free operation counters for this service process."""
         return await run(usage.report)
 
-    @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
-    async def memory_search_hybrid(query: str, limit: StrictInt = 5, prefetch: bool = False,
-                                   as_of: str | None = None, overlap_start: str | None = None,
-                                   overlap_end: str | None = None) -> dict:
-        """Recall memories; current recall includes evidence references if configured."""
+    async def search_hybrid(query, limit, prefetch, as_of, overlap_start, overlap_end, *, relationship_policy=None):
         if not 1 <= limit <= 20:
             raise ToolError('limit must be 1 through 20')
         if prefetch:
             limit = min(8, limit)
+        if relationship_policy is not None and any(bound is not None for bound in (as_of, overlap_start, overlap_end)):
+            raise ToolError('relationship_policy is current-only; omit as_of, overlap_start and overlap_end')
+
         def recall():
+            if relationship_policy is not None:
+                # The authority validates policy before discovery and returns only final-read projections.
+                # Do not enrich witnesses (including via the ordinary source provenance path).
+                packet = store._search_relationship_packet(query, limit, policy=relationship_policy, prefetch=prefetch)
+                return {'results': list(packet.rows), 'retrieval_status': packet.retrieval_status,
+                        'abstention_reason': packet.abstention_reason,
+                        'retrieval_metadata_version': 'opensearch-authority-v1', 'as_of': None,
+                        'relationship_retrieval': {
+                            'version': RELATIONSHIP_VERSION, 'evidence_policy': 'lexical_chain_not_entailment',
+                            'chains': [[{'id': selector.id, 'revision': selector.revision} for selector in chain]
+                                       for chain in packet.chains],
+                            'truncated': bool(packet.truncation_reasons),
+                            'truncation_reasons': list(packet.truncation_reasons),
+                        }}
             rows = store.search(query, limit, as_of=as_of, overlap_start=overlap_start,
                                 overlap_end=overlap_end, prefetch=prefetch)
             response = {'results': rows, 'retrieval_status': 'supported' if rows else 'insufficient_evidence',
@@ -291,6 +319,31 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
             return response
 
         return await run(recall, operation='prefetch' if prefetch else 'search')
+
+    def register_relationship_search():
+        @server.tool(annotations=ToolAnnotations.model_validate({'readOnlyHint': True}))
+        async def memory_search_hybrid(query: str, limit: StrictInt = 5, prefetch: bool = False,
+                                       as_of: str | None = None, overlap_start: str | None = None,
+                                       overlap_end: str | None = None,
+                                       relationship_policy: dict[str, Any] | None = None) -> dict:
+            """Recall memories; ordinary current recall includes evidence references if configured.
+
+            Use relationship_policy={} for bounded current-only lexical chains, not predicate proof.
+            Supports relationship-v1 and max_hops, max_results, max_expansions and max_work.
+            Do not combine with as_of or overlap bounds. Chains contain ordered ID/revision selectors.
+            """
+            return await search_hybrid(query, limit, prefetch, as_of, overlap_start, overlap_end,
+                                       relationship_policy=relationship_policy)
+
+    if enable_relationship_recall:
+        register_relationship_search()
+    else:
+        @server.tool(annotations=ToolAnnotations.model_validate({'readOnlyHint': True}))
+        async def memory_search_hybrid(query: str, limit: StrictInt = 5, prefetch: bool = False,
+                                       as_of: str | None = None, overlap_start: str | None = None,
+                                       overlap_end: str | None = None) -> dict:
+            """Recall memories; current recall includes evidence references if configured."""
+            return await search_hybrid(query, limit, prefetch, as_of, overlap_start, overlap_end)
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
     async def memory_browse(limit: StrictInt = 20, offset: StrictInt = 0) -> dict:

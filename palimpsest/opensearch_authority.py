@@ -10,6 +10,7 @@ import hashlib
 import json
 import re
 import uuid
+from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from itertools import pairwise
 from threading import Lock
@@ -23,6 +24,12 @@ from .native_search_backends import (
     _canonical_field_mapping,
     native_vector_backend_from_environment,
 )
+from .opensearch_relationship import (
+    AdmittedCurrentWitness,
+    RelationshipRecall,
+    recall_relationships,
+)
+from .relationship_policy import validate_policy
 from .retrieval import normalize_query_support_input, query_support_decision
 from .store import extract_entities
 from .temporal import aware_timestamp, instant_value, overlap_bounds
@@ -44,6 +51,30 @@ _MAX_QUERY_SIZE = 4096  # At most five chunks, each non-final cut consuming at l
 _MIN_COSINE = 0.70
 _RETENTION_VERSION = 'opensearch-retention-v1'
 _RETENTION_BATCH_MAX = 100
+_RELATIONSHIP_CANDIDATE_MAX = 25
+
+
+@dataclass(frozen=True)
+class _RelationshipWitnessSelector:
+    id: str
+    revision: int
+
+
+@dataclass(frozen=True)
+class _RelationshipWitnessPacket:
+    """Public rows and ordered chain selectors from per-document validation."""
+
+    rows: tuple[dict, ...]
+    chains: tuple[tuple[_RelationshipWitnessSelector, ...], ...]
+    truncation_reasons: tuple[str, ...]
+
+    @property
+    def retrieval_status(self) -> str:
+        return 'supported' if self.rows else 'insufficient_evidence'
+
+    @property
+    def abstention_reason(self) -> str | None:
+        return None if self.rows else 'no_eligible_evidence'
 
 
 def _query_chunks(query):
@@ -680,11 +711,106 @@ class OpenSearchAuthority:
             ranks[ident] = (position, hit['_seq_no'], hit['_primary_term'])
         return ranks
 
-    def _current_recall_eligible(self, doc, ident, *, prefetch):
-        if not self._current(doc, ident) or not self._not_expired(doc['_source']):
+    def _current_recall_eligible(self, doc, ident, *, prefetch, now=None):
+        if not self._current(doc, ident) or not self._not_expired(doc['_source'], now):
             return False
         row = doc['_source']
         return row['source'] != 'canary' and (not prefetch or row['category'] in _PREFETCH_CATEGORIES)
+
+    def _search_relationships(self, query, limit=20, *, policy, prefetch=False) -> RelationshipRecall:
+        """Private current-only recall; return only chains with fresh CAS witnesses."""
+        result, _ = self._recall_relationship_witnesses(query, limit, policy=policy, prefetch=prefetch)
+        return result
+
+    def _search_relationship_packet(self, query, limit=20, *, policy, prefetch=False) -> _RelationshipWitnessPacket:
+        """Project a private packet without exposing the traversal or rereading witnesses."""
+        result, confirmed = self._recall_relationship_witnesses(query, limit, policy=policy, prefetch=prefetch)
+        return _RelationshipWitnessPacket(
+            rows=tuple(self._public(ident, confirmed[ident]['_source']) for ident in result.result_ids),
+            chains=tuple(tuple(_RelationshipWitnessSelector(ident, confirmed[ident]['_source']['revision'])
+                               for ident in chain.witness_ids) for chain in result.chains),
+            truncation_reasons=result.truncation_reasons,
+        )
+
+    def _recall_relationship_witnesses(self, query, limit, *, policy, prefetch) -> tuple[RelationshipRecall, dict[str, dict]]:
+        _string(query, 'query', _MAX_QUERY_SIZE)
+        if type(limit) is not int or not 1 <= limit <= 20:
+            raise ValueError('limit must be 1 through 20')
+        if type(prefetch) is not bool:
+            raise ValueError('prefetch must be a boolean')
+        if isinstance(policy, dict) and 'max_sql_steps' in policy:
+            raise ValueError('unsupported relationship_policy field')
+        bounds = validate_policy(policy)
+        del bounds['max_sql_steps']  # SQLite's default is not a native budget.
+        cap = min(_RELATIONSHIP_CANDIDATE_MAX, bounds['max_work'])
+        self.verify()
+        now = _now()
+        point = instant_value(now)
+        if point is None:
+            raise RuntimeError('invalid OpenSearch relationship recall clock')
+        filters: list[dict] = [{'term': {key: value}} for key, value in
+                               {**self.scope, 'state': 'active', 'model': self.model}.items()]
+        filters.extend([{'bool': {'must_not': [{'term': {'source': 'canary'}}]}},
+                        {'range': {'valid_from': {'lte': now}}}])
+        if prefetch:
+            filters.append({'terms': {'category': sorted(_PREFETCH_CATEGORIES)}})
+        # The indexed dates have millisecond precision. Discover inclusively at
+        # the upper boundary and enforce exact half-open bounds on readback.
+        for field in ('valid_to', 'expires_at'):
+            filters.append({'bool': {'should': [
+                {'bool': {'must_not': [{'exists': {'field': field}}]}},
+                {'range': {field: {'gte': now}}},
+            ], 'minimum_should_match': 1}})
+        candidates = self._hits({'bool': {'filter': filters}}, cap + 1, sort=[{'_doc': 'asc'}])
+        if len(candidates) != max((rank[0] for rank in candidates.values()), default=0):
+            raise RuntimeError('duplicate OpenSearch relationship candidates')
+        ids = list(candidates)[:cap]
+        incomplete = len(candidates) > cap
+        admitted = {}
+
+        def witness(ident, doc, version, observed_at, observed_point):
+            if (not self._current_recall_eligible(doc, ident, prefetch=prefetch, now=observed_at)
+                    or (doc['_seq_no'], doc['_primary_term']) != version):
+                return None
+            row = doc['_source']
+            if not self._temporal_eligible(row, observed_point, None, None):
+                return None
+            try:
+                return AdmittedCurrentWitness(ident, row['namespace'], row['workspace'],
+                                              row['content'], tuple(row['entity_keys']))
+            except ValueError:
+                return None
+
+        for ident, doc in zip(ids, self._recall_docs(ids), strict=True):
+            projected = witness(ident, doc, candidates[ident][1:], now, point)
+            if projected is None:
+                # Do not infer subject uniqueness from an incomplete projection.
+                incomplete = True
+            else:
+                admitted[ident] = projected
+        result = recall_relationships(query, admitted.values(), namespace=self.namespace,
+                                      workspace=self.workspace, policy=bounds, limit=limit,
+                                      candidates_truncated=incomplete)
+        # Result limits may omit intermediates. Re-read the union of complete
+        # packets, not just result_ids, and never retry against a new version.
+        witness_ids = list(dict.fromkeys(ident for chain in result.chains for ident in chain.witness_ids))
+        # Identity verification and realtime readback do not form a snapshot.
+        # Keep the witness-version read as the last backend observation.
+        self.verify()
+        final_docs = self._recall_docs(witness_ids)
+        final_now = _now()
+        final_point = instant_value(final_now)
+        if final_point is None:
+            raise RuntimeError('invalid OpenSearch relationship recall clock')
+        confirmed = {ident: doc for ident, doc in zip(witness_ids, final_docs, strict=True)
+                     if witness(ident, doc, candidates[ident][1:], final_now, final_point) == admitted[ident]}
+        if len(confirmed) != len(witness_ids):
+            chains = tuple(chain for chain in result.chains if all(ident in confirmed for ident in chain.witness_ids))
+            supported = {ident for chain in chains for ident in chain.witness_ids}
+            result = replace(result, chains=chains,
+                             result_ids=tuple(ident for ident in result.result_ids if ident in supported),
+                             truncation_reasons=tuple(sorted((*result.truncation_reasons, 'witness_revalidation'))))
+        return result, confirmed
 
     @staticmethod
     def _full_query_supported(query, content):

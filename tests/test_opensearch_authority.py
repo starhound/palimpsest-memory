@@ -1,10 +1,13 @@
 import copy
+import json
 import unittest
-from unittest.mock import patch
+from dataclasses import asdict
+from unittest.mock import call, patch
 
 from palimpsest.embedding_provider import EmbeddingBatch
 from palimpsest.native_search_backends import NativeOpenSearchVectorStore
 from palimpsest.opensearch_authority import OpenSearchAuthority, WriteConflict
+from palimpsest.opensearch_relationship import RelationshipChain, RelationshipRecall
 
 
 class Embeddings:
@@ -82,6 +85,59 @@ class AuthorityTests(unittest.TestCase):
 
     def remember(self):
         return self.store.remember('Copper Orchid is a test project.', 'test', request_id='create-1')
+
+    def test_relationship_packet_uses_final_read_only(self):
+        a = self.remember()['id']
+        b = self.store.remember('Omitted witness body.', 'omitted-source')['id']
+        ids = [a, b]
+        first = [copy.deepcopy(self.backend.documents[ident]) for ident in ids]
+        final = copy.deepcopy(first)
+        # Test doubles distinguish the projection source without changing the traversal
+        # inputs or CAS. Real document updates would advance the CAS token.
+        final[0]['_source'].update(source='final-public-source', revision=4)
+        final[1]['_source'].update(revision=7)
+        candidates = {doc['_id']: (rank, doc['_seq_no'], doc['_primary_term'])
+                      for rank, doc in enumerate(first, 1)}
+        chain = RelationshipChain((a, b), ('omitted-bridge-label',), (0,))
+        traversal = RelationshipRecall((a,), (chain,), 2, 1, ('result_limit',))
+
+        for stale in (False, True):
+            with self.subTest(stale=stale):
+                readback = copy.deepcopy(final)
+                if stale:
+                    readback[1]['_seq_no'] += 1  # Same witness text, different CAS.
+                with (patch.object(self.store, '_hits', return_value=candidates) as hits,
+                      patch.object(self.store, 'verify') as verify,
+                      patch.object(self.store, '_recall_docs', side_effect=[first, readback]) as reads,
+                      patch.object(self.backend, '_request', side_effect=AssertionError('extra backend I/O')),
+                      patch.object(self.store, '_read', side_effect=AssertionError('individual reread')),
+                      patch.object(self.store, 'search', side_effect=AssertionError('ordinary search')),
+                      patch.object(self.store, '_public', wraps=self.store._public) as public,
+                      patch('palimpsest.opensearch_authority.recall_relationships', return_value=traversal) as walk):
+                    packet = self.store._search_relationship_packet('Copper Orchid', limit=1, policy={})
+                hits.assert_called_once()
+                walk.assert_called_once()
+                self.assertEqual(verify.call_args_list, [call(), call()])
+                self.assertEqual(reads.call_args_list, [call(ids), call(ids)])
+                projected = asdict(packet)
+                if stale:
+                    public.assert_not_called()
+                    self.assertEqual(packet.rows, ())
+                    self.assertEqual(packet.chains, ())
+                    self.assertEqual(packet.retrieval_status, 'insufficient_evidence')
+                    self.assertEqual(packet.abstention_reason, 'no_eligible_evidence')
+                    self.assertEqual(packet.truncation_reasons, ('result_limit', 'witness_revalidation'))
+                else:
+                    public.assert_called_once_with(a, final[0]['_source'])
+                    self.assertEqual(packet.rows, (self.store._public(a, final[0]['_source']),))
+                    self.assertEqual(projected['chains'], (({'id': a, 'revision': 4}, {'id': b, 'revision': 7}),))
+                    self.assertEqual(packet.retrieval_status, 'supported')
+                    self.assertIsNone(packet.abstention_reason)
+                    self.assertEqual(packet.truncation_reasons, ('result_limit',))
+                serialized = json.dumps(projected)
+                for private in ('Omitted witness body.', 'omitted-source', 'omitted-bridge-label',
+                                'vector', '_source', '_seq_no', '_primary_term', 'creation_digest', 'history'):
+                    self.assertNotIn(private, serialized)
 
     def test_oversized_history_refuses_correction_but_active_record_can_be_forgotten(self):
         record = self.remember()
