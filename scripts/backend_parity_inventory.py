@@ -196,6 +196,7 @@ def _collect_authority_tools(*, opt_in=False):
             document_runtime = OpenSearchDocumentRuntime(store.backend, *scope, {
                 'sync_state_dir': str(Path(repository) / 'sync-state'),
                 'expose_sync_status': True,
+                'expose_sync_history': True,
                 'repositories': {'fixture': repository}, 'sources': [{
                     'source_id': 'fixture', 'alias': 'fixture', 'ref': 'refs/heads/main',
                     'index': 'inventory-document', 'principal': {'principal_id': 'inventory',

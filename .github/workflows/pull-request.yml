@@ -133,7 +133,7 @@ jobs:
             tests.test_authority_retrieval_bench tests.test_authority_retrieval_heldout \
             tests.test_opensearch_query_support_gate tests.test_opensearch_retrieval_controls \
             tests.test_opensearch_service tests.test_opensearch_json \
-            tests.test_opensearch_hms_prefetch tests.test_opensearch_history_contract \
+            tests.test_opensearch_hms_offline tests.test_opensearch_hms_prefetch tests.test_opensearch_history_contract \
             tests.test_opensearch_durable_correction tests.test_opensearch_candidate_mcp \
             tests.test_opensearch_literal_bsc tests.test_opensearch_document_runtime tests.test_opensearch_document_checkpoint \
             tests.test_opensearch_attribution_cli tests.test_authority_client \

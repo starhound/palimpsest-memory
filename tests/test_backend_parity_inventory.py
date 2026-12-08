@@ -124,6 +124,9 @@ class BackendParityInventoryTests(unittest.TestCase):
             self.assertNotIn(name, default)
             self.assertIn(name, enabled['authority_tool_names'])
         self.assertTrue(default.issubset(enabled['authority_tool_names']))
+        self.assertNotIn('source_sync_history', default)
+        self.assertIn('source_sync_history', enabled['authority_tool_names'])
+        self.assertIn('authority-only tool: source_sync_history', report['full_parity_claim_blockers'])
         self.assertFalse(report['full_parity_claim_allowed'])
 
 
