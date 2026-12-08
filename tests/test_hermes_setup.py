@@ -231,7 +231,7 @@ class HermesSetupTests(unittest.TestCase):
             self.install(url, version='1.0.0')
             cache = self.target / '__pycache__'
             cache.mkdir()
-            for name in ('hermes_authority_store', 'capture_redaction', 'relationship_policy'):
+            for name in ('hermes_authority_store', 'capture_redaction', 'relationship_policy', 'retrieval'):
                 (cache / f'{name}.cpython-314.pyc').write_bytes(b'cache')
             (self.files / 'hermes_authority.py').write_text('# upgraded authority\n')
             self.install(url, version='2.0.0')

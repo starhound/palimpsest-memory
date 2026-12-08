@@ -4,8 +4,10 @@ import hashlib
 import hmac
 import json
 import os
+import tempfile
 import unittest
 import uuid
+from pathlib import Path
 from typing import Any
 from unittest.mock import patch
 
@@ -21,12 +23,81 @@ from palimpsest.retrieval import RequestQuerySupport
 from palimpsest.service import Service
 from palimpsest.store import Store
 from tests import test_query_support
+from tests.retention_fixtures import remember_verified
 from tests.test_opensearch_authority import Embeddings, OpenSearchFixture
 
 QUERY = 'Orchid archive'
 CONTENT = 'Orchid archive uses copper shelves'
 SOURCE = 'synthetic:source-label'
 KEY = bytes(range(32))  # Deterministic test material, never an operator key.
+
+
+def check_attribution_ordinary_inflection(test, service, actor):
+    authority = service.authority
+    query = 'From which edge does the Cedar probe enter?'
+    ref = '2024-01-15T00:00:00Z'
+    start = '2024-01-01T00:00:00Z'
+    boundary = '2024-02-01T00:00:00Z'
+    authority.remember('The Cedar probe entrance is marked on the left edge.', SOURCE, t_valid=start)
+    row = authority.remember('The Cedar probe enters from the left edge.', SOURCE, t_valid=start)
+    authority.correct(row['id'], 'The Cedar probe enters from the right edge.', SOURCE, 1, t_valid=boundary)
+    for selector, revision, edge in ((None, 2, 'right'), (ref, 1, 'left'), (boundary, 2, 'right')):
+        with test.subTest(selector=selector):
+            ranked = authority.search(query, as_of=selector)
+            test.assertEqual([(x['id'], x['revision']) for x in ranked], [(row['id'], revision)])
+            packet = service.retrieve(query, principal=actor, as_of=selector)
+            test.assertFalse(packet['abstained'], packet)
+            item, = packet['attributions']
+            test.assertEqual((item['citation']['memory_id'], item['citation']['revision']), (row['id'], revision))
+            test.assertEqual(item['content'], f'The Cedar probe enters from the {edge} edge.')
+            test.assertEqual(service.retrieve(query, principal=actor, as_of=selector), packet)
+            test.assertTrue(service.retrieve('How high above the deck does the Cedar probe enter?',
+                                              principal=actor, as_of=selector)['abstained'])
+            test.assertTrue(service.retrieve(query, principal=actor, as_of=selector,
+                                              negative=[f'{edge} edge'])['abstained'])
+
+
+def check_validity_cutoff(test, service, actor):
+    authority = service.authority
+    start = '2026-01-01T00:00:00.000100Z'
+    inside = '2026-01-01T00:00:00.000199Z'
+    end = '2026-01-01T00:00:00.000200Z'
+    for boundary, query in (('before receipt', 'Cedar Observatory'), ('after receipt', 'Maple Conservatory')):
+        with test.subTest(boundary=boundary):
+            bounded = authority.remember(query + ' has copper doors', SOURCE, t_valid=start)
+            control = authority.remember(query + ' has maple doors', SOURCE, t_valid=start)
+            previous = authority._read(bounded['id'])
+            assert previous is not None
+            authority._write(bounded['id'], {**previous['_source'], 'valid_to': end}, previous)
+            search, create = authority.search, service._create_receipt
+            committed = {}
+
+            with patch('palimpsest.opensearch_authority._now', return_value=inside) as clock:
+                def ranked(*args, **kwargs):
+                    rows = search(*args, **kwargs)
+                    test.assertEqual({row['id'] for row in rows}, {bounded['id'], control['id']})
+                    if boundary == 'before receipt':
+                        clock.return_value = end
+                    return rows
+
+                def persist(storage_key, fields):
+                    create(storage_key, fields)
+                    committed[fields['memory_id']] = storage_key
+                    if fields['memory_id'] == bounded['id']:
+                        clock.return_value = end
+
+                with (patch.object(authority, 'search', side_effect=ranked),
+                      patch.object(service, '_create_receipt', side_effect=persist)):
+                    result = service.retrieve(query, principal=actor)
+                test.assertEqual([row['id'] for row in result['attributions']], [control['id']])
+                test.assertEqual(clock.return_value, end)
+                test.assertIn(control['id'], committed)
+                test.assertEqual(bounded['id'] in committed, boundary == 'after receipt')
+                if boundary == 'after receipt':
+                    receipt = service._index._read(committed[bounded['id']])
+                    assert receipt is not None
+                    test.assertEqual(receipt['_source']['payload']['memory_revision'], 1)
+                test.assertEqual(authority.inspect(bounded['id'])['revision'], 1)
 
 
 class AttributionFixture(OpenSearchFixture):
@@ -142,11 +213,18 @@ class OpenSearchAttributionTests(unittest.TestCase):
     def test_query_wrapper_uses_normalized_readmission_and_exact_raw_receipt_commitments(self):
         query = f'WhAt\t{QUERY}? '
         wrapped = f'cAn you tell me\t{query}'
-        with patch('palimpsest.opensearch_attribution.RequestQuerySupport', wraps=RequestQuerySupport) as support, \
+        decisions = []
+
+        class ObservedSupport(RequestQuerySupport):
+            def decision(self, query, evidence):
+                decisions.append((self.query, query, tuple(evidence)))
+                return super().decision(query, evidence)
+
+        with patch('palimpsest.opensearch_attribution.RequestQuerySupport', ObservedSupport), \
                 patch.object(self.authority, 'search', wraps=self.authority.search) as search:
             result = self.retrieve(wrapped)
         search.assert_called_once_with(wrapped, limit=5)
-        support.assert_called_once_with(query)
+        self.assertEqual(decisions, [(query, query, (CONTENT,))])
         item, = result['attributions']
 
         def commit(*parts):
@@ -470,6 +548,69 @@ class OpenSearchAttributionTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, 'verification failed'):
             self.service.verify()
 
+    def test_explicit_recovery_reads_original_handles_without_enabling_writes(self):
+        from palimpsest.opensearch_attribution import AttributionRecoveryBinding, resolve_attribution_revision
+
+        first = self.retrieve(QUERY, as_of='2099-01-15T00:00:00Z')['attributions'][0]
+        receipt = first['attribution']
+        feedback = self.service.attribution_feedback(receipt['id'], usefulness=.75, request_id='recovery',
+                                                     principal=self.actor)
+        target_memory = copy.deepcopy(self.memory)
+        target_memory.index_uuid = 'restored-authority'
+        restored = OpenSearchAuthority(target_memory, Embeddings(), 'n', 'w')
+        restored.verify()
+        target_receipts = copy.deepcopy(self.backend)
+        target_receipts.index_uuid = 'restored-receipts'
+        target_receipts.index = 'restored-attribution'
+        # REST snapshot restore presents the same committed documents under the new concrete index.
+        for doc in target_receipts.documents.values():
+            doc['_index'] = target_receipts.index
+        origin = self.authority._pin
+        target = restored._pin
+        assert origin is not None and target is not None
+        src_cluster, src_index = origin
+        dst_cluster, dst_index = target
+        assert isinstance(src_cluster, str) and isinstance(src_index, str)
+        assert isinstance(dst_cluster, str) and isinstance(dst_index, str)
+        source_pin, target_pin = (src_cluster, src_index), (dst_cluster, dst_index)
+        binding = AttributionRecoveryBinding(source_pin, self.backend.index, target_pin,
+                                             (dst_cluster, target_receipts.index_uuid))
+        normal = OpenSearchRetrievalAttribution(restored, target_receipts, key=KEY)
+        with self.assertRaisesRegex(RuntimeError, 'verification failed'):
+            normal.verify()
+        recovered = OpenSearchRetrievalAttribution.for_recovery(restored, target_receipts, key=KEY, binding=binding)
+        recovered.verify()
+        from adapters.opensearch_authority_mcp import create_authority_app
+        from adapters.opensearch_credential_integration import OpenSearchAuthorityCredentialAdapter
+        from tests.test_opensearch_attribution_revision import Registry
+        with self.assertRaisesRegex(ValueError, 'read-only'):
+            create_authority_app(restored, OpenSearchAuthorityCredentialAdapter(Registry()),
+                                 attribution_service=recovered)
+        self.assertEqual(recovered.attribution_receipt(receipt['id'], principal=self.actor), receipt)
+        self.assertEqual(recovered.feedback_receipt(receipt['id'], feedback['id'], principal=self.actor), feedback)
+        # Legacy receipt seals bind a selector, not the target revision's content.
+        # The archival reader must not use it to vouch for restored memory.
+        with self.assertRaisesRegex(ValueError, 'read-only'):
+            resolve_attribution_revision(recovered, receipt['id'], principal=self.actor)
+        different_owner = Identity('unrelated', self.actor.deployment, self.actor.workspace)
+        with self.assertRaises(ValueError):
+            recovered.attribution_receipt(receipt['id'], principal=different_owner)
+        with patch.object(target_receipts, '_request', wraps=target_receipts._request) as request:
+            with self.assertRaisesRegex(ValueError, 'read-only'):
+                recovered.retrieve(QUERY, principal=self.actor)
+            with self.assertRaisesRegex(ValueError, 'read-only'):
+                recovered.attribution_feedback(receipt['id'], usefulness=.75, request_id='recovery', principal=self.actor)
+            with self.assertRaisesRegex(ValueError, 'read-only'):
+                recovered.initialize()
+            request.assert_not_called()
+        for wrong in (AttributionRecoveryBinding(source_pin, self.backend.index, target_pin, (dst_cluster, 'wrong')),
+                      AttributionRecoveryBinding(source_pin, 'other-attribution', target_pin, binding.target_receipts),
+                      AttributionRecoveryBinding(source_pin, self.backend.index, source_pin, binding.target_receipts)):
+            with self.subTest(binding=wrong), self.assertRaisesRegex(RuntimeError, 'verification failed'):
+                OpenSearchRetrievalAttribution.for_recovery(restored, target_receipts, key=KEY, binding=wrong).verify()
+        with self.assertRaisesRegex(RuntimeError, 'verification failed'):
+            OpenSearchRetrievalAttribution.for_recovery(restored, target_receipts, key=b'X' * 32, binding=binding).verify()
+
     def test_foreign_or_changed_row_cannot_authorize_receipt(self):
         candidates = self.authority.search(QUERY)
         doc = self.memory.documents[self.row['id']]
@@ -512,6 +653,12 @@ class OpenSearchAttributionTests(unittest.TestCase):
         self.assertEqual(row['attribution']['revision'], 2)
         self.assertNotEqual(row['content'], CONTENT)
 
+    def test_validity_cutoff_before_and_after_receipt_commit(self):
+        check_validity_cutoff(self, self.service, self.actor)
+
+    def test_attribution_uses_the_same_ordinary_inflection_as_ranked_recall(self):
+        check_attribution_ordinary_inflection(self, self.service, self.actor)
+
     def test_readback_failure_sanitizes_diagnostics_and_never_returns_results(self):
         handle = self.backend._request
 
@@ -536,6 +683,31 @@ class SQLiteAttributionOverlapTests(unittest.TestCase):
     store: Store
     setUp = test_query_support.QuerySupportTests.setUp
     remember = test_query_support.QuerySupportTests.remember
+
+    def test_feedback_rejects_boolean_signals_consistently(self):
+        fixture = OpenSearchFixture()
+        authority = OpenSearchAuthority(fixture, Embeddings(), 'n', 'w')
+        authority.initialize()
+        authority.remember(CONTENT, SOURCE, 'fact')
+        self.remember(CONTENT, SOURCE, category='fact')
+        backend = AttributionFixture()
+        native = OpenSearchRetrievalAttribution(authority, backend, key=KEY)
+        native.initialize()
+        sql = self.service.dispatch('retrieval_attribution', {'query': QUERY}, principal=self.principal)
+        opensearch = native.retrieve(QUERY, principal=self.principal)
+        sql_id = sql['attributions'][0]['attribution']['id']
+        native_id = opensearch['attributions'][0]['attribution']['id']
+        assert self.service.improvements is not None
+        receipt_count = len(backend.documents)
+        for field in ('usefulness', 'factuality'):
+            invalid_signal: Any = {field: True}
+            with self.subTest(field=field, backend='sqlite'):
+                with self.assertRaisesRegex(ValueError, f'{field} must be 0..1'):
+                    self.service.improvements.attribution_feedback(sql_id, **invalid_signal)
+            with self.subTest(field=field, backend='opensearch'):
+                with self.assertRaisesRegex(ValueError, f'{field} must be 0..1'):
+                    native.attribution_feedback(native_id, principal=self.principal, **invalid_signal)
+        self.assertEqual(len(backend.documents), receipt_count)
 
     def test_supported_negative_unsupported_replay_event_and_forget(self):
         fixture = OpenSearchFixture()
@@ -591,10 +763,15 @@ class SQLiteAttributionOverlapTests(unittest.TestCase):
         self.assertEqual(len(backend.documents), 3)
 
 
-@unittest.skipUnless(os.environ.get('PALIMPSEST_TEST_OPENSEARCH_PORT') == '19273',
-                     'requires the disposable contract node on loopback port 19273')
+_PORT = os.environ.get('PALIMPSEST_TEST_OPENSEARCH_PORT')
+
+
+@unittest.skipUnless(_PORT, 'requires a verified disposable loopback OpenSearch node')
 class LiveOpenSearchAttributionTests(unittest.TestCase):
-    def test_live_claim_is_readable_after_reopen_and_not_by_another_owner(self):
+    def setUp(self):
+        if not _PORT or not _PORT.isascii() or not _PORT.isdecimal() or not 1 <= int(_PORT) <= 65535:
+            self.fail('PALIMPSEST_TEST_OPENSEARCH_PORT must be a TCP port')
+
         def clean(backend, path, **kw):
             backend._request('DELETE', path, allow_not_found=True, **kw)
             result = backend._request('GET', path, allow_not_found=True, **kw)
@@ -602,9 +779,10 @@ class LiveOpenSearchAttributionTests(unittest.TestCase):
 
         def index(label):
             name = 'palimpsest-attribution-' + label + '-' + uuid.uuid4().hex
-            backend = NativeOpenSearchVectorStore('http://127.0.0.1:19273', name, 2, auth_mode='none')
+            backend = NativeOpenSearchVectorStore(f'http://127.0.0.1:{_PORT}', name, 2, auth_mode='none')
             root = backend._request('GET', '/', root=True)
             self.assertEqual(root['cluster_name'], 'palimpsest-authority-contract-test')
+            self.assertEqual(root['name'], 'disposable-contract-node')
             self.assertEqual(root['version']['distribution'], 'opensearch')
             template = '/_index_template/' + name
             self.addCleanup(clean, backend, template, root=True)
@@ -613,12 +791,161 @@ class LiveOpenSearchAttributionTests(unittest.TestCase):
             self.addCleanup(clean, backend, '')
             return backend
 
-        memory, receipts = index('memory'), index('receipts')
-        authority = OpenSearchAuthority(memory, Embeddings(), 'contract-test', 'synthetic-fixtures')
-        authority.initialize()
-        service = OpenSearchRetrievalAttribution(authority, receipts, key=KEY)
-        service.initialize()
-        actor = Identity('synthetic-agent', 'synthetic-deployment', authority.workspace)
+        self.memory, self.receipts = index('memory'), index('receipts')
+        self.authority = OpenSearchAuthority(self.memory, Embeddings(), 'contract-test', 'synthetic-fixtures')
+        self.authority.initialize()
+        self.service = OpenSearchRetrievalAttribution(self.authority, self.receipts, key=KEY)
+        self.service.initialize()
+        self.actor = Identity('synthetic-agent', 'synthetic-deployment', self.authority.workspace)
+
+    def test_shared_sqlite_and_live_point_attribution_correction_contract(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'reference.sqlite3'
+            with patch.dict(os.environ, {'PALIMPSEST_EMBEDDING_ENABLED': '0',
+                                         'PALIMPSEST_MEMORY_BACKEND': 'deterministic'}):
+                self._check_shared_point_attribution(path)
+
+    def _check_shared_point_attribution(self, path):
+        namespace, workspace = self.authority.namespace, self.authority.workspace
+
+        def open_reference():
+            return Store(path, namespace=namespace, workspace=workspace,
+                         freshness_policy={'version': 'disabled-test', 'rules': []})
+
+        reference = open_reference()
+        sql = Service(reference, require_principal=True)
+        native = self.service
+        query = 'Cedar Observatory'
+        before = '2024-01-01T00:00:00Z'
+        selected = '2024-01-15T00:00:00.000100Z'
+        boundary = '2024-01-15T00:00:00.000200Z'
+        copper, maple = query + ' has copper doors', query + ' has maple doors'
+        old = remember_verified(reference, copper, SOURCE, category='fact', t_valid=before)
+        new = reference.correct(old['id'], maple, SOURCE, principal=self.actor, t_valid=boundary)
+        original = self.authority.remember(copper, SOURCE, 'fact', t_valid=before)
+        self.authority.correct(original['id'], maple, SOURCE, 1, t_valid=boundary)
+
+        def compare(as_of, expected=None, *, negative=None):
+            args = {'as_of': as_of, 'negative': negative}
+            sqlite = sql.dispatch('retrieval_attribution', {'query': query, **args}, principal=self.actor)
+            with patch('sqlite3.connect', side_effect=AssertionError('SQLite fallback forbidden')):
+                opensearch = native.retrieve(query, principal=self.actor, **args)
+            for field in ('abstained', 'abstention_type', 'lifecycle_events'):
+                self.assertEqual(opensearch[field], sqlite[field])
+            if expected is None:
+                self.assertIs(sqlite['abstained'], True)
+                self.assertEqual((sqlite['attributions'], opensearch['attributions']), ([], []))
+                return None
+            content, fact_id, revision, canonical = expected
+            self.assertIs(sqlite['abstained'], False)
+            left, = sqlite['attributions']
+            right, = opensearch['attributions']
+            for item in (left, right):
+                self.assertEqual((item['content'], item['source'], item['category']), (content, SOURCE, 'fact'))
+                self.assertEqual(item['attribution']['as_of'], canonical)
+            self.assertEqual((left['id'], left['attribution']['memory_id']), (fact_id, fact_id))
+            self.assertEqual((right['id'], right['citation']['revision']), (original['id'], revision))
+            self.assertEqual((right['attribution']['memory_id'], right['attribution']['revision']),
+                             (original['id'], revision))
+            self.assertEqual(opensearch['as_of'], canonical)
+            return left['attribution'], right['attribution']
+
+        prior = copper, old['id'], 1, selected
+        successor = maple, new['id'], 2, boundary
+        compare(selected, negative=['copper doors'])
+        first, second = compare(selected, prior), compare(boundary, successor)
+        assert first is not None and second is not None
+        for a, b in zip(first, second, strict=True):
+            self.assertNotEqual(a['id'], b['id'])
+        sql = Service(open_reference(), require_principal=True)
+        native = OpenSearchRetrievalAttribution(self.authority, self.receipts, key=KEY)
+        native.initialize()
+        self.assertEqual(compare('2024-01-14T19:00:00.000100-05:00', prior), first)
+        self.assertEqual(native.attribution_receipt(first[1]['id'], principal=self.actor), first[1])
+        with reference._connection() as db:
+            self.assertEqual({row[0] for row in db.execute('SELECT id FROM attribution_events')},
+                             {first[0]['id'], second[0]['id']})
+
+    def test_live_validity_cutoff_before_and_after_receipt_commit(self):
+        check_validity_cutoff(self, self.service, self.actor)
+
+    def test_live_attribution_uses_the_same_ordinary_inflection_as_ranked_recall(self):
+        check_attribution_ordinary_inflection(self, self.service, self.actor)
+
+    def test_live_point_receipt_survives_withdrawal_during_commit_without_delivering_content(self):
+        query = 'Cedar Observatory'
+        at = '2024-01-15T00:00:00Z'
+        row = self.authority.remember(query + ' has copper doors', SOURCE, t_valid='2024-01-01T00:00:00Z')
+        self.authority.correct(row['id'], query + ' has maple doors', SOURCE, 1,
+                               t_valid='2024-02-01T00:00:00Z')
+        with patch('sqlite3.connect', side_effect=AssertionError('SQLite fallback forbidden')):
+            item, = self.service.retrieve(query, principal=self.actor, as_of=at)['attributions']
+            expected = item['attribution']
+            self.assertEqual((item['content'], expected['revision'], expected['as_of']), (row['content'], 1, at))
+            create = self.service._create_receipt
+            committed = []
+
+            def withdraw(storage_key, fields):
+                create(storage_key, fields)
+                committed.append(fields['memory_revision'])
+                self.authority.forget(row['id'], 2)
+
+            with patch.object(self.service, '_create_receipt', side_effect=withdraw):
+                result = self.service.retrieve(query, principal=self.actor, as_of=at)
+            self.assertEqual(committed, [1])
+            self.assertTrue(result['abstained'])
+            self.assertEqual(result['attributions'], [])
+            self.assertEqual(self.service.attribution_receipt(expected['id'], principal=self.actor), expected)
+
+    def test_live_typed_point_attribution_over_authenticated_mcp(self):
+        import uvicorn
+
+        from adapters.opensearch_authority_mcp import create_authority_app
+        from adapters.opensearch_credential_integration import OpenSearchAuthorityCredentialAdapter
+        from palimpsest.authority_client import AuthorityClient, AuthorityClientError
+        from palimpsest.security import AuthenticationError, Principal
+        from tests.test_authority_client import native_authority_listener
+
+        namespace, workspace = self.authority.namespace, self.authority.workspace
+        read, write = 'r' * 40, 'w' * 40
+
+        class Registry:
+            def __init__(self, namespace: str, workspace: str):
+                self.namespace, self.workspace = namespace, workspace
+
+            def authenticate(self, token, workspace=None):
+                if workspace != self.workspace or token not in (read, write):
+                    raise AuthenticationError('unauthorized')
+                return Principal('fixture-owner', 'fixture-owner', 'fixture', self.workspace,
+                                 'read-write' if token == write else 'agent', token)
+
+        registry = Registry(namespace, workspace)
+        query = 'Cedar Observatory'
+        selector = '2024-01-15T00:00:00Z'
+        original = self.authority.remember(query + ' has copper doors', SOURCE, t_valid='2024-01-01T00:00:00Z')
+        self.authority.correct(original['id'], query + ' has maple doors', SOURCE, 1, t_valid='2024-02-01T00:00:00Z')
+        for service in (None, self.service):
+            app = create_authority_app(self.authority, OpenSearchAuthorityCredentialAdapter(registry),
+                                       attribution_service=service, enable_exact_revision_metadata=True)
+            with native_authority_listener(app, uvicorn) as endpoint, \
+                    patch('sqlite3.connect', side_effect=AssertionError('SQLite fallback forbidden')):
+                client = AuthorityClient(endpoint, namespace, workspace, read, write, timeout=10)
+                if service is None:
+                    with self.assertRaisesRegex(AuthorityClientError, 'did not advertise'):
+                        client.retrieve_attribution_at(query, as_of=selector)
+                    continue
+                first = client.retrieve_attribution_at(query, as_of=selector)
+                item, = first['attributions']
+                self.assertEqual((item['content'], item['citation']['revision']), (original['content'], 1))
+                self.assertEqual(first, client.retrieve_attribution_at(query, as_of='2024-01-14T19:00:00-05:00'))
+                meta = client.attribution_revision(item['attribution']['id'])
+                self.assertEqual((meta['id'], meta['revision']), (original['id'], 1))
+                empty = client.retrieve_attribution_at(query, as_of='2023-12-31T23:59:59Z')
+                self.assertTrue(empty['abstained'])
+                self.assertEqual(empty['as_of'], '2023-12-31T23:59:59Z')
+
+    def test_live_claim_is_readable_after_reopen_and_not_by_another_owner(self):
+        authority, service, actor = self.authority, self.service, self.actor
         row = authority.remember(CONTENT, SOURCE, 'fact')
         item, = service.retrieve(QUERY, principal=actor)['attributions']
         event = item['attribution']
@@ -627,8 +954,8 @@ class LiveOpenSearchAttributionTests(unittest.TestCase):
                 'request_id': 'synthetic-request'}
         claim = service.attribution_feedback(aid, principal=actor, **args)
         authority.forget(row['id'], row['revision'])
-        reopened_authority = OpenSearchAuthority(memory, Embeddings(), 'contract-test', 'synthetic-fixtures')
-        reopened = OpenSearchRetrievalAttribution(reopened_authority, receipts, key=KEY)
+        reopened_authority = OpenSearchAuthority(self.memory, Embeddings(), 'contract-test', 'synthetic-fixtures')
+        reopened = OpenSearchRetrievalAttribution(reopened_authority, self.receipts, key=KEY)
         self.assertEqual(reopened.attribution_receipt(aid, principal=actor), event)
         self.assertEqual(reopened.feedback_receipt(aid, claim['id'], principal=actor), claim)
         self.assertEqual(reopened.attribution_feedback(aid, principal=actor, **args), claim)

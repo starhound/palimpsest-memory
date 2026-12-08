@@ -4,6 +4,7 @@ import os
 import sqlite3
 import unittest
 import uuid
+from copy import deepcopy
 from unittest.mock import patch
 
 from palimpsest.native_search_backends import NativeOpenSearchVectorStore
@@ -13,7 +14,106 @@ from palimpsest.retrieval import query_support_decision
 from tests.test_opensearch_authority import Embeddings, OpenSearchFixture
 
 
+def check_temporal_canary_boundary(case):
+    first = '2026-01-01T00:00:00Z'
+    correction = '2026-02-01T00:00:00Z'
+    text = 'Copper Orchid exact source boundary'
+    digest = hashlib.sha256(text.encode()).hexdigest()
+    hidden_first = case.store.remember(text, 'canary', t_valid=first)
+    case.store.correct(hidden_first['id'], text, 'fixture', 1, t_valid=correction)
+    hidden_last = case.store.remember(text, 'fixture', t_valid=first)
+    case.store.correct(hidden_last['id'], text, 'canary', 1, t_valid=correction)
+    for selectors, visible, hidden in (
+            ({'as_of': first}, (hidden_last['id'], 1), (hidden_first['id'], 1)),
+            ({'overlap_end': correction}, (hidden_last['id'], 1), (hidden_first['id'], 1)),
+            ({'as_of': correction}, (hidden_first['id'], 2), (hidden_last['id'], 2)),
+            ({'overlap_start': correction}, (hidden_first['id'], 2), (hidden_last['id'], 2))):
+        with case.subTest(selectors=selectors):
+            case.assertTrue(case.store._revalidate_temporal_revision(*visible, digest, **selectors))
+            case.assertEqual([(row['id'], row['revision']) for row in case.store.search(text, **selectors)],
+                             [visible])
+            case.assertFalse(case.store._revalidate_temporal_revision(*hidden, digest, **selectors))
+
+
+def check_discovered_retained_phrase_below_vector_threshold(case):
+    from palimpsest.embedding_provider import EmbeddingBatch
+
+    class OrthogonalEmbeddings(Embeddings):
+        def embed(self, texts):
+            return EmbeddingBatch(self.model_id, 2, tuple(
+                (1., 0.) if text.startswith('Saffron Finch') and 'binder' not in text else (0., 1.)
+                for text in texts))
+
+    case.store.embedder = OrthogonalEmbeddings()
+    query = 'Saffron Finch'
+    first = '2026-01-01T00:00:00Z'
+    correction = '2026-02-01T00:00:00Z'
+    old_text = 'Saffron Finch calibration binder'
+    old = case.store.remember(old_text, 'fixture', t_valid=first)
+    case.store.correct(old['id'], 'Juniper current binder', 'corrected', 1, t_valid=correction)
+    lookalike = case.store.remember('Finch Saffron other binder', 'fixture', t_valid=first)
+    case.store.correct(lookalike['id'], 'Other current binder', 'corrected', 1, t_valid=correction)
+    for point, end in ((first, None), (None, correction)):
+        with case.subTest(point=point, end=end):
+            rows = case.store.search(query, as_of=point, overlap_end=end)
+            case.assertEqual([(r['id'], r['revision'], r['content']) for r in rows], [(old['id'], 1, old_text)])
+            case.assertEqual(rows[0]['embedding_score'], 0.0)
+            case.assertEqual(rows[0]['retrieval_method'], 'opensearch-temporal-revision-phrase-v1')
+            case.assertEqual(case.store.search(query + ' encryption', as_of=point, overlap_end=end), [])
+    case.assertEqual(case.store.search(query, as_of=correction), [])
+
+
 class OpenSearchAuthorityTemporalTests(unittest.TestCase):
+    def test_historical_lexical_layout_fences_old_writers_and_binds_projection(self):
+        store = OpenSearchAuthority(self.backend, self.provider, 'vm', 'default', historical_lexical=True)
+        with self.assertRaises(ValueError):
+            store.verify()
+        backend = OpenSearchFixture()
+        store = OpenSearchAuthority(backend, self.provider, 'vm', 'default', historical_lexical=True)
+        store.initialize()
+        old = store.remember('Copper Orchid former charter', 'fixture', t_valid='2026-01-01T00:00:00Z')
+        new = store.correct(old['id'], 'New charter', 'fixture', 1, t_valid='2026-02-01T00:00:00Z')
+        document = backend.documents[new['id']]
+        self.assertEqual(document['_source']['temporal_history'][0]['content'], old['content'])
+        legacy = OpenSearchAuthority(backend, self.provider, 'vm', 'default')
+        with self.assertRaises(ValueError):
+            legacy.correct(new['id'], 'Another charter', 'fixture', 2)
+        snapshot = document['_source']['temporal_history'][0]
+        for key, invalid in (('content', 'unbound projection'), ('is_canary', True), ('is_canary', 0),
+                             ('start_us', snapshot['start_us'] + 1), ('end_us', str(snapshot['end_us']))):
+            with self.subTest(field=key, invalid=invalid):
+                damaged = deepcopy(document)
+                damaged['_source']['temporal_history'][0][key] = invalid
+                with patch.dict(backend.documents, {new['id']: damaged}):
+                    with self.assertRaisesRegex(RuntimeError, 'invalid OpenSearch authority readback'):
+                        store.inspect(new['id'])
+        self.assertEqual(store.inspect(new['id'])['revision'], 2)
+
+    def test_discovered_retained_phrase_below_vector_threshold(self):
+        check_discovered_retained_phrase_below_vector_threshold(self)
+
+    def test_temporal_recall_excludes_canary_by_exact_revision(self):
+        check_temporal_canary_boundary(self)
+
+    def test_temporal_prefetch_excludes_operational_but_ordinary_recall_includes_it(self):
+        backend = OpenSearchFixture()
+        store = OpenSearchAuthority(backend, self.provider, 'vm', 'default', operational=True)
+        store.initialize()
+        first = '2026-01-01T00:00:00Z'
+        correction = '2026-02-01T00:00:00Z'
+        text = 'Copper Orchid operational boundary'
+        old = store.remember(text, 'fixture', category='operational', t_valid=first)
+        store.correct(old['id'], text, 'corrected', 1, t_valid=correction)
+        control = store.remember(text, 'ordinary', t_valid=first)
+        for point, start, end, revision in ((first, None, None, 1), (None, None, correction, 1),
+                                             (correction, None, None, 2), (None, correction, None, 2)):
+            with self.subTest(point=point, start=start, end=end):
+                def rows(prefetch):
+                    return {(row['id'], row['revision']) for row in store.search(
+                        text, prefetch=prefetch, as_of=point, overlap_start=start, overlap_end=end)}
+                self.assertEqual(rows(False), {(old['id'], revision), (control['id'], 1)})
+                self.assertEqual(rows(True), {(control['id'], 1)})
+
     def setUp(self):
         self.backend = OpenSearchFixture()
         self.provider = Embeddings()
@@ -195,6 +295,185 @@ class OpenSearchAuthorityTemporalTests(unittest.TestCase):
 @unittest.skipUnless(os.environ.get('PALIMPSEST_TEST_OPENSEARCH_PORT'),
                      'requires disposable loopback OpenSearch')
 class LiveOpenSearchAuthorityTemporalTests(unittest.TestCase):
+    def test_historical_phrase_hit_is_rechecked_after_forget(self):
+        first, boundary = '2026-01-01T00:00:00Z', '2026-02-01T00:00:00Z'
+        query = 'Copper Orchid historical delivery'
+        withdrawn = self.store.remember(query + ' withdrawn', 'fixture', t_valid=first)
+        tip = self.store.correct(withdrawn['id'], 'Revised withdrawn record', 'fixture', 1, t_valid=boundary)
+        control = self.store.remember(query + ' control', 'fixture', t_valid=first)
+        self.store.correct(control['id'], 'Revised control record', 'fixture', 1, t_valid=boundary)
+        expected = {(withdrawn['id'], 1), (control['id'], 1)}
+        self.assertEqual({(row['id'], row['revision']) for row in self.store.search(query, as_of=first)}, expected)
+
+        original = self.store._hits
+        delivered = []
+
+        def forget_after_discovery(body, size, **kwargs):
+            hits = original(body, size, **kwargs)
+            if 'match_phrase' in repr(body):
+                self.assertEqual(set(hits), {withdrawn['id'], control['id']})
+                self.store.forget(withdrawn['id'], tip['revision'])
+                delivered.extend(hits)
+            return hits
+
+        with patch.object(self.store, '_hits', side_effect=forget_after_discovery):
+            result = self.store.search(query, as_of=first)
+        self.assertCountEqual(delivered, [withdrawn['id'], control['id']])
+        self.assertEqual([(row['id'], row['revision']) for row in result], [(control['id'], 1)])
+        self.assertEqual([(row['id'], row['revision']) for row in self.store.search(query, as_of=first)],
+                         [(control['id'], 1)])
+
+    def test_historical_phrase_candidates_exclude_canary_revision_before_limit(self):
+        before, boundary = '2026-01-01T00:00:00Z', '2026-02-01T00:00:00Z'
+        text = 'Copper Orchid phrase probe'
+        visible = self.store.remember(text, 'fixture', t_valid=before)
+        self.store.correct(visible['id'], 'ordinary replacement', 'canary', 1, t_valid=boundary)
+        for slot in range(4):
+            hidden = self.store.remember(text, 'canary', request_id=f'probe-{slot}', t_valid=before)
+            self.store.correct(hidden['id'], f'ordinary replacement {slot}', 'fixture', 1, t_valid=boundary)
+        hit_search = self.store._hits
+        lexical_ids = []
+
+        def record_hits(query, size, **kwargs):
+            hits = hit_search(query, size, **kwargs)
+            if 'match_phrase' in repr(query):
+                lexical_ids.extend(hits)
+            return hits
+
+        with patch.object(self.store, '_hits', side_effect=record_hits):
+            rows = self.store.search(text, limit=1, as_of=before)
+        self.assertEqual(lexical_ids, [visible['id']], 'canary revision consumed a phrase candidate slot')
+        self.assertEqual([(r['id'], r['revision']) for r in rows], [(visible['id'], 1)])
+
+    def test_historical_lexical_candidate_window_respects_exact_revision_time(self):
+        from palimpsest.embedding_provider import EmbeddingBatch
+
+        class Orthogonal(Embeddings):
+            def embed(self, texts):
+                return EmbeddingBatch(self.model_id, 2, tuple(
+                    (1., 0.) if text == 'Saffron Finch binder' or 'current' in text
+                    else (0., 1.) for text in texts))
+
+        self.store.embedder = Orthogonal()
+        before = '2026-01-01T00:00:00.000001Z'
+        instant = '2026-01-01T00:00:00.000002Z'
+        after = '2026-01-01T00:00:00.000003Z'
+        exact = 'Saffron Finch binder'
+        expected = self.store.remember(exact + ' with longer relevant notes', 'fixture', t_valid=before)
+        self.store.correct(expected['id'], 'Different closing binder', 'fixture', 1, t_valid=after)
+        for slot in range(5):
+            wrong = self.store.remember(' '.join([exact] * 16), f'expired-{slot}', t_valid=before)
+            self.store.correct(wrong['id'], f'Different current note {slot}', 'fixture', 1, t_valid=instant)
+            late = self.store.remember(' '.join([exact] * 16), f'future-{slot}', t_valid=after)
+            self.store.correct(late['id'], f'Another current note {slot}', 'fixture', 1,
+                               t_valid='2026-02-01T00:00:00Z')
+        request = self.store._hits
+        empty = self.store.remember(exact, 'fixture', t_valid=instant)
+        self.store.correct(empty['id'], 'Empty interval replacement', 'fixture', 1, t_valid=instant)
+        retained = select_retained_revision(self.store, empty['id'], 1)
+        self.assertEqual(retained['revision'], 1)
+        for point, start, end in ((instant, None, None), (None, instant, after)):
+            lexical_ids = []
+
+            def inspect_window(query, size, **kwargs):
+                hits = request(query, size, **kwargs)
+                if 'match_phrase' in repr(query):
+                    lexical_ids.extend(hits)
+                return hits
+
+            with (self.subTest(point=point, start=start, end=end),
+                  patch.object(self.store, '_hits', side_effect=inspect_window)):
+                rows = self.store.search(exact, limit=1, as_of=point, overlap_start=start, overlap_end=end)
+                self.assertEqual(lexical_ids, [expected['id']], 'wrong-time revisions entered phrase window')
+                self.assertEqual([(row['id'], row['revision']) for row in rows], [(expected['id'], 1)])
+
+    def test_historical_lexical_discovers_revision_outside_semantic_window(self):
+        from palimpsest.embedding_provider import EmbeddingBatch
+
+        class Orthogonal(Embeddings):
+            def embed(self, texts):
+                return EmbeddingBatch(self.model_id, 2, tuple(
+                    (0., 1.) if 'binder' in text else (1., 0.) for text in texts))
+
+        self.store.embedder = Orthogonal()
+        first, boundary = '2026-01-01T00:00:00Z', '2026-02-01T00:00:00Z'
+        old = self.store.remember('Saffron Finch calibration binder', 'fixture', t_valid=first)
+        self.store.correct(old['id'], 'Juniper current binder', 'fixture', 1, t_valid=boundary)
+        for n in range(6):
+            decoy = self.store.remember(f'Completely different lure {n}', 'fixture', t_valid=first)
+            self.store.correct(decoy['id'], f'No matching words {n}', 'fixture', 1, t_valid=boundary)
+        hits = self.store._hits
+        for point, end in ((first, None), (None, boundary)):
+            with self.subTest(point=point, end=end), patch.object(self.store, '_hits', wraps=hits) as channels:
+                rows = self.store.search('Saffron Finch', limit=1, as_of=point, overlap_end=end)
+                self.assertEqual([(row['id'], row['revision']) for row in rows], [(old['id'], 1)])
+                self.assertEqual(rows[0]['retrieval_method'], 'opensearch-temporal-revision-phrase-v1')
+                self.assertEqual(channels.call_count, 3)
+        self.assertEqual(self.store.search('Saffron Finch encryption', as_of=first), [])
+        self.assertEqual(self.store.search('Saffron Finch', as_of=boundary), [])
+
+    def test_discovered_retained_phrase_below_vector_threshold(self):
+        check_discovered_retained_phrase_below_vector_threshold(self)
+
+    def test_temporal_prefetch_filters_categories_before_candidate_limit(self):
+        from palimpsest.embedding_provider import EmbeddingBatch
+
+        class WindowEmbeddings(Embeddings):
+            def embed(self, texts):
+                return EmbeddingBatch(self.model_id, 2, tuple(
+                    (.8, .6) if 'retained' in text else (1., 0.) if 'Copper Orchid' in text else (0., 1.)
+                    for text in texts))
+
+        self.store.embedder = WindowEmbeddings()
+        start = '2026-01-01T00:00:00Z'
+        correction = '2026-02-01T00:00:00Z'
+        saved = self.store.remember('Copper Orchid retained charter', 'fixture', t_valid=start)
+        self.store.correct(saved['id'], 'Juniper current charter', 'corrected', 1, t_valid=correction)
+        ineligible = set()
+        for slot in range(6):
+            row = self.store.remember(f'Copper Orchid operational procedure {slot}', 'fixture',
+                                      category='operational', t_valid=start)
+            ineligible.add(row['id'])
+        for point, end in ((start, None), (None, correction)):
+            with self.subTest(point=point, end=end):
+                ordinary = self.store.search('Copper Orchid', limit=1, as_of=point, overlap_end=end)
+                self.assertEqual(len(ordinary), 1)
+                self.assertIn(ordinary[0]['id'], ineligible)
+                prefetched = self.store.search('Copper Orchid', limit=1, prefetch=True, as_of=point, overlap_end=end)
+                self.assertEqual([(item['id'], item['revision']) for item in prefetched], [(saved['id'], 1)])
+
+    def test_temporal_recall_excludes_canary_by_exact_revision(self):
+        check_temporal_canary_boundary(self)
+
+    def test_authenticated_temporal_prefetch_withholds_operational_and_canary_revisions(self):
+        import uvicorn
+
+        from adapters.opensearch_authority_mcp import AuthorityCredentials, create_authority_app
+        from palimpsest.authority_client import AuthorityClient
+        from tests.test_authority_client import native_authority_listener
+
+        first = '2026-01-01T00:00:00Z'
+        correction = '2026-02-01T00:00:00Z'
+        text = 'Copper Orchid authenticated temporal boundary'
+        ordinary = self.store.remember(text, 'fixture', t_valid=first)
+        operational = self.store.remember(text, 'ops', category='operational', t_valid=first)
+        self.store.correct(operational['id'], text, 'reviewed', 1, t_valid=correction)
+        canary = self.store.remember(text, 'canary', t_valid=first)
+        self.store.correct(canary['id'], text, 'fixture', 1, t_valid=correction)
+        reader, writer = 'r' * 32, 'w' * 32
+        app = create_authority_app(self.store, AuthorityCredentials(reader, writer, self.store.workspace))
+        with native_authority_listener(app, uvicorn) as url:
+            client = AuthorityClient(url, self.store.namespace, self.store.workspace, reader)
+            expected = {(ordinary['id'], 1), (operational['id'], 1)}
+            for point, end in ((first, None), (None, correction)):
+                with self.subTest(point=point, end=end):
+                    for prefetch in (False, True):
+                        packet = client.search_hybrid(text, as_of=point, overlap_end=end, prefetch=prefetch)
+                        self.assertEqual(packet['retrieval_status'], 'supported')
+                        self.assertEqual({(row['id'], row['revision']) for row in packet['results']},
+                                         {(ordinary['id'], 1)} if prefetch else expected)
+                        self.assertNotIn('source_provenance', packet)
+
     def setUp(self):
         port = os.environ['PALIMPSEST_TEST_OPENSEARCH_PORT']
         self.index = 'palimpsest-temporal-' + uuid.uuid4().hex
@@ -210,7 +489,16 @@ class LiveOpenSearchAuthorityTemporalTests(unittest.TestCase):
         self.sqlite = patch('sqlite3.connect', side_effect=AssertionError('authority must not open SQLite'))
         self.sqlite.start()
         self.addCleanup(self.sqlite.stop)
-        self.store = OpenSearchAuthority(self.backend, Embeddings(), 'temporal-test', 'synthetic')
+        self.store = OpenSearchAuthority(self.backend, Embeddings(), 'temporal-test', 'synthetic',
+            operational=self._testMethodName in {
+                'test_authenticated_temporal_prefetch_withholds_operational_and_canary_revisions',
+                'test_temporal_prefetch_filters_categories_before_candidate_limit',
+            }, historical_lexical=self._testMethodName in {
+                'test_historical_lexical_discovers_revision_outside_semantic_window',
+                'test_historical_lexical_candidate_window_respects_exact_revision_time',
+                'test_historical_phrase_candidates_exclude_canary_revision_before_limit',
+                'test_historical_phrase_hit_is_rechecked_after_forget',
+            })
         self.store.initialize()
 
     def test_exact_audit_snapshot_survives_same_instant_correction_but_not_forget(self):

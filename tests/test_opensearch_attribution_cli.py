@@ -19,7 +19,8 @@ from palimpsest.opensearch_authority import PREFIX
 from palimpsest.opensearch_credentials import OpenSearchCredentialRegistry
 from tests.test_opensearch_attribution import CONTENT, KEY, QUERY, SOURCE, Embeddings
 
-ORIGIN = 'http://127.0.0.1:19273'
+_PORT = os.environ.get('PALIMPSEST_TEST_OPENSEARCH_PORT')
+ORIGIN = f'http://127.0.0.1:{_PORT or 19273}'
 CLUSTER = 'palimpsest-authority-contract-test'
 NAMESPACE, WORKSPACE = 'synthetic-attribution', 'synthetic-workspace'
 RETRIEVE = 'memory_retrieve_with_attribution'
@@ -92,6 +93,60 @@ class OpenSearchAttributionCliPreflightTests(CliFixture):
         self.rejected('requires .*attribution-index', '--authority-attribution-key-file', str(self.key))
         self.rejected('invalid .*index', *self.attribution(index=''))
 
+    def test_offline_receipt_recovery_preflights_roles_and_excludes_serving_modes(self):
+        read = ('--read-authority-attribution-receipt', 'a' * 64)
+        source = ('--authority-attribution-recovery-source', 'src-cluster', 'src-index', 'src-receipts')
+        target = ('--authority-attribution-recovery-target', 'dst-cluster', 'dst-index', 'dst-receipts')
+        self.rejected('requires both explicit recovery pins', *read, *source, *self.attribution())
+        self.rejected('recovery pins require --read-authority-attribution-receipt', *source)
+        self.rejected('requires PALIMPSEST_ATTRIBUTION_RECOVERY_TOKEN', *read, *source, *target,
+                      *self.attribution())
+        with patch.dict(os.environ, {'PALIMPSEST_ATTRIBUTION_RECOVERY_TOKEN': 'synthetic-token'}):
+            for mode in ('--initialize-authority', '--bootstrap-admin', '--drain-on-exit',
+                         '--authority-exact-revision-metadata'):
+                self.rejected('cannot initialize, mutate, or serve', *read, *source, *target, mode,
+                              *self.attribution())
+            self.rejected('invalid attribution receipt handle', read[0], 'not-a-handle', *source, *target,
+                          *self.attribution())
+
+    def test_offline_recovery_uses_registry_owner_and_returns_only_requested_receipt(self):
+        from types import SimpleNamespace
+        from palimpsest.identity import Identity
+        from palimpsest.security import AuthenticationError
+
+        source = ('--authority-attribution-recovery-source', 'src-cluster', 'src-index', 'src-receipts')
+        target = ('--authority-attribution-recovery-target', 'dst-cluster', 'dst-index', 'dst-receipts')
+        handle, claim = 'a' * 64, 'b' * 64
+        store = SimpleNamespace(workspace=WORKSPACE)
+        token = 'synthetic-native-owner'
+        actor = SimpleNamespace(agent='owner', deployment='fixture', workspace=WORKSPACE)
+        expected = {'id': claim, 'attribution_id': handle, 'namespace': NAMESPACE, 'workspace': WORKSPACE,
+                    'memory_id': 'c' * 32, 'revision': 1, 'usefulness': .75, 'factuality': None}
+        args = ('--read-authority-attribution-receipt', handle, '--authority-attribution-feedback-id', claim,
+                *source, *target, *self.attribution())
+        with (patch.dict(os.environ, {'PALIMPSEST_ATTRIBUTION_RECOVERY_TOKEN': token}),
+              patch('palimpsest.opensearch_authority.OpenSearchAuthority.from_environment', return_value=store),
+              patch.object(palimpsest_mcp_http, '_credential_registry') as registry,
+              patch('palimpsest.opensearch_attribution.OpenSearchRetrievalAttribution.for_recovery_index') as factory,
+              patch('uvicorn.run', side_effect=AssertionError('offline only')), redirect_stdout(io.StringIO()) as out):
+            registry.return_value.authenticate.return_value = actor
+            factory.return_value.feedback_receipt.return_value = expected
+            self.assertEqual(self.cli(*args), 0)
+            self.assertEqual(json.loads(out.getvalue()), expected)
+            registry.return_value.authenticate.assert_called_once_with(token, workspace=WORKSPACE)
+            factory.return_value.feedback_receipt.assert_called_once_with(
+                handle, claim, principal=Identity(actor.agent, actor.deployment, actor.workspace))
+            factory.return_value.attribution_receipt.assert_not_called()
+            self.assertEqual(factory.call_args.args[:2], (store, self.receipts))
+            self.assertEqual(factory.call_args.kwargs['binding'].source_receipts_name, 'src-receipts')
+            factory.reset_mock()
+            out.seek(0)
+            out.truncate()
+            registry.return_value.authenticate.side_effect = AuthenticationError('private fixture detail')
+            self.rejected('attribution recovery read failed', *args)
+            factory.assert_not_called()
+            self.assertEqual(out.getvalue(), '')
+
     def test_collisions_precede_init_serve_and_admin_bootstrap(self):
         for mode in (('--initialize-authority',), (), ('--bootstrap-admin', '--admin-agent', 'a',
                                                        '--admin-deployment', 'd')):
@@ -127,10 +182,12 @@ class OpenSearchAttributionCliPreflightTests(CliFixture):
             self.rejected('operator-owned .*32-byte key file', '--initialize-authority', *self.attribution())
 
 
-@unittest.skipUnless(os.environ.get('PALIMPSEST_TEST_OPENSEARCH_PORT') == '19273',
+@unittest.skipUnless(_PORT,
                      'requires the explicitly selected disposable contract cluster')
 class OpenSearchAttributionCliTransportTests(CliFixture):
     def setUp(self):
+        if not _PORT or not _PORT.isascii() or not _PORT.isdecimal() or not 1 <= int(_PORT) <= 65535:
+            self.fail('PALIMPSEST_TEST_OPENSEARCH_PORT must be a TCP port')
         super().setUp()
         opener = build_opener(ProxyHandler({}), _NoRedirect())
         self.stack.enter_context(patch('palimpsest.native_search_backends.urlopen', opener.open))
@@ -157,6 +214,7 @@ class OpenSearchAttributionCliTransportTests(CliFixture):
     def verify_cluster(self):
         root = self.memory_backend._request('GET', '/', root=True)
         self.assertEqual(root['cluster_name'], CLUSTER)
+        self.assertEqual(root['name'], 'disposable-contract-node')
         self.assertEqual(root['version']['distribution'], 'opensearch')
         self.assertTrue(root['cluster_uuid'])
         return root['cluster_uuid']
@@ -201,8 +259,12 @@ class OpenSearchAttributionCliTransportTests(CliFixture):
             self.assertIn(refused, result['content'][0]['text'])
             return {}
         self.assertIs(result['isError'], False, result)
-        if name == 'memory_remember' and 'structuredContent' not in result:
-            return json.loads(result['content'][0]['text'])
+        if name in ('memory_remember', 'memory_health') and 'structuredContent' not in result:
+            part, = result['content']
+            self.assertEqual(part['type'], 'text')
+            payload = json.loads(part['text'])
+            self.assertIsInstance(payload, dict)
+            return payload
         return result['structuredContent']
 
     def inventory(self, client, token):
@@ -219,6 +281,7 @@ class OpenSearchAttributionCliTransportTests(CliFixture):
         self.native_registry.provision('reader', 'one', WORKSPACE, 'agent', token=reader)
         with self.app() as client:
             self.assertEqual(self.inventory(client, writer), {})
+            self.assertNotIn('attribution_point_in_time', self.tool(client, writer, 'memory_health'))
         self.rejected('attribution index or authority verification failed', *self.attribution())
         self.assert_missing(self.receipt_backend)
         self.initialize(*self.attribution())
@@ -231,17 +294,24 @@ class OpenSearchAttributionCliTransportTests(CliFixture):
         with self.app(*self.attribution()) as client:
             tools = self.inventory(client, writer)
             self.assertEqual(set(tools), TOOLS)
-            for name, arguments in ((RETRIEVE, {'query', 'limit', 'negative', 'event'}),
+            self.assertIs(self.tool(client, writer, 'memory_health')['attribution_point_in_time'], True)
+            for name, arguments in ((RETRIEVE, {'query', 'limit', 'negative', 'event', 'as_of'}),
                                     (EVENT, {'attribution_id'}), (CLAIM, {'attribution_id', 'feedback_id'}),
                                     (FEEDBACK, {'attribution_id', 'usefulness', 'factuality', 'note', 'request_id'})):
                 schema = tools[name]['inputSchema']
                 self.assertEqual(set(schema['properties']), arguments)
                 self.assertIs(schema['additionalProperties'], False)
                 self.assertIs(tools[name]['annotations']['readOnlyHint'], name in (EVENT, CLAIM))
+            selector = tools[RETRIEVE]['inputSchema']['properties']['as_of']
+            self.assertEqual({entry['type'] for entry in selector['anyOf']}, {'string', 'null'})
+            self.assertIsNone(selector['default'])
             for token in (None, 'synthetic-invalid'):
                 self.assertEqual(self.rpc(client, token, 'tools/list', {}).status_code, 401)
             row = self.tool(client, writer, 'memory_remember', content=CONTENT, source=SOURCE, category='fact')
             self.tool(client, reader, RETRIEVE, query=QUERY, refused='write credential required')
+            self.tool(client, writer, RETRIEVE, query=QUERY, as_of='null', refused='explicit UTC offset')
+            point = self.tool(client, writer, RETRIEVE, query=QUERY, as_of='2000-01-14T19:00:00-05:00')
+            self.assertEqual((point['as_of'], point['attributions']), ('2000-01-15T00:00:00Z', []))
             for field in ('principal', 'actor', 'workspace', 'namespace'):
                 self.tool(client, writer, RETRIEVE, query=QUERY, **{field: 'spoof'},
                           refused='unsupported memory operation or arguments')

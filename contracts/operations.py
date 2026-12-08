@@ -437,7 +437,7 @@ ARGUMENT_METADATA = MappingProxyType({name: MappingProxyType(fields) for name, f
         'value': Argument('string', (('minLength', 1), ('maxLength', 4096))),
         'role': Argument('string', (('minLength', 1), ('maxLength', 256))),
         'memory_id': Argument('string', (('minLength', 1), ('maxLength', 128))),
-        'dimensions': Argument('integer', (('minimum', 64), ('maximum', 65536))),
+        'dimensions': Argument('integer', (('minimum', 256), ('maximum', 65536))),
         'expires_at': Argument('string', (('minLength', 1), ('maxLength', 128))),
         'request_id': Argument('string', (('minLength', 1), ('maxLength', 128)))},
     'bsc_query_association': {
@@ -445,16 +445,16 @@ ARGUMENT_METADATA = MappingProxyType({name: MappingProxyType(fields) for name, f
         'relation': Argument('string', (('minLength', 1), ('maxLength', 256))),
         'candidates': Argument('array', (('minItems', 1), ('maxItems', 256), ('items', Argument('string', (('minLength', 1), ('maxLength', 4096)))))),
         'role': Argument('string', (('minLength', 1), ('maxLength', 256))),
-        'dimensions': Argument('integer', (('minimum', 64), ('maximum', 65536)))},
+        'dimensions': Argument('integer', (('minimum', 256), ('maximum', 65536)))},
     'bsc_put_sequence': {
         'items': Argument('array', (('minItems', 1), ('maxItems', 256), ('items', Argument('string', (('minLength', 1), ('maxLength', 4096)))))),
         'memory_id': Argument('string', (('minLength', 1), ('maxLength', 128))),
-        'dimensions': Argument('integer', (('minimum', 64), ('maximum', 65536))),
+        'dimensions': Argument('integer', (('minimum', 256), ('maximum', 65536))),
         'expires_at': Argument('string', (('minLength', 1), ('maxLength', 128))),
         'request_id': Argument('string', (('minLength', 1), ('maxLength', 128)))},
     'bsc_query_sequence': {
         'sequence': Argument('array', (('minItems', 1), ('maxItems', 256), ('items', Argument('string', (('minLength', 1), ('maxLength', 4096)))))),
-        'dimensions': Argument('integer', (('minimum', 64), ('maximum', 65536)))},
+        'dimensions': Argument('integer', (('minimum', 256), ('maximum', 65536)))},
     'bsc_invalidate_projection': {
         'projection_id': Argument('string', (('minLength', 1), ('maxLength', 128))),
         'memory_id': Argument('string', (('minLength', 1), ('maxLength', 128))),

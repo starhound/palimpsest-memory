@@ -169,7 +169,7 @@ class OpenSearchBSC:
             return None
         return row, binding, value_vector
 
-    _candidate_limit = min(MAX_CANDIDATES, 20)
+    _candidate_limit = MAX_CANDIDATES
 
     def _in_scope(self, row):
         return (row.get("namespace") == self.authority.namespace

@@ -38,6 +38,7 @@ from threading import Lock
 
 from contracts.operations import AuthorizationError
 
+from . import opensearch_authority
 from .identity import Identity
 from .opensearch_authority import (
     _MAX_QUERY_SIZE,
@@ -130,8 +131,10 @@ class OpenSearchRetrievalControls:
         live = {}
         for start in range(0, len(ids), NATIVE_WINDOW):
             batch = ids[start:start + NATIVE_WINDOW]
-            for ident, doc in zip(batch, authority._recall_docs(batch), strict=True):
-                if authority._current_recall_eligible(doc, ident, prefetch=prefetch):
+            docs = authority._recall_docs(batch)
+            observed = opensearch_authority._now()
+            for ident, doc in zip(batch, docs, strict=True):
+                if authority._current_hybrid_eligible(doc, ident, prefetch=prefetch, observed=observed):
                     live[ident] = (authority._public(ident, doc['_source']), (doc['_seq_no'], doc['_primary_term']))
         authority.verify()
         return live

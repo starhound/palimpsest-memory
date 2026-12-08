@@ -10,6 +10,8 @@ import hashlib
 import json
 import re
 
+from .opensearch_search_envelope import complete_search_execution
+
 _MAX_QUERY = 4096
 _MAX_CANDIDATES = 100
 _ID = re.compile(r"[0-9a-f]{64}\Z")
@@ -42,17 +44,19 @@ class OpenSearchDocumentReader:
     def _principal(principal):
         return _bounded_text(principal, "principal", 256)
 
-    def _candidate_ids(self, query, limit):
-        response = self.backend._request("POST", "/_search", {
+    def _candidate_ids(self, query, limit, principal):
+        response = self.backend._request("POST", "/_search?allow_partial_search_results=false", {
             "size": limit,
             "track_total_hits": False,
             "_source": False,
             "query": {"bool": {
                 "must": [{"multi_match": {"query": query, "fields": ["title^2", "content"]}}],
                 "filter": [{"term": {key: value}} for key, value in self.scope.items()]
-                          + [{"term": {"state": "active"}}],
+                          + [{"term": {"state": "active"}}, {"term": {"acl": principal}}],
             }},
         })
+        if not complete_search_execution(response):
+            raise RuntimeError("incomplete document candidate search")
         try:
             hits = response["hits"]["hits"]
         except (TypeError, KeyError):
@@ -125,4 +129,4 @@ class OpenSearchDocumentReader:
         query = _bounded_text(query, "query", _MAX_QUERY)
         if type(limit) is not int or not 1 <= limit <= _MAX_CANDIDATES:
             raise ValueError("limit must be an integer from 1 to 100")
-        return self.read_by_ids(self._candidate_ids(query, limit), principal=principal)
+        return self.read_by_ids(self._candidate_ids(query, limit, principal), principal=principal)

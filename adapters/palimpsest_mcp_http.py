@@ -558,6 +558,16 @@ def main():
                     help='enable retrieval attribution using a dedicated scoped OpenSearch receipt index')
     ap.add_argument('--authority-attribution-key-file',
                     help='operator-owned private file containing the durable raw 32-byte attribution key')
+    ap.add_argument('--read-authority-attribution-receipt', metavar='HANDLE',
+                    help='offline: read an owned snapshot receipt using PALIMPSEST_ATTRIBUTION_RECOVERY_TOKEN')
+    ap.add_argument('--authority-attribution-feedback-id', metavar='HANDLE',
+                    help='with offline attribution recovery, read this linked feedback receipt instead')
+    ap.add_argument('--authority-attribution-recovery-source', nargs=3,
+                    metavar=('CLUSTER_UUID', 'AUTHORITY_UUID', 'RECEIPT_INDEX'),
+                    help='original authority identity and concrete receipt index from verified snapshot custody')
+    ap.add_argument('--authority-attribution-recovery-target', nargs=3,
+                    metavar=('CLUSTER_UUID', 'AUTHORITY_UUID', 'RECEIPT_UUID'),
+                    help='expected concrete restored authority and receipt identities')
     ap.add_argument('--credential-registry-index', default=os.environ.get(
         'PALIMPSEST_OPENSEARCH_AUTHORITY_CREDENTIAL_INDEX'),
         help='opt in to native OpenSearch credentials using a dedicated registry index')
@@ -567,6 +577,41 @@ def main():
     ap.add_argument('--admin-deployment', help='deployment identity for --bootstrap-admin')
     args = ap.parse_args()
     authority = args.storage_backend == 'opensearch'
+    read_attribution = args.read_authority_attribution_receipt is not None
+    source_pin, target_pin = args.authority_attribution_recovery_source, args.authority_attribution_recovery_target
+    feedback_handle = args.authority_attribution_feedback_id
+    recovery_token = recovery_binding = None
+    if not read_attribution and (source_pin is not None or target_pin is not None or feedback_handle is not None):
+        ap.error('attribution recovery pins require --read-authority-attribution-receipt')
+    if read_attribution:
+        from palimpsest.opensearch_attribution import AttributionRecoveryBinding, _is_receipt_id
+
+        if (args.initialize_authority or args.bootstrap_admin or args.drain_on_exit or args._supervised_server_child
+                or args.shutdown_timeout_ms is not None or args.authority_exact_revision_metadata
+                or args.authority_relationship_recall or args.authority_typo_recall
+                or args.authority_literal_bsc_strict_sources or args.sync_authority_checkpoint_history
+                or any(value is not None for value in (
+                    args.read_authority_sync_history, args.read_authority_sync_status, args.sync_authority_source,
+                    args.authority_candidate_index, args.authority_evidence_index, args.authority_audit_index,
+                    args.authority_literal_bsc_index, args.authority_document_config,
+                    args.admin_agent, args.admin_deployment))):
+            ap.error('--read-authority-attribution-receipt cannot initialize, mutate, or serve other surfaces')
+        if not authority or not args.authority_attribution_index or not args.authority_attribution_key_file:
+            ap.error('attribution recovery requires OpenSearch, a dedicated receipt index, and its original key file')
+        if source_pin is None or target_pin is None:
+            ap.error('attribution recovery requires both explicit recovery pins')
+        if not _is_receipt_id(args.read_authority_attribution_receipt) or (
+                feedback_handle is not None and not _is_receipt_id(feedback_handle)):
+            ap.error('invalid attribution receipt handle')
+        recovery_token = os.environ.get('PALIMPSEST_ATTRIBUTION_RECOVERY_TOKEN')
+        if not recovery_token:
+            ap.error('attribution recovery requires PALIMPSEST_ATTRIBUTION_RECOVERY_TOKEN')
+        try:
+            recovery_binding = AttributionRecoveryBinding((source_pin[0], source_pin[1]), source_pin[2],
+                                                          (target_pin[0], target_pin[1]),
+                                                          (target_pin[0], target_pin[2]))
+        except ValueError:
+            ap.error('invalid attribution recovery pins')
     read_history = args.read_authority_sync_history is not None
     if args.authority_typo_recall and (
         not authority or args.initialize_authority or args.bootstrap_admin or args.sync_authority_source is not None
@@ -677,6 +722,32 @@ def main():
         except ValueError as exc:
             ap.error(str(exc))
     attribution_index = attribution_config[0] if attribution_config is not None else None
+    if read_attribution:
+        import json
+
+        from palimpsest.identity import Identity
+        from palimpsest.opensearch_attribution import OpenSearchRetrievalAttribution
+        from palimpsest.opensearch_authority import OpenSearchAuthority
+        from palimpsest.security import AuthenticationError
+
+        assert attribution_config is not None and recovery_token is not None and recovery_binding is not None
+        index, key = attribution_config
+        try:
+            store = OpenSearchAuthority.from_environment(os.environ, args.namespace, args.workspace)
+            registry = _credential_registry(store, args.credential_registry_index)
+            if registry is None:
+                raise ValueError('attribution recovery requires the native registry')
+            principal = registry.authenticate(recovery_token, workspace=store.workspace)
+            actor = Identity(principal.agent, principal.deployment, principal.workspace)
+            recovery = OpenSearchRetrievalAttribution.for_recovery_index(store, index, key=key,
+                                                                         binding=recovery_binding)
+            handle = args.read_authority_attribution_receipt
+            receipt = (recovery.attribution_receipt(handle, principal=actor) if feedback_handle is None else
+                       recovery.feedback_receipt(handle, feedback_handle, principal=actor))
+        except (AuthenticationError, OSError, ValueError, RuntimeError, TypeError):
+            ap.error('attribution recovery read failed; verify the owner credential and snapshot identity')
+        print(json.dumps(receipt, sort_keys=True))
+        return 0
     if args.initialize_authority:
         from palimpsest.opensearch_authority import OpenSearchAuthority
         try:

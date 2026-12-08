@@ -74,6 +74,19 @@ class OpenSearchHistoryContractTests(unittest.TestCase):
             {key: row[key] for key in history_fields} for row in self.revisions[:-1]
         ])
 
+    def test_authority_refuses_duplicate_retained_revision_in_lineage(self):
+        self.remember()
+        self.correct('Silver Orchid archive', 'fixture:first-edit', FIRST_EDIT)
+        self.correct('Golden Orchid archive', 'fixture:second-edit', SECOND_EDIT)
+        corrupted = copy.deepcopy(self.backend.documents[self.ident])
+        corrupted['_source']['correction_events'] = []  # Legacy rows may omit events.
+        corrupted['_source']['history'][1]['revision'] = corrupted['_source']['history'][0]['revision']
+        corrupted['_source']['temporal_history'] = corrupted['_source']['temporal_history'][:1]
+        self.backend.documents[self.ident] = corrupted
+        with self.assertRaisesRegex(RuntimeError, 'invalid OpenSearch authority readback'):
+            self.authority.inspect(self.ident)
+        self.assertEqual(self.authority.search(QUERY, as_of=BEFORE_FIRST_EDIT), [])
+
     def test_reopened_authority_matches_sqlite_across_microsecond_windows(self):
         self.remember()
         self.correct('Silver Orchid archive', 'fixture:first-edit', FIRST_EDIT)

@@ -9,6 +9,7 @@ from starlette.testclient import TestClient
 
 from adapters import palimpsest_mcp_http
 from adapters.opensearch_authority_mcp import AuthorityCredentials, create_authority_app
+from palimpsest.opensearch_aggregate import AggregateConflict
 from palimpsest.opensearch_authority import OpenSearchAuthority
 from palimpsest.opensearch_provenance import OpenSearchProvenanceService
 from tests.test_opensearch_authority import Embeddings, OpenSearchFixture
@@ -63,12 +64,15 @@ class ProvenanceMcpTests(unittest.TestCase):
             tools = rpc('tools/list', {}).json()['result']['tools']
             names = {t['name'] for t in tools}
             self.assertTrue({'memory_evidence_append','memory_evidence_list','memory_evidence_read',
-                             'memory_evidence_revalidate','memory_evidence_verify','memory_evidence_close'} <= names)
+                             'memory_evidence_revalidate','memory_evidence_verify','memory_evidence_close',
+                             'memory_evidence_review'} <= names)
             schemas = {tool['name']: tool['inputSchema'] for tool in tools}
             self.assertEqual(set(schemas['memory_evidence_append']['required']),
                 {'id','content','source','source_id','source_hash','source_version','request_id'})
             self.assertEqual(set(schemas['memory_evidence_read']['required']),
                 {'id','source_id','source_hash','source_version'})
+            self.assertEqual(set(schemas['memory_evidence_review']['required']),
+                {'id','decision','request_id'})
             self.assertIs(schemas['memory_evidence_list']['additionalProperties'], False)
             self.assertIs(schemas['memory_evidence_append']['additionalProperties'], False)
             append_args = {'id':'evidence-1','content':'Synthetic evidence body','source':'fixture://source',
@@ -91,6 +95,104 @@ class ProvenanceMcpTests(unittest.TestCase):
             self.assertFalse(call('memory_evidence_revalidate', {'id':'evidence-1','source_id':self.memory['id'],
                 'source_hash':self.memory['source_hash'],'source_version':str(self.memory['revision']),
                 'request_id':'check-1'}, writer)['isError'])
+
+    def test_pre_review_append_receipt_replays_without_rewriting_legacy_payload(self):
+        from palimpsest.opensearch_provenance import _sha
+
+        args = {'id':'legacy-evidence','content':'Legacy evidence body','source':'fixture://legacy',
+            'source_id':self.memory['id'],'provenance':{'source_hash':self.memory['source_hash'],
+            'source_version':str(self.memory['revision'])}}
+        legacy_payload = {'kind':'evidence','content':args['content'],'source':args['source'],
+            'source_id':args['source_id'],'provenance':args['provenance'],
+            'evidence_digest':_sha([self.evidence.namespace,self.evidence.workspace,args['source'],
+                args['content'],args['source_id'],args['provenance']]),
+            'status':'active','stale_status':'current','events':[]}
+        self.evidence.aggregates.create(args['id'], legacy_payload, request_id='legacy-create')
+
+        replay = self.evidence.append(args['id'], content=args['content'], source=args['source'],
+            source_id=args['source_id'], provenance=args['provenance'], request_id='legacy-create')
+
+        self.assertEqual(replay['id'], args['id'])
+        self.assertEqual(self.evidence.read(args['id'])['review_status'], 'unreviewed')
+        self.assertNotIn('review_events', self.evidence.read(args['id']))
+
+    def test_review_replay_stays_bound_after_revalidation_and_close(self):
+        self.evidence.append('review-lifecycle', content='review lifecycle', source='fixture://source',
+            source_id=self.memory['id'], provenance={'source_hash':self.memory['source_hash'],
+            'source_version':str(self.memory['revision'])}, request_id='review-lifecycle-create')
+        reviewed = self.evidence.review('review-lifecycle', decision='approved',
+            request_id='review-lifecycle-decision', actor='reviewer-1')
+        self.evidence.stale_revalidate('review-lifecycle', source_hash=self.memory['source_hash'],
+            source_version=str(self.memory['revision']), request_id='review-lifecycle-revalidate')
+        revalidated = self.evidence._verified_row('review-lifecycle')
+        replay = self.evidence.review('review-lifecycle', decision='approved',
+            request_id='review-lifecycle-decision', actor='reviewer-1')
+        self.assertEqual(replay['revision'], revalidated['revision'])
+        self.assertGreater(replay['revision'], reviewed['revision'])
+        with self.assertRaises(AggregateConflict):
+            self.evidence.review('review-lifecycle', decision='approved',
+                request_id='review-lifecycle-decision', actor='reviewer-2')
+
+        closed = self.evidence.close('review-lifecycle', request_id='review-lifecycle-close')
+        replay_after_close = self.evidence.review('review-lifecycle', decision='approved',
+            request_id='review-lifecycle-decision', actor='reviewer-1')
+        self.assertEqual(replay_after_close['status'], 'closed')
+        self.assertEqual(replay_after_close['revision'], closed['revision'])
+        corrupted = self.evidence._verified_row('review-lifecycle')
+        corrupted = {**corrupted, 'payload': {**corrupted['payload'],
+            'review_events': [{'request_id':'review-lifecycle-decision',
+                'decision':'approved','actor':''}]}}
+        with self.assertRaisesRegex(RuntimeError, 'review history'):
+            self.evidence._verify_evidence(corrupted)
+
+    def test_evidence_review_is_explicit_audited_and_idempotent(self):
+        app, reader, writer = self.app()
+        with TestClient(app, base_url='http://127.0.0.1:15305', client=('127.0.0.1', 12345)) as client:
+            def call(name, args, token=writer):
+                raw = client.post('/mcp', headers={'Accept':'application/json, text/event-stream',
+                    'Authorization':'Bearer '+token}, json={'jsonrpc':'2.0','id':1,'method':'tools/call',
+                    'params':{'name':name,'arguments':args}}).json()['result']
+                if not raw.get('isError') and 'structuredContent' not in raw:
+                    raw['structuredContent'] = json.loads(raw['content'][0]['text'])
+                return raw
+
+            appended = call('memory_evidence_append', {
+                'id':'reviewed-evidence','content':'Synthetic evidence body','source':'fixture://source',
+                'source_id':self.memory['id'],'source_hash':self.memory['source_hash'],
+                'source_version':str(self.memory['revision']),'request_id':'review-append',
+                'provenance_data':{'review_status':'approved'}})
+            self.assertFalse(appended['isError'], appended)
+            listed = client.post('/mcp', headers={'Accept':'application/json, text/event-stream',
+                'Authorization':'Bearer '+reader}, json={'jsonrpc':'2.0','id':1,'method':'tools/list','params':{}}).json()['result']
+            self.assertIn('memory_evidence_review', {item['name'] for item in listed['tools']})
+            self.assertEqual(self.evidence.read('reviewed-evidence')['review_status'], 'unreviewed')
+            self.assertTrue(call('memory_evidence_review', {
+                'id':'reviewed-evidence','decision':'approved','request_id':'review-1'}, reader)['isError'])
+
+            reviewed = call('memory_evidence_review', {
+                'id':'reviewed-evidence','decision':'approved','request_id':'review-1'})
+            self.assertFalse(reviewed['isError'], reviewed)
+            self.assertEqual(reviewed['structuredContent']['review_status'], 'approved')
+            self.assertTrue(call('memory_evidence_review', {
+                'id':'reviewed-evidence','decision':'rejected','request_id':'review-2'})['isError'])
+            self.assertEqual(call('memory_evidence_review', {
+                'id':'reviewed-evidence','decision':'approved','request_id':'review-1'})['structuredContent'],
+                reviewed['structuredContent'])
+            self.assertTrue(call('memory_evidence_review', {
+                'id':'reviewed-evidence','decision':'rejected','request_id':'review-1'})['isError'])
+            self.assertTrue(call('memory_evidence_review', {
+                'id':'reviewed-evidence','decision':'unknown','request_id':'review-2'})['isError'])
+            rejected = self.evidence.append('rejected-evidence', content='Rejected synthetic body',
+                source='fixture://source', source_id=self.memory['id'], provenance={
+                    'source_hash':self.memory['source_hash'], 'source_version':str(self.memory['revision']),
+                    'review_status':'approved'}, request_id='reject-append')
+            self.assertEqual(rejected['review_status'], 'unreviewed')
+            rejected_result = call('memory_evidence_review', {
+                'id':'rejected-evidence','decision':'rejected','request_id':'review-rejected'})
+            self.assertFalse(rejected_result['isError'], rejected_result)
+            self.assertEqual(self.evidence.read('reviewed-evidence')['review_status'], 'approved')
+            self.assertEqual(self.evidence.read('reviewed-evidence')['review_events'], [
+                {'request_id':'review-1','decision':'approved','actor':'authority-writer'}])
 
     def test_corrupt_authoritative_source_body_rejects_append(self):
         app, _reader, writer = self.app()

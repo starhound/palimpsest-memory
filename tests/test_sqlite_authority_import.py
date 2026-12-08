@@ -61,6 +61,21 @@ def corrected_store(path, namespace='n', workspace='w'):
 
 
 class ImportTests(unittest.TestCase):
+    def test_historical_lexical_import_preserves_projection_and_exact_replay(self):
+        self.source.unlink()
+        store, root, middle, tip = corrected_store(self.source)
+        self.backend = ImportBackend()
+        self.authority = OpenSearchAuthority(self.backend, Embeddings(), 'n', 'w', historical_lexical=True)
+        self.authority.initialize()
+        report = self.run_import(allow_source_vector_cleanup=True)
+        self.assertEqual((report['verified_count'], report['verified_revision_count']), (1, 3))
+        ident = deterministic_id(store.health()['database_identity'], 'n', 'w', root['id'])
+        row = self.backend.documents[ident]['_source']
+        self.assertEqual([item['content'] for item in row['temporal_history']], [root['content'], middle['content']])
+        self.assertEqual(row['content'], tip['content'])
+        self.assertEqual(self.run_import(allow_source_vector_cleanup=True), report)
+        self.assertEqual(self.backend.next_sequence, 1)
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)

@@ -17,7 +17,8 @@ class Backend:
     def _request(self, method, path, body=None, **kwargs):
         if path.startswith("/_search"):
             self.search_body = copy.deepcopy(body)
-            return {"hits": {"hits": copy.deepcopy(self.search_hits)}}
+            return {"timed_out": False, "_shards": {"total": 1, "successful": 1, "skipped": 0, "failed": 0},
+                    "hits": {"hits": copy.deepcopy(self.search_hits)}}
         if path.startswith("/_doc/"):
             ident = path.rsplit("/", 1)[-1]
             self.reads.append(ident)
@@ -70,6 +71,7 @@ class OpenSearchDocumentReaderTests(unittest.TestCase):
         self.assertEqual(self.backend.search_body["query"]["bool"]["filter"], [
             {"term": {"namespace": "n"}}, {"term": {"workspace": "w"}},
             {"term": {"source_id": "source"}}, {"term": {"state": "active"}},
+            {"term": {"acl": "alice"}},
         ])
 
     def test_search_rejects_candidate_hit_without_id_and_deduplicates_ids(self):

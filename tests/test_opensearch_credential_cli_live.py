@@ -55,6 +55,31 @@ class OpenSearchCredentialCliTests(unittest.TestCase):
         self.assertIn('"role": "admin"', result.stdout)
         self.assertIn('"token":', result.stdout)
 
+    def test_historical_lexical_layout_requires_matching_cli_configuration(self):
+        flag = 'PALIMPSEST_OPENSEARCH_AUTHORITY_HISTORICAL_LEXICAL'
+        self.env[flag] = 'true'
+        result = self.run_cli('--initialize-authority')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('OpenSearch authority index verified', result.stdout)
+        raw = self.backend._request('GET', '')
+        mapping = raw[self.index]['mappings']
+        self.assertEqual(mapping['_meta']['schema'], 'palimpsest-authority-v3-historical-lexical')
+        fields = mapping['properties']['temporal_history']['properties']
+        self.assertEqual({key: fields[key]['type'] for key in ('content', 'start_us', 'end_us', 'is_canary')},
+                         {'content': 'text', 'start_us': 'long', 'end_us': 'long', 'is_canary': 'boolean'})
+        for settings in ({flag: 'false'}, {flag: 'yes'},
+                         {flag: 'true', 'PALIMPSEST_OPENSEARCH_AUTHORITY_OPERATIONAL': 'true'}):
+            with self.subTest(settings=settings):
+                self.env.update(settings)
+                refused = self.run_cli('--initialize-authority')
+                self.assertNotEqual(refused.returncode, 0)
+                self.assertNotIn('OpenSearch authority index verified', refused.stdout)
+                self.assertEqual(self.backend._request('GET', ''), raw)
+        self.env.pop('PALIMPSEST_OPENSEARCH_AUTHORITY_OPERATIONAL', None)
+        self.env[flag] = 'true'
+        self.assertEqual(self.run_cli('--initialize-authority').returncode, 0)
+        self.assertEqual(self.backend._request('GET', ''), raw)
+
     def test_registry_scope_mismatch_fails_closed_without_fallback(self):
         boot = self.run_cli("--credential-registry-index", self.registry_index,
                             "--bootstrap-admin", "--admin-agent", "operator", "--admin-deployment", "offline")

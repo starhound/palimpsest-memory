@@ -84,8 +84,49 @@ class TemporalJoinChecks(RetrievalContract):
         self.authority.forget(old['id'], retained['revision'])
         self.assertEqual(self.join([old], as_of=self.first)['edges'], [])
 
+    def check_evidence_absence_cannot_carry_a_document_body(self):
+        row = self.remember()
+        for evidence_id in ('a-present', 'z-second'):
+            self.append(evidence_id, row=row)
+        backend = self.provenance.backend
+        request = backend._request
+        second = self.provenance.aggregates._doc_id('z-second')
+
+        def respond(method, path, *args, **kwargs):
+            response = request(method, path, *args, **kwargs)
+            if path != '/_mget?realtime=true':
+                return response
+            documents = []
+            for doc in response['docs']:
+                if doc['_id'] != second:
+                    documents.append(doc)
+                    continue
+                self.assertIs(doc['found'], True)
+                self.assertIn('_source', doc)
+                missing = {'_index': doc['_index'], '_id': second, 'found': False}
+                if mode == 'contradictory':
+                    missing['_source'] = doc['_source']
+                elif mode == 'null-body':
+                    missing['_source'] = None
+                elif mode == 'fields':
+                    missing['fields'] = {}
+                documents.append(missing)
+            self.assertEqual(len(documents), 2)
+            return {**response, 'docs': documents}
+
+        for project in (lambda: self.provenance.recall_graph(self.authority, [row]),
+                        lambda: self.join([row], as_of=self.first)):
+            self.assertEqual([edge['evidence']['id'] for edge in project()['edges']], ['a-present', 'z-second'])
+            with patch.object(backend, '_request', side_effect=respond):
+                mode = 'absent'
+                self.assertEqual([edge['evidence']['id'] for edge in project()['edges']], ['a-present'])
+                for mode in ('contradictory', 'null-body', 'fields'):
+                    with self.subTest(mode=mode), self.assertRaisesRegex(RuntimeError, 'invalid evidence readback'):
+                        project()
+
 
 class SyntheticTemporalJoinTests(TemporalJoinChecks):
+    test_missing_evidence_with_body = TemporalJoinChecks.check_evidence_absence_cannot_carry_a_document_body
     test_same_content_revisions_and_body_reads = TemporalJoinChecks.check_same_content_revisions_and_body_reads
     test_rechecks_validity = TemporalJoinChecks.check_rechecks_validity_after_realtime_evidence_read
     test_retention_and_forget = TemporalJoinChecks.check_parent_retention_and_forget_override_historical_validity
@@ -172,10 +213,10 @@ class SyntheticTemporalJoinTests(TemporalJoinChecks):
         self.assertEqual(project(), ['first', 'second'])
         with patch.object(backend, '_request', side_effect=replace_second({'found': False})):
             self.assertEqual(project(), ['first'])
-        for fields in ({'found': False, '_source': []}, {'found': False, '_source': None},
+        for fields in ({'found': False, '_source': []}, {'found': False, '_source': None}, {'found': False, 'fields': {}},
                        {'found': False, '_source': {}}, {'found': False, '_index': 'other'}):
             with self.subTest(fields=fields), patch.object(backend, '_request', side_effect=replace_second(fields)):
-                with self.assertRaisesRegex(RuntimeError, '^invalid temporal authority readback$'):
+                with self.assertRaisesRegex(RuntimeError, '^invalid OpenSearch recall readback$'):
                     project()
         self.assertEqual(rows, before)
 
@@ -228,6 +269,12 @@ class SyntheticTemporalJoinTests(TemporalJoinChecks):
                 '/_mget?realtime=true', '/_search?allow_partial_search_results=false')), (method, path))
         with patch('palimpsest.opensearch_authority._now', return_value=expiry):
             self.assertEqual(self.join([old, middle], overlap_start=self.first)['edges'], [])
+
+    def test_rejected_review_suppresses_temporal_provenance_edge(self):
+        old = self.remember()
+        self.append('rejected-temporal', row=old)
+        self.provenance.review('rejected-temporal', decision='rejected', request_id='reject-temporal', actor='reviewer-1')
+        self.assertEqual(self.join([old], as_of=self.first)['edges'], [])
 
     def test_historical_join_rejects_incomplete_discovery_before_authorization(self):
         old = self.remember()
@@ -329,6 +376,7 @@ class SyntheticTemporalJoinTests(TemporalJoinChecks):
 
 
 class LiveTemporalJoinTests(TemporalJoinChecks, LiveRetrievalContract):
+    test_missing_evidence_with_body = TemporalJoinChecks.check_evidence_absence_cannot_carry_a_document_body
     test_same_content_revisions_and_body_reads = TemporalJoinChecks.check_same_content_revisions_and_body_reads
     test_rechecks_validity = TemporalJoinChecks.check_rechecks_validity_after_realtime_evidence_read
     test_retention_and_forget = TemporalJoinChecks.check_parent_retention_and_forget_override_historical_validity

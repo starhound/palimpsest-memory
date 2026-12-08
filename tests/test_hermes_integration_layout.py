@@ -193,9 +193,20 @@ with patch('sqlite3.connect', side_effect=AssertionError('SQLite forbidden')), \
         assert str(exc) == 'Invalid current relationship recall policy.'
     else:
         raise AssertionError('Invalid typed policy was accepted')
+    try:
+        client.search_typos('Cedar bakcup and who owns Fir', policy={'terms': ['bakcup']})
+    except sys.modules[client_type.__module__].AuthorityClientError as exc:
+        assert str(exc) == ('Native typo recall validation is not installed.' if sys.argv[2] == 'missing-retrieval'
+                            else 'Invalid current native typo recall arguments.')
+    else:
+        raise AssertionError('Invalid typed typo query was accepted')
+    assert 'palimpsest' not in sys.modules, 'Typo validation fell back to the engine package'
 """
-            for mode, ambient in (("complete", False), ("complete", True), ("missing-policy", True)):
+            for mode, ambient in (("complete", False), ("complete", True),
+                                  ("missing-retrieval", True), ("missing-policy", True)):
                 with self.subTest(mode=mode, engine_available=ambient):
+                    if mode == "missing-retrieval":
+                        (plugin / "retrieval.py").unlink()
                     if mode == "missing-policy":
                         (plugin / "relationship_policy.py").unlink()
                     result = subprocess.run(

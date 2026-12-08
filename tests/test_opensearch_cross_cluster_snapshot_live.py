@@ -269,6 +269,310 @@ class AuthenticatedRecoveryProtocolTests(unittest.TestCase):
 @unittest.skipUnless(os.environ.get('PALIMPSEST_TEST_OPENSEARCH_CROSS_CLUSTER') == '1',
                      'requires explicit opt-in to disposable cross-cluster restore')
 class CrossClusterSnapshotTests(unittest.TestCase):
+    def test_retention_confirmation_is_not_portable_to_a_restored_authority(self):
+        fixture = CrossClusterFixture(self, os.environ.get('PALIMPSEST_TEST_OPENSEARCH_PORT'),
+                                      os.environ.get('PALIMPSEST_TEST_OPENSEARCH_RESTORE_HOST'),
+                                      os.environ.get('PALIMPSEST_TEST_OPENSEARCH_REPOSITORY', ''))
+        self.enterContext(patch('sqlite3.connect', side_effect=AssertionError('SQLite fallback forbidden')))
+        scope = ('cross-cluster-retention-test', 'synthetic')
+        source = OpenSearchAuthority(fixture.source.source, Embeddings(), *scope)
+        fixture.initialize(source)
+        record = source.remember('Synthetic retention confirmation fixture', 'fixture')
+        source.set_retention(record['id'], '2099-01-01T00:00:00Z', expected_revision=1)
+        before = fixture.source.documents(source.backend)
+        preview = source.retention_preview('2099-01-01T00:00:00Z')
+        fixture.snapshot()
+        fixture.restore()
+        target = OpenSearchAuthority(fixture.target.source, Embeddings(), *scope)
+        target.verify()
+        self.assertNotEqual(source._pin, target._pin)
+        self.assertEqual(fixture.target.documents(target.backend), before)
+        path = '/_doc/' + record['id']
+        original, restored = source.backend._request('GET', path), target.backend._request('GET', path)
+        for key in ('_seq_no', '_primary_term'):
+            self.assertEqual(original[key], restored[key])
+
+        def execute(confirmation):
+            return target.retention_execute(confirmation['now'], confirmation['policy_version'],
+                                            confirmation['preview_hash'], True, 'restored-expiry')
+
+        with patch.object(target.backend, '_request', wraps=target.backend._request) as request:
+            with self.assertRaisesRegex(ValueError, 'preview changed'):
+                execute(preview)
+            self.assertFalse(any(call.args[0] == 'PUT' for call in request.call_args_list))
+        self.assertEqual(fixture.target.documents(target.backend), before)
+        confirmed = target.retention_preview(preview['now'])
+        self.assertEqual(confirmed['items'], preview['items'])
+        self.assertNotEqual(confirmed['preview_hash'], preview['preview_hash'])
+        applied = execute(confirmed)
+        self.assertEqual(applied['counts'], {'tombstoned': 1})
+        self.assertEqual(execute(confirmed), applied)
+        self.assertEqual(target.backend._request('GET', path)['_source']['state'], 'expired')
+        self.assertEqual(fixture.source.documents(source.backend), before)
+
+    def test_cross_cluster_attribution_restore_preserves_rows_but_refuses_native_identity(self):
+        from contextlib import redirect_stderr, redirect_stdout
+        from io import StringIO
+        from pathlib import Path
+        import sys
+        from tempfile import TemporaryDirectory
+
+        from adapters import palimpsest_mcp_http
+        from palimpsest.identity import Identity
+        from palimpsest.opensearch_attribution import (
+            AttributionRecoveryBinding, OpenSearchRetrievalAttribution, resolve_attribution_revision,
+        )
+        from tests.test_opensearch_attribution import KEY
+        from tests.test_opensearch_attribution_revision import READ_TOKEN, WRITE_A, WRITE_B, Registry
+
+
+        fixture = CrossClusterFixture(self, os.environ.get('PALIMPSEST_TEST_OPENSEARCH_PORT'),
+                                      os.environ.get('PALIMPSEST_TEST_OPENSEARCH_RESTORE_HOST'),
+                                      os.environ.get('PALIMPSEST_TEST_OPENSEARCH_REPOSITORY', ''),
+                                      with_attribution=True)
+        scope = ('n', 'w')  # Matches the synthetic, independently configured credential fixture.
+        self.enterContext(patch('sqlite3.connect', side_effect=AssertionError('SQLite fallback forbidden')))
+        source = OpenSearchAuthority(fixture.source.source, Embeddings(), *scope)
+        fixture.initialize(source)
+        source_receipts, target_receipts = fixture.attribution_source, fixture.attribution_destination
+        assert source_receipts is not None and target_receipts is not None
+        attribution = OpenSearchRetrievalAttribution(source, source_receipts, key=KEY)
+        fixture.initialize(attribution._index)
+        query = 'Cedar Observatory'
+        original = source.remember(query + ' has copper doors', 'fixture:old', 'fact',
+                                   t_valid='2024-01-01T00:00:00Z')
+        source.correct(original['id'], query + ' has maple doors', 'fixture:new', 1,
+                       t_valid='2024-02-01T00:00:00Z')
+
+        @contextmanager
+        def mounted(authority, service):
+            app = create_authority_app(authority, OpenSearchAuthorityCredentialAdapter(Registry()),
+                                       attribution_service=service, enable_exact_revision_metadata=True)
+            url = 'http://127.0.0.1:15301'
+            with TestClient(app, base_url=url, client=('127.0.0.1', 12345)) as client:
+                def call(tool, payload, token=WRITE_A, *, refused=False):
+                    response = client.post('/mcp', headers={'Accept': 'application/json, text/event-stream',
+                                           'Authorization': 'Bearer ' + token}, json={
+                        'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call',
+                        'params': {'name': tool, 'arguments': payload},
+                    })
+                    self.assertEqual(response.status_code, 200)
+                    reply = response.json()['result']
+                    self.assertIs(reply['isError'], refused, reply)
+                    if refused:
+                        self.assertNotIn('structuredContent', reply)
+                        self.assertNotIn(original['content'], response.text)
+                        return {}
+                    return reply['structuredContent']
+                yield call
+
+        retrieve = 'memory_retrieve_with_attribution'
+        read_receipt = 'memory_attribution_receipt'
+        read_revision = 'memory_attribution_revision'
+        write_feedback = 'memory_attribution_feedback'
+        read_feedback = 'memory_attribution_feedback_receipt'
+        selector = {'query': query, 'as_of': '2024-01-15T00:00:00Z'}
+        with mounted(source, attribution) as call:
+            initial = call(retrieve, selector)
+            item, = initial['attributions']
+            receipt = item['attribution']
+            self.assertEqual((item['content'], receipt['memory_id'], receipt['revision'], receipt['as_of']),
+                             (original['content'], original['id'], 1, selector['as_of']))
+            read = {'attribution_id': receipt['id']}
+            metadata = call(read_revision, read, READ_TOKEN)
+            feedback = {**read, 'usefulness': 0.75, 'factuality': 1., 'request_id': 'point-recovery-feedback'}
+            claim = call(write_feedback, feedback)
+            claim_read = {**read, 'feedback_id': claim['id']}
+            self.assertEqual(call(read_receipt, read, READ_TOKEN), receipt)
+            self.assertEqual(call(read_feedback, claim_read, READ_TOKEN), claim)
+            call(read_revision, read, WRITE_B, refused=True)
+            call(read_feedback, claim_read, WRITE_B, refused=True)
+
+        source_backends = (fixture.source.source, source_receipts)
+        target_backends = (fixture.target.source, target_receipts)
+
+        def state(node, backends):
+            return tuple(node.documents(backend) for backend in backends)
+
+        expected = state(fixture.source, source_backends)
+        self.assertEqual(len(expected[1]), 2)
+        fixture.snapshot()  # Both indices are quiescent, not atomically committed together.
+        source.forget(original['id'], 2)
+        with mounted(source, attribution) as call:
+            self.assertTrue(call(retrieve, selector)['abstained'])
+            call(read_revision, read, READ_TOKEN, refused=True)
+        divergent = state(fixture.source, source_backends)
+        self.assertNotEqual(divergent[0], expected[0])
+        self.assertEqual(divergent[1], expected[1])
+        fixture.restore()
+        self.assertEqual(state(fixture.target, target_backends), expected)
+        restored = OpenSearchAuthority(fixture.target.source, Embeddings(), *scope)
+        restored.verify()
+        source.verify()
+        self.assertNotEqual(fixture.source.cluster_uuid, fixture.target.cluster_uuid)
+        self.assertEqual((metadata['id'], metadata['revision']), (original['id'], 1))
+        restored_attribution = OpenSearchRetrievalAttribution(restored, target_receipts, key=KEY)
+        # The restored receipt index still attests the source authority UUIDs.
+        # Ordinary startup must not repair that pin: receipt IDs, storage keys,
+        # and seals are derived from it as well.
+        index_meta = next(iter(target_receipts._request('GET', '/_mapping').values()))['mappings']['_meta']
+        self.assertEqual((index_meta['authority_cluster_uuid'], index_meta['authority_index_uuid']), source._pin)
+        self.assertNotEqual(source._pin, restored._pin)
+        with self.assertRaisesRegex(RuntimeError, 'attribution index or authority verification failed'):
+            restored_attribution.verify()
+        with mounted(restored, restored_attribution) as call:
+            call(read_receipt, read, READ_TOKEN, refused=True)
+            call(read_revision, read, READ_TOKEN, refused=True)
+            call(read_feedback, claim_read, READ_TOKEN, refused=True)
+            call(retrieve, {**selector, 'as_of': '2024-01-14T19:00:00-05:00'}, refused=True)
+            call(write_feedback, feedback, refused=True)
+
+        def concrete_pin(node, backend):
+            cluster, index = node.cluster_uuid, node.index_settings(backend)['uuid']
+            assert isinstance(cluster, str) and isinstance(index, str)
+            return cluster, index
+
+        # The runner owns the snapshot and independently verified exact copied
+        # rows and cluster identities. Do not infer a recovery pin from _meta.
+        recovery = OpenSearchRetrievalAttribution.for_recovery(restored, target_receipts, key=KEY, binding=
+            AttributionRecoveryBinding(concrete_pin(fixture.source, source.backend), source_receipts.index,
+                                       concrete_pin(fixture.target, restored.backend),
+                                       concrete_pin(fixture.target, target_receipts)))
+        recovery.verify()
+        owner = Identity('fixture-owner', 'deployment', scope[1])
+        self.assertEqual(recovery.attribution_receipt(receipt['id'], principal=owner), receipt)
+        self.assertEqual(recovery.feedback_receipt(receipt['id'], claim['id'], principal=owner), claim)
+        with self.assertRaisesRegex(ValueError, 'attribution receipt not found'):
+            recovery.attribution_receipt(receipt['id'], principal=Identity('fixture-unrelated', 'deployment', scope[1]))
+        with self.assertRaisesRegex(ValueError, 'read-only'):
+            resolve_attribution_revision(recovery, receipt['id'], principal=owner)
+        with self.assertRaisesRegex(ValueError, 'read-only'):
+            recovery.attribution_feedback(receipt['id'], usefulness=.75, principal=owner)
+        with self.assertRaisesRegex(ValueError, 'read-only'):
+            recovery.retrieve(query, as_of=selector['as_of'], principal=owner)
+
+        registry_backend = fixture.target.backend(fixture.target.source.index + '-recovery-registry')
+        registry_path = '/' + registry_backend.index
+        fixture.target.assert_cluster()
+        fixture.target.assert_absent(registry_path, 'index_not_found_exception')
+        self.addCleanup(fixture.target.cleanup, registry_path, 'index_not_found_exception')
+        registry = OpenSearchCredentialRegistry(registry_backend, *scope)
+        registry.initialize()
+        self.assertIs(registry_backend._request('PUT', '/_settings', {
+            'index': {'number_of_replicas': 0},
+        })['acknowledged'], True)
+        owner_token = registry.provision('fixture-owner', 'deployment', scope[1], 'agent')['token']
+        other_token = registry.provision('unrelated', 'deployment', scope[1], 'agent')['token']
+        src_cluster, src_uuid = concrete_pin(fixture.source, source.backend)
+        dst_cluster, dst_uuid = concrete_pin(fixture.target, restored.backend)
+        dst_receipt_uuid = concrete_pin(fixture.target, target_receipts)[1]
+        with TemporaryDirectory() as directory:
+            key_path = Path(directory) / 'operator-key'
+            key_path.write_bytes(KEY)
+            key_path.chmod(0o600)
+            common = ['palimpsest-mcp-http', '--storage-backend', 'opensearch', '--namespace', scope[0],
+                      '--workspace', scope[1], '--credential-registry-index', registry_backend.index,
+                      '--authority-attribution-index', target_receipts.index, '--authority-attribution-key-file',
+                      str(key_path), '--read-authority-attribution-receipt', receipt['id'],
+                      '--authority-attribution-recovery-source', src_cluster, src_uuid, source_receipts.index]
+            def check_cli(token, *, claim_id=None, target_uuid=dst_receipt_uuid, refused=False):
+                argv = common + ['--authority-attribution-recovery-target', dst_cluster, dst_uuid, target_uuid]
+                if claim_id is not None:
+                    argv.extend(['--authority-attribution-feedback-id', claim_id])
+                out, err = StringIO(), StringIO()
+                # Fresh authority over the guarded disposable restore backend.
+                # The production configuration must still reject insecure 127.0.0.2.
+                configured = OpenSearchAuthority(fixture.target.source, Embeddings(), *scope)
+                with (patch.dict(os.environ, {'PALIMPSEST_ATTRIBUTION_RECOVERY_TOKEN': token}, clear=True),
+                      patch.object(sys, 'argv', argv), redirect_stdout(out), redirect_stderr(err),
+                      patch.object(OpenSearchAuthority, 'from_environment', return_value=configured),
+                      patch('uvicorn.run', side_effect=AssertionError('offline only'))):
+                    if refused:
+                        with self.assertRaises(SystemExit) as rejection:
+                            palimpsest_mcp_http.main()
+                        self.assertEqual(rejection.exception.code, 2)
+                        self.assertEqual(out.getvalue(), '')
+                        self.assertIn('attribution recovery read failed', err.getvalue())
+                        self.assertNotIn(receipt['id'], err.getvalue())
+                        self.assertNotIn(token, err.getvalue())
+                        return
+                    self.assertEqual(palimpsest_mcp_http.main(), 0)
+                    self.assertEqual(json.loads(out.getvalue()), claim if claim_id is not None else receipt)
+
+            check_cli(owner_token)
+            check_cli(owner_token, claim_id=claim['id'])
+            check_cli(other_token, refused=True)
+            check_cli(owner_token, target_uuid='wrong-receipt-uuid', refused=True)
+        self.assertEqual(state(fixture.target, target_backends), expected)
+        self.assertEqual(state(fixture.source, source_backends), divergent)
+
+    def test_readonly_snapshot_restores_historical_lexical_recall_over_mcp(self):
+        import uvicorn
+
+        from palimpsest.authority_client import AuthorityClient
+        from palimpsest.embedding_provider import EmbeddingBatch
+        from tests.test_authority_client import native_authority_listener
+        from tests.test_opensearch_relationship_mcp import _READ, _WRITE
+
+        class Orthogonal(Embeddings):
+            def embed(self, texts):
+                return EmbeddingBatch(self.model_id, 2, tuple(
+                    (0., 1.) if 'binder' in text else (1., 0.) for text in texts))
+
+        fixture = CrossClusterFixture(self, os.environ.get('PALIMPSEST_TEST_OPENSEARCH_PORT'),
+                                      os.environ.get('PALIMPSEST_TEST_OPENSEARCH_RESTORE_HOST'),
+                                      os.environ.get('PALIMPSEST_TEST_OPENSEARCH_REPOSITORY', ''))
+        scope = ('cross-cluster-phrase-test', 'synthetic')
+        source = OpenSearchAuthority(fixture.source.source, Orthogonal(), *scope, historical_lexical=True)
+        fixture.initialize(source)
+        start, end = '2024-01-01T00:00:00.000001Z', '2024-01-01T00:00:00.000002Z'
+        query, text = 'Saffron Finch', 'Saffron Finch calibration binder'
+        saved = source.remember(text, 'fixture', t_valid=start)
+        source.correct(saved['id'], 'Juniper current binder', 'fixture', 1, t_valid=end)
+        for number in range(6):
+            lure = source.remember(f'Unrelated decoy {number}', 'fixture', t_valid=start)
+            source.correct(lure['id'], f'Different current lures {number}', 'fixture', 1, t_valid=end)
+        before = fixture.source.documents(source.backend)
+        self.assertEqual(len(before), 7)
+        fixture.snapshot()
+        source.forget(saved['id'], 2)
+        self.assertEqual(source.search(query, as_of=start), [])
+        after = fixture.source.documents(source.backend)
+        self.assertNotEqual(after[saved['id']], before[saved['id']])
+        fixture.restore()
+        restored = OpenSearchAuthority(fixture.target.source, Orthogonal(), *scope, historical_lexical=True)
+        restored.verify()
+        self.assertNotEqual(fixture.source.index_settings(source.backend)['uuid'],
+                            fixture.target.index_settings(restored.backend)['uuid'])
+        app = create_authority_app(restored, AuthorityCredentials(_READ, _WRITE, scope[1]))
+        hits = restored._hits
+        channels = []
+
+        def observe(body, size, **kwargs):
+            result = hits(body, size, **kwargs)
+            channels.append(('match_phrase' in repr(body), set(result)))
+            return result
+
+        with (native_authority_listener(app, uvicorn) as url,
+              patch('sqlite3.connect', side_effect=AssertionError('no SQLite')) as sqlite,
+              patch.object(restored, '_hits', side_effect=observe)):
+            reader = AuthorityClient(url, *scope, _READ, timeout=5)
+            for point, lo, hi in ((start, None, None), (None, start, end)):
+                with self.subTest(point=point, lo=lo, hi=hi):
+                    channels.clear()
+                    row, = reader.search_hybrid(query, limit=1, as_of=point, overlap_start=lo,
+                                                overlap_end=hi)['results']
+                    self.assertEqual((row['id'], row['revision'], row['content']), (saved['id'], 1, text))
+                    self.assertEqual(row['embedding_score'], 0.0)
+                    self.assertEqual(row['retrieval_method'], 'opensearch-temporal-revision-phrase-v1')
+                    self.assertEqual([match for match, _ in channels], [False, False, True])
+                    self.assertNotIn(saved['id'], channels[0][1] | channels[1][1])
+                    self.assertEqual(channels[2][1], {saved['id']})
+            self.assertEqual(reader.search_hybrid(query, as_of=end)['results'], [])
+            sqlite.assert_not_called()
+        self.assertEqual(fixture.target.documents(restored.backend), before)
+        self.assertEqual(fixture.source.documents(source.backend), after)
+
     def test_restored_registry_authorizes_exact_correction_replay(self):
         # Use the fixture's second index slot for the credential registry. Its
         # '-evidence' suffix is just a fixture name; no evidence service is used.

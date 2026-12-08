@@ -1,4 +1,4 @@
-"""Opt-in current-revision retrieval attribution for OpenSearch authority.
+"""Opt-in current and point-in-time retrieval attribution for OpenSearch authority.
 
 Hook contract: construct with the app's initialized OpenSearchAuthority, a
 separate NativeOpenSearchVectorStore targeting a dedicated concrete index,
@@ -13,7 +13,7 @@ Keep the operator-provisioned raw key file private to the server user (e.g.
 Dispatch retrieve() as a write, only after authentication, write-role and
 scope admission. Pass a server-derived Identity (stable agent/deployment,
 matching workspace), never a caller-supplied actor or scope. Forward only
-query, limit, negative and event; don't log arguments or result bodies. The
+query, limit, negative, event and as_of; don't log arguments or result bodies. The
 query still goes to the configured native recall/embedding path. Content and
 source in the returned evidence are untrusted data, not diagnostics. Keep the
 same key across restarts: the index refuses a different key or authority UUID.
@@ -25,8 +25,8 @@ Do not log query, note, request ID, or receipt IDs. Feedback is an explicit
 claim, not a learning-stream update, rehearsal, or proof of delivery.
 
 Native recall does not implement SQLite visibility/provenance/conflict
-resolution. Retrieval serves only current, active, unexpired revisions with
-single-record query coverage, not historical/expansion/prefetch results.
+resolution. Retrieval serves eligible current or point-in-time revisions with
+single-record query coverage, not interval, expansion, or prefetch results.
 Receipt reads and feedback address historical metadata, not memory content.
 There is no receipt purge. Each immutable record commits independently; a
 failed batch or a revision changed during commit can leave metadata without a
@@ -45,24 +45,43 @@ import re
 import stat
 from contextlib import contextmanager
 from copy import copy
+from dataclasses import dataclass
 from uuid import uuid4
 
+from . import opensearch_authority
 from .identity import Identity
 from .native_search_backends import _index_name
 from .opensearch_aggregate import AggregateConflict, OpenSearchAggregate, _digest
 from .opensearch_authority import _ID, _MAX_QUERY_SIZE, OpenSearchAuthority, _string
-from .retrieval import (
-    RequestQuerySupport,
-    negative_match,
-    normalize_query_support_input,
-)
+from .retrieval import RequestQuerySupport, negative_match
+from .temporal import aware_timestamp, iso
 
 POLICY_VERSION = 'opensearch-retrieval-attribution-v1'
 _EVENTS = ('supplied', 'used', 'cited', 'contradicted')
 _BINDING_FIELDS = ('revision', 'updated_at', 'content', 'source', 'category')
 _RECEIPT_ID = re.compile(r'[0-9a-f]{64}\Z')
 _EVENT_FIELDS = {'policy_version', 'memory_id', 'memory_revision', 'event'}
+_POINT_EVENT_FIELDS = _EVENT_FIELDS | {'as_of'}
 _FEEDBACK_FIELDS = {'attribution_key', 'usefulness', 'factuality', 'note_commitment'}
+
+
+@dataclass(frozen=True)
+class AttributionRecoveryBinding:
+    """Explicit operator-supplied pins for an already verified private restore."""
+
+    source_authority: tuple[str, str]
+    source_receipts_name: str
+    target_authority: tuple[str, str]
+    target_receipts: tuple[str, str]
+
+    def __post_init__(self):
+        for pin in (self.source_authority, self.target_authority, self.target_receipts):
+            if (type(pin) is not tuple or len(pin) != 2
+                    or any(not isinstance(value, str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}', value)
+                           or value == '_na_' for value in pin)):
+                raise ValueError('invalid attribution recovery identity')
+        if _index_name(self.source_receipts_name) != self.source_receipts_name:
+            raise ValueError('invalid attribution recovery source index')
 
 
 class _ReceiptNotFound(Exception):
@@ -111,14 +130,16 @@ def _receipt_operation(conflict):
 
 
 class _AttributionIndex(OpenSearchAggregate):
-    def __init__(self, backend, authority, key_binding):
+    def __init__(self, backend, authority, key_binding, *, recovery=None):
         super().__init__(backend, authority.namespace, authority.workspace)
         self.authority = authority
         self.key_binding = key_binding
+        self.recovery = recovery
 
     def _mapping(self):
         mapping = super()._mapping()
-        cluster, index = self.authority._pin  # Verified before using this repository.
+        cluster, index = (self.recovery.source_authority if self.recovery is not None else
+                          self.authority._pin)  # Verified before using this repository.
         mapping['_meta'].update(purpose=POLICY_VERSION, key_binding=self.key_binding,
                                 authority_cluster_uuid=cluster, authority_index_uuid=index)
         return mapping
@@ -146,11 +167,12 @@ def load_attribution_configuration(index, key_file, *, authority_index, reserved
 
 
 def resolve_attribution_revision(attribution_service, attribution_id, *, principal):
-    """Resolve a current-retrieval receipt to exact retained metadata, never retrieval evidence.
+    """Resolve a retrieval receipt to exact retained metadata, never retrieval evidence.
 
-    This is not historical retrieval attribution. Receipt and authority reads are
-    separate indexes and are not an atomic snapshot.
+    This is a metadata lookup, not a new retrieval. Receipt and authority reads
+    are separate indexes and are not an atomic snapshot.
     """
+    attribution_service._require_live()
     event = attribution_service.attribution_receipt(attribution_id, principal=principal)
     from .opensearch_revision import select_retained_revision
 
@@ -175,7 +197,28 @@ class OpenSearchRetrievalAttribution:
         backend.index = _index_name(index)
         return cls(authority, backend, key=key)
 
-    def __init__(self, authority: OpenSearchAuthority, backend, *, key: bytes):
+    @classmethod
+    def for_recovery(cls, authority: OpenSearchAuthority, backend, *, key: bytes,
+                     binding: AttributionRecoveryBinding):
+        """Read owner-bound receipt metadata only; never enable retrieval or writes.
+
+        The operator must verify the snapshot and supply its original identity
+        and the exact restored identities out of band. Do not infer them from
+        untrusted mapping metadata, and do not wire this to a serving listener.
+        """
+        if not isinstance(binding, AttributionRecoveryBinding):
+            raise ValueError('explicit attribution recovery binding required')
+        return cls(authority, backend, key=key, _recovery=binding)
+
+    @classmethod
+    def for_recovery_index(cls, authority: OpenSearchAuthority, index: str, *, key: bytes,
+                           binding: AttributionRecoveryBinding):
+        backend = copy(authority.backend)
+        backend.index = _index_name(index)
+        return cls.for_recovery(authority, backend, key=key, binding=binding)
+
+    def __init__(self, authority: OpenSearchAuthority, backend, *, key: bytes,
+                 _recovery: AttributionRecoveryBinding | None = None):
         if backend.index == authority.backend.index:
             raise ValueError('attribution requires a separate index')
         if type(key) is not bytes or len(key) != 32:
@@ -183,10 +226,17 @@ class OpenSearchRetrievalAttribution:
         self.authority = authority
         self.namespace, self.workspace = authority.namespace, authority.workspace
         self._key = key
-        binding = _commit(key, 'index-key', self.namespace, self.workspace, backend.index)
-        self._index = _AttributionIndex(backend, authority, binding)
+        self._recovery = _recovery
+        original_name = backend.index if _recovery is None else _recovery.source_receipts_name
+        binding = _commit(key, 'index-key', self.namespace, self.workspace, original_name)
+        self._index = _AttributionIndex(backend, authority, binding, recovery=_recovery)
+
+    def _require_live(self):
+        if self._recovery is not None:
+            raise ValueError('attribution recovery is read-only receipt metadata')
 
     def initialize(self):
+        self._require_live()
         try:
             self.authority.verify()
             self._index.initialize()
@@ -196,7 +246,14 @@ class OpenSearchRetrievalAttribution:
     def verify(self):
         try:
             self.authority.verify()
+            recovery = self._recovery
+            if recovery is not None and (self.authority._pin != recovery.target_authority
+                    or recovery.source_authority == recovery.target_authority
+                    or recovery.target_authority[0] != recovery.target_receipts[0]):
+                raise ValueError('attribution recovery authority identity mismatch')
             self._index.verify()
+            if recovery is not None and self._index._pin != recovery.target_receipts:
+                raise ValueError('attribution recovery receipt index identity mismatch')
         except Exception:
             raise RuntimeError('attribution index or authority verification failed') from None
 
@@ -207,7 +264,8 @@ class OpenSearchRetrievalAttribution:
                 ((principal.agent, 'principal agent'), (principal.deployment, 'principal deployment'))]
 
     def _scoped_commit(self, domain, *parts):
-        return _commit(self._key, domain, self.namespace, self.workspace, self.authority._pin, *parts)
+        identity = (self.authority._pin if self._recovery is None else self._recovery.source_authority)
+        return _commit(self._key, domain, self.namespace, self.workspace, identity, *parts)
 
     def _storage_key(self, kind, actor, receipt_id):
         return self._scoped_commit('receipt-storage', kind, actor, receipt_id)
@@ -216,13 +274,14 @@ class OpenSearchRetrievalAttribution:
         return self._scoped_commit('receipt-seal', storage_key, fields)
 
     def _create_receipt(self, storage_key, fields):
+        self._require_live()
         payload = {**fields, 'seal': self._seal(storage_key, fields)}
         saved = self._index.create(storage_key, payload, request_id=storage_key)
         if (saved['revision'] != 1 or saved['status'] != 'pending'
                 or _digest(saved['payload']) != _digest(payload)):
             raise AggregateConflict('attribution receipt does not match')
 
-    def _read_receipt(self, storage_key, allowed):
+    def _read_receipt(self, storage_key, *allowed):
         doc = self._index._read(storage_key)
         self.verify()
         if doc is None:
@@ -233,20 +292,25 @@ class OpenSearchRetrievalAttribution:
         fields = {field: value for field, value in payload.items() if field != 'seal'}
         if (row['revision'] != 1 or row['status'] != 'pending'
                 or row['create_request_id'] != storage_key or row['create_digest'] != _digest(payload)
-                or fields.keys() != allowed or not _is_receipt_id(seal)
+                or not any(fields.keys() == schema for schema in allowed) or not _is_receipt_id(seal)
                 or not hmac.compare_digest(seal, self._seal(storage_key, fields))):
             raise RuntimeError('invalid attribution receipt')
         return fields
 
     def _read_event(self, storage_key, attribution_id):
-        fields = self._read_receipt(storage_key, _EVENT_FIELDS)
+        fields = self._read_receipt(storage_key, _EVENT_FIELDS, _POINT_EVENT_FIELDS)
         memory_id, revision = fields['memory_id'], fields['memory_revision']
         if (fields['policy_version'] != POLICY_VERSION or fields['event'] not in _EVENTS
                 or not isinstance(memory_id, str) or not _ID.fullmatch(memory_id)
                 or type(revision) is not int or revision < 1):
             raise RuntimeError('invalid attribution event')
-        return {'id': attribution_id, 'namespace': self.namespace, 'workspace': self.workspace,
-                'memory_id': memory_id, 'revision': revision, 'event': fields['event']}
+        result = {'id': attribution_id, 'namespace': self.namespace, 'workspace': self.workspace,
+                  'memory_id': memory_id, 'revision': revision, 'event': fields['event']}
+        if 'as_of' in fields:
+            if iso(aware_timestamp(fields['as_of'], 'as_of')) != fields['as_of']:
+                raise RuntimeError('invalid attribution selector')
+            result['as_of'] = fields['as_of']
+        return result
 
     def attribution_receipt(self, attribution_id: str, *, principal: Identity) -> dict:
         """Read the owner's event metadata, not the historical memory or query."""
@@ -266,6 +330,7 @@ class OpenSearchRetrievalAttribution:
         and note for this owner. Without one, each call creates a new claim.
         The note is compared by keyed commitment, never stored or returned.
         """
+        self._require_live()
         actor = self._actor(principal)
         if not _is_receipt_id(attribution_id):
             raise ValueError('invalid attribution id')
@@ -315,14 +380,15 @@ class OpenSearchRetrievalAttribution:
             return self._public_feedback(event, feedback_id, fields)
 
     def retrieve(self, query: str, limit: int = 5, *, principal: Identity,
-                 negative: list[str] | None = None, event: str = 'supplied') -> dict:
-        """Attribute at most 20 current results; event labels are caller claims.
+                 negative: list[str] | None = None, event: str = 'supplied', as_of: str | None = None) -> dict:
+        """Attribute at most 20 current or point-in-time results; event labels are caller claims.
 
         No query, negative terms, candidate diagnostics, or content is stored
         in receipts. IDs are keyed per scope, actor, exact query, memory
         revision and event. Replay reuses only still-eligible receipts; the
         current result set and ranking can change. No delivery/use is inferred.
         """
+        self._require_live()
         actor = self._actor(principal)
         _scalar_text(_string(query, 'query', _MAX_QUERY_SIZE), 'query')
         if type(limit) is not int or not 1 <= limit <= 20:
@@ -332,13 +398,16 @@ class OpenSearchRetrievalAttribution:
         if negative is not None and (type(negative) is not list or len(negative) > 16):
             raise ValueError('invalid attribution negative constraints')
         excluded = tuple(_string(term, 'negative constraint', 256) for term in (negative or ()))
+        selector = iso(aware_timestamp(as_of, 'as_of')) if as_of is not None else None
 
         with _receipt_operation('attribution replay conflict'):
             self.verify()
-            results = self._retrieve(query, limit, actor, excluded, event)
+            results = (self._retrieve(query, limit, actor, excluded, event) if selector is None else
+                       self._retrieve_point(query, limit, actor, excluded, event, selector))
         return {'attributions': results, 'abstained': not results,
                 'abstention_type': None if results else 'unsupported',
-                'lifecycle_events': list(_EVENTS)}
+                'lifecycle_events': list(_EVENTS),
+                **({'as_of': selector} if selector is not None else {})}
 
     def _current(self, ids):
         if not ids:
@@ -346,12 +415,58 @@ class OpenSearchRetrievalAttribution:
         self.authority.verify()
         docs = self.authority._recall_docs(ids)
         self.authority.verify()
+        observed = opensearch_authority._now()
         current = {}
         for ident, doc in zip(ids, docs, strict=True):
-            if self.authority._current(doc, ident) and self.authority._not_expired(doc['_source']):
+            if self.authority._current_hybrid_eligible(doc, ident, prefetch=False, observed=observed):
                 row = self.authority._public(ident, doc['_source'])
                 current[ident] = (row, doc['_seq_no'], doc['_primary_term'])
         return current
+
+    def _retrieve_point(self, query, limit, actor, negative, event, selector):
+        candidates = self.authority.search(query, limit=limit, as_of=selector)
+        if not isinstance(candidates, list) or len(candidates) > limit:
+            raise RuntimeError('invalid attribution candidate window')
+        support = RequestQuerySupport(query, prepare=True)
+        support_query = support.query
+        pending = []
+        seen = set()
+        for row in candidates:
+            ident, revision = row['id'], row['revision']
+            if ((ident, revision) in seen or row['namespace'] != self.namespace
+                    or row['workspace'] != self.workspace or row['status'] != 'active'):
+                raise RuntimeError('invalid point attribution candidate identity')
+            seen.add((ident, revision))
+            score, content = row['score'], row['content']
+            if (type(score) not in (float, int) or not math.isfinite(score)
+                    or not support.decision(support_query, [content]).supported
+                    or negative_match(content, negative)):
+                continue
+            digest = hashlib.sha256(content.encode('utf-8')).hexdigest()
+            confirmed = self.authority._read_temporal_revision(ident, revision, digest, as_of=selector)
+            if confirmed is None or any(row.get(key) != value for key, value in confirmed.items()):
+                continue
+            receipt = self._scoped_commit('point-event', actor, query, ident, revision, event, selector)
+            fields = {'policy_version': POLICY_VERSION, 'memory_id': ident, 'memory_revision': revision,
+                      'event': event, 'as_of': selector}
+            self._create_receipt(self._storage_key('event', actor, receipt), fields)
+            pending.append((row, digest, receipt))
+
+        if pending:
+            self._index.verify()
+        results = []
+        for row, digest, receipt in pending:
+            ident, revision = row['id'], row['revision']
+            confirmed = self.authority._read_temporal_revision(ident, revision, digest, as_of=selector)
+            if confirmed is None or any(row.get(key) != value for key, value in confirmed.items()):
+                continue
+            citation = {'namespace': self.namespace, 'workspace': self.workspace,
+                        'memory_id': ident, 'revision': revision}
+            results.append({'id': ident, 'score': row['score'],
+                            **{field: confirmed[field] for field in ('content', 'source', 'category')},
+                            'citation': citation, 'attribution': {**citation, 'id': receipt, 'event': event,
+                                                                   'as_of': selector}})
+        return results
 
     def _retrieve(self, query, limit, actor, negative, event):
         candidates = self.authority.search(query, limit=limit)
@@ -364,8 +479,8 @@ class OpenSearchRetrievalAttribution:
                 raise RuntimeError('invalid attribution candidate identity')
             ranked[ident] = row
 
-        support_query = normalize_query_support_input(query)
-        support = RequestQuerySupport(support_query)
+        support = RequestQuerySupport(query, prepare=True)
+        support_query = support.query
         pending = {}
         for ident, binding in self._current(list(ranked)).items():
             row = binding[0]

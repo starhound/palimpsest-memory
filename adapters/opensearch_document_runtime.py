@@ -50,6 +50,7 @@ from threading import Lock
 from palimpsest.knowledge_git import OID_RE, ApprovedGitRepositories, GitLimits
 from palimpsest.native_search_backends import NativeOpenSearchVectorStore
 from palimpsest.opensearch_document_read import OpenSearchDocumentReader, _hash
+from palimpsest.opensearch_search_envelope import complete_search_execution
 from palimpsest.opensearch_document_sync import OpenSearchDocumentSync
 from palimpsest.security import ROLES, Principal
 
@@ -377,10 +378,9 @@ class OpenSearchDocumentRuntime:
         })
         try:
             hits = response["hits"]["hits"]
-            complete = response["timed_out"] is False and response["_shards"]["failed"] == 0
         except (KeyError, TypeError):
             raise RuntimeError("invalid document list response") from None
-        if not complete or not isinstance(hits, list) or len(hits) > size:
+        if not complete_search_execution(response) or not isinstance(hits, list) or len(hits) > size:
             raise RuntimeError("invalid document list response")
         ids = []
         for hit in hits:

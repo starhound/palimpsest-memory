@@ -17,6 +17,7 @@ from threading import Lock
 from urllib.parse import urlsplit
 
 from . import typo_fallback
+from .bsc_association import MAX_CANDIDATES as _LITERAL_CANDIDATE_MAX
 from .embedding_provider import RemoteGPUEmbeddingProvider
 from .native_hms import score_candidates
 from .native_search_backends import (
@@ -34,6 +35,7 @@ from .opensearch_search_envelope import complete_search_execution
 from .relationship_policy import OPENSEARCH_RELATIONSHIP_CANDIDATE_MAX, validate_policy
 from .retrieval import (
     normalize_query_support_input,
+    phrase_match,
     query_candidate_tokens,
     query_support_decision,
     query_support_tokens,
@@ -45,6 +47,7 @@ from .vector_identity import batch_vectors, unit_vector
 SCHEMA = 'palimpsest-authority-v1'
 PREFIX = 'PALIMPSEST_OPENSEARCH_AUTHORITY_'
 _OPERATIONAL_SCHEMA = 'palimpsest-authority-v2'
+_HISTORICAL_LEXICAL_SCHEMA = 'palimpsest-authority-v3-historical-lexical'
 _CATEGORIES = frozenset({'general', 'user_pref', 'fact', 'procedure', 'preference'})
 _OPERATIONAL_CATEGORIES = _CATEGORIES | {'operational'}
 _PREFETCH_CATEGORIES = _CATEGORIES
@@ -58,6 +61,7 @@ _MAX_QUERY_SIZE = 4096  # At most five chunks, each non-final cut consuming at l
 _MIN_COSINE = 0.70
 _RETENTION_VERSION = 'opensearch-retention-v1'
 _RETENTION_BATCH_MAX = 100
+_RETENTION_CUTOFF_LOOKAHEAD = 100
 
 
 @dataclass(frozen=True)
@@ -130,10 +134,13 @@ def _verification_object(value):
 
 
 class OpenSearchAuthority:
-    def __init__(self, backend, embedder, namespace, workspace, *, operational=False):
+    def __init__(self, backend, embedder, namespace, workspace, *, operational=False, historical_lexical=False):
         if type(operational) is not bool:
             raise ValueError('operational authority opt-in must be a boolean')
         self._operational = operational
+        if type(historical_lexical) is not bool or (historical_lexical and operational):
+            raise ValueError('historical lexical authority requires its own index layout')
+        self._historical_lexical = historical_lexical
         self.backend = backend
         self.embedder = embedder
         self.namespace = _string(namespace, 'namespace', 128)
@@ -149,6 +156,8 @@ class OpenSearchAuthority:
 
     @property
     def schema(self):
+        if self._historical_lexical:
+            return _HISTORICAL_LEXICAL_SCHEMA
         return _OPERATIONAL_SCHEMA if self._operational else SCHEMA
 
     @property
@@ -160,13 +169,16 @@ class OpenSearchAuthority:
         operational = env.get(PREFIX + 'OPERATIONAL', 'false')
         if operational not in ('true', 'false'):
             raise ValueError('OpenSearch authority OPERATIONAL must be true or false')
+        historical_lexical = env.get(PREFIX + 'HISTORICAL_LEXICAL', 'false')
+        if historical_lexical not in ('true', 'false'):
+            raise ValueError('OpenSearch authority HISTORICAL_LEXICAL must be true or false')
         if env.get('PALIMPSEST_NATIVE_VECTOR_BACKEND'):
             raise ValueError('authoritative OpenSearch does not accept a separate vector backend')
         if not env.get('REMOTE_GPU_EMBEDDING_URL') or not env.get('REMOTE_GPU_EMBEDDING_MODEL'):
             raise ValueError('authoritative OpenSearch requires an explicit embedding endpoint and model')
         env_keys = {'URL', 'INDEX', 'DIMENSION', 'API_KEY', 'USERNAME', 'PASSWORD', 'AUTH_MODE',
                     'CA_FILE', 'TIMEOUT', 'ALLOW_REMOTE'}
-        cli_keys = {'READ_TOKEN', 'WRITE_TOKEN', 'WRITER_LABEL', 'CREDENTIAL_INDEX', 'OPERATIONAL'}
+        cli_keys = {'READ_TOKEN', 'WRITE_TOKEN', 'WRITER_LABEL', 'CREDENTIAL_INDEX', 'OPERATIONAL', 'HISTORICAL_LEXICAL'}
         if any(k.startswith(PREFIX) and k[len(PREFIX):] not in env_keys | cli_keys for k in env):
             raise ValueError('unknown OpenSearch authority environment setting')
         if any(not env.get(PREFIX + key) for key in ('URL', 'INDEX', 'DIMENSION')):
@@ -190,10 +202,10 @@ class OpenSearchAuthority:
         if embedding_endpoint.hostname not in loopbacks and embedding_endpoint.scheme != 'https':
             raise ValueError('remote embedding requests require TLS')
         return cls(backend, RemoteGPUEmbeddingProvider.from_environment(environ=env), namespace, workspace,
-                   operational=operational == 'true')
+                   operational=operational == 'true', historical_lexical=historical_lexical == 'true')
 
     def _mapping(self):
-        fields = {key: {'type': 'keyword'} for key in ('namespace', 'workspace', 'entity_keys',
+        fields: dict[str, dict] = {key: {'type': 'keyword'} for key in ('namespace', 'workspace', 'entity_keys',
                   'state', 'category', 'model', 'source', 'creation_digest')}
         fields.update(content={'type': 'text'}, revision={'type': 'integer'},
                       expires_at={'type': 'date'}, retention_request_id={'type': 'keyword'},
@@ -209,6 +221,10 @@ class OpenSearchAuthority:
                               'method': {'name': 'hnsw', 'engine': 'lucene', 'space_type': 'cosinesimil'}}}},
                       vector={'type': 'knn_vector', 'dimension': self.backend.dimension,
                               'method': {'name': 'hnsw', 'engine': 'lucene', 'space_type': 'cosinesimil'}})
+        if self._historical_lexical:
+            fields['temporal_history']['properties'].update(
+                content={'type': 'text'}, start_us={'type': 'long'}, end_us={'type': 'long'},
+                is_canary={'type': 'boolean'})
         return {'dynamic': 'strict', '_meta': {'schema': self.schema, 'model': self.model, **self.scope},
                 'properties': fields}
 
@@ -233,7 +249,7 @@ class OpenSearchAuthority:
         upgradeable = ('history', 'temporal_history', 'valid_from', 'valid_to', 'expires_at',
                        'retention_request_id', 'retention_receipt', 'correction_events')
         legacy = False
-        for mask in range(1, 1 if self._operational else 1 << len(upgradeable)):
+        for mask in range(1, 1 if self._operational or self._historical_lexical else 1 << len(upgradeable)):
             removed = {key for index, key in enumerate(upgradeable) if mask & (1 << index)}
             if fields == {key: value for key, value in expected['properties'].items() if key not in removed}:
                 legacy = True
@@ -318,7 +334,8 @@ class OpenSearchAuthority:
             raise ValueError('invalid memory id')
         result = self.backend._request('GET', '/_doc/' + ident, allow_not_found=True)
         if (isinstance(result, dict) and result.get('found') is False and result.get('_id') == ident
-                and result.get('_index') == self.backend.index and '_source' not in result and 'error' not in result):
+                and result.get('_index') == self.backend.index
+                and not {'_source', 'fields', 'error'}.intersection(result)):
             return None
         if not self._current(result, ident, active_only=False):
             raise RuntimeError('invalid OpenSearch authority readback')
@@ -370,6 +387,9 @@ class OpenSearchAuthority:
                        or not isinstance(item.get('category'), str)
                        or item['category'] not in self._categories for item in history)):
             return False
+        history_revision_order = [item['revision'] for item in history]
+        if history_revision_order != sorted(set(history_revision_order)):
+            return False
         temporal_history = row.get('temporal_history', [])
         events = row.get('correction_events', [])
         if (not isinstance(events, list) or len(events) > len(history)
@@ -403,13 +423,19 @@ class OpenSearchAuthority:
                     or event['new_content_sha256'] != hashlib.sha256(after['content'].encode('utf-8')).hexdigest()):
                 return False
         history_revisions = {item['revision'] for item in history}
+        snapshots_by_revision = {item['revision']: item for item in history}
+        temporal_fields = {'revision', 'valid_from', 'valid_to', 'vector'}
+        if self._historical_lexical:
+            temporal_fields.update(('content', 'start_us', 'end_us', 'is_canary'))
         temporal_revisions = [item.get('revision') for item in temporal_history if isinstance(item, dict)] if isinstance(temporal_history, list) else []
         if (not isinstance(temporal_history, list) or len(temporal_history) > len(history)
                 or len(temporal_revisions) != len(temporal_history)
                 or any(type(revision) is not int for revision in temporal_revisions)
                 or len(temporal_revisions) != len(set(temporal_revisions))
-                or any(not isinstance(item, dict) or set(item) != {'revision', 'valid_from', 'valid_to', 'vector'}
+                or any(not isinstance(item, dict) or set(item) != temporal_fields
                        or item.get('revision') not in history_revisions
+                       or (self._historical_lexical and not self._valid_historical_lexical(
+                           item, snapshots_by_revision[item['revision']]))
                        or not isinstance(item.get('valid_from'), str)
                        or (item.get('valid_to') is not None and not isinstance(item.get('valid_to'), str))
                        for item in temporal_history)):
@@ -530,8 +556,11 @@ class OpenSearchAuthority:
         }]
         temporal_history = list(old.get('temporal_history', []))
         if old_start is not None:
-            temporal_history.append({'revision': old['revision'], 'valid_from': old['valid_from'],
-                                     'valid_to': effective, 'vector': old['vector']})
+            snapshot = {'revision': old['revision'], 'valid_from': old['valid_from'],
+                        'valid_to': effective, 'vector': old['vector']}
+            if self._historical_lexical:
+                snapshot.update(self._historical_lexical_fields(snapshot, old))
+            temporal_history.append(snapshot)
         row = self._active(content, source, old['category'], expected_revision + 1,
                            old['creation_digest'], history, effective, old.get('valid_to'), old.get('expires_at'))
         row['temporal_history'] = temporal_history
@@ -566,9 +595,12 @@ class OpenSearchAuthority:
 
     @staticmethod
     def _expiry_filter():
+        # The indexed date is millisecond-resolution. Keep the entire current
+        # bucket for discovery; realtime readback decides the exact cutoff.
+        bucket = aware_timestamp(_now(), 'observed_at').isoformat(timespec='milliseconds')
         return {'bool': {'should': [
             {'bool': {'must_not': [{'exists': {'field': 'expires_at'}}]}},
-            {'range': {'expires_at': {'gt': _now()}}},
+            {'range': {'expires_at': {'gte': bucket}}},
         ], 'minimum_should_match': 1}}
 
     def _active_filters(self):
@@ -580,9 +612,14 @@ class OpenSearchAuthority:
         filters: list[dict] = [{'term': {key: value}} for key, value in
                                 {**self.scope, 'state': 'active', 'model': self.model}.items()]
         filters.append({'range': {'expires_at': {'lte': now}}})
-        ranks = self._hits({'bool': {'filter': filters}}, _RETENTION_BATCH_MAX + 1,
+        # Indexed expiration dates round to milliseconds. Even at an exact
+        # millisecond cutoff, discovery can include later instants in the same
+        # bucket. Read a bounded additional window, then cap the exact due set.
+        # Never truncate that window: the omitted hits could be due.
+        scan_limit = _RETENTION_BATCH_MAX + _RETENTION_CUTOFF_LOOKAHEAD
+        ranks = self._hits({'bool': {'filter': filters}}, scan_limit + 1,
                            sort=[{'updated_at': 'asc'}, {'_doc': 'asc'}])
-        if len(ranks) > _RETENTION_BATCH_MAX:
+        if len(ranks) > scan_limit:
             raise ValueError('retention preview exceeds bounded batch; narrow the expiry set')
         ids = list(ranks)
         docs = self._recall_docs(ids, include_history=False)
@@ -595,6 +632,8 @@ class OpenSearchAuthority:
             expiry = instant_value(row.get('expires_at'))
             if expiry is not None and clock is not None and expiry <= clock:
                 selected.append((ident, doc))
+                if len(selected) > _RETENTION_BATCH_MAX:
+                    raise ValueError('retention preview exceeds bounded batch; narrow the expiry set')
         return selected
 
     def retention_preview(self, now=None, policy_version=_RETENTION_VERSION):
@@ -604,12 +643,13 @@ class OpenSearchAuthority:
         timestamp = _temporal_value(now, 'now') if now is not None else _now()
         self.verify()
         selected = self._retention_candidates(timestamp)
+        self.verify()
         return self._preview_selected(timestamp, policy_version, selected)
 
     def _preview_selected(self, timestamp, policy_version, selected):
         fingerprint = [[ident, doc['_source']['revision'], doc['_source']['expires_at'],
                         doc['_seq_no'], doc['_primary_term']] for ident, doc in selected]
-        digest = hashlib.sha256(json.dumps([self.scope, timestamp, policy_version, fingerprint],
+        digest = hashlib.sha256(json.dumps([self.scope, self._pin, timestamp, policy_version, fingerprint],
                                            sort_keys=True, separators=(',', ':')).encode()).hexdigest()
         return {'contract_version': _RETENTION_VERSION, 'policy_version': policy_version,
                 'scope': dict(self.scope), 'now': timestamp,
@@ -628,27 +668,19 @@ class OpenSearchAuthority:
         timestamp = _temporal_value(now, 'now')
         if policy_version != _RETENTION_VERSION:
             raise ValueError('unsupported retention policy version')
-        self.verify()
+        # A retry must validate exactly the same evidence as the read-only
+        # receipt endpoint. Inconsistent or incomplete readback must not
+        # become either a "partial" success or permission to plan new writes.
+        from .opensearch_retention_receipt import retention_receipt
+
         request_token = _digest(self.namespace, self.workspace, request_id)
         digest = _digest(timestamp, policy_version, preview_hash)
-        applied_filters = [{'term': {key: value}} for key, value in
-                           {**self.scope, 'state': 'expired', 'retention_request_id': request_token}.items()]
-        applied_ranks = self._hits({'bool': {'filter': applied_filters}}, _RETENTION_BATCH_MAX)
-        applied_ids = list(applied_ranks)
-        applied_docs = self._recall_docs(applied_ids, include_history=False)
-        already = [doc for ident, doc in zip(applied_ids, applied_docs, strict=True)
-                   if self._current(doc, ident, active_only=False)
-                   and doc['_source'].get('state') == 'expired'
-                   and doc['_source'].get('retention_request_id') == request_token]
-        if already:
-            receipts = [doc['_source']['retention_receipt'] for doc in already]
-            if any(r['digest'] != digest or r != receipts[0] for r in receipts):
+        prior = retention_receipt(self, request_id)
+        if prior['status'] != 'not_found':
+            if prior['receipt_digest'] != digest:
                 raise ValueError('retention request id is already bound to another preview')
-            expected = receipts[0]['count']
-            if len(already) > expected:
-                raise RuntimeError('invalid retention receipt count')
-            return {'request_id': request_id, 'status': 'applied' if len(already) == expected else 'partial',
-                    'counts': {'tombstoned': len(already)}}
+            return {'request_id': request_id, 'status': prior['status'],
+                    'counts': {'tombstoned': prior['counts']['tombstoned']}}
         selected = self._retention_candidates(timestamp)
         preview = self._preview_selected(timestamp, policy_version, selected)
         if preview['preview_hash'] != preview_hash:
@@ -686,15 +718,10 @@ class OpenSearchAuthority:
                            sort=[{'updated_at': 'desc'}, {'_doc': 'asc'}])
         ids = list(ranks)[:limit]
         rows = []
-        if ids:
-            response = self.backend._request('POST', '/_mget?realtime=true&_source_excludes=history,temporal_history,correction_events', {'ids': ids})
-            docs = response.get('docs') if isinstance(response, dict) else None
-            if not isinstance(docs, list) or [d.get('_id') for d in docs] != ids or any('error' in d for d in docs):
-                raise RuntimeError('OpenSearch library readback was incomplete')
-            for ident, doc in zip(ids, docs, strict=True):
-                if (self._current(doc, ident) and self._not_expired(doc['_source'])
-                        and ranks[ident][1:] == (doc['_seq_no'], doc['_primary_term'])):
-                    rows.append(self._public(ident, doc['_source']))
+        for ident, doc in zip(ids, self._recall_docs(ids), strict=True):
+            if (self._current(doc, ident) and self._not_expired(doc['_source'])
+                    and ranks[ident][1:] == (doc['_seq_no'], doc['_primary_term'])):
+                rows.append(self._public(ident, doc['_source']))
         self.verify()
         return {'results': rows, 'next_offset': offset + limit if len(ranks) > limit and offset + limit <= 1000 else None}
 
@@ -723,6 +750,20 @@ class OpenSearchAuthority:
             return False
         row = doc['_source']
         return row['source'] != 'canary' and (not prefetch or row['category'] in _PREFETCH_CATEGORIES)
+
+    def _current_hybrid_eligible(self, doc, ident, *, prefetch, observed):
+        point = instant_value(observed)
+        return (point is not None and self._current_recall_eligible(doc, ident, prefetch=prefetch, now=observed)
+                and self._temporal_eligible(doc['_source'], point, None, None))
+
+    def _recall_current_source(self, ident):
+        """Re-read a current recall source without copying retained history."""
+        self.verify()
+        doc, = self._recall_docs([ident])
+        self.verify()
+        if not self._current_hybrid_eligible(doc, ident, prefetch=False, observed=_now()):
+            raise ValueError('memory not available for current recall')
+        return self._public(ident, doc['_source'])
 
     def _search_relationships(self, query, limit=20, *, policy, prefetch=False) -> RelationshipRecall:
         """Private current-only recall; return only chains with fresh CAS witnesses."""
@@ -840,7 +881,7 @@ class OpenSearchAuthority:
         # Normalize the full request before any ranking, including chunking.
         support_query = normalize_query_support_input(query)
         if bounds is not None or point is not None:
-            return self._search_temporal(support_query, limit, point, bounds)
+            return self._search_temporal(support_query, limit, point, bounds, prefetch=prefetch)
         return self._search_current(support_query, limit, prefetch=prefetch)
 
     def _search_typo_current(self, query, policy, *, limit=5, prefetch=False):
@@ -857,13 +898,15 @@ class OpenSearchAuthority:
         selected = query_support_tokens(validated['terms'][0])[0]
         terms = tuple(dict.fromkeys(query_support_tokens(query)))
         self.verify()
-        observed = _now()
+        # The indexed date cannot distinguish instants in the same millisecond.
+        # Keep the current bucket in discovery and check the exact interval below.
+        observed = aware_timestamp(_now(), 'observed_at').isoformat(timespec='milliseconds')
         filters = [*self._active_filters(),
                    {'bool': {'must_not': [{'term': {'source': 'canary'}}]}},
                    {'range': {'valid_from': {'lte': observed}}},
                    {'bool': {'should': [
                        {'bool': {'must_not': [{'exists': {'field': 'valid_to'}}]}},
-                       {'range': {'valid_to': {'gt': observed}}},
+                       {'range': {'valid_to': {'gte': observed}}},
                    ], 'minimum_should_match': 1}}]
         if prefetch:
             filters.append({'terms': {'category': sorted(_PREFETCH_CATEGORIES)}})
@@ -938,10 +981,12 @@ class OpenSearchAuthority:
 
     def _search_literal_candidates(self, query, limit, *, prefetch):
         """Retain raw BSC role text through bounded native candidate discovery."""
-        _string(query, 'query', _MAX_QUERY_SIZE)
-        if type(limit) is not int or not 1 <= limit <= 20:
-            raise ValueError('limit must be 1 through 20')
-        return self._search_current(query, limit, prefetch=prefetch)
+        # At most two literal labels (256 characters each) and one separator.
+        _string(query, 'query', 513)
+        if type(limit) is not int or not 1 <= limit <= _LITERAL_CANDIDATE_MAX:
+            raise ValueError('invalid literal candidate limit')
+        return [row for row, _ in self._search_chunk(
+            query, limit, prefetch=prefetch, channel_cap=_LITERAL_CANDIDATE_MAX)[:limit]]
 
     def _search_current(self, query, limit, *, prefetch):
         chunks = _query_chunks(query)
@@ -959,8 +1004,10 @@ class OpenSearchAuthority:
                     best[key] = row
         ids = list(dict.fromkeys(ident for ident, _ in best))
         rows = []
-        for ident, doc in zip(ids, self._recall_docs(ids), strict=True):
-            if self._current_recall_eligible(doc, ident, prefetch=prefetch):
+        docs = self._recall_docs(ids)
+        observed = _now()
+        for ident, doc in zip(ids, docs, strict=True):
+            if self._current_hybrid_eligible(doc, ident, prefetch=prefetch, observed=observed):
                 row = best.get((ident, (doc['_seq_no'], doc['_primary_term'])))
                 if row is not None and self._full_query_supported(query, doc['_source']['content']):
                     rows.append(row)
@@ -998,6 +1045,8 @@ class OpenSearchAuthority:
 
     @staticmethod
     def _temporal_eligible(revision, point, start, end):
+        if revision.get('source') == 'canary':
+            return False
         first = instant_value(revision.get('valid_from'))
         last = instant_value(revision.get('valid_to'))
         if first is None or (revision.get('valid_to') is not None and last is None):
@@ -1011,30 +1060,57 @@ class OpenSearchAuthority:
     def _revalidate_temporal_revision(self, ident, revision, content_sha256, *,
                                       as_of=None, overlap_start=None, overlap_end=None):
         """Check a selected temporal revision against fresh scoped, retained state."""
+        return self._read_temporal_revision(ident, revision, content_sha256, as_of=as_of,
+                                            overlap_start=overlap_start, overlap_end=overlap_end) is not None
+
+    def _read_temporal_revision(self, ident, revision, content_sha256, *,
+                                as_of=None, overlap_start=None, overlap_end=None):
+        """Return the exact eligible revision's public fields from realtime authority readback."""
         bounds = overlap_bounds(overlap_start, overlap_end, as_of)
         point = aware_timestamp(as_of, 'as_of') if as_of is not None else None
         if ((point is None and bounds is None) or not isinstance(ident, str)
                 or not _ID.fullmatch(ident) or type(revision) is not int or revision < 1
                 or not isinstance(content_sha256, str) or not _ID.fullmatch(content_sha256)):
-            return False
+            return None
         self.verify()
         doc, = self._recall_docs([ident], include_history=True)
         self.verify()
         if not self._current(doc, ident) or not self._not_expired(doc['_source']):
-            return False
+            return None
         start = instant_value(bounds[0]) if bounds and bounds[0] else None
         end = instant_value(bounds[1]) if bounds and bounds[1] else None
         at = instant_value(point.isoformat()) if point is not None else None
         matches = [item for item in self._temporal_revisions(doc['_source'])
                    if item['revision'] == revision]
-        return (len(matches) == 1 and self._temporal_eligible(matches[0], at, start, end)
-                and hashlib.sha256(matches[0]['content'].encode('utf-8')).hexdigest() == content_sha256)
+        if (len(matches) != 1 or not self._temporal_eligible(matches[0], at, start, end)
+                or hashlib.sha256(matches[0]['content'].encode('utf-8')).hexdigest() != content_sha256):
+            return None
+        return {key: matches[0][key] for key in ('content', 'source', 'category', 'updated_at')}
 
-    def _search_temporal(self, query, limit, point, bounds):
+    @staticmethod
+    def _historical_lexical_fields(interval, revision):
+        first, last = (instant_value(interval.get(key)) for key in ('valid_from', 'valid_to'))
+        # Empty intervals remain retained for audit but must not enter discovery.
+        if first is None or last is None or first >= last:
+            first = last = None
+        return {'content': revision['content'], 'is_canary': revision['source'] == 'canary',
+                'start_us': first, 'end_us': last}
+
+    @classmethod
+    def _valid_historical_lexical(cls, item, revision):
+        return (type(item['is_canary']) is bool
+                and all(item[key] is None or type(item[key]) is int for key in ('start_us', 'end_us'))
+                and all(item[key] == value for key, value in cls._historical_lexical_fields(item, revision).items()))
+
+    def _search_temporal(self, query, limit, point, bounds, *, prefetch=False):
         """Search indexed vectors for retained revisions; current CAS state is authoritative."""
         self.verify()
         vector = self._vector(query)
-        filters = self._active_filters()
+        filters: list[dict] = [*self._active_filters()]
+        if prefetch:
+            # Correction and the supported SQLite import preserve category
+            # across the chain. Check the exact revision again at readback.
+            filters.append({'terms': {'category': sorted(_PREFETCH_CATEGORIES)}})
         size = min(24, limit * 3)
         semantic = self._hits({'bool': {'should': [
             {'knn': {'vector': {'vector': vector, 'k': size,
@@ -1046,11 +1122,28 @@ class OpenSearchAuthority:
             'query': query, 'minimum_should_match': '2<65%'}}}]}}, size)
         candidates = dict(semantic)
         candidates.update(lexical)
-        ids = list(candidates)
-        docs = self._recall_docs(ids, include_history=True)
         start_bound = instant_value(bounds[0]) if bounds and bounds[0] else None
         end_bound = instant_value(bounds[1]) if bounds and bounds[1] else None
         point_bound = instant_value(point.isoformat()) if point is not None else None
+        if self._historical_lexical:
+            window: list[dict] = [{'exists': {'field': 'temporal_history.start_us'}},
+                                  {'term': {'temporal_history.is_canary': False}}]
+            if point_bound is not None:
+                window.append({'range': {'temporal_history.start_us': {'lte': point_bound}}})
+                window.append({'range': {'temporal_history.end_us': {'gt': point_bound}}})
+            else:
+                if start_bound is not None:
+                    window.append({'range': {'temporal_history.end_us': {'gt': start_bound}}})
+                if end_bound is not None:
+                    window.append({'range': {'temporal_history.start_us': {'lt': end_bound}}})
+            historical_lexical = self._hits({'bool': {'filter': filters, 'must': [{'nested': {
+                'path': 'temporal_history', 'query': {'bool': {'filter': window, 'must': [
+                    {'match_phrase': {'temporal_history.content': query}},
+                ]}},
+            }}]}}, size)
+            candidates.update(historical_lexical)
+        ids = list(candidates)
+        docs = self._recall_docs(ids, include_history=True)
         rows = []
         for ident, doc in zip(ids, docs, strict=True):
             row = doc.get('_source', {}) if isinstance(doc, dict) else {}
@@ -1059,7 +1152,8 @@ class OpenSearchAuthority:
             if candidates[ident][1:] != (doc['_seq_no'], doc['_primary_term']):
                 continue
             for revision in self._temporal_revisions(row):
-                if not self._temporal_eligible(revision, point_bound, start_bound, end_bound):
+                if (not self._temporal_eligible(revision, point_bound, start_bound, end_bound)
+                        or (prefetch and revision['category'] not in _PREFETCH_CATEGORIES)):
                     continue
                 if not query_support_decision(query, [revision['content']], ordinary=True).supported:
                     continue
@@ -1068,14 +1162,19 @@ class OpenSearchAuthority:
                 except ValueError:
                     continue
                 cosine = sum(a * b for a, b in zip(vector, stored, strict=True))
+                method = 'opensearch-temporal-revision-vector-v1'
                 if cosine < _MIN_COSINE:
-                    continue
+                    # A candidate is already bounded, fresh and fully supported.
+                    # Match only the selected revision, never its current tip.
+                    if not phrase_match(query, revision['content']):
+                        continue
+                    method = 'opensearch-temporal-revision-phrase-v1'
                 rows.append({'id': ident, **{key: row[key] for key in ('namespace', 'workspace')},
                     'revision': revision['revision'], 'updated_at': revision['updated_at'],
                     'content': revision['content'], 'source': revision['source'],
                     'category': revision['category'], 'entities': [e.casefold() for e in extract_entities(revision['content'])],
-                    'status': 'active', 'embedding_score': round(cosine, 8), 'score': round(cosine, 8),
-                    'retrieval_method': 'opensearch-temporal-revision-vector-v1'})
+                    'status': 'active', 'embedding_score': round(cosine, 8), 'score': round(max(0., cosine), 8),
+                    'retrieval_method': method})
         self.verify()
         return sorted(rows, key=lambda item: (-item['score'], item['id'], -item['revision']))[:limit]
 
@@ -1088,17 +1187,32 @@ class OpenSearchAuthority:
         if (not isinstance(docs, list) or any(not isinstance(d, dict) or 'error' in d for d in docs)
                 or [d.get('_id') for d in docs] != ids):
             raise RuntimeError('OpenSearch recall readback was incomplete')
+        # A record may disappear after candidate enumeration. Only a genuine,
+        # bodyless miss from the expected index can be dropped without error.
+        for doc in docs:
+            found = doc.get('found')
+            if (doc.get('_index') != self.backend.index or type(found) is not bool
+                    or (not found and ('_source' in doc or 'fields' in doc))
+                    or (found and not isinstance(doc.get('_source'), dict))):
+                raise RuntimeError('invalid OpenSearch recall readback')
         return docs
 
-    def _search_chunk(self, query, limit, *, prefetch=False):
+    def _search_chunk(self, query, limit, *, prefetch=False, channel_cap=24):
         self.verify()
         vector = self._vector(query)
         entities = {e.casefold() for e in extract_entities(query)}
         filters: list[dict] = [*self._active_filters(),
                                {'bool': {'must_not': [{'term': {'source': 'canary'}}]}}]
+        # Keep both endpoints of the current indexed millisecond bucket. The
+        # exact half-open validity check belongs to realtime readback.
+        bucket = aware_timestamp(_now(), 'observed_at').isoformat(timespec='milliseconds')
+        filters.extend([{'range': {'valid_from': {'lte': bucket}}}, {'bool': {'should': [
+            {'bool': {'must_not': [{'exists': {'field': 'valid_to'}}]}},
+            {'range': {'valid_to': {'gte': bucket}}},
+        ], 'minimum_should_match': 1}}])
         if prefetch:
             filters.append({'terms': {'category': sorted(_PREFETCH_CATEGORIES)}})
-        size = min(24, limit * 3)
+        size = min(channel_cap, limit * 3)
         lexical = self._hits({'bool': {'filter': filters, 'must': [{'match': {'content': {
             'query': query, 'minimum_should_match': '2<65%'}}}]}}, size)
         semantic = self._hits({'knn': {'vector': {'vector': vector, 'k': size, 'filter': {'bool': {'filter': filters}}}}}, size)
@@ -1109,8 +1223,14 @@ class OpenSearchAuthority:
             return []
         rows = []
         versions = {}
-        for ident, doc in zip(ids, self._recall_docs(ids), strict=True):
-            if not self._current_recall_eligible(doc, ident, prefetch=prefetch):
+        # The wider literal channel union can contain large embedding vectors.
+        # Keep its individual realtime responses bounded without changing the
+        # ordinary hybrid path or the observation time for eligibility.
+        docs = (self._recall_docs(ids) if channel_cap == 24 else
+                [doc for start in range(0, len(ids), 24) for doc in self._recall_docs(ids[start:start + 24])])
+        observed = _now()
+        for ident, doc in zip(ids, docs, strict=True):
+            if not self._current_hybrid_eligible(doc, ident, prefetch=prefetch, observed=observed):
                 continue
             version = (doc['_seq_no'], doc['_primary_term'])
             ranks = [table[ident][0] if ident in table and table[ident][1:] == version else None

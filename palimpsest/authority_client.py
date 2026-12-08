@@ -6,6 +6,7 @@ import json
 import math
 import re
 import secrets
+from datetime import datetime, timezone
 from http.client import HTTPException
 from typing import Literal, TypedDict, cast
 from urllib.error import HTTPError
@@ -82,12 +83,65 @@ class AttributionRevision(TypedDict):
     content_sha256: str
 
 
+AttributionEvent = Literal['supplied', 'used', 'cited', 'contradicted']
+
+
+class AttributionCitation(TypedDict):
+    namespace: str
+    workspace: str
+    memory_id: str
+    revision: int
+
+
+class PointAttributionReceipt(AttributionCitation):
+    id: str
+    event: AttributionEvent
+    as_of: str
+
+
+class PointAttributionRow(TypedDict):
+    id: str
+    content: str
+    source: str
+    category: str
+    score: float
+    citation: AttributionCitation
+    attribution: PointAttributionReceipt
+
+
+class PointAttributionResult(TypedDict):
+    as_of: str
+    attributions: list[PointAttributionRow]
+    abstained: bool
+    abstention_type: Literal['unsupported'] | None
+    lifecycle_events: list[AttributionEvent]
+
+
 class RelationshipRecallPolicy(TypedDict, total=False):
     version: Literal['relationship-v1']
     max_hops: int
     max_results: int
     max_expansions: int
     max_work: int
+
+
+class _NativeTypoRecallOptions(TypedDict, total=False):
+    version: Literal['typo-fallback-v1']
+    candidate_limit: int
+    max_work: int
+
+
+class NativeTypoRecallPolicy(_NativeTypoRecallOptions):
+    terms: list[str]
+
+
+class NativeTypoRecallResult(TypedDict):
+    results: list[dict]
+    retrieval_status: Literal['supported', 'insufficient_evidence']
+    abstention_reason: Literal['no_eligible_evidence'] | None
+    retrieval_metadata_version: Literal['opensearch-authority-v1']
+    as_of: None
+    typo_policy_applied: Literal['typo-fallback-v1']
 
 
 class RelationshipRecallRow(RetainedRevisionSelector):
@@ -154,9 +208,35 @@ _MAX_SYNC_RECEIPTS = 4
 _GIT_OID = re.compile(r'[0-9a-f]{40}|[0-9a-f]{64}')
 _SYNC_DIGEST = re.compile(r'[0-9a-f]{64}')
 _MEMORY_ID = re.compile(r'[0-9a-f]{32,64}')
+_ATTRIBUTION_EVENTS = ['supplied', 'used', 'cited', 'contradicted']
+# This module also ships as an isolated Hermes asset. Keep the selector grammar
+# aligned with temporal.STAMP without importing the engine from installed copies.
+_ATTRIBUTION_STAMP = re.compile(r'\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,6})?)?(?:Z|[+-]\d{2}:?\d{2})')
+
+
+def _attribution_point(value: str) -> str:
+    invalid = 'Point attribution requires a valid as_of timestamp with an explicit UTC offset.'
+    if not isinstance(value, str) or not _ATTRIBUTION_STAMP.fullmatch(value):
+        raise AuthorityClientError(invalid)
+    try:
+        text = value.replace('Z', '+00:00')
+        if text[-5:-4] in ('+', '-') and text[-4:].isascii() and text[-4:].isdigit():
+            text = text[:-2] + ':' + text[-2:]
+        return datetime.fromisoformat(text).astimezone(timezone.utc).isoformat().replace('+00:00', 'Z')
+    except (ValueError, OverflowError):
+        raise AuthorityClientError(invalid) from None
+
+
+_TYPO_TERM = re.compile(r'[a-z]{5,24}')
+# Match the producer's word boundaries, including composite paths and tokens.
+_TYPO_QUERY_WORD = re.compile(r'/?[\w\u0300-\u036f\u3099\u309a]+(?:[./-][\w\u0300-\u036f\u3099\u309a]+)*')
 
 
 def _advertises_relationship_recall(tool_list: dict) -> bool:
+    return _advertises_search_policy(tool_list, 'relationship_policy')
+
+
+def _advertises_search_policy(tool_list: dict, name: str) -> bool:
     tools = tool_list.get('tools')
     if not isinstance(tools, list) or any(not isinstance(tool, dict) for tool in tools):
         return False
@@ -165,7 +245,7 @@ def _advertises_relationship_recall(tool_list: dict) -> bool:
         return False
     schema = search[0].get('inputSchema')
     properties = schema.get('properties') if isinstance(schema, dict) and schema.get('type') == 'object' else None
-    policy = properties.get('relationship_policy') if isinstance(properties, dict) else None
+    policy = properties.get(name) if isinstance(properties, dict) else None
     if not isinstance(policy, dict):
         return False
     # FastMCP advertises a plain object or an object branch in a nullable union.
@@ -381,7 +461,7 @@ class AuthorityClient:
                 raise AuthorityClientError('Authority returned invalid attribution revision metadata.')
             return result
         if tool in ('memory_bsc_query_association', 'memory_bsc_query_sequence',
-                    'memory_bsc_sequence_recall', 'memory_select_retained_revision'):
+                    'memory_bsc_association_recall', 'memory_bsc_sequence_recall', 'memory_select_retained_revision'):
             self.health()  # Confirm the configured authority before requesting evidence.
             return self._rpc(tool, arguments, self._read_token)
         if tool == 'memory_search_hybrid' and arguments.get('relationship_policy') is not None:
@@ -409,6 +489,72 @@ class AuthorityClient:
             'query': query, 'limit': limit, 'prefetch': prefetch,
             'relationship_policy': {} if policy is None else policy,
         })
+
+    def search_typos(self, query: str, *, policy: NativeTypoRecallPolicy,
+                     limit: int = 5, prefetch: bool = False) -> NativeTypoRecallResult:
+        """Request native typo recall with a scoped read and a per-response mode confirmation."""
+        invalid = 'Invalid current native typo recall arguments.'
+        if (not isinstance(query, str) or not query.strip() or type(limit) is not int or not 1 <= limit <= 20
+                or type(prefetch) is not bool or not isinstance(policy, dict)
+                or set(policy) - {'version', 'terms', 'candidate_limit', 'max_work'}
+                or ('version' in policy and policy['version'] != 'typo-fallback-v1')):
+            raise AuthorityClientError(invalid)
+        try:
+            query_size = len(query.encode('utf-8'))
+        except UnicodeEncodeError:
+            raise AuthorityClientError(invalid) from None
+        terms = policy.get('terms')
+        if (query_size > 2048 or not isinstance(terms, list) or len(terms) != 1
+                or not _matches(_TYPO_TERM, terms[0])
+                or not any(word.group() == terms[0] for word in _TYPO_QUERY_WORD.finditer(query))):
+            raise AuthorityClientError(invalid)
+        # Use the producer's exact substantive-token and clause grammar. Deployed
+        # clients resolve only their sibling asset; older copies without it can
+        # still perform ordinary operations but cannot send typed typo requests.
+        if not __package__:
+            raise AuthorityClientError('Native typo recall validation is not installed.')
+        try:
+            from .retrieval import query_support_clauses, query_support_tokens
+        except ImportError:
+            raise AuthorityClientError('Native typo recall validation is not installed.') from None
+        if (len(query_support_tokens(terms[0])) != 1 or len(query_support_tokens(query)) > 32
+                or len(query_support_clauses(query)) != 1):
+            raise AuthorityClientError(invalid)
+        for key, maximum in (('candidate_limit', 64), ('max_work', 2_000_000)):
+            value = dict(policy).get(key, maximum)
+            if type(value) is not int or not 1 <= value <= maximum:
+                raise AuthorityClientError(invalid)
+        self.health()
+        if not _advertises_search_policy(self._request('tools/list', {}, self._read_token), 'typo_policy'):
+            raise AuthorityClientError('Authority did not advertise native typo recall support.')
+        result = self._rpc('memory_search_hybrid', {'query': query, 'limit': limit,
+                           'prefetch': prefetch, 'typo_policy': policy}, self._read_token)
+        rows = result.get('results')
+        max_rows = min(limit, 8 if prefetch else 20, policy.get('candidate_limit', 64))
+        if (result.keys() != NativeTypoRecallResult.__required_keys__
+                or result['typo_policy_applied'] != 'typo-fallback-v1'
+                or result['retrieval_metadata_version'] != 'opensearch-authority-v1'
+                or result['as_of'] is not None or not isinstance(rows, list) or len(rows) > max_rows
+                or result['retrieval_status'] != ('supported' if rows else 'insufficient_evidence')
+                or result['abstention_reason'] != (None if rows else 'no_eligible_evidence')):
+            raise AuthorityClientError('Authority did not confirm a valid native typo recall result.')
+        method = None
+        seen = set()
+        for row in rows:
+            if (not isinstance(row, dict) or not _is_selector(row) or row['id'] in seen
+                    or row.get('namespace') != self.namespace or row.get('workspace') != self.workspace
+                    or row.get('status') != 'active' or not isinstance(row.get('content'), str)
+                    or row.get('retrieval_method') not in ('exact', 'bounded-typo-fallback')
+                    or (method is not None and row['retrieval_method'] != method)):
+                raise AuthorityClientError('Authority returned invalid native typo recall evidence.')
+            metadata = row.get('typo_retrieval')
+            method = row['retrieval_method']
+            if (not isinstance(metadata, dict) or metadata.get('version') != 'typo-fallback-v1'
+                    or metadata.get('terms') != terms or metadata.get('method') != method
+                    or metadata.get('fallback_attempted') is not (method == 'bounded-typo-fallback')):
+                raise AuthorityClientError('Authority did not confirm native typo recall for this evidence.')
+            seen.add(row['id'])
+        return cast('NativeTypoRecallResult', result)
 
     def _search_relationships(self, arguments: dict) -> RelationshipRecallResult:
         # Match native defaults for validation without rewriting raw arguments.
@@ -438,6 +584,13 @@ class AuthorityClient:
         """Read a native current-result page; repeat the same options with the cursor."""
         return self.call('memory_search_hybrid_page', {
             'query': query, 'limit': limit, 'cursor': cursor, 'negative': negative, 'prefetch': prefetch,
+        })
+
+    def bsc_association_recall(self, subject: str, relation: str, *, limit: int = 5,
+                               prefetch: bool = False) -> dict:
+        """Return the scoped literal-association evidence and abstention envelope."""
+        return self.call('memory_bsc_association_recall', {
+            'subject': subject, 'relation': relation, 'limit': limit, 'prefetch': prefetch,
         })
 
     def bsc_sequence_recall(self, episode: str, *, limit: int = 32, prefetch: bool = False,
@@ -491,6 +644,60 @@ class AuthorityClient:
         return cast(AttributionRevision, self.call('memory_attribution_revision', {
             'attribution_id': attribution_id,
         }))
+
+    def retrieve_attribution_at(self, query: str, *, as_of: str, limit: int = 5,
+                                negative: list[str] | None = None,
+                                event: AttributionEvent = 'supplied') -> PointAttributionResult:
+        """Retrieve point-in-time evidence and write scoped receipts, without retries or fallback."""
+        selector = _attribution_point(as_of)
+        if (not isinstance(query, str) or not query.strip() or len(query) > 4096 or '\x00' in query
+                or type(limit) is not int or not 1 <= limit <= 20 or event not in _ATTRIBUTION_EVENTS
+                or (negative is not None and (type(negative) is not list or len(negative) > 16
+                    or any(not isinstance(term, str) or not term.strip() or len(term) > 256
+                           or '\x00' in term for term in negative)))):
+            raise AuthorityClientError('Invalid point attribution arguments.')
+        try:
+            query.encode('utf-8')
+            for term in negative or ():
+                term.encode('utf-8')
+        except UnicodeEncodeError:
+            raise AuthorityClientError('Invalid point attribution arguments.') from None
+        token = self._write_token
+        if token is None:
+            raise AuthorityClientError('This client has no authority write credential.')
+        if self.health(write=True).get('attribution_point_in_time') is not True:
+            raise AuthorityClientError('Authority did not advertise point-in-time attribution support.')
+        result = self._rpc('memory_retrieve_with_attribution', {'query': query, 'as_of': selector,
+                           'limit': limit, 'negative': negative, 'event': event}, token)
+        invalid = 'Authority did not confirm a valid point-in-time attribution result.'
+        rows = result.get('attributions')
+        if (result.keys() != PointAttributionResult.__required_keys__ or result['as_of'] != selector
+                or not isinstance(rows, list) or len(rows) > limit or result['abstained'] is not (not rows)
+                or result['abstention_type'] != (None if rows else 'unsupported')
+                or result['lifecycle_events'] != _ATTRIBUTION_EVENTS):
+            raise AuthorityClientError(invalid)
+        seen = set()
+        receipts = set()
+        for row in rows:
+            if not isinstance(row, dict) or row.keys() != PointAttributionRow.__required_keys__:
+                raise AuthorityClientError(invalid)
+            citation, receipt, ident, score = row['citation'], row['attribution'], row['id'], row['score']
+            if (not _matches(_MEMORY_ID, ident) or not isinstance(citation, dict)
+                    or citation.keys() != AttributionCitation.__required_keys__
+                    or citation['namespace'] != self.namespace or citation['workspace'] != self.workspace
+                    or citation['memory_id'] != ident or type(citation['revision']) is not int or citation['revision'] < 1
+                    or ident in seen or not isinstance(receipt, dict)
+                    or receipt.keys() != PointAttributionReceipt.__required_keys__
+                    or any(type(receipt[key]) is not type(value) or receipt[key] != value for key, value in citation.items())
+                    or not isinstance(receipt['id'], str) or not re.fullmatch(r'[0-9a-f]{64}', receipt['id'])
+                    or receipt['id'] in receipts
+                    or receipt['event'] != event or receipt['as_of'] != selector
+                    or not all(isinstance(row[key], str) for key in ('content', 'source', 'category'))
+                    or type(score) not in (float, int) or not -1. <= score <= 1.):
+                raise AuthorityClientError(invalid)
+            seen.add(ident)
+            receipts.add(receipt['id'])
+        return cast(PointAttributionResult, result)
 
     def select_retained_revision(self, ident: str, *, revision: int) -> dict:
         """Read body-free metadata for one exact revision when enabled by the authority."""

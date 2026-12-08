@@ -14,6 +14,7 @@ from unittest.mock import patch
 from palimpsest.authority_client import (
     AuthorityClient,
     AuthorityClientError,
+    NativeTypoRecallPolicy,
     RelationshipRecallPolicy,
 )
 
@@ -106,8 +107,115 @@ def native_authority_listener(app, uvicorn):
 
 
 class AuthorityClientTests(unittest.TestCase):
+    def test_point_attribution_requires_writer_capability_and_confirmation(self):
+        tool = 'memory_retrieve_with_attribution'
+        instant = '2024-01-15T00:00:00Z'
+        ordinary = {'attributions': [], 'abstained': True, 'abstention_type': 'unsupported',
+                    'lifecycle_events': ['supplied', 'used', 'cited', 'contradicted']}
+        for advertised, selector, succeeds in ((False, instant, False), (True, None, False),
+                                                  (True, '2024-01-16T00:00:00Z', False), (True, instant, True)):
+            result = ordinary if selector is None else {**ordinary, 'as_of': selector}
+            with (self.subTest(advertised=advertised, selector=selector),
+                  authority_fixture(override={'attribution_point_in_time': advertised},
+                                    tool_result={'structuredContent': result}) as (url, calls)):
+                client = self.client(url)
+                if succeeds:
+                    self.assertEqual(client.retrieve_attribution_at('Orchid archive', as_of='2024-01-14T19:00:00-0500'),
+                                     result)
+                else:
+                    with self.assertRaises(AuthorityClientError):
+                        client.retrieve_attribution_at('Orchid archive', as_of=instant)
+                self.assertEqual([name for _, _, name in calls], ['memory_health', tool] if advertised else ['memory_health'])
+                self.assertTrue(all(token == 'Bearer ' + 'w' * 32 for _, token, _ in calls))
+        with authority_fixture() as (url, calls):
+            for selector in ('null', '2024-01-15', '2024-01-15T00:00:00.1234567Z', '2024-02-30T00:00:00Z'):
+                with self.subTest(selector=selector), self.assertRaises(AuthorityClientError):
+                    self.client(url).retrieve_attribution_at('Orchid archive', as_of=selector)
+            with self.assertRaises(AuthorityClientError):
+                self.client(url, write=None).retrieve_attribution_at('Orchid archive', as_of=instant)
+            self.assertFalse(calls)
+
+    def test_point_attribution_refuses_one_receipt_reused_for_two_revisions(self):
+        instant = '2024-01-15T00:00:00Z'
+        handle = 'c' * 64
+
+        def row(ident, receipt_id):
+            citation = {'namespace': 'agent/default', 'workspace': 'profile', 'memory_id': ident, 'revision': 1}
+            return {'id': ident, 'content': 'Synthetic archive evidence', 'source': 'fixture', 'category': 'fact',
+                    'score': 0.7, 'citation': citation,
+                    'attribution': {**citation, 'id': receipt_id, 'event': 'supplied', 'as_of': instant}}
+
+        envelope = {'abstained': False, 'abstention_type': None, 'as_of': instant,
+                    'lifecycle_events': ['supplied', 'used', 'cited', 'contradicted']}
+        for second, accepted in ((handle, False), ('d' * 64, True)):
+            payload = {**envelope, 'attributions': [row('a' * 32, handle), row('b' * 32, second)]}
+            with authority_fixture(override={'attribution_point_in_time': True},
+                                   tool_result={'structuredContent': payload}) as (url, calls):
+                if accepted:
+                    self.assertEqual(self.client(url).retrieve_attribution_at('Synthetic archive', as_of=instant), payload)
+                else:
+                    with self.assertRaisesRegex(AuthorityClientError, 'did not confirm a valid point-in-time'):
+                        self.client(url).retrieve_attribution_at('Synthetic archive', as_of=instant)
+                self.assertEqual([name for _, _, name in calls], ['memory_health', 'memory_retrieve_with_attribution'])
+
+    def test_current_typo_client_requires_capability_and_execution_confirmation(self):
+        policy: NativeTypoRecallPolicy = {'terms': ['bakcup']}
+        schema = {'tools': [{'name': 'memory_search_hybrid', 'inputSchema': {
+            'type': 'object', 'properties': {'typo_policy': {'anyOf': [{'type': 'object'}, {'type': 'null'}]}},
+        }}]}
+        ordinary_empty = {'results': [], 'retrieval_status': 'insufficient_evidence',
+                          'abstention_reason': 'no_eligible_evidence',
+                          'retrieval_metadata_version': 'opensearch-authority-v1', 'as_of': None}
+        for capabilities, body, expected_calls, accepted in (
+            ({'tools': []}, ordinary_empty, ['memory_health', 'tools/list'], False),
+            (schema, ordinary_empty, ['memory_health', 'tools/list', 'memory_search_hybrid'], False),
+            (schema, dict(ordinary_empty, typo_policy_applied='typo-fallback-v1'),
+             ['memory_health', 'tools/list', 'memory_search_hybrid'], True),
+        ):
+            with (self.subTest(capabilities=capabilities, accepted=accepted),
+                  authority_fixture(tool_list=capabilities, tool_result={'structuredContent': body}) as (url, calls)):
+                client = self.client(url)
+                if accepted:
+                    # The positive case uses exactly 32 substantive tokens.
+                    self.assertEqual(client.search_typos('bakcup ' + 'cedar ' * 31, policy=policy), body)
+                else:
+                    with self.assertRaises(AuthorityClientError):
+                        client.search_typos('Cedar bakcup', policy=policy)
+                self.assertEqual([operation for _, _, operation in calls], expected_calls)
+                self.assertTrue(all(token == 'Bearer ' + 'r' * 32 for _, token, _ in calls))
+
     def client(self, url, write: str | None = 'w' * 32):
         return AuthorityClient(url, 'agent/default', 'profile', 'r' * 32, write, timeout=2)
+
+    def test_current_typo_client_rejects_invalid_policy_without_any_requests(self):
+        with authority_fixture() as (url, calls):
+            client = self.client(url)
+            for policy in ({'terms': []}, {'terms': ['Bakcup']}, {'terms': ['willow']},
+                           {'terms': ['bakcup'], 'candidate_limit': True},
+                           {'terms': ['bakcup'], 'max_work': 2_000_001},
+                           {'terms': ['bakcup'], 'max_sql_steps': 12}):
+                with self.subTest(policy=policy), self.assertRaises(AuthorityClientError):
+                    client.search_typos('Cedar bakcup', policy=policy)  # type: ignore[arg-type]
+            with self.assertRaises(AuthorityClientError):
+                client.search_typos('Cedar /bakcup.log', policy={'terms': ['bakcup']})
+            self.assertEqual(calls, [])
+
+    def test_current_typo_client_rejects_producer_invalid_queries_before_discovery(self):
+        from palimpsest.typo_fallback import validate_policy
+
+        for query, term in (
+            ('Cedar about backup', 'about'),
+            ('Cedar bakcup and who owns Fir', 'bakcup'),
+            ('bakcup ' + 'cedar ' * 32, 'bakcup'),
+            ('bakcup ' + 'mcp ' * 11, 'bakcup'),
+        ):
+            with self.subTest(query=query), authority_fixture() as (url, calls):
+                policy: NativeTypoRecallPolicy = {'terms': [term]}
+                with self.assertRaises(ValueError):
+                    validate_policy(policy, query, 5)
+                with self.assertRaisesRegex(AuthorityClientError, '^Invalid current native typo recall arguments'):
+                    self.client(url).search_typos(query, policy=policy)
+                self.assertEqual(calls, [])
 
     def test_write_uses_dedicated_credential_and_rechecks_scope_before_mutation(self):
         with authority_fixture() as (url, calls):

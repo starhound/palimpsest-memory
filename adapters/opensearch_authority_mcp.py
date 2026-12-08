@@ -44,8 +44,12 @@ from .opensearch_credential_integration import (
 )
 
 _AUDIT = logging.getLogger('palimpsest.authority.audit')
-# Advertise the literal backend's existing bounds, not SQLite's lower minimum.
 LiteralBSCDimensions = Annotated[StrictInt, Field(ge=256, le=65536)]
+LiteralBSCLabel = Annotated[str, Field(min_length=1, max_length=256)]
+LiteralBSCOption = Annotated[str, Field(min_length=1, max_length=128)]
+LiteralBSCValue = Annotated[str, Field(min_length=1, max_length=4096)]
+LiteralBSCValues = Annotated[list[LiteralBSCValue], Field(min_length=1, max_length=256)]
+LiteralBSCRecallLimit = Annotated[StrictInt, Field(ge=1, le=32)]
 
 
 class AuthorityCredentials:
@@ -152,6 +156,15 @@ class AuthorityToolServer(FastMCP):
         known = next((tool for tool in await self.list_tools() if tool.name == name), None)
         if known is None or not isinstance(arguments, dict) or set(arguments) - set(known.inputSchema.get('properties', {})):
             raise ToolError('unsupported memory operation or arguments in OpenSearch authority mode')
+        if name == 'memory_retrieve_with_attribution' and arguments.get('as_of') is not None:
+            from palimpsest.temporal import aware_timestamp
+
+            # FastMCP can decode the string "null" into an omitted selector.
+            # Refuse malformed raw input before it can trigger a current write.
+            try:
+                aware_timestamp(arguments['as_of'], 'as_of')
+            except ValueError as exc:
+                raise ToolError(str(exc)) from None
         if name == 'memory_search_hybrid' and arguments.get('relationship_policy') is not None:
             # FastMCP can decode JSON-looking strings before the tool sees them.
             # Validate the opt-in at the raw boundary without changing legacy recall.
@@ -346,6 +359,8 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
                   'authoritative': True, 'schema': SCHEMA, **store.scope, 'embedding_dimension': store.backend.dimension}
         if paging_enabled:
             status['search_hybrid_page_prefetch'] = True
+        if attribution_service is not None:
+            status['attribution_point_in_time'] = True
         return status
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
@@ -389,7 +404,8 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
                 rows = store._search_typo_current(query, typo_policy, limit=limit, prefetch=prefetch)
                 return {'results': rows, 'retrieval_status': 'supported' if rows else 'insufficient_evidence',
                         'abstention_reason': None if rows else 'no_eligible_evidence',
-                        'retrieval_metadata_version': 'opensearch-authority-v1', 'as_of': None}
+                        'retrieval_metadata_version': 'opensearch-authority-v1', 'as_of': None,
+                        'typo_policy_applied': 'typo-fallback-v1'}
             rows = store.search(query, limit, as_of=as_of, overlap_start=overlap_start,
                                 overlap_end=overlap_end, prefetch=prefetch)
             response = {'results': rows, 'retrieval_status': 'supported' if rows else 'insufficient_evidence',
@@ -523,13 +539,15 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
         return await run(project_source, id, write=True, operation='bsc_project_source')
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
-    async def memory_bsc_association_recall(subject: str, relation: str, limit: StrictInt = 5,
+    async def memory_bsc_association_recall(subject: LiteralBSCLabel, relation: LiteralBSCLabel,
+                                            limit: LiteralBSCRecallLimit = 5,
                                             prefetch: bool = False) -> dict:
         """Recall an explicit, current association without requiring a stored BSC projection."""
         return await run(association, subject, relation, limit, prefetch)
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
-    async def memory_bsc_sequence_recall(episode: str, limit: StrictInt = 32, prefetch: bool = False,
+    async def memory_bsc_sequence_recall(episode: LiteralBSCLabel, limit: LiteralBSCRecallLimit = 32,
+                                         prefetch: bool = False,
                                          from_position: Annotated[int, Field(ge=0, le=255, strict=True)] = 0) -> dict:
         """Recall explicit, current sequence steps without requiring stored BSC projections."""
         return await run(sequence, episode, limit, prefetch, from_position)
@@ -603,29 +621,32 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
                                  memory_id, policy, write=True, operation='bsc_set_source_policy')
 
         @server.tool(annotations=ToolAnnotations.model_validate({'readOnlyHint': False}))
-        async def memory_bsc_put_association(subject: str, relation: str, value: str, role: str | None = None,
-                                             memory_id: str | None = None, dimensions: LiteralBSCDimensions = 8192,
-                                             expires_at: str | None = None, request_id: str | None = None) -> dict[str, Any]:
+        async def memory_bsc_put_association(subject: LiteralBSCLabel, relation: LiteralBSCLabel,
+                                             value: LiteralBSCValue, role: LiteralBSCLabel | None = None,
+                                             memory_id: LiteralBSCOption | None = None, dimensions: LiteralBSCDimensions = 8192,
+                                             expires_at: LiteralBSCOption | None = None,
+                                             request_id: LiteralBSCOption | None = None) -> dict[str, Any]:
             return await run(partial(literal_bsc.bsc_put_association, principal=await projection_actor()),
                              subject, relation, value, role, memory_id, dimensions, expires_at, request_id,
                              write=True, operation='bsc_put_association')
 
         @server.tool(annotations=ToolAnnotations.model_validate({'readOnlyHint': False}))
-        async def memory_bsc_put_sequence(items: list[str], memory_id: str | None = None,
-                                          dimensions: LiteralBSCDimensions = 8192, expires_at: str | None = None,
-                                          request_id: str | None = None) -> dict[str, Any]:
+        async def memory_bsc_put_sequence(items: LiteralBSCValues, memory_id: LiteralBSCOption | None = None,
+                                          dimensions: LiteralBSCDimensions = 8192, expires_at: LiteralBSCOption | None = None,
+                                          request_id: LiteralBSCOption | None = None) -> dict[str, Any]:
             return await run(partial(literal_bsc.bsc_put_sequence, principal=await projection_actor()),
                              items, memory_id, dimensions, expires_at, request_id,
                              write=True, operation='bsc_put_sequence')
 
         @server.tool(annotations=ToolAnnotations.model_validate({'readOnlyHint': True}))
-        async def memory_bsc_query_association(subject: str, relation: str, candidates: list[str],
-                                               role: str | None = None, dimensions: LiteralBSCDimensions = 8192) -> list[tuple[str, float]]:
+        async def memory_bsc_query_association(subject: LiteralBSCLabel, relation: LiteralBSCLabel,
+                                               candidates: LiteralBSCValues, role: LiteralBSCLabel | None = None,
+                                               dimensions: LiteralBSCDimensions = 8192) -> list[tuple[str, float]]:
             return await run(partial(literal_bsc.bsc_query_association, principal=await projection_actor()),
                              subject, relation, candidates, role, dimensions)
 
         @server.tool(annotations=ToolAnnotations.model_validate({'readOnlyHint': True}))
-        async def memory_bsc_query_sequence(sequence: list[str], dimensions: LiteralBSCDimensions = 8192) -> list[dict[str, Any]]:
+        async def memory_bsc_query_sequence(sequence: LiteralBSCValues, dimensions: LiteralBSCDimensions = 8192) -> list[dict[str, Any]]:
             return await run(partial(literal_bsc.bsc_query_sequence, principal=await projection_actor()), sequence, dimensions)
     if candidate_service is not None:
         from .opensearch_candidate_mcp import register_candidate_tools
@@ -714,6 +735,7 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
 
         if not isinstance(credentials, OpenSearchAuthorityCredentialAdapter) or attribution_service.authority is not store:
             raise ValueError('attribution requires matching authority and native credentials')
+        attribution_service._require_live()
 
         def attribution_principal(*, write=False):
             actor = current_principal()
@@ -724,11 +746,11 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
         @server.tool(annotations=ToolAnnotations.model_validate({'readOnlyHint': False}))
         async def memory_retrieve_with_attribution(query: str, limit: StrictInt = 5,
                                                    negative: list[str] | None = None,
-                                                   event: str = 'supplied') -> dict[str, Any]:
-            """Retrieve current evidence and record scoped, content-free attribution receipts."""
+                                                   event: str = 'supplied', as_of: str | None = None) -> dict[str, Any]:
+            """Retrieve current or point-in-time evidence and record scoped attribution receipts."""
             principal = attribution_principal(write=True)
             return await run(partial(attribution_service.retrieve, principal=principal,
-                                     negative=negative, event=event), query, limit,
+                                     negative=negative, event=event, as_of=as_of), query, limit,
                              write=True, operation='retrieve_attribution')
 
         @server.tool(annotations=ToolAnnotations.model_validate({'readOnlyHint': True}))

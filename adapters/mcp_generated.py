@@ -468,19 +468,19 @@ def memory_source_policy_apply(source_id: Annotated[str, Field(min_length=1, max
     'Apply the exact reviewed source indexing policy with generation and preview-digest checks.'
     return _dispatch('memory_source_policy_apply', {'source_id': source_id, 'expected_generation': expected_generation, 'preview_sha256': preview_sha256, 'proposed_policy': proposed_policy})
 
-def memory_bsc_put_association(subject: Annotated[str, Field(min_length=1, max_length=256)], relation: Annotated[str, Field(min_length=1, max_length=256)], value: Annotated[str, Field(min_length=1, max_length=4096)], role: Annotated[str, Field(min_length=1, max_length=256)] | None = None, memory_id: Annotated[str, Field(min_length=1, max_length=128)] | None = None, dimensions: Annotated[int, Field(ge=64, le=65536)] = 8192, expires_at: Annotated[str, Field(min_length=1, max_length=128)] | None = None, request_id: Annotated[str, Field(min_length=1, max_length=128)] | None = None) -> dict:
+def memory_bsc_put_association(subject: Annotated[str, Field(min_length=1, max_length=256)], relation: Annotated[str, Field(min_length=1, max_length=256)], value: Annotated[str, Field(min_length=1, max_length=4096)], role: Annotated[str, Field(min_length=1, max_length=256)] | None = None, memory_id: Annotated[str, Field(min_length=1, max_length=128)] | None = None, dimensions: Annotated[int, Field(ge=256, le=65536)] = 8192, expires_at: Annotated[str, Field(min_length=1, max_length=128)] | None = None, request_id: Annotated[str, Field(min_length=1, max_length=128)] | None = None) -> dict:
     'Put persistent BSC association projection.'
     return _dispatch('memory_bsc_put_association', {'subject': subject, 'relation': relation, 'value': value, 'role': role, 'memory_id': memory_id, 'dimensions': dimensions, 'expires_at': expires_at, 'request_id': request_id})
 
-def memory_bsc_query_association(subject: Annotated[str, Field(min_length=1, max_length=256)], relation: Annotated[str, Field(min_length=1, max_length=256)], candidates: Annotated[list[Annotated[str, Field(min_length=1, max_length=4096)]], Field(min_length=1, max_length=256)], role: Annotated[str, Field(min_length=1, max_length=256)] | None = None, dimensions: Annotated[int, Field(ge=64, le=65536)] = 8192) -> dict[str, list]:
+def memory_bsc_query_association(subject: Annotated[str, Field(min_length=1, max_length=256)], relation: Annotated[str, Field(min_length=1, max_length=256)], candidates: Annotated[list[Annotated[str, Field(min_length=1, max_length=4096)]], Field(min_length=1, max_length=256)], role: Annotated[str, Field(min_length=1, max_length=256)] | None = None, dimensions: Annotated[int, Field(ge=256, le=65536)] = 8192) -> dict[str, list]:
     'Query persistent BSC association projection candidates.'
     return {'results': _dispatch('memory_bsc_query_association', {'subject': subject, 'relation': relation, 'candidates': candidates, 'role': role, 'dimensions': dimensions})}
 
-def memory_bsc_put_sequence(items: Annotated[list[Annotated[str, Field(min_length=1, max_length=4096)]], Field(min_length=1, max_length=256)], memory_id: Annotated[str, Field(min_length=1, max_length=128)] | None = None, dimensions: Annotated[int, Field(ge=64, le=65536)] = 8192, expires_at: Annotated[str, Field(min_length=1, max_length=128)] | None = None, request_id: Annotated[str, Field(min_length=1, max_length=128)] | None = None) -> dict:
+def memory_bsc_put_sequence(items: Annotated[list[Annotated[str, Field(min_length=1, max_length=4096)]], Field(min_length=1, max_length=256)], memory_id: Annotated[str, Field(min_length=1, max_length=128)] | None = None, dimensions: Annotated[int, Field(ge=256, le=65536)] = 8192, expires_at: Annotated[str, Field(min_length=1, max_length=128)] | None = None, request_id: Annotated[str, Field(min_length=1, max_length=128)] | None = None) -> dict:
     'Put persistent BSC sequence projection.'
     return _dispatch('memory_bsc_put_sequence', {'items': items, 'memory_id': memory_id, 'dimensions': dimensions, 'expires_at': expires_at, 'request_id': request_id})
 
-def memory_bsc_query_sequence(sequence: Annotated[list[Annotated[str, Field(min_length=1, max_length=4096)]], Field(min_length=1, max_length=256)], dimensions: Annotated[int, Field(ge=64, le=65536)] = 8192) -> dict[str, list]:
+def memory_bsc_query_sequence(sequence: Annotated[list[Annotated[str, Field(min_length=1, max_length=4096)]], Field(min_length=1, max_length=256)], dimensions: Annotated[int, Field(ge=256, le=65536)] = 8192) -> dict[str, list]:
     'Query persistent BSC sequence projection.'
     return {'results': _dispatch('memory_bsc_query_sequence', {'sequence': sequence, 'dimensions': dimensions})}
 

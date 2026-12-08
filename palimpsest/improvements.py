@@ -269,7 +269,12 @@ class MemoryImprovements:
                 current = self.store._get(db, r['id'], owning=False, principal=principal)
                 if current['status'] in {'deleted', 'tombstoned'}:
                     continue
-                decision=support_decision(r, threshold=self.store.support_threshold, threshold_version=self.store.threshold_version)
+                # The scoped search already selected the applicable revision in
+                # this transaction. Supersession outside that instant does not
+                # make its evidence stale at the requested point in time.
+                decision=support_decision(r, threshold=self.store.support_threshold,
+                                          threshold_version=self.store.threshold_version,
+                                          applicable_revision=selector is not None)
                 if not decision.supported: continue
                 if negative_match(r.get('content',''), negative): continue
                 # New IDs must not become an unkeyed query-guessing oracle.
@@ -339,8 +344,10 @@ class MemoryImprovements:
         return result
 
     def attribution_feedback(self,attribution_id,usefulness=None,factuality=None,note='',request_id=None):
-        if usefulness is not None and not 0<=float(usefulness)<=1: raise ValueError('usefulness must be 0..1')
-        if factuality is not None and not 0<=float(factuality)<=1: raise ValueError('factuality must be 0..1')
+        if usefulness is not None and (type(usefulness) not in (int,float) or not 0<=usefulness<=1):
+            raise ValueError('usefulness must be 0..1')
+        if factuality is not None and (type(factuality) not in (int,float) or not 0<=factuality<=1):
+            raise ValueError('factuality must be 0..1')
         ident=str(uuid.uuid4())
         with self.store._connection(write=True) as db:
             if not db.execute('SELECT 1 FROM attribution_events WHERE id=? AND namespace=? AND workspace=?',(attribution_id,*self._scope())).fetchone():

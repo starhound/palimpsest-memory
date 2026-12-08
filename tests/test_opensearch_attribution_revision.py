@@ -106,6 +106,87 @@ class AttributionRevisionTests(unittest.TestCase):
         self.assertTrue(expired['isError'], expired)
         self.assertNotIn('content_sha256', json.dumps(expired))
 
+    def test_point_attribution_binds_canonical_selector_and_exact_revision(self):
+        query = 'Cedar Observatory'
+        historical = self.authority.remember(query + ' uses copper shutters', 'fixture',
+                                             t_valid='2024-01-01T00:00:00Z')
+        self.authority.correct(historical['id'], query + ' uses maple shutters', 'fixture', 1,
+                               t_valid='2024-02-01T00:00:00Z')
+        tool = 'memory_retrieve_with_attribution'
+        current = self.rpc(tool, {'query': query})['structuredContent']['attributions'][0]
+        self.assertEqual(current['citation']['revision'], 2)
+        self.assertNotIn('as_of', current['attribution'])
+        with patch.object(self.authority, 'search', wraps=self.authority.search) as search:
+            for invalid in ('2024-01-15', '2024-01-15T00:00:00.1234567Z'):
+                self.assertTrue(self.rpc(tool, {'query': query, 'as_of': invalid})['isError'])
+            search.assert_not_called()
+        timestamp = '2024-01-15T00:00:00Z'
+        first = self.rpc(tool, {'query': query, 'as_of': timestamp})
+        self.assertFalse(first.get('isError'), first)
+        payload = first['structuredContent']
+        item, = payload['attributions']
+        self.assertEqual(item['content'], historical['content'])
+        self.assertEqual(item['citation']['revision'], 1)
+        receipt = item['attribution']
+        self.assertEqual(receipt['as_of'], timestamp)
+        args = {'query': query, 'as_of': '2024-01-14T19:00:00-05:00'}
+        self.assertEqual(self.rpc(tool, args)['structuredContent'], payload)
+        another = self.rpc(tool, {'query': query, 'as_of': '2024-01-16T00:00:00Z'})['structuredContent']
+        self.assertNotEqual(another['attributions'][0]['attribution']['id'], receipt['id'])
+        at_boundary = self.rpc(tool, {'query': query, 'as_of': '2024-02-01T00:00:00Z'})['structuredContent']
+        self.assertEqual(at_boundary['attributions'][0]['citation']['revision'], 2)
+        self.assertNotEqual(at_boundary['attributions'][0]['attribution']['id'], current['attribution']['id'])
+        args = {'attribution_id': receipt['id']}
+        self.assertEqual(self.rpc('memory_attribution_receipt', args, READ_TOKEN)['structuredContent'], receipt)
+        self.assertTrue(self.rpc('memory_attribution_receipt', args, WRITE_B)['isError'])
+        metadata = self.rpc('memory_attribution_revision', args, READ_TOKEN)['structuredContent']
+        self.assertEqual((metadata['id'], metadata['revision']), (historical['id'], 1))
+        self.assertNotIn('content', metadata)
+        self.authority.forget(historical['id'], 2)
+        replay = self.rpc(tool, {'query': query, 'as_of': timestamp})['structuredContent']
+        self.assertTrue(replay['abstained'])
+        self.assertTrue(self.rpc('memory_attribution_revision', args, READ_TOKEN)['isError'])
+
+    def test_point_attribution_refuses_json_looking_selectors_before_search(self):
+        tool = 'memory_retrieve_with_attribution'
+        with patch.object(self.attribution, 'retrieve', wraps=self.attribution.retrieve) as retrieve:
+            for invalid in ('null', '"2024-01-15T00:00:00Z"', 1705276800, False, {}):
+                with self.subTest(as_of=invalid):
+                    result = self.rpc(tool, {'query': QUERY, 'as_of': invalid})
+                    self.assertTrue(result.get('isError'), result)
+            retrieve.assert_not_called()
+        self.assertFalse(self.backend.documents)
+        omitted = self.rpc(tool, {'query': QUERY})['structuredContent']
+        self.assertEqual(self.rpc(tool, {'query': QUERY, 'as_of': None})['structuredContent'], omitted)
+
+    def test_point_attribution_confirms_selected_mode_on_abstention(self):
+        tool = 'memory_retrieve_with_attribution'
+        query = 'Unrecorded pineapple observatory'
+        ordinary = self.rpc(tool, {'query': query})['structuredContent']
+        self.assertTrue(ordinary['abstained'])
+        self.assertNotIn('as_of', ordinary)
+        selected = self.rpc(tool, {'query': query, 'as_of': '2024-01-14T19:00:00-05:00'})['structuredContent']
+        self.assertEqual(selected, {**ordinary, 'as_of': '2024-01-15T00:00:00Z'})
+        self.assertFalse(self.backend.documents)
+
+    def test_point_attribution_does_not_publish_unconfirmed_revision_metadata(self):
+        query = 'Cedar Observatory'
+        at = '2024-01-15T00:00:00Z'
+        original = self.authority.remember(query + ' uses copper shutters', 'fixture',
+                                          t_valid='2024-01-01T00:00:00Z')
+        self.authority.correct(original['id'], query + ' uses maple shutters', 'fixture', 1,
+                               t_valid='2024-02-01T00:00:00Z')
+        args = {'query': query, 'as_of': at}
+        selected, = self.authority.search(query, as_of=at)
+        self.assertEqual((selected['id'], selected['revision']), (original['id'], 1))
+        for field, value in (('source', 'unconfirmed-source'), ('category', 'operational')):
+            with self.subTest(field=field), patch.object(self.authority, 'search', return_value=[{**selected, field: value}]):
+                response = self.rpc('memory_retrieve_with_attribution', args)['structuredContent']
+                self.assertEqual(response['attributions'], [])
+                self.assertFalse(self.backend.documents)
+        control = self.rpc('memory_retrieve_with_attribution', args)['structuredContent']
+        self.assertEqual(control['attributions'][0]['source'], 'fixture')
+
     def test_rejects_selector_readback_for_wrong_identity(self):
         result = self.rpc('memory_retrieve_with_attribution', {'query': QUERY})['structuredContent']
         aid = result['attributions'][0]['attribution']['id']

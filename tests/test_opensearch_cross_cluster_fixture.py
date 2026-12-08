@@ -78,6 +78,14 @@ class CrossClusterFixtureTests(unittest.TestCase):
             self.assertIs(node.request.call_args_list[2 if node is fixture.source else -1]
                           .args[2]['include_global_state'], False)
 
+    def test_attribution_index_is_included_in_both_exact_index_lists(self):
+        fixture = self.fixture()
+        fixture.attribution_source, fixture.attribution_destination = Mock(), Mock()
+        fixture.attribution_source.index = 'source-index-attribution'
+        fixture.attribution_destination.index = 'target-index-attribution'
+        self.assertEqual(fixture._indices(fixture.source), ['source-index', 'source-index-attribution'])
+        self.assertEqual(fixture._indices(fixture.target), ['target-index', 'target-index-attribution'])
+
     def test_auxiliary_transfer_uses_exact_indices_and_tracks_both_targets(self):
         fixture = self.fixture()
         fixture.evidence_source, fixture.evidence_destination = Mock(), Mock()

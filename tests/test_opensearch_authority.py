@@ -51,12 +51,14 @@ class OpenSearchFixture:
             return {'acknowledged': True}
         if route == '/_search':
             hits = self.stale if self.stale is not None else list(self.documents.values())
-            if body and 'sort' in body:
+            if body and ('sort' in body or body.get('track_total_hits') is False):
                 filters = body['query']['bool']['filter']
-                hits = sorted((hit for hit in hits if all(
-                    hit['_source'].get(key) == value for f in filters if 'term' in f for key, value in f['term'].items())),
-                    key=lambda hit: hit['_source']['updated_at'], reverse=True)
-                hits = hits[body['from']:body['from'] + body['size']]
+                hits = [hit for hit in hits if all(
+                    hit['_source'].get(key) == value for f in filters if 'term' in f for key, value in f['term'].items())]
+                if 'sort' in body:
+                    hits.sort(key=lambda hit: hit['_source']['updated_at'], reverse=True)
+                start = body.get('from', 0)
+                hits = hits[start:start + body['size']]
             return {'timed_out': False, '_shards': {'total': 1, 'successful': 1, 'skipped': 0, 'failed': 0},
                     'hits': {'hits': copy.deepcopy(hits)}}
         if route == '/_mget':
@@ -313,7 +315,7 @@ class AuthorityTests(unittest.TestCase):
                     self.assertEqual(reads, [[record['id']]] * (3 if final_only else 1))
 
     def test_query_wrapper_normalizes_current_channels_only_for_exact_prefix(self):
-        self.remember()
+        self.store.remember('Copper Orchid is a test project.', 'test', t_valid='2025-12-31T00:00:00Z')
         tail = 'Orchid\tproject?  '
         for starter in ('who', 'whom', 'whose', 'which', 'what', 'where', 'when', 'why', 'how'):
             remainder = f'{starter.upper()}\t{tail}'
@@ -469,16 +471,18 @@ class AuthorityTests(unittest.TestCase):
 
     def test_remember_refuses_a_contradictory_document_miss_before_create(self):
         request = self.backend._request
-        for extra in ({'_source': None}, {'error': {'type': 'index_not_found_exception'}}):
+        for extra in ({'_source': None}, {'fields': {}}, {'error': {'type': 'index_not_found_exception'}}):
             def contradictory(method, path, body=None, *, extra=extra, **kwargs):
                 result = request(method, path, body, **kwargs)
                 if method == 'GET' and path.startswith('/_doc/') and result.get('found') is False:
                     return {**result, **extra}
                 return result
 
-            with self.subTest(extra=extra), patch.object(self.backend, '_request', side_effect=contradictory) as requests:
+            with self.subTest(extra=extra), patch.object(self.backend, '_request', side_effect=contradictory) as requests, \
+                 patch.object(self.store, '_write', side_effect=AssertionError('unexpected create')) as write:
                 with self.assertRaisesRegex(RuntimeError, 'invalid OpenSearch authority readback'):
                     self.remember()
+                write.assert_not_called()
                 self.assertFalse(any(record.args[0] == 'PUT' for record in requests.call_args_list))
                 self.assertEqual(self.backend.documents, {})
 
@@ -586,6 +590,35 @@ class AuthorityTests(unittest.TestCase):
         self.assertEqual(self.store.retention_execute(*args)['status'], 'partial')
         with self.assertRaisesRegex(ValueError, 'already bound'):
             self.store.retention_execute(args[0], args[1], '0' * 64, True, args[4])
+
+    def test_retention_preview_cannot_authorize_writes_after_authority_replacement(self):
+        ident = self.store.remember('Synthetic expiry confirmation fixture', 'test')['id']
+        self.store.set_retention(ident, '2099-01-01T00:00:00Z', expected_revision=1)
+        preview = self.store.retention_preview('2099-01-02T00:00:00Z')
+        state = copy.deepcopy(self.backend.documents)
+        # A restored index can have the same logical rows and CAS values. A
+        # new client pins the new UUID, so its ordinary verify will succeed.
+        other = copy.deepcopy(self.backend)
+        other.index_uuid = 'replacement-authority'
+        reopened = OpenSearchAuthority(other, self.provider, 'vm', 'default')
+        reopened.verify()
+
+        def execute(authority, confirmed):
+            return authority.retention_execute(confirmed['now'], confirmed['policy_version'],
+                                               confirmed['preview_hash'], True, 'authority-bound-apply')
+
+        with patch.object(other, '_request', wraps=other._request) as requests:
+            with self.assertRaisesRegex(ValueError, 'preview changed'):
+                execute(reopened, preview)
+            self.assertFalse(any(call.args[0] == 'PUT' for call in requests.call_args_list))
+        self.assertEqual(other.documents, state)
+        self.assertEqual(self.backend.documents, state)
+        fresh = reopened.retention_preview(preview['now'])
+        self.assertEqual(fresh['items'], preview['items'])
+        self.assertNotEqual(fresh['preview_hash'], preview['preview_hash'])
+        result = execute(reopened, fresh)
+        self.assertEqual(result['counts'], {'tombstoned': 1})
+        self.assertEqual(execute(reopened, fresh), result)
 
     def test_retention_apply_detects_concurrent_revision_change(self):
         ident = self.store.remember('Copper Orchid record', 'test')['id']

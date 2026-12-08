@@ -1213,7 +1213,7 @@
   },
   {
     "name": "memory_bsc_put_association",
-    "arguments": "subject: Annotated[str, Field(min_length=1, max_length=256)], relation: Annotated[str, Field(min_length=1, max_length=256)], value: Annotated[str, Field(min_length=1, max_length=4096)], role: Annotated[str, Field(min_length=1, max_length=256)] | None = None, memory_id: Annotated[str, Field(min_length=1, max_length=128)] | None = None, dimensions: Annotated[int, Field(ge=64, le=65536)] = 8192, expires_at: Annotated[str, Field(min_length=1, max_length=128)] | None = None, request_id: Annotated[str, Field(min_length=1, max_length=128)] | None = None",
+    "arguments": "subject: Annotated[str, Field(min_length=1, max_length=256)], relation: Annotated[str, Field(min_length=1, max_length=256)], value: Annotated[str, Field(min_length=1, max_length=4096)], role: Annotated[str, Field(min_length=1, max_length=256)] | None = None, memory_id: Annotated[str, Field(min_length=1, max_length=128)] | None = None, dimensions: Annotated[int, Field(ge=256, le=65536)] = 8192, expires_at: Annotated[str, Field(min_length=1, max_length=128)] | None = None, request_id: Annotated[str, Field(min_length=1, max_length=128)] | None = None",
     "returns": "dict",
     "description": "Put persistent BSC association projection.",
     "fields": [
@@ -1229,7 +1229,7 @@
   },
   {
     "name": "memory_bsc_query_association",
-    "arguments": "subject: Annotated[str, Field(min_length=1, max_length=256)], relation: Annotated[str, Field(min_length=1, max_length=256)], candidates: Annotated[list[Annotated[str, Field(min_length=1, max_length=4096)]], Field(min_length=1, max_length=256)], role: Annotated[str, Field(min_length=1, max_length=256)] | None = None, dimensions: Annotated[int, Field(ge=64, le=65536)] = 8192",
+    "arguments": "subject: Annotated[str, Field(min_length=1, max_length=256)], relation: Annotated[str, Field(min_length=1, max_length=256)], candidates: Annotated[list[Annotated[str, Field(min_length=1, max_length=4096)]], Field(min_length=1, max_length=256)], role: Annotated[str, Field(min_length=1, max_length=256)] | None = None, dimensions: Annotated[int, Field(ge=256, le=65536)] = 8192",
     "returns": "dict[str, list]",
     "description": "Query persistent BSC association projection candidates.",
     "fields": [
@@ -1243,7 +1243,7 @@
   },
   {
     "name": "memory_bsc_put_sequence",
-    "arguments": "items: Annotated[list[Annotated[str, Field(min_length=1, max_length=4096)]], Field(min_length=1, max_length=256)], memory_id: Annotated[str, Field(min_length=1, max_length=128)] | None = None, dimensions: Annotated[int, Field(ge=64, le=65536)] = 8192, expires_at: Annotated[str, Field(min_length=1, max_length=128)] | None = None, request_id: Annotated[str, Field(min_length=1, max_length=128)] | None = None",
+    "arguments": "items: Annotated[list[Annotated[str, Field(min_length=1, max_length=4096)]], Field(min_length=1, max_length=256)], memory_id: Annotated[str, Field(min_length=1, max_length=128)] | None = None, dimensions: Annotated[int, Field(ge=256, le=65536)] = 8192, expires_at: Annotated[str, Field(min_length=1, max_length=128)] | None = None, request_id: Annotated[str, Field(min_length=1, max_length=128)] | None = None",
     "returns": "dict",
     "description": "Put persistent BSC sequence projection.",
     "fields": [
@@ -1256,7 +1256,7 @@
   },
   {
     "name": "memory_bsc_query_sequence",
-    "arguments": "sequence: Annotated[list[Annotated[str, Field(min_length=1, max_length=4096)]], Field(min_length=1, max_length=256)], dimensions: Annotated[int, Field(ge=64, le=65536)] = 8192",
+    "arguments": "sequence: Annotated[list[Annotated[str, Field(min_length=1, max_length=4096)]], Field(min_length=1, max_length=256)], dimensions: Annotated[int, Field(ge=256, le=65536)] = 8192",
     "returns": "dict[str, list]",
     "description": "Query persistent BSC sequence projection.",
     "fields": [

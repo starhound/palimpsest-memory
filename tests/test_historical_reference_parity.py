@@ -78,6 +78,29 @@ class HistoricalReferenceParity(unittest.TestCase):
                 self.assertEqual((len(local), len(graph['edges'])), (count, count))
                 self.assertFalse(graph['truncated'])
 
+    def test_tip_retention_records_the_cross_backend_history_difference(self):
+        # SQLite suppression is keyed to the selected fact ID. Native expiry
+        # is checked on the enclosing record, which owns all retained revisions.
+        ResearchLayer(self.local).set_retention(self.new['id'], self.expiry, policy='suppress')
+        self.native.set_retention(self.native_new['id'], self.expiry, expected_revision=2)
+        for now, native_count in (('2098-12-31T23:59:59Z', 1), (self.expiry, 0)):
+            with (self.subTest(now=now), patch.object(self.local, '_now', return_value=now),
+                  patch('palimpsest.opensearch_authority._now', return_value=now)):
+                local, graph = self.refs(self.old, self.native_old, self.first, self.digest)
+                self.assertEqual(local, ((self.local_ref, 'supports'),))
+                self.assertEqual(len(graph['edges']), native_count)
+                self.assertFalse(graph['truncated'])
+                local_results = (self.local.search_hybrid(self.content, as_of=self.first),
+                                 self.local.search_hybrid(self.content, overlap_start=self.first,
+                                                          overlap_end=self.boundary))
+                native_results = (self.native.search(self.content, as_of=self.first),
+                                  self.native.search(self.content, overlap_start=self.first,
+                                                     overlap_end=self.boundary))
+                for local_rows, native_rows in zip(local_results, native_results, strict=True):
+                    self.assertEqual([row['id'] for row in local_rows], [self.old['id']])
+                    self.assertEqual([(row['id'], row['revision']) for row in native_rows],
+                                     [(self.native_old['id'], 1)] if native_count else [])
+
     def test_sqlite_direct_receipt_also_rejects_digest_drift(self):
         with self.local._connection(write=True) as db:
             db.execute('UPDATE evidence_revision_attestations SET content_sha256=? WHERE evidence_id=?',

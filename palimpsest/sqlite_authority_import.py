@@ -53,6 +53,7 @@ def _new_row(authority, ident, chain, events, history, temporal, lineage):
     if events:
         row['temporal_history'] = [{**interval, 'vector': authority._vector(prior['content'])}
                                    for interval, prior in zip(temporal, chain[:-1], strict=True)]
+
         row['correction_events'] = lineage
     return row
 
@@ -165,6 +166,9 @@ def _import(authority, identity, snapshot, source_digest, checkpoint, dry_run, b
         ident = deterministic_id(identity['database_id'], namespace, workspace, chain[0]['id'])
         ids.append(ident)
         history, temporal, native_events = _history(chain, events)
+        if authority._historical_lexical:
+            for item, prior in zip(temporal, chain[:-1], strict=True):
+                item.update(authority._historical_lexical_fields(item, prior))
         histories.append((history, temporal, native_events))
         if events:
             # Bound the native payload before *any* writes, including on dry run.
@@ -246,6 +250,9 @@ def _import(authority, identity, snapshot, source_digest, checkpoint, dry_run, b
     for ident, digest in zip(ids, digests, strict=True):
         if _row_digest(ident, _read(authority, ident)) != digest:
             raise MigrationRefused('destination final readback mismatch')
+    # Planned-ID readback is realtime but cannot see unrelated IDs. Refresh
+    # before the final count, even when replaying a completed checkpoint.
+    _refresh(authority)
     remote_count = _count(authority)
     if remote_count != count:
         raise MigrationRefused('destination count does not match source scope')

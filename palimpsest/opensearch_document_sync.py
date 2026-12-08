@@ -82,7 +82,8 @@ class OpenSearchDocumentSync:
         query = "" if realtime else "?realtime=false"
         doc = self.backend._request("GET", f"/_doc/{ident}{query}", allow_not_found=True)
         if (isinstance(doc, dict) and doc.get("found") is False
-                and doc.get("_id") == ident and doc.get("_index") == self.backend.index):
+                and doc.get("_id") == ident and doc.get("_index") == self.backend.index
+                and not {"_source", "fields", "error"}.intersection(doc)):
             return None
         row = doc.get("_source") if isinstance(doc, dict) else None
         if (not isinstance(doc, dict) or doc.get("_index") != self.backend.index or doc.get("_id") != ident

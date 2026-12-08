@@ -290,6 +290,40 @@ class DisposableRetentionOpenSearch(unittest.TestCase):
 
 
 class LiveRetentionReceiptTests(DisposableRetentionOpenSearch):
+    def test_live_retention_retry_rejects_stale_receipt_versions(self):
+        store = self.open_retention_authority()
+        backend = store.backend
+        row = store.remember('Synthetic retention replay revision fixture', 'synthetic')
+        scheduled = store.set_retention(row['id'], _EXPIRY, expected_revision=1)
+        self.assertEqual(scheduled['revision'], 2)
+        preview = store.retention_preview(_CUTOFF)
+        args = (preview['now'], preview['policy_version'], preview['preview_hash'], True, _REQUEST_ID)
+        applied = store.retention_execute(*args)
+        self.assertEqual(applied['counts']['tombstoned'], 1)
+        path = '/_doc/' + row['id']
+        tombstone = backend._request('GET', path)
+        native_request = backend._request
+        writes = []
+
+        def stale_search(method, path, body=None, **kwargs):
+            if method in ('PUT', 'PATCH', 'DELETE'):
+                writes.append(method)
+                raise AssertionError('retention replay must never write')
+            result = native_request(method, path, body, **kwargs)
+            if path.startswith('/_search?'):
+                hit, = result['hits']['hits']
+                self.assertEqual(hit['_id'], row['id'])
+                self.assertEqual(hit['_seq_no'], tombstone['_seq_no'])
+                hit['_seq_no'] += 1
+            return result
+
+        with patch.object(backend, '_request', side_effect=stale_search):
+            with self.assertRaisesRegex(RuntimeError, 'invalid OpenSearch retention receipt readback'):
+                store.retention_execute(*args)
+        self.assertEqual(writes, [])
+        self.assertEqual(backend._request('GET', path), tombstone)
+        self.assertEqual(store.retention_execute(*args), applied)
+
     def test_live_receipts_after_interrupted_execution_and_followup(self):
         self.assert_receipts_after_concurrent_deadline_change(self.open_retention_authority())
 
@@ -354,12 +388,15 @@ class LiveRetentionReceiptTests(DisposableRetentionOpenSearch):
             self.assertEqual(execute(reopened, preview, _REQUEST_ID), {
                 'request_id': _REQUEST_ID, 'status': 'partial', 'counts': {'tombstoned': 1},
             })
-        # Search and multi-get are read-only POSTs; no other endpoint is needed for replay.
+        # Replay uses the same metadata-only read and identity recheck as an
+        # explicit receipt lookup; neither path submits a write.
         self.assertEqual([call.args[:2] for call in request.call_args_list], [
             ('GET', ''),
             ('GET', '/'),
             ('POST', '/_search?allow_partial_search_results=false'),
-            ('POST', '/_mget?realtime=true&_source_excludes=history,temporal_history,correction_events'),
+            ('POST', '/_mget?realtime=true&_source_includes=namespace,workspace,state,revision,expires_at,retention_request_id,retention_receipt'),
+            ('GET', ''),
+            ('GET', '/'),
         ])
         self.assertEqual(backend._request('GET', tombstone_path), tombstone)
         self.assertEqual(reopened.retention_preview(cutoff)['items'], [])

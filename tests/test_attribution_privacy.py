@@ -12,6 +12,9 @@ from tests import test_query_support
 
 
 class AttributionPrivacyTests(unittest.TestCase):
+    service: Service
+    store: Store
+    principal: Identity
     setUp = test_query_support.QuerySupportTests.setUp
 
     def remember(self, text='Cedar budget'):
@@ -68,6 +71,30 @@ class AttributionPrivacyTests(unittest.TestCase):
         self.assertEqual(self.retrieve()['attributions'][0]['attribution'], current)
         self.assertEqual({r['id']: r for r in self.rows()}, rows)
         self.assertEqual(rows[current['id']], before)
+
+    def test_historical_attribution_admits_the_applicable_superseded_fact(self):
+        previous = self.remember('Cedar budget uses copper tokens')
+        boundary = '2024-01-15T00:00:00.000200Z'
+        successor = self.store.correct(previous['id'], 'Cedar budget uses maple tokens', 'synthetic',
+                                       principal=self.principal, t_valid=boundary)
+        selected = '2024-01-15T00:00:00.000100Z'
+        with self.subTest(stage='search control'):
+            row, = self.store.search('Cedar budget', as_of=selected, principal=self.principal)
+            self.assertEqual((row['id'], row['status']), (previous['id'], 'superseded'))
+        history = self.retrieve(as_of=selected)
+        self.assertFalse(history['abstained'], history)
+        old_item, = history['attributions']
+        next_item, = self.retrieve(as_of=boundary)['attributions']
+        self.assertEqual((old_item['id'], old_item['attribution']['as_of']), (previous['id'], selected))
+        self.assertEqual((next_item['id'], next_item['attribution']['as_of']), (successor['id'], boundary))
+        self.assertNotEqual(old_item['attribution']['id'], next_item['attribution']['id'])
+        self.assertEqual(self.retrieve(as_of='2024-01-14T19:00:00.000100-05:00'), history)
+        current, = self.retrieve()['attributions']
+        self.assertEqual(current['id'], successor['id'])
+        self.store.forget(previous['id'], principal=self.principal)
+        withdrawn = self.retrieve(as_of=selected)
+        self.assertTrue(withdrawn['abstained'])
+        self.assertEqual(withdrawn['attributions'], [])
 
     def test_invalid_selector_rejected_before_search_for_any_query(self):
         from unittest.mock import patch

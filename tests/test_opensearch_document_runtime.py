@@ -75,7 +75,7 @@ class SyntheticBackend(NativeOpenSearchVectorStore):
                 ids = [ident for ident, doc in fixture.docs.items()
                        if all(matches(doc["_source"], clause) for clause in body["query"]["bool"]["filter"])]
                 ids = ids[:body["size"]]
-            return {"timed_out": False, "_shards": {"failed": 0},
+            return {"timed_out": False, "_shards": {"total": 1, "successful": 1, "skipped": 0, "failed": 0},
                     "hits": {"hits": [{"_id": ident, "_index": self.index} for ident in ids]}}
         return fixture._request(method, path, body, **kwargs)
 
@@ -266,6 +266,33 @@ class DocumentRuntimeTests(GitFixture):
             ident = documents[0]['document_id']
             self.assertEqual(call('source_document', 'granted', source_id=SOURCE,
                                   document_id=ident)['structuredContent']['content'], 'Synthetic project document')
+            document_backend = runtime._sources[SOURCE].authority.backend
+            request = document_backend._request
+            for damage in ({'terminated_early': True}, {'error': {}},
+                           {'_shards': {'total': 2, 'successful': 1, 'skipped': 0, 'failed': 0}},
+                           {'_shards': {'total': 1, 'successful': 1, 'skipped': 0, 'failed': False}}):
+                def partial(method, path, *args, **kwargs):
+                    result = request(method, path, *args, **kwargs)
+                    if method == 'POST' and path.startswith('/_search?'):
+                        envelope = result.get('hits')
+                        assert isinstance(envelope, dict)
+                        hits = envelope.get('hits')
+                        assert isinstance(hits, list)
+                        self.assertEqual([hit['_id'] for hit in hits], [ident])
+                        return {**result, **damage}
+                    return result
+
+                with (self.subTest(damage=damage),
+                      patch.object(document_backend, '_request', side_effect=partial) as transport):
+                    offset = len(self.backend.calls)
+                    refused = call('source_documents', 'granted', source_id=SOURCE)
+                    self.assertIs(refused['isError'], True)
+                    self.assertNotIn('structuredContent', refused)
+                    self.assertEqual(sum(call.args[0] == 'POST' and call.args[1].startswith('/_search?')
+                                         for call in transport.call_args_list), 1)
+                    self.assertFalse(any(path.startswith('/_doc/') for _, _, path, _ in self.backend.calls[offset:]))
+            self.assertEqual(call('source_documents', 'granted', source_id=SOURCE)['structuredContent']['documents'],
+                             documents)
             (self.repo / 'note.txt').unlink()
             second = self.snapshot(first)
             maintainer = self.runtime(self.config(self.index, indexed_commit=first))

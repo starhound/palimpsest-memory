@@ -19,6 +19,7 @@ from datetime import datetime, timezone
 
 from . import holographic
 from .opensearch_aggregate import AggregateConflict, _digest
+from .opensearch_search_envelope import complete_search_execution
 from .retrieval import support_decision
 from .security import CredentialRegistry, Principal
 from .temporal import instant_value
@@ -231,10 +232,10 @@ class OpenSearchLiteralBSC:
             if previous:
                 body['search_after'] = [previous]
             result = repo.backend._request('POST', '/_search?allow_partial_search_results=false', body)
-            hits = result.get('hits', {}).get('hits') if isinstance(result, dict) else None
-            if (not isinstance(result, dict) or result.get('timed_out') is not False
-                    or result.get('_shards', {}).get('failed') != 0
-                    or not isinstance(hits, list) or len(hits) > body['size']):
+            envelope = result.get('hits') if isinstance(result, dict) else None
+            hits = envelope.get('hits') if isinstance(envelope, dict) else None
+            if (not complete_search_execution(result) or not isinstance(hits, list)
+                    or len(hits) > body['size']):
                 raise RuntimeError('incomplete BSC search')
             for hit in hits:
                 src = hit.get('_source', {})

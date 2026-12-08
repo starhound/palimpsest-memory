@@ -121,6 +121,7 @@ class OpenSearchProvenanceService:
                 "workspace": row["workspace"], "revision": row["revision"],
                 "status": payload["status"], "created_at": row["created_at"],
                 "updated_at": row["updated_at"], "stale_status": payload.get("stale_status", "unverifiable"),
+                "review_status": payload.get("review_status", "unreviewed"),
                 "immutable": True, "digest_verified": True}
 
     def _verified_row(self, evidence_id: str) -> dict[str, Any]:
@@ -132,9 +133,24 @@ class OpenSearchProvenanceService:
                 or not isinstance(payload.get('events'), list)
                 or payload.get('status') not in ('active', 'closed')
                 or payload.get('stale_status') not in ('current', 'superseded', 'unverifiable', 'revalidated')
+                or payload.get('review_status', 'unreviewed') not in ('unreviewed', 'approved', 'rejected')
+                or not isinstance(payload.get('review_events', []), list)
                 or _sha([self.namespace, self.workspace, payload.get('source'), payload.get('content'),
                          payload.get('source_id'), payload.get('provenance')]) != payload.get('evidence_digest')):
             raise _EvidenceIntegrityError('evidence integrity verification failed')
+        review_events = payload.get('review_events', [])
+        seen_requests = set()
+        for event in review_events:
+            if (not isinstance(event, dict) or set(event) != {'request_id', 'decision', 'actor'}
+                    or not isinstance(event.get('request_id'), str) or not event['request_id'].strip()
+                    or event.get('decision') not in ('approved', 'rejected')
+                    or not isinstance(event.get('actor'), str) or not event['actor'].strip()
+                    or event['request_id'] in seen_requests):
+                raise _EvidenceIntegrityError('evidence review history verification failed')
+            seen_requests.add(event['request_id'])
+        expected_review = review_events[-1]['decision'] if review_events else 'unreviewed'
+        if payload.get('review_status', 'unreviewed') != expected_review:
+            raise _EvidenceIntegrityError('evidence review status verification failed')
         return row
 
     def read(self, evidence_id: str, *, authoritative_source: dict[str, Any] | None = None) -> dict[str, Any]:
@@ -148,9 +164,12 @@ class OpenSearchProvenanceService:
             binding = _saved_binding(payload)
             if binding != {key: authoritative_source.get(key) for key in binding}:
                 raise AggregateConflict("authoritative source binding mismatch")
-        return {**self._public(row), "content": payload["content"], "source": payload["source"],
-                "source_id": payload.get("source_id"), "provenance": payload["provenance"],
-                "events": payload["events"]}
+        result = {**self._public(row), "content": payload["content"], "source": payload["source"],
+                  "source_id": payload.get("source_id"), "provenance": payload["provenance"],
+                  "events": payload["events"], "review_status": payload.get("review_status", "unreviewed")}
+        if "review_events" in payload:
+            result["review_events"] = payload["review_events"]
+        return result
 
     def _recall_candidates(self, bindings: dict[str, dict[str, Any]]):
         size = _RECALL_CANDIDATE_LIMIT + 1
@@ -210,6 +229,8 @@ class OpenSearchProvenanceService:
             if doc.get("_id") != doc_id or doc.get("_index") != self.backend.index or "error" in doc:
                 raise RuntimeError("invalid evidence readback identity")
             if doc.get("found") is False:
+                if "_source" in doc or "fields" in doc:
+                    raise RuntimeError("invalid evidence readback: missing document carries a body")
                 continue
             if not self.aggregates._valid(doc, ident):
                 raise RuntimeError("invalid scoped evidence readback")
@@ -235,11 +256,12 @@ class OpenSearchProvenanceService:
             payload = evidence["payload"]
             binding = bindings[source_id]
             if (payload["status"] != "active" or payload["stale_status"] not in ("current", "revalidated")
+                    or payload.get("review_status", "unreviewed") == "rejected"
                     or _saved_binding(payload) != binding):
                 continue
             if source_id not in current_sources:
                 try:
-                    current = authority.inspect(source_id)
+                    current = authority._recall_current_source(source_id)
                     current_sources[source_id] = source_binding(current, source_id, self.namespace, self.workspace)
                 except ValueError:
                     current_sources[source_id] = None
@@ -249,7 +271,8 @@ class OpenSearchProvenanceService:
                           "record": {"id": source_id, "revision": int(binding["source_version"]),
                                      "content_sha256": binding["source_hash"]},
                           "evidence": {"id": evidence["resource_id"], "revision": evidence["revision"],
-                                       "stale_status": payload["stale_status"], "review_status": "unreviewed"}})
+                                       "stale_status": payload["stale_status"],
+                                       "review_status": payload.get("review_status", "unreviewed")}})
         self.aggregates.verify()
         return {**graph, "edges": edges}
 
@@ -260,9 +283,8 @@ class OpenSearchProvenanceService:
         authority.verify()
         doc, = authority._recall_docs([ident], include_history=True)
         authority.verify()
-        if (doc.get('found') is False and doc.get('_index') == authority.backend.index
-                and '_source' not in doc):
-            return set()  # _recall_docs already checked the requested document ID.
+        if doc['found'] is False:
+            return set()  # _recall_docs already validated the miss.
         if not authority._current(doc, ident, active_only=False):
             raise RuntimeError('invalid temporal authority readback')
         if doc['_source']['state'] != 'active' or not authority._not_expired(doc['_source']):
@@ -319,7 +341,8 @@ class OpenSearchProvenanceService:
         eligible = {}
         for evidence, source_id in evidence_rows:
             payload = evidence["payload"]
-            if payload["status"] != "active" or payload["stale_status"] not in ("current", "revalidated"):
+            if (payload["status"] != "active" or payload["stale_status"] not in ("current", "revalidated")
+                    or payload.get("review_status", "unreviewed") == "rejected"):
                 continue
             saved = _saved_binding(payload)
             version, digest = saved["source_version"], saved["source_hash"]
@@ -332,7 +355,8 @@ class OpenSearchProvenanceService:
                 graph["edges"].append({"relation": "evidence_for",
                     "record": {"id": source_id, "revision": int(version), "content_sha256": digest},
                     "evidence": {"id": evidence["resource_id"], "revision": evidence["revision"],
-                                 "stale_status": payload["stale_status"], "review_status": "unreviewed"}})
+                                 "stale_status": payload["stale_status"],
+                                 "review_status": payload.get("review_status", "unreviewed")}})
         return graph
 
     def _recall_temporal_references(self, authority, rows: list[dict[str, Any]], *,
@@ -483,6 +507,32 @@ class OpenSearchProvenanceService:
         self.aggregates.update(evidence_id, expected_revision=old["revision"],
                                changes=updated, request_id=request_id)
         return result
+
+    def review(self, evidence_id: str, *, decision: str, request_id: str, actor: str) -> dict[str, Any]:
+        """Record an explicit, idempotent reviewer decision in the evidence aggregate."""
+        if decision not in ("approved", "rejected"):
+            raise ValueError("review decision must be approved or rejected")
+        if not isinstance(request_id, str) or not request_id.strip():
+            raise ValueError("review request id is required")
+        if not isinstance(actor, str) or not actor.strip():
+            raise ValueError("authenticated reviewer identity is required")
+        old = self._verified_row(evidence_id)
+        payload = old["payload"]
+        for event in payload.get("review_events", []):
+            if event["request_id"] == request_id:
+                if event["decision"] != decision or event["actor"] != actor:
+                    raise AggregateConflict("review request id is already bound")
+                return self._public(old)
+        if payload["status"] != "active":
+            raise AggregateConflict("closed evidence cannot be reviewed")
+        if payload.get("review_status", "unreviewed") != "unreviewed":
+            raise AggregateConflict("evidence already has a final review decision")
+        event = {"request_id": request_id, "decision": decision, "actor": actor}
+        changes = {**payload, "review_status": decision,
+                   "review_events": [*payload.get("review_events", []), event]}
+        row = self.aggregates.update(evidence_id, expected_revision=old["revision"],
+                                     changes=changes, request_id=request_id)
+        return self._public(row)
 
     def close(self, evidence_id: str, *, request_id: str) -> dict[str, Any]:
         old = self.aggregates.get(evidence_id)

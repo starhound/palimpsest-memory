@@ -82,12 +82,12 @@ class LiteralRecallPolicyTests(unittest.TestCase):
         self.assertEqual([r["value"] for r in native["results"]], ["Mira"])
         self.assertEqual(native["observed_result_count"], 1)
         self.assertEqual(native["value_ambiguity"], "not_observed")
-        authority._search_literal_candidates.assert_called_once_with("Cedar owner", 20, prefetch=False)
+        authority._search_literal_candidates.assert_called_once_with("Cedar owner", 64, prefetch=False)
         bsc._typed.assert_called_once_with(rows[-1])
         authority.inspect.assert_called_once_with(rows[-1]["id"])
         self.assertEqual(native["version"], sqlite["version"])
         self.assertEqual(sqlite["candidate_limit"], 64)
-        self.assertEqual(native["candidate_limit"], 20)
+        self.assertEqual(native["candidate_limit"], sqlite["candidate_limit"])
 
     def test_sequence_packet_reports_version_and_actual_candidate_limit(self):
         contents = [f"Cedar | step:{position} | {value}" for position, value in (
@@ -121,12 +121,12 @@ class LiteralRecallPolicyTests(unittest.TestCase):
                       "observed_result_count", "omitted_result_count", "exhaustive"):
             self.assertEqual(native[field], sqlite[field], field)
         self.assertEqual([r["value"] for r in native["results"]], ["check"])
-        authority._search_literal_candidates.assert_called_once_with("Cedar step", 20, prefetch=False)
+        authority._search_literal_candidates.assert_called_once_with("Cedar step", 64, prefetch=False)
         self.assertEqual([call.args[0] for call in bsc._typed.call_args_list], rows[1:])
         self.assertEqual([call.args[0] for call in authority.inspect.call_args_list], ["1", "2", "3"])
         self.assertEqual(native["version"], sqlite["version"])
         self.assertEqual(sqlite["candidate_limit"], 64)
-        self.assertEqual(native["candidate_limit"], 20)
+        self.assertEqual(native["candidate_limit"], sqlite["candidate_limit"])
 
 
 class ProjectionHTTPTests(unittest.TestCase):
@@ -345,5 +345,5 @@ class ProjectionAbsenceTests(unittest.TestCase):
                     self.assertEqual([r['value'] for r in packet['results']], ['Mira'] if current is source else [])
                     authority.inspect.assert_called_once_with(source['id'])
             self.assertEqual(authority._search_literal_candidates.call_count, 6)
-            self.assertTrue(all(c.args == (('Cedar owner' if kind == 'association' else 'Cedar step'), 20)
+            self.assertTrue(all(c.args == (('Cedar owner' if kind == 'association' else 'Cedar step'), 64)
                                 and c.kwargs == {'prefetch': True} for c in authority._search_literal_candidates.call_args_list))

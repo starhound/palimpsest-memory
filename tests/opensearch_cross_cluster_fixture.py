@@ -47,8 +47,9 @@ class _Node:
 
 class CrossClusterFixture:
     evidence_source = evidence_destination = None
+    attribution_source = attribution_destination = None
 
-    def __init__(self, case, port, restore_host, repository, *, with_evidence=False):
+    def __init__(self, case, port, restore_host, repository, *, with_evidence=False, with_attribution=False):
         self.case = case
         case.assertIn(port, ('19273', '19274'), 'use the CI port or the isolated local rehearsal port')
         case.assertEqual(restore_host, '127.0.0.2')
@@ -68,6 +69,9 @@ class CrossClusterFixture:
         if with_evidence:
             self.evidence_source = self.source.backend(name + '-source-evidence')
             self.evidence_destination = self.target.backend(name + '-restored-evidence')
+        if with_attribution:
+            self.attribution_source = self.source.backend(name + '-source-attribution')
+            self.attribution_destination = self.target.backend(name + '-restored-attribution')
         self.preflight()
         case.addCleanup(self._cleanup)
 
@@ -104,14 +108,16 @@ class CrossClusterFixture:
 
     def _indices(self, node):
         evidence = self.evidence_source if node is self.source else self.evidence_destination
-        return [node.source.index] + ([evidence.index] if evidence is not None else [])
+        attribution = self.attribution_source if node is self.source else self.attribution_destination
+        return [backend.index for backend in (node.source, evidence, attribution) if backend is not None]
 
     def initialize(self, service):
         node = self.source
         node.assert_cluster()
         backend = service.backend
-        self.case.assertTrue(backend is node.source or (
-            self.evidence_source is not None and backend is self.evidence_source))
+        self.case.assertTrue(any(backend is selected for selected in
+                                 (node.source, self.evidence_source, self.attribution_source)
+                                 if selected is not None))
         path = '/' + backend.index
         node.assert_absent(path, 'index_not_found_exception')
         self._cleanup_steps.append((node, path, 'index_not_found_exception'))
@@ -174,8 +180,11 @@ class CrossClusterFixture:
             self._cleanup_steps.append((node, path, 'index_not_found_exception'))
         rename_pattern = '^' + self.source.source.index
         replacement = node.source.index
-        if self.evidence_source is not None:
-            rename_pattern += '(-evidence)?'
+        suffixes = [suffix for suffix, backend in (('-evidence', self.evidence_source),
+                                                  ('-attribution', self.attribution_source))
+                    if backend is not None]
+        if suffixes:
+            rename_pattern += '(' + '|'.join(suffixes) + ')?'
             replacement += '$1'
         reply = node.request('POST', self.snapshot_path + '/_restore?wait_for_completion=true', {
             'indices': ','.join(self._indices(self.source)), 'ignore_unavailable': False,

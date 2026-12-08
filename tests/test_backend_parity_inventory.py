@@ -99,6 +99,23 @@ class BackendParityInventoryTests(unittest.TestCase):
         self.assertTrue(report["test_matrix"])
         self.assertFalse(report["full_parity_claim_allowed"])
 
+    def test_association_and_sequence_publish_matching_input_contracts(self):
+        from scripts.backend_parity_inventory import collect_inventory
+
+        report = collect_inventory()
+        required = {'memory_bsc_association_recall', 'memory_bsc_sequence_recall'}
+        literal = {'memory_bsc_put_association', 'memory_bsc_query_association',
+                   'memory_bsc_put_sequence', 'memory_bsc_query_sequence'}
+        for lane, expected in (('inventory', required), ('opt_in_authority_inventory', required | literal)):
+            inventory = report[lane]
+            with self.subTest(lane=lane):
+                self.assertTrue(expected <= set(inventory['public_tool_names']))
+                self.assertTrue(expected <= set(inventory['authority_tool_names']))
+                differences = {row['name']: row['differences'] for row in inventory['shared_name_contract_differences']
+                               if row['name'] in expected}
+                self.assertEqual(differences, {})
+        self.assertFalse(report['full_parity_claim_allowed'])
+
     def test_behavior_claim_remains_blocked(self):
         report = build_inventory(
             public_tools=[{"name": "x", "inputSchema": {}}],

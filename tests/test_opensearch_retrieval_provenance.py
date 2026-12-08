@@ -137,6 +137,36 @@ class RetrievalContract(unittest.TestCase):
         self.assertEqual(self.edge_ids(gone), [])
         self.assertEqual(gone['retrieval_status'], 'insufficient_evidence')
 
+    def check_validity_end_during_evidence_lookup_withholds_only_ineligible_edge(self):
+        query = 'Cedar Observatory'
+        start = '2026-01-01T00:00:00.000100Z'
+        inside = '2026-01-01T00:00:00.000199Z'
+        end = '2026-01-01T00:00:00.000200Z'
+        bounded = self.authority.remember(query + ' tracks lunar transit.', 'fixture', t_valid=start)
+        control = self.authority.remember(query + ' tracks solar transit.', 'fixture', t_valid=start)
+        previous = self.authority._read(bounded['id'])
+        assert previous is not None
+        self.authority._write(bounded['id'], {**previous['_source'], 'valid_to': end}, previous)
+        self.append('bounded-edge', row=bounded)
+        self.append('control-edge', row=control)
+        self.assertEqual(self.authority.inspect(bounded['id'])['revision'], 1)
+
+        handle = self.provenance.backend._request
+        with patch('palimpsest.opensearch_authority._now', return_value=inside) as clock:
+            self.assertEqual(set(self.edge_ids(self.search(query=query))), {'bounded-edge', 'control-edge'})
+
+            def request(method, path, body=None, **kwargs):
+                response = handle(method, path, body, **kwargs)
+                if path.startswith('/_mget?realtime=true'):
+                    clock.return_value = end
+                return response
+
+            with patch.object(self.provenance.backend, '_request', side_effect=request):
+                self.assertEqual(self.edge_ids(self.search(query=query)), ['control-edge'])
+            self.assertEqual(clock.return_value, end)
+            self.assertEqual([row['id'] for row in self.search(query=query)['results']], [control['id']])
+            self.assertEqual(self.authority.inspect(bounded['id'])['revision'], 1)
+
     def check_returned_records_filter_before_candidate_limit(self):
         unrelated = self.authority.remember('Synthetic unrelated recipe.', 'fixture')
         for i in range(105):
@@ -171,6 +201,8 @@ class SyntheticRetrievalTests(RetrievalContract):
     test_current_exact_lifecycle_and_no_auto_trust = RetrievalContract.check_current_exact_lifecycle_and_no_auto_trust
     test_same_content_correction = RetrievalContract.check_same_content_correction_and_forgotten_record_do_not_inherit_evidence
 
+    test_validity_end_during_evidence_lookup = RetrievalContract.check_validity_end_during_evidence_lookup_withholds_only_ineligible_edge
+
     def test_realtime_evidence_lifecycle_overrides_stale_search_view(self):
         self.append('exact')
         handle = self.provenance.backend._request
@@ -201,9 +233,13 @@ class SyntheticRetrievalTests(RetrievalContract):
             self.assertEqual(self.edge_ids(self.search()), [])
 
     def test_expiry_during_evidence_lookup_withholds_edge(self):
-        expiry = '2026-01-02T00:00:00Z'
+        from datetime import datetime, timedelta
+
+        created = datetime.fromisoformat(self.authority.inspect(self.row['id'])['updated_at'])
+        observed = (created + timedelta(seconds=1)).isoformat()
+        expiry = (created + timedelta(seconds=2)).isoformat()
         handle = self.provenance.backend._request
-        with patch('palimpsest.opensearch_authority._now', return_value='2026-01-01T00:00:00Z') as clock:
+        with patch('palimpsest.opensearch_authority._now', return_value=observed) as clock:
             self.authority.set_retention(self.row['id'], expiry, expected_revision=1)
             self.append('exact', row=self.authority.inspect(self.row['id']))
             self.assertEqual(self.edge_ids(self.search()), ['exact'])
@@ -216,6 +252,22 @@ class SyntheticRetrievalTests(RetrievalContract):
             with patch.object(self.provenance.backend, '_request', side_effect=request):
                 self.assertEqual(self.edge_ids(self.search()), [])
             self.assertEqual(self.search()['results'], [])
+
+    def test_explicit_review_overrides_untrusted_metadata_and_rejection_suppresses_edge(self):
+        self.append('approval-review', row=self.row)
+        stored = self.provenance._verified_row('approval-review')['payload']
+        self.assertEqual(stored['provenance']['review_status'], 'approved')
+        self.assertEqual(stored.get('review_status', 'unreviewed'), 'unreviewed')
+        self.assertEqual(self.edge_ids(self.search()), ['approval-review'])
+
+        self.provenance.review('approval-review', decision='approved', request_id='approve-review', actor='reviewer-1')
+        self.assertEqual(self.edge_ids(self.search()), ['approval-review'])
+        graph = self.search()['source_provenance']
+        self.assertEqual(graph['edges'][0]['evidence']['review_status'], 'approved')
+
+        self.append('rejected-review', row=self.row)
+        self.provenance.review('rejected-review', decision='rejected', request_id='reject-review', actor='reviewer-1')
+        self.assertEqual(self.edge_ids(self.search()), ['approval-review'])
 
     def test_corrupt_or_incomplete_evidence_backend_fails_closed(self):
         self.append('exact')
@@ -325,13 +377,18 @@ class SyntheticLegacyRetrievalTests(RetrievalContract):
             self.provenance.recall_graph(self.authority, [self.row])
 
 
-@unittest.skipUnless(os.environ.get('PALIMPSEST_TEST_OPENSEARCH_PORT') == '19273',
-                     'requires verified disposable OpenSearch at 127.0.0.1:19273')
+_PORT = os.environ.get('PALIMPSEST_TEST_OPENSEARCH_PORT')
+
+
+@unittest.skipUnless(_PORT, 'requires a verified disposable loopback OpenSearch node')
 class LiveRetrievalContract(RetrievalContract):
     def setUp(self):
+        if not _PORT or not _PORT.isascii() or not _PORT.isdecimal() or not 1 <= int(_PORT) <= 65535:
+            self.fail('PALIMPSEST_TEST_OPENSEARCH_PORT must be a TCP port')
+
         def backend(kind):
             index = 'palimpsest-retrieval-provenance-' + kind + '-' + uuid.uuid4().hex
-            store = NativeOpenSearchVectorStore('http://127.0.0.1:19273', index, 2)
+            store = NativeOpenSearchVectorStore(f'http://127.0.0.1:{_PORT}', index, 2)
             root = store._request('GET', '/', root=True)
             self.assertEqual(root['cluster_name'], 'palimpsest-authority-contract-test')
             self.assertEqual(root['name'], 'disposable-contract-node')
@@ -351,6 +408,29 @@ class LiveRetrievalContract(RetrievalContract):
 
 
 class LiveRetrievalTests(LiveRetrievalContract):
+    test_validity_end_during_evidence_lookup = RetrievalContract.check_validity_end_during_evidence_lookup_withholds_only_ineligible_edge
+
+    def test_authenticated_evidence_review_persists_and_suppresses_rejected_edge(self):
+        self.append('review-live')
+        args = {'id': 'review-live', 'decision': 'rejected', 'request_id': 'live-review-once'}
+        self.assertEqual(self.edge_ids(self.search()), ['review-live'])
+        self.assertTrue(self.call('memory_evidence_review', args)['isError'])
+        self.assertEqual(self.provenance.read('review-live')['review_status'], 'unreviewed')
+
+        def review():
+            result = self.call('memory_evidence_review', args, writer=True)
+            self.assertFalse(result['isError'], result)
+            return result.get('structuredContent') or json.loads(result['content'][0]['text'])
+
+        decision = review()
+        self.assertEqual((decision['revision'], decision['review_status']), (2, 'rejected'))
+        self.assertEqual(review(), decision)
+        reopened = OpenSearchProvenanceService(self.provenance.backend, 'synthetic', 'workspace')
+        self.assertEqual(reopened.read('review-live')['review_status'], 'rejected')
+        response = self.search()
+        self.assertEqual(self.edge_ids(response), [])
+        self.assertEqual([row['id'] for row in response['results']], [self.row['id']])
+
     def test_temporal_recall_does_not_reuse_current_provenance(self):
         original = self.authority.remember('Silver Orchid is a synthetic project.', 'fixture',
                                            t_valid='2026-01-01T00:00:00Z')

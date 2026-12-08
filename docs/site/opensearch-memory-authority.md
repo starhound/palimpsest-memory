@@ -19,7 +19,7 @@ explicit `--db`, and rejects a separate vector selector.
 !!! warning "Evaluate before you depend on it"
     This is a bounded core, not SQLite feature parity. Current-evidence
     attribution, operator-managed Git document sync, and the candidate queue
-    have narrow opt-in paths. Historical attribution, generic source sync, and
+    have narrow opt-in paths. Interval attribution, generic source sync, and
     automatic capture from the pinned Hermes CLI, gateway, and TUI are not
     supported as equivalent workflows. Do not
     cut over a live Hermes profile or remove an existing SQLite store until the
@@ -91,7 +91,7 @@ precede 401.
 | Vector indexing | Optional derived projection selected separately | The `vector` field in the same authoritative document |
 | Main interfaces | Local CLI/Python, JSON HTTP, MCP, viewer | MCP HTTP (`/mcp`), optional bounded in-process JSON, and a separate read-only MCP viewer bridge |
 | Capture/review candidates | Yes | Opt-in writer-only candidate queue and separate review. Approved items enter ordinary authority recall. |
-| Source evidence and retrieval attribution | Yes | Opt-in current-revision evidence references and separate owned retrieval receipts; no historical attribution |
+| Source evidence and retrieval attribution | Yes | Opt-in current-revision evidence references and separate owned current or point-in-time retrieval receipts |
 | Correction history | Full correction lineage | Durable metadata for new corrections while the record remains eligible; no reconstructed events for older snapshots. |
 | Source connectors and document sync | Yes | Opt-in operator-managed Git sync and grant-checked reads; no general connector parity. |
 | Retention preview/execute, audit checkpoints | Yes | Scoped expiry and confirmation-bound tombstones; opt-in signed audit checkpoints |
@@ -402,7 +402,7 @@ not an OpenSearch `DELETE`.
 | Tool | Role | Important bounds and behavior |
 | --- | --- | --- |
 | `memory_health` | read | Verifies mapping, model, scope and cluster/index identity |
-| `memory_search_hybrid` | read | `limit` 1–20; `prefetch` caps at 8. Behavior change: ordinary current recall now excludes exact `source=canary`, as prefetch already did, before candidate collection and at readback. Prefetch additionally restricts categories. Direct inspection, retention, and temporal eligibility are unchanged. Query ≤ 4096 characters; queries over 1024 characters use up to five bounded chunks; abstains when nothing is eligible |
+| `memory_search_hybrid` | read | `limit` 1–20; `prefetch` caps at 8. Current recall excludes exact `source=canary` during candidate collection and readback. Point and interval recall check the source of the exact selected revision, not the current tip. Prefetch restricts eligible categories in both modes. These recall rules do not change direct inspection or retention. Query ≤ 4096 characters; ordinary current queries over 1024 characters use up to five bounded chunks; abstains when nothing is eligible |
 | `memory_usage` | read | Content-free counters for recall, searches, reads and writes; rolling hour/day and since restart. |
 | `memory_browse` | read | `limit` 1–25; `offset` 0–1000; newest-first active records only |
 | `memory_inspect` | read | Returns the current active revision; a forgotten record refuses |
@@ -413,8 +413,10 @@ not an OpenSearch `DELETE`.
 With the native credential registry, `memory_search_hybrid_page` returns a
 process-local snapshot of at most 20 current results. On continuation, repeat
 `query`, `limit`, `negative`, and `prefetch` with `next_cursor` under the same
-credential. A stale revision or an expired snapshot is refused; start a new
-snapshot rather than combining old and new pages.
+credential. A continuation is refused if any snapshot member is no longer
+eligible, even when its revision is unchanged and only its validity window
+has ended. An expired cursor is also refused. Start a new snapshot rather
+than combining old and new pages.
 
 An invalid continuation returns an MCP tool error with
 `structuredContent.error.code: cursor_invalid` and a `cursor-restart-v1`
@@ -612,11 +614,11 @@ a bug and rotate the exposed credential.
 | Browse and inspect | Yes | Yes, bounded |
 | Request-ID replay | Yes | Creation and current-revision correction replay are supported; semantics and scope differ from SQLite. |
 | Capture turns and review candidates | Yes | Opt-in candidate tools, actor-scoped capture consent, and separate review. Approved candidates can enter ordinary hybrid recall. This does not establish automatic Hermes capture. |
-| Evidence records, provenance graph, stale revalidation | Yes | With `--authority-evidence-index`, current hybrid recall filters evidence by returned record ID before checking up to 100 candidates against the exact revision and content. Older evidence indexes require OpenSearch derived-field search. No historical graph or persisted review verdicts. |
+| Evidence records, provenance graph, stale revalidation | Yes | With `--authority-evidence-index`, current hybrid recall filters evidence by returned record ID before checking up to 100 candidates against the exact revision and content. Older evidence indexes require OpenSearch derived-field search. Review is a one-shot, audited approved/rejected decision bound to the authenticated scoped reviewer identity; caller-supplied provenance metadata is never a verdict, and rejection suppresses the provenance edge. No historical graph. |
 | Revision history | Yes | New corrections record lineage, actor and optional request ID in the same conditional write. Exact per-record replay works while the corrected revision remains current. Exact audit metadata lookup is opt-in. History is withheld after expiry or forget; older snapshots are not reconstructed as ledger events. |
 | Temporal recall | SQLite eligibility and ranking policies | Bounded vector-candidate recall via `as_of`, `overlap_start`, or `overlap_end` for revisions with stored validity and embeddings |
-| Literal BSC associations and sequences | Yes | Opt in with `--authority-literal-bsc-index`. Linked projections require a current source. Strict mode adds admin-attested support and visibility checks for linked projections only. Literal associations default to 8,192 dimensions. The SQLite published contract and OpenSearch runtime both cap widths at 65,536; direct SQLite backend calls can accept larger widths. Pagination is not a snapshot. |
-| Retrieval attribution | Yes | Opt in with `--authority-attribution-index`, `--authority-attribution-key-file` (a private file with 32 raw bytes), and native credentials. Receipts and feedback cover current evidence and are owner-scoped. No historical attribution. |
+| Literal BSC associations and sequences | Yes | Opt in with `--authority-literal-bsc-index`. Linked projections require a current source. Strict mode adds admin-attested support and visibility checks for linked projections only. Literal associations and sequences default to 8,192 dimensions. Both MCP surfaces advertise 256–65,536 dimensions, matching the shared encoder’s minimum; direct SQLite backend calls can accept larger widths. Pagination is not a snapshot. |
+| Retrieval attribution | Yes | Opt in with `--authority-attribution-index`, `--authority-attribution-key-file` (a private file with 32 raw bytes), and native credentials. Receipts and feedback are owner-scoped. Current and point-in-time retrieval are available; interval attribution is not. |
 | Retention preview/execute and expiry | Yes | Bounded preview and per-record conditional writes; partial batches are reported, not rolled back |
 | Source connectors and `memory_doc_sync` | Yes | Opt-in ACL-checked Git document reads through `source_documents` and `source_document`; Git sync is operator-side. No equivalent generic `memory_doc_sync` or ordinary recall integration. |
 | Scoped audit chain and checkpoints | Yes | Opt in with `--authority-audit-index`. For signing and anchored verification, configure matching Ed25519 PEM files with `PALIMPSEST_AUDIT_SIGNING_KEY` and `PALIMPSEST_AUDIT_VERIFY_KEY`. The signing file must be owned by the server user and not accessible to group or others. Signing requires a native registry admin; audit appends are not atomic with memory writes. |
@@ -660,6 +662,28 @@ return `unknown_operation` for an authorized principal. Correction-edge
 selection is MCP-only; it is not part of trusted dispatch or the JSON adapter.
 The service does not register a JSON HTTP listener.
 
+With native retrieval attribution enabled, an authorized writer can pass `as_of`
+to `memory_retrieve_with_attribution` as an explicit-offset timestamp. The
+receipt binds the canonical UTC instant and exact retained revision. Equivalent
+offsets replay the same receipt. The response confirms the canonical `as_of`
+even when no evidence qualifies. Omitting `as_of` or sending JSON `null`
+preserves the current-retrieval response and receipt format. Historical
+eligibility is rechecked before committing a receipt
+and again before returning content. A concurrent change can leave a committed
+receipt without a delivered result.
+
+A shared SQLite and disposable OpenSearch test checks both sides of a
+microsecond correction boundary and stable receipt replay for offset-equivalent
+selectors. SQLite names the selected fact ID, while OpenSearch names the record
+ID and exact retained revision. This verifies that correction case, not receipt
+interchange or full attribution parity.
+
+The Python client exposes `AuthorityClient.retrieve_attribution_at(query,
+as_of=...)`. It requires the dedicated write credential and verifies the
+configured scope and server capability before requesting a receipt. It refuses
+missing or contradictory selector confirmation and does not retry or fall back
+to current retrieval.
+
 When both native retrieval attribution and exact-revision metadata are enabled,
 `memory_attribution_revision(attribution_id)` resolves an owned receipt to the
 literal retained revision it names. `AuthorityClient.attribution_revision()` uses
@@ -669,10 +693,65 @@ record ID, revision, validity metadata, and content digest, never the historical
 text, source string, original query, or evidence body. The lookup does not rerun
 recall, substitute another revision, or fall back to SQLite. Missing, forgotten,
 or expired records and unavailable revisions are refused. The receipt and memory
-readbacks cross two indexes and are not atomic; this does not add historical
-retrieval attribution.
+readbacks cross two indexes and are not atomic.
+
+A cross-cluster snapshot can preserve the attribution and feedback documents
+without making them usable on the restored authority. The receipt index pins
+the original authority cluster and index UUIDs, and those UUIDs also bind the
+receipt IDs, storage keys, and seals. The native service refuses replay on the
+restored authority without writing new receipts. Editing mapping metadata does
+not migrate existing handles.
+
+For a separately verified, quiescent restore, trusted offline Python code can
+construct `OpenSearchRetrievalAttribution.for_recovery(..., binding=...)` with
+the original key, source authority UUID pair and receipt index name, and the
+exact restored authority and receipt UUID pairs. The binding must come from
+operator-verified snapshot custody, not from whatever index responds. This
+mode reads only the original owner's sealed receipt and feedback metadata. It
+cannot resolve a receipt to restored memory, rerun retrieval, accept feedback,
+initialize an index, or be attached to the MCP listener. It is not a live
+attribution migration or a proof that restored memory content matches a receipt.
+
+The offline CLI exposes the same read-only operation. With the restored
+authority connection configured, set `PALIMPSEST_ATTRIBUTION_RECOVERY_TOKEN`
+to an active native registry credential for the original receipt owner, then
+run:
+
+```bash
+palimpsest-mcp-http --storage-backend opensearch \
+  --namespace "$NAMESPACE" --workspace "$WORKSPACE" \
+  --credential-registry-index "$REGISTRY_INDEX" \
+  --authority-attribution-index "$RESTORED_RECEIPT_INDEX" \
+  --authority-attribution-key-file "$ORIGINAL_KEY_FILE" \
+  --read-authority-attribution-receipt "$ATTRIBUTION_ID" \
+  --authority-attribution-recovery-source "$SOURCE_CLUSTER_UUID" "$SOURCE_AUTHORITY_UUID" "$SOURCE_RECEIPT_INDEX" \
+  --authority-attribution-recovery-target "$TARGET_CLUSTER_UUID" "$TARGET_AUTHORITY_UUID" "$TARGET_RECEIPT_UUID"
+```
+
+Add `--authority-attribution-feedback-id "$FEEDBACK_ID"` to return that
+owned feedback receipt instead. Success prints one JSON object and exits
+without opening a listener. A wrong owner, key, or pin exits with no receipt;
+the operation never initializes or repairs an index.
 
 ### Historical and interval evidence references: parity blocked
+
+Point and interval recall can admit an exact normalized phrase on an already
+discovered, eligible revision whose vector similarity is below the usual
+threshold. Such a result reports `opensearch-temporal-revision-phrase-v1` and
+still requires full query support on that revision. With the default layouts,
+the bounded current-text and vector searches must find the record first.
+
+The experimental `PALIMPSEST_OPENSEARCH_AUTHORITY_HISTORICAL_LEXICAL=true`
+setting selects a separate `palimpsest-authority-v3-historical-lexical` index.
+Use a fresh, dedicated index; this does not upgrade existing indexes in place
+and cannot be combined with the operational layout. Corrections and supported
+SQLite imports index retained text in the same record as the revision history.
+A bounded nested phrase query adds candidates from that text. Integer
+microsecond bounds filter the matching revision before the candidate limit;
+empty intervals stay auditable but cannot enter phrase discovery. Recall still
+checks the exact revision, validity, content, and scope on realtime readback.
+Older layouts are unchanged. This does not add broad historical lexical or
+hybrid ranking parity, or authorize returning historical evidence references.
 
 Point and interval selectors choose memory revisions; they do not authorize
 returning evidence IDs for those revisions. Native MCP deliberately attaches
@@ -758,12 +837,23 @@ The optional integer limits are `candidate_limit` (1–64) and `max_work`
 the policy keeps ordinary recall. A non-null policy cannot be combined with
 `as_of`, `overlap_start`, `overlap_end`, or `relationship_policy`.
 
-The native path returns the ordinary search envelope and labels admitted rows
-as `exact` or `bounded-typo-fallback`. It uses lexical evidence, not vector
+The native path adds `typo_policy_applied: "typo-fallback-v1"` to the search
+envelope, including on abstention, and labels admitted rows as `exact` or
+`bounded-typo-fallback`. It uses lexical evidence, not vector
 ranking or entailment, and its candidate window is not exhaustive. It rechecks
 each admitted record before returning it, without promising an atomic snapshot.
 Errors do not fall back to ordinary recall or SQLite. This experimental MCP
 mode does not establish full retrieval parity.
+
+Python clients can call `AuthorityClient.search_typos("Cedar bakcup",
+policy={"terms": ["bakcup"]})`. The client checks authority scope and read
+credentials, then checks discovery and requires the execution marker on the
+result. An older or disabled server, a missing marker, or invalid evidence
+raises `AuthorityClientError` with no retry as ordinary recall. Existing
+`search_hybrid(...)` calls are unchanged. The client checks argument shape,
+bounds, and whole-word occurrence locally. The server also checks that the
+word is substantive and the query has one clause and at most 32 substantive
+terms before issuing an OpenSearch query.
 
 ### Literal BSC associations and sequences
 
@@ -987,7 +1077,7 @@ request receipts do not become native retries. Stop and drain both sets of
 writers, prevent new writes until verification finishes, run only one importer,
 and use a separate checkpoint path. Dry-run first: it does not write or refresh,
 so `search_visible_empty_only` means no documents were visible to search, not
-that the destination is empty. A fresh or incomplete resumed apply requires an
+that the destination is empty. An apply, including replay of a completed checkpoint, requires an
 operator identity with count/search access to all documents and
 `indices:admin/refresh` on the exact dedicated index, in addition to the usual
 metadata and document permissions. A fresh apply refreshes the index and
@@ -995,7 +1085,9 @@ requires a complete zero count before saving a checkpoint or importing.
 Before extending an incomplete import, the importer reads every planned ID:
 committed rows must match, pending rows may be missing but must match if
 present, and unprepared IDs must be absent. It then refreshes the index and
-requires the complete count to match the reconciled rows before writing.
+requires the complete count to match the reconciled rows before writing. Final
+verification reads every planned ID and refreshes again before counting, so an
+unrefreshed unrelated record cannot be overlooked on completed replay.
 The count is an exact, pipeline-disabled search across primary shards. A timed
 out or early-terminated response, skipped shard, or approximate total cannot
 establish destination emptiness or completeness. The search credential must
@@ -1104,9 +1196,14 @@ contradictory readback is not treated as a miss. The separate
 `-bsc` index stores derived bindings and digests, not literal role fields.
 Its credentials and index settings must allow explicit creation and writes.
 Suppression of stale or forgotten sources does not erase derived vectors.
-Both recall packets report the literal contract `version` and the configured
-`candidate_limit` (20 for native OpenSearch, 64 for SQLite). The shared fields
+Both recall packets report the literal contract `version` and a
+`candidate_limit` of 64 on either backend. OpenSearch can now fill the 32-row
+result limit when enough eligible matches are discovered. The shared bounds
 do not imply identical candidate discovery or exhaustive results.
+The standard Python authority client exposes both readers as
+`bsc_association_recall(subject, relation)` and `bsc_sequence_recall(episode)`.
+Each confirms the configured scope with the read credential before recall and
+returns the full evidence or abstention packet.
 
 ### Optional evidence index
 
@@ -1121,13 +1218,30 @@ These tools do not add SQLite's retrieval attribution or a signed audit chain.
 
 ### Retention
 
-`memory_set_retention` sets an expiry on a specific revision. Expired records
-stop appearing in ordinary and historical recall. Use `memory_retention_preview`
-to obtain a bounded candidate set and its digest. `memory_retention_execute`
+`memory_set_retention` requires the expected current revision and sets expiry
+on the native record, including its retained revisions. Once that deadline
+passes, earlier revisions are withheld from point and interval recall too.
+SQLite suppression instead applies to the specified fact ID; suppressing a
+corrected tip does not suppress its separate predecessor ID. This difference
+also affects private historical evidence lookups and is a retention parity gap.
+Do not weaken native expiry or translate SQLite suppression as a record-wide
+deadline during migration. Use `memory_retention_preview`
+to obtain a bounded candidate set and its digest. Native discovery accepts a
+window of at most 200 candidates and checks the exact deadline on realtime
+readback before applying the 100-record batch limit. A later deadline in the same indexed
+millisecond does not consume a slot. Discovery overflow still refuses rather
+than producing a partial preview. `memory_retention_execute`
 requires the same preview timestamp, policy version, digest, an explicit
-`confirmed: true`, and a request ID. The write credential is required to set
+`confirmed: true`, and a request ID. The digest binds the concrete cluster and
+index UUIDs, so a restored or replaced authority needs a fresh preview even if
+the records and their versions match. Unapplied previews from earlier builds
+also need to be regenerated; existing execution receipt lookup is unchanged.
+The write credential is required to set
 expiry or execute. If a retry reports `partial`, inspect the result and preview
-the remainder under a new request ID. Tombstones remove the current payload;
+the remainder under a new request ID. Retry and read-only receipt lookup use
+the same metadata-only verification. If a receipt candidate disagrees with
+its realtime version, retry fails rather than reporting `applied`, reporting
+`partial`, or planning more writes. Tombstones remove the current payload;
 they do not erase older segments, snapshots, or backups.
 
 To inspect an OpenSearch execution receipt without writing, use the loopback

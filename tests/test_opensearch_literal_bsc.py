@@ -36,6 +36,7 @@ class LiteralBSCCommandTests(unittest.TestCase):
 class SearchFixture(Fixture):
     def _request(self, method, path, body=None, **kwargs):
         if method == 'POST' and path.startswith('/_search'):
+            assert isinstance(body, dict)
             hits = []
             for doc in self.docs.values():
                 row = doc['_source']
@@ -45,7 +46,8 @@ class SearchFixture(Fixture):
             hits.sort(key=lambda hit: hit['sort'])
             if 'search_after' in body:
                 hits = [hit for hit in hits if hit['sort'] > body['search_after']]
-            return {'timed_out': False, '_shards': {'failed': 0}, 'hits': {'hits': hits[:body['size']]}}
+            return {'timed_out': False, '_shards': {'total': 1, 'successful': 1, 'skipped': 0, 'failed': 0},
+                    'hits': {'hits': hits[:body['size']]}}
         return super()._request(method, path, body, **kwargs)
 
 
@@ -402,6 +404,40 @@ class LiteralBSCTests(unittest.TestCase):
         put = bsc.bsc_put_sequence(['one', 'two'], dimensions=256)
         result = bsc.bsc_query_sequence(['one', 'two'], dimensions=256)
         self.assertEqual((result[0]['id'], result[0]['score'], result[0]['items']), (put['id'], 1.0, ['one', 'two']))
+
+    def test_bsc_queries_reject_incomplete_search_before_reading_projections(self):
+        backend = SearchFixture()
+        repo = OpenSearchAggregate(backend, 'synthetic', 'workspace')
+        repo.initialize()
+        bsc = OpenSearchLiteralBSC(repo, None)
+        bsc.bsc_put_association('Cedar', 'owner', 'Mira', dimensions=256)
+        stored = bsc.bsc_put_sequence(['one', 'two'], dimensions=256)
+
+        def association():
+            return bsc.bsc_query_association('Cedar', 'owner', ['Mira'], dimensions=256)
+
+        def sequence():
+            return bsc.bsc_query_sequence(['one', 'two'], dimensions=256)
+
+        self.assertEqual(association(), [('Mira', 1.0)])
+        self.assertEqual([row['id'] for row in sequence()], [stored['id']])
+        original = backend._request
+
+        for search in (association, sequence):
+            for damage in ({'terminated_early': True}, {'error': {}},
+                           {'_shards': {'total': 2, 'successful': 1, 'skipped': 0, 'failed': 0}},
+                           {'_shards': {'total': 1, 'successful': 1, 'skipped': 0, 'failed': False}},
+                           {'hits': []}):
+                def respond(method, path, *args, **kwargs):
+                    response = original(method, path, *args, **kwargs)
+                    return {**response, **damage} if path.startswith('/_search?') else response
+
+                with (self.subTest(search=search, damage=damage),
+                      patch.object(backend, '_request', side_effect=respond)):
+                    with patch.object(repo, '_read', wraps=repo._read) as read:
+                        with self.assertRaisesRegex(RuntimeError, '^incomplete BSC search$'):
+                            search()
+                        read.assert_not_called()
 
     def test_linked_sources_fail_closed_until_authority_eligibility_is_supported(self):
         from palimpsest.opensearch_literal_bsc import OpenSearchLiteralBSC

@@ -108,6 +108,12 @@ def register_provenance_tools(server, provenance, authority, *, invoke):
         return await invoke(provenance.verify, write=True, operation="evidence_verify")
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=False))
+    async def memory_evidence_review(id: str, decision: str, request_id: str) -> dict:
+        """Record an explicit approved/rejected decision; caller-supplied metadata is not a review."""
+        return await invoke(partial(provenance.review, id, decision=decision, request_id=request_id),
+                            write=True, operation="evidence_review", correction_actor=True)
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=False))
     async def memory_evidence_close(id: str, request_id: str) -> dict:
         """Close one evidence record; closed records are excluded from eligible lists."""
         return await invoke(partial(provenance.close, id, request_id=request_id),
