@@ -114,7 +114,7 @@ jobs:
             tests.test_opensearch_credentials_auth tests.test_opensearch_mcp_registry_errors \
             tests.test_opensearch_document_sync_live tests.test_opensearch_audit_live \
             tests.test_sqlite_authority_import_live tests.test_opensearch_candidate_list_mcp \
-            tests.test_opensearch_local_git_document_live tests.test_opensearch_retention_receipt \
+            tests.test_opensearch_local_git_document_live tests.test_opensearch_retention_receipt tests.test_opensearch_retention_cli \
             tests.test_retention_cutoff_parity \
             tests.test_opensearch_credential_cli_live tests.test_opensearch_audit_mcp \
             tests.test_opensearch_revision_mcp tests.test_opensearch_exact_revision tests.test_opensearch_attribution \
