@@ -891,6 +891,51 @@ class KnowledgeSourcesTests(unittest.TestCase):
             )
             self.assertEqual(support_count, 1)
 
+    def test_malformed_retention_deadline_withholds_support_change(self):
+        _proposal, approved = self.approved_memory()
+        self.api.dispatch(
+            "source_sync",
+            {
+                "source_id": self.source,
+                "expected_generation": 1,
+                "items": [{
+                    "external_id": "handbook",
+                    "path": "docs/policy.md",
+                    "title": "Policy",
+                    "mime": "text/markdown",
+                    "revision": "r2",
+                    "content": "New rules apply.",
+                    "acl": [{"workspace": "team"}],
+                }],
+            },
+            self.writer,
+        )
+        with patch.object(self.store, "_now", return_value="2026-03-01T00:00:00Z"):
+            with self.store._connection(write=True) as db:
+                db.execute(
+                    "INSERT INTO retention(fact_id,expires_at,policy) VALUES(?,?,?)",
+                    (approved["memory_id"], "not-an-iso-timestamp", "suppress"),
+                )
+
+            listed = self.api.dispatch("source_memory_list", {"state": "all"}, self.writer)
+            self.assertEqual(listed["support_changes"], [])
+
+            with self.store._connection(write=True) as db:
+                db.execute(
+                    "UPDATE retention SET expires_at=? WHERE fact_id=?",
+                    ("2026-03-01T01:00:00+01:00", approved["memory_id"]),
+                )
+            listed = self.api.dispatch("source_memory_list", {"state": "all"}, self.writer)
+            self.assertEqual(listed["support_changes"], [])
+
+            with self.store._connection(write=True) as db:
+                db.execute(
+                    "UPDATE retention SET expires_at=? WHERE fact_id=?",
+                    ("2026-03-01T00:00:00.000001Z", approved["memory_id"]),
+                )
+            listed = self.api.dispatch("source_memory_list", {"state": "all"}, self.writer)
+            self.assertEqual(len(listed["support_changes"]), 1)
+
     def test_approved_memory_support_change_is_deduplicated_and_owner_scoped(self):
         _proposal, approved = self.approved_memory()
         self.api.dispatch(
