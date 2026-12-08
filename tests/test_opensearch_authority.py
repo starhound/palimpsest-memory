@@ -340,6 +340,14 @@ class AuthorityTests(unittest.TestCase):
                 self.store.search(query)
                 embed.assert_called_once_with([query])
 
+    def test_exact_verb_inflection_does_not_admit_related_nouns_or_missing_predicates(self):
+        self.store.remember('The Cedar probe entrance is marked on the left edge.', 'test')
+        query = 'From which edge does the Cedar probe enter?'
+        self.assertEqual(self.store.search(query), [])
+        fact = self.store.remember('The Cedar probe enters from the left edge.', 'test')
+        self.assertEqual([row['id'] for row in self.store.search(query)], [fact['id']])
+        self.assertEqual(self.store.search('How high above the deck does the Cedar probe enter?'), [])
+
     def test_current_record_is_not_proof_of_current_approval(self):
         self.store.remember('The formerly approved valve for Cedar pump was V-3.', 'test')
         query = 'Which valve is currently approved for Cedar pump?'

@@ -59,7 +59,7 @@ class SQLiteQuerySupportV2Tests(unittest.TestCase):
                 with self.subTest(route=name, as_of=as_of):
                     rows = route(CARRIER, as_of=as_of)
                     self.assertEqual([r['id'] for r in rows], [expected['id']])
-                    self.assertEqual(rows[0]['query_support_version'], 'query-support-v2')
+                    self.assertEqual(rows[0]['query_support_version'], 'query-support-v3')
                     self.assertEqual(rows[0]['query_support_evidence_ids'], [expected['id']])
                     self.assertEqual(route(CARRIER + ' signed', as_of=as_of), [])
 
@@ -179,9 +179,9 @@ class SQLiteQuerySupportV2Tests(unittest.TestCase):
             hydrate.assert_not_called()
         self.assertEqual(self.dispatch('search_page', cursor=new, **args)['snapshot_transition'], 'continuation')
 
-    def test_reason_trace_reads_both_versions(self):
+    def test_reason_trace_reads_all_versions(self):
         from palimpsest.retrieval_reason_trace import attach
-        versions = ('query-support-v1', 'query-support-v2')
+        versions = ('query-support-v1', 'query-support-v2', 'query-support-v3')
         rows = [dict(query_support_version=version, query_supported_clauses=[0]) for version in versions]
         attach(rows)
         self.assertEqual(tuple(row['retrieval_reason_trace']['support']['policy_version'] for row in rows), versions)

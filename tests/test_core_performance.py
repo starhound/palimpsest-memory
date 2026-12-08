@@ -95,7 +95,7 @@ class CorePerformanceTests(unittest.TestCase):
                 rows = self.compare(query)
                 if query in MIXED_QUERIES[:3]:
                     self.assertTrue(rows)
-                    self.assertTrue(all(r['query_support_version'] == 'query-support-v2' for r in rows))
+                    self.assertTrue(all(r['query_support_version'] == 'query-support-v3' for r in rows))
                 elif query in (MIXED_QUERIES[-1], 'Cedar gateway encryption key', 'Cedar gateway not owner'):
                     self.assertEqual(rows, [])
 

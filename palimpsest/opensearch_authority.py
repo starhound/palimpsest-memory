@@ -822,7 +822,7 @@ class OpenSearchAuthority:
     @staticmethod
     def _full_query_supported(query, content):
         """Require full support-input coverage by one CAS-matched row after fusion."""
-        return query_support_decision(query, [content]).supported
+        return query_support_decision(query, [content], ordinary=True).supported
 
     def search(self, query, limit=5, *, prefetch=False, as_of=None, overlap_start=None, overlap_end=None):
         """Search current revisions normally, or retained revisions at a point/interval.
@@ -1061,7 +1061,7 @@ class OpenSearchAuthority:
             for revision in self._temporal_revisions(row):
                 if not self._temporal_eligible(revision, point_bound, start_bound, end_bound):
                     continue
-                if not query_support_decision(query, [revision['content']]).supported:
+                if not query_support_decision(query, [revision['content']], ordinary=True).supported:
                     continue
                 try:
                     stored = unit_vector(revision['vector'], self.backend.dimension)
@@ -1118,7 +1118,7 @@ class OpenSearchAuthority:
             if all(r is None for r in ranks):
                 continue
             row = doc['_source']
-            if not query_support_decision(query, [row['content']]).supported:
+            if not query_support_decision(query, [row['content']], ordinary=True).supported:
                 continue
             stored_vector = unit_vector(row.get('vector'), self.backend.dimension)
             cosine = sum(q * v for q, v in zip(vector, stored_vector, strict=True))
