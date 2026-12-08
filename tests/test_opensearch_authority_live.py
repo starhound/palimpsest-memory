@@ -144,6 +144,36 @@ class LiveOpenSearchAuthorityTests(unittest.TestCase):
             self.assertEqual(response.status_code, 200, response.text)
             self.assertIs(response.json()['result']['isError'], True)
 
+    def test_live_temporal_verb_inflection_preserves_revision_and_typo_boundaries(self):
+        old_content = 'Cedar probe enters from the left edge.'
+        new_content = 'Cedar probe enters from the right edge.'
+        query = 'From which edge does Cedar probe enter?'
+        old = self.store.remember(old_content, 'fixture', t_valid='2000-01-01T00:00:00Z')
+        current = self.store.correct(old['id'], new_content, 'fixture', old['revision'],
+                                     t_valid='2010-01-01T00:00:00Z')
+        for options, expected, content in (
+            ({}, current, new_content),
+            ({'as_of': '2005-01-01T00:00:00Z'}, old, old_content),
+            ({'as_of': '2010-01-01T00:00:00Z'}, current, new_content),
+            ({'overlap_start': '2000-01-01T00:00:00Z', 'overlap_end': '2010-01-01T00:00:00Z'},
+             old, old_content),
+        ):
+            with self.subTest(options=options):
+                def search(text):
+                    return self.store.search(text, as_of=options.get('as_of'),
+                                             overlap_start=options.get('overlap_start'),
+                                             overlap_end=options.get('overlap_end'))
+
+                rows = search(query)
+                self.assertEqual([(r['id'], r['revision'], r['content']) for r in rows],
+                                 [(expected['id'], expected['revision'], content)])
+                self.assertEqual(search(query + ' Height above deck?'), [])
+
+        # Ordinary equivalence cannot turn a typo-policy fallback into an exact hit.
+        rows = self.store._search_typo_current('Cedar probe enter', {'terms': ['enter']})
+        self.assertEqual([(r['id'], r['revision'], r['retrieval_method']) for r in rows],
+                         [(current['id'], current['revision'], 'bounded-typo-fallback')])
+
     def test_json_health_verifies_live_schema_with_fresh_credentials(self):
         import asyncio
 
