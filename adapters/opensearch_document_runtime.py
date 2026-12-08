@@ -435,9 +435,10 @@ class OpenSearchDocumentRuntime:
                                    history=checkpoint_history, require_existing_lock=require_existing_lock) as journal:
                 yield source, journal, binding
 
-    def read_sync_status(self, principal, source_id):
+    def read_sync_status(self, principal, source_id, *, require_existing_lock=False):
         """Read the current durable Git confirmation, not live document state."""
-        with self._locked_sync_journal(principal, source_id) as (source, journal, _):
+        with self._locked_sync_journal(principal, source_id,
+                                       require_existing_lock=require_existing_lock) as (source, journal, _):
             receipt = journal.completed_receipt()
             source.authority.verify()
             return {"source_id": source.handle.source_id,

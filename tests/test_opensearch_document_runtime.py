@@ -305,6 +305,23 @@ class DocumentRuntimeTests(GitFixture):
             self.assertEqual(call(status, 'writer', source_id=SOURCE)['structuredContent'],
                              {'source_id': SOURCE, 'confirmed_target_commit': second})
 
+            # Status is a reader: a missing lock must not be recreated over an
+            # existing journal, and the journal must stay byte-for-byte intact.
+            (lock,) = self.sync_state.glob('*.lock')
+            inode = lock.stat().st_ino
+            with maintainer._locked_sync_journal(ACTOR, SOURCE, checkpoint_history=True):
+                # The MCP server owns a different runtime object; it must
+                # contend on the maintainer's actual filesystem lock.
+                result = call(status, 'writer', source_id=SOURCE)
+                self.assertTrue(result['isError'], result)
+            self.assertEqual(lock.stat().st_ino, inode)
+            lock.unlink()
+            result = call(status, 'writer', source_id=SOURCE)
+            self.assertTrue(result['isError'], result)
+            self.assertNotIn('structuredContent', result)
+            self.assertFalse(lock.exists())
+            self.assertEqual(slot.read_bytes(), confirmed)
+
     def test_cli_requires_native_registry_for_document_config(self):
         result = subprocess.run([sys.executable, '-m', 'adapters.palimpsest_mcp_http',
                                  '--storage-backend', 'opensearch', '--authority-document-config', 'unused.json'],
@@ -1065,6 +1082,116 @@ class DocumentRuntimeTests(GitFixture):
                                 for _, method, path, _ in self.backend.calls))
             self.assertEqual(slot.read_bytes(), before)
             self.assertEqual(lock.stat().st_ino, inode)
+
+            with runtime._locked_sync_journal(ACTOR, SOURCE, checkpoint_history=True):
+                self.assertIn('source history read failed', cli(*read, env=env, status=2))
+                self.assertEqual(lock.stat().st_ino, inode)
+                self.assertEqual(slot.read_bytes(), before)
+            lock.unlink()
+            self.assertIn('source history read failed', cli(*read, env=env, status=2))
+            self.assertEqual(list(self.sync_state.iterdir()), [slot])
+            self.assertEqual(slot.read_bytes(), before)
+
+    def test_cli_sync_status_reads_only_the_exact_durable_active_confirmation(self):
+        from contextlib import redirect_stderr, redirect_stdout
+        from io import StringIO
+        from types import SimpleNamespace
+        from unittest.mock import Mock
+
+        from adapters.opensearch_document_checkpoint import GitSyncCheckpoint
+        from adapters.palimpsest_mcp_http import main
+        from palimpsest.security import AuthenticationError
+
+        runtime = self.runtime()
+        runtime.initialize()
+        config_path = self.repo.parent / 'documents.json'
+        config_path.write_text(json.dumps(self.configured), encoding='utf-8')
+        config_path.chmod(0o600)
+        store = SimpleNamespace(backend=self.backend, namespace=SCOPE[0], workspace=SCOPE[1])
+        registry = Mock(backend=SimpleNamespace(index='fixture-credentials'))
+        registry.authenticate.return_value = ACTOR
+        command = ['fixture-cli', '--storage-backend', 'opensearch', '--authority-document-config',
+                   str(config_path), '--credential-registry-index', registry.backend.index,
+                   '--namespace', SCOPE[0], '--workspace', SCOPE[1]]
+        read = ('--read-authority-sync-status', SOURCE)
+        token = 'synthetic-sync-token'
+
+        def cli(*args, status=0, env=None):
+            out, err = StringIO(), StringIO()
+            with patch.object(sys, 'argv', [*command, *(args or read)]), \
+                    patch.dict(os.environ, {'PALIMPSEST_DOCUMENT_SYNC_TOKEN': token} if env is None else env,
+                               clear=True), redirect_stdout(out), redirect_stderr(err):
+                if status:
+                    with self.assertRaises(SystemExit) as raised:
+                        main()
+                    self.assertEqual(raised.exception.code, status)
+                    self.assertEqual(out.getvalue(), '')
+                    return err.getvalue()
+                self.assertEqual(main(), 0)
+            self.assertEqual(err.getvalue(), '')
+            return json.loads(out.getvalue())
+
+        empty = {'source_id': SOURCE, 'confirmed_target_commit': None}
+        target = 'a' * 40
+        with patch('palimpsest.opensearch_authority.OpenSearchAuthority.from_environment', return_value=store) as factory, \
+                patch('adapters.palimpsest_mcp_http._credential_registry', return_value=registry), \
+                patch('subprocess.Popen', side_effect=AssertionError('status invoked Git')), \
+                patch('sqlite3.connect', side_effect=AssertionError('status opened SQLite')), \
+                patch('uvicorn.run', side_effect=AssertionError('status started a listener')), \
+                patch.object(type(runtime), 'sync_source', side_effect=AssertionError('status invoked sync')), \
+                patch.object(type(runtime), 'read_sync_history', side_effect=AssertionError('status fell back to history')):
+            for conflict in (('--sync-authority-source', SOURCE), ('--read-authority-sync-history', SOURCE),
+                             ('--initialize-authority',), ('--bootstrap-admin',), ('--drain-on-exit',),
+                             ('--_supervised-server-child',), ('--sync-authority-checkpoint-history',),
+                             ('--storage-backend', 'sqlite')):
+                with self.subTest(conflict=conflict):
+                    self.assertIn('error:', cli(*read, *conflict, status=2))
+            self.assertIn('requires PALIMPSEST_DOCUMENT_SYNC_TOKEN', cli(status=2, env={}))
+            factory.assert_not_called()
+            registry.authenticate.assert_not_called()
+
+            self.backend.calls.clear()
+            for actor, source in ((replace(ACTOR, role='read-only'), SOURCE),
+                                  (replace(ACTOR, principal_id='other'), SOURCE), (ACTOR, 'other-source')):
+                with self.subTest(actor=actor, source=source):
+                    registry.authenticate.return_value = actor
+                    self.assertIn('source status read failed', cli(read[0], source, status=2))
+            registry.authenticate.return_value = ACTOR
+            registry.authenticate.side_effect = AuthenticationError('synthetic private details')
+            self.assertNotIn('synthetic private details', cli(status=2))
+            registry.authenticate.side_effect = None
+            self.assertEqual(self.backend.calls, [])
+            self.assertIn('source status read failed', cli(status=2))
+            self.assertEqual(list(self.sync_state.iterdir()), [])
+
+            with runtime._locked_sync_journal(ACTOR, SOURCE, checkpoint_history=True) as (_, journal, binding):
+                self.assertIn('source status read failed', cli(status=2))
+            self.assertEqual(cli(), empty)
+            pending = GitSyncCheckpoint(binding, None, target, 'b' * 64, 'pending')
+            with runtime._locked_sync_journal(ACTOR, SOURCE, checkpoint_history=True) as (_, journal, _):
+                journal.save(pending)
+                journal.save(replace(pending, phase='confirmed'))
+            (slot,) = self.sync_state.glob('*.json')
+            (lock,) = self.sync_state.glob('*.lock')
+            before = slot.read_bytes(), lock.stat().st_ino
+            self.backend.calls.clear()
+            self.assertEqual(cli(), {**empty, 'confirmed_target_commit': target})
+            with patch('adapters.opensearch_document_checkpoint.os.fsync', side_effect=OSError('private fsync error')):
+                error = cli(status=2)
+            self.assertIn('source status read failed', error)
+            self.assertNotIn('private fsync error', error)
+            self.assertTrue(self.backend.calls)
+            self.assertTrue(all(index == self.index and method == 'GET' and path in ('/', '')
+                                for index, method, path, _ in self.backend.calls))
+            self.assertEqual((slot.read_bytes(), lock.stat().st_ino), before)
+
+            with runtime._locked_sync_journal(ACTOR, SOURCE, checkpoint_history=True) as (_, journal, _):
+                journal.save(replace(pending, base=target, target='c' * 40))
+            before = slot.read_bytes()
+            self.assertEqual(json.loads(before)['completed'][0]['target'], target)
+            self.assertEqual(cli(), empty)
+            self.assertEqual(slot.read_bytes(), before)
+            registry.authenticate.assert_called_with(token, workspace=SCOPE[1])
 
     def test_opt_in_history_only_confirms_after_verified_sync(self):
         runtime = self.runtime()

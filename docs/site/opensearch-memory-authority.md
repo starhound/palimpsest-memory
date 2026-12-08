@@ -854,15 +854,19 @@ defaults. The action exits without serving and cannot be combined with
 initialization, bootstrap, sync, or the sync history opt-in flag. It prints one
 JSON object with `source_id` and `completed`: up to four receipts, each with
 `binding`, `base` (possibly null), `target`, and `plan`. An empty `completed`
-array means no confirmed plans. Failures exit nonzero without a JSON receipt.
+array means no confirmed plans. The offline reader refuses a missing or busy
+maintainer lock without creating or replacing it. Failures exit nonzero without
+a JSON receipt.
 
 Trusted Python operators can call `OpenSearchDocumentRuntime.read_sync_history(principal, source_id)`
 with a principal authenticated by the native credential registry. This uses
 exact source grants and a write-capable role, verifies the configured index
 identity, and reads either journal format under the same maintainer lock. It
 returns only confirmed plan receipts, not document content or refresh metrics,
-and does not invoke Git or ingest documents. It may create the local lock file
-and sync the state directory; it does not rewrite the journal or mutate OpenSearch.
+and does not invoke Git or ingest documents. The trusted Python default may
+create the local lock file; pass `require_existing_lock=True` to refuse a missing
+lock. Reading history may sync the state directory but does not rewrite the
+journal or mutate OpenSearch.
 
 To expose confirmed plan history on the scoped HTTP MCP server, set
 `"expose_sync_history": true` in the same `--authority-document-config` JSON.
@@ -899,6 +903,8 @@ sync token or elevate a read credential. No remote sync or history action is add
 The response contains only `source_id` and `confirmed_target_commit`. The latter
 is the existing confirmed checkpoint's Git target, or null if no checkpoint is
 confirmed or a plan is pending (even if the journal retains older receipts).
+The remote reader requires the maintainer's existing lock file. If that lock is
+missing or busy, the request fails without creating or replacing a lock file.
 From a loopback MCP client, call `AuthorityClient.source_sync_status(source_id)`
 with the dedicated write credential configured on the client. It verifies the
 writer role and authority scope before requesting status, accepts only the
@@ -907,10 +913,29 @@ fall back to another operation. Server opt-in and the source grant still apply.
 Trusted Python callers can read it directly via
 `OpenSearchDocumentRuntime.read_sync_status(principal, source_id)`; the opt-in
 controls MCP registration, not that Python method. The read checks index identity
-and uses the existing journal lock and durability checks. It may create a local
-lock file but does not rewrite the checkpoint, invoke Git, read documents, or
-refresh or mutate OpenSearch. The result is not live document state, refresh
+and uses the journal lock and durability checks. Only a trusted local caller
+using the Python method's default may create a local lock file. Neither surface
+rewrites the checkpoint, invokes Git, reads documents, or refreshes or mutates
+OpenSearch. The result is not live document state, refresh
 history, or evidence that document writes were atomic.
+
+To read just the active confirmation without starting MCP, run the same
+scoped command and configuration as for offline history, but use
+`--read-authority-sync-status engineering-notes` in place of
+`--read-authority-sync-history`. It uses `PALIMPSEST_DOCUMENT_SYNC_TOKEN`, the
+native registry, and the exact source grant for an `admin` or `read-write`
+principal. It checks the configured OpenSearch index identity and does not
+require either MCP exposure flag.
+
+The command prints one JSON object with only `source_id` and
+`confirmed_target_commit`. With an existing maintainer lock, an absent journal
+or pending plan yields `null`, even if older confirmations are retained.
+A missing or busy lock, invalid checkpoint, failed durability check, or
+failed authorization exits nonzero without a JSON receipt. The command never
+creates the lock, invokes Git, reads documents, rewrites the journal, or
+refreshes or mutates OpenSearch. It may sync the state directory when reporting
+a confirmation. It cannot be combined with history, sync, initialization,
+bootstrap, or serving modes, and does not fall back to another operation.
 
 ### Migration
 
