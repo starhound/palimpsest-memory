@@ -838,6 +838,12 @@ It refuses a missing or busy maintainer lock instead of creating one, and does
 not invoke Git, rewrite the journal, or mutate OpenSearch. Reading nonempty
 history may sync the state directory to confirm durability.
 
+Python MCP clients can call `AuthorityClient.source_sync_history(source_id)`
+against that opt-in server. The client checks the configured scope with its
+write credential and uses the same credential for the history request. It
+rejects malformed receipts and does not fall back to another credential or
+backend. These receipts describe confirmed plans, not the current index state.
+
 When serving, the granted principal can call `source_documents` and
 `source_document`. Neither tool accepts filesystem paths or Git refs. Reads
 recheck current ACLs, and withdrawn documents are not returned. The list is

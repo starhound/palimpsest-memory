@@ -6,6 +6,7 @@ import json
 import math
 import re
 import secrets
+from http.client import HTTPException
 from typing import Literal, TypedDict, cast
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
@@ -33,6 +34,18 @@ class SourceSyncStatus(TypedDict):
     confirmed_target_commit: str | None
 
 
+class SourceSyncReceipt(TypedDict):
+    binding: str
+    base: str | None
+    target: str
+    plan: str
+
+
+class SourceSyncHistory(TypedDict):
+    source_id: str
+    completed: list[SourceSyncReceipt]
+
+
 _READ_TOOLS = frozenset({'memory_health', 'memory_usage', 'memory_search_hybrid',
                          'memory_browse', 'memory_inspect', 'memory_correction_history',
                          'memory_retention_preview', 'memory_retention_receipt'})
@@ -40,6 +53,28 @@ _WRITE_TOOLS = frozenset({'memory_remember', 'memory_correct', 'memory_forget',
                           'memory_set_retention', 'memory_retention_execute',
                           'memory_bsc_put_association', 'memory_bsc_put_sequence'})
 _MAX_RESPONSE_BYTES = 1_048_576
+# Wire bounds for the shipped confirmed Git journal receipt contract.
+_MAX_SYNC_RECEIPTS = 4
+_GIT_OID = re.compile(r'[0-9a-f]{40}|[0-9a-f]{64}')
+_SYNC_DIGEST = re.compile(r'[0-9a-f]{64}')
+
+
+def _validate_source_id(source_id: str) -> None:
+    # Match the configured source ID contract without normalizing the identifier.
+    if (not isinstance(source_id, str) or not 1 <= len(source_id) <= 256 or not source_id.strip()
+            or any(ord(c) < 32 or 127 <= ord(c) < 160 or 0xD800 <= ord(c) <= 0xDFFF for c in source_id)):
+        raise AuthorityClientError('Invalid configured source ID.')
+
+
+def _matches(pattern: re.Pattern[str], value: object) -> bool:
+    return isinstance(value, str) and pattern.fullmatch(value) is not None
+
+
+def _unique_object(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError('duplicate JSON key')
+    return obj
 
 
 class _NoRedirect(HTTPRedirectHandler):
@@ -264,23 +299,50 @@ class AuthorityClient:
 
     def source_sync_status(self, source_id: str) -> SourceSyncStatus:
         """Read the opt-in confirmed Git target, not sync history or live document state."""
-        # Match the configured source ID contract without normalizing the identifier.
-        if (not isinstance(source_id, str) or not 1 <= len(source_id) <= 256 or not source_id.strip()
-                or any(ord(c) < 32 or 127 <= ord(c) < 160 or 0xD800 <= ord(c) <= 0xDFFF for c in source_id)):
-            raise AuthorityClientError('Invalid configured source ID.')
+        result = self._source_sync_read('source_sync_status', source_id)
+        if (result.keys() == SourceSyncStatus.__required_keys__
+                and isinstance(result['source_id'], str) and result['source_id'] == source_id):
+            commit = result['confirmed_target_commit']
+            if commit is None or _matches(_GIT_OID, commit):
+                return cast(SourceSyncStatus, result)
+        raise AuthorityClientError('Authority returned an invalid source sync status.')
+
+    def source_sync_history(self, source_id: str) -> SourceSyncHistory:
+        """Read retained confirmed Git plan receipts in journal order, not live index state."""
+        result = self._source_sync_read('source_sync_history', source_id, require_structured=True)
+        invalid = 'Authority returned an invalid source sync history.'
+        if result.keys() != SourceSyncHistory.__required_keys__ or result['source_id'] != source_id:
+            raise AuthorityClientError(invalid)
+        completed = result['completed']
+        if not isinstance(completed, list) or len(completed) > _MAX_SYNC_RECEIPTS:
+            raise AuthorityClientError(invalid)
+
+        binding = None
+        seen = set()
+        for receipt in completed:
+            if not isinstance(receipt, dict) or receipt.keys() != SourceSyncReceipt.__required_keys__:
+                raise AuthorityClientError(invalid)
+            bound, base, target, plan = (receipt[key] for key in ('binding', 'base', 'target', 'plan'))
+            if (not _matches(_SYNC_DIGEST, bound) or not _matches(_SYNC_DIGEST, plan)
+                    or not _matches(_GIT_OID, target) or (base is not None and not _matches(_GIT_OID, base))
+                    or (binding is not None and bound != binding)):
+                raise AuthorityClientError(invalid)
+            identity = (base, target, plan)
+            if identity in seen:
+                raise AuthorityClientError(invalid)
+            seen.add(identity)
+            binding = bound
+        return cast(SourceSyncHistory, result)
+
+    def _source_sync_read(self, tool: str, source_id: str, *, require_structured: bool = False) -> dict:
+        _validate_source_id(source_id)
         token = self._write_token
         if token is None:
             raise AuthorityClientError('This client has no authority write credential.')
         self.health(write=True)
-        result = self._rpc('source_sync_status', {'source_id': source_id}, token)
-        if (result.keys() == SourceSyncStatus.__required_keys__
-                and isinstance(result['source_id'], str) and result['source_id'] == source_id):
-            commit = result['confirmed_target_commit']
-            if commit is None or (isinstance(commit, str) and re.fullmatch(r'[0-9a-f]{40}|[0-9a-f]{64}', commit)):
-                return cast(SourceSyncStatus, result)
-        raise AuthorityClientError('Authority returned an invalid source sync status.')
+        return self._rpc(tool, {'source_id': source_id}, token, require_structured=require_structured)
 
-    def _rpc(self, tool: str, arguments: dict, token: str) -> dict:
+    def _rpc(self, tool: str, arguments: dict, token: str, *, require_structured: bool = False) -> dict:
         request_id = secrets.token_hex(16)
         try:
             body = json.dumps({'jsonrpc': '2.0', 'id': request_id, 'method': 'tools/call',
@@ -295,26 +357,39 @@ class AuthorityClient:
                 raw = response.read(_MAX_RESPONSE_BYTES + 1)
             if len(raw) > _MAX_RESPONSE_BYTES:
                 raise ValueError('response exceeds bounds')
-            envelope = json.loads(raw)
+            envelope = json.loads(raw, object_pairs_hook=_unique_object)
             if envelope['jsonrpc'] != '2.0' or envelope['id'] != request_id or 'error' in envelope:
                 raise ValueError('invalid RPC response')
             result = envelope['result']
-            if result.get('isError') is True:
+            if result.get('isError', False) is not False:
                 raise ValueError('tool rejected request')
             data = result.get('structuredContent')
-            if 'structuredContent' not in result:
+            if require_structured:
+                if (envelope.keys() != {'jsonrpc', 'id', 'result'}
+                        or result.keys() - {'structuredContent', 'content', 'isError'}):
+                    raise ValueError('unexpected response fields')
+                # FastMCP may mirror structured data in one JSON text part.
+                # It is never an alternate source of confirmed receipts.
+                parts = result.get('content', [])
+                if not isinstance(parts, list) or (parts and (
+                    len(parts) != 1 or not isinstance(parts[0], dict)
+                    or parts[0].keys() != {'type', 'text'} or parts[0]['type'] != 'text'
+                    or json.loads(parts[0]['text'], object_pairs_hook=_unique_object) != data
+                )):
+                    raise ValueError('invalid content mirror')
+            elif 'structuredContent' not in result:
                 # Some supported FastMCP versions serialize untyped dict tools
                 # as a single text part even with json_response enabled.
                 parts = result.get('content')
                 if (isinstance(parts, list) and len(parts) == 1 and isinstance(parts[0], dict)
                         and parts[0].get('type') == 'text' and isinstance(parts[0].get('text'), str)):
-                    data = json.loads(parts[0]['text'])
+                    data = json.loads(parts[0]['text'], object_pairs_hook=_unique_object)
             if not isinstance(data, dict):
                 raise ValueError('object response required')
             return data
         except HTTPError as error:
             error.close()
             raise AuthorityClientError('Authority HTTP request was refused.') from None
-        except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError):
+        except (OSError, HTTPException, ValueError, TypeError, KeyError, AttributeError, RecursionError):
             # Response bodies and transport errors can include memory content or credentials.
             raise AuthorityClientError('Authority operation refused or unconfirmed; inspect before retrying a write.') from None

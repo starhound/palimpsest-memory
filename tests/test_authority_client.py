@@ -1,11 +1,14 @@
 """Real HTTP tests for the agent-host authority transport (no live memory)."""
 import json
 import socket
+import tempfile
 import threading
 import time
 import unittest
 from contextlib import contextmanager
+from dataclasses import replace
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from unittest.mock import patch
 
 from palimpsest.authority_client import AuthorityClient, AuthorityClientError
@@ -38,7 +41,10 @@ def authority_fixture(override=None, redirect=None, *, tool_result=None):
             else:
                 result = {'structuredContent': {'id': 'x', 'revision': 7}} if tool_result is None else tool_result
             envelope = {'jsonrpc': '2.0', 'id': request['id'], 'result': result}
-            raw = json.dumps(envelope).encode()
+            if isinstance(result, str):  # Inject raw JSON to exercise duplicate members on the wire.
+                raw = (json.dumps({'jsonrpc': '2.0', 'id': request['id']})[:-1] + ',"result":' + result + '}').encode()
+            else:
+                raw = json.dumps(envelope).encode()
             self.send_response(200)
             self.send_header('Content-Type', 'application/json')
             self.send_header('Content-Length', str(len(raw)))
@@ -165,6 +171,177 @@ class AuthorityClientTests(unittest.TestCase):
                 with self.subTest(tool=tool), self.assertRaises(AuthorityClientError):
                     client.call(tool, {'source_id': 'fixture/source'})
             self.assertFalse(calls)
+
+    def test_source_sync_history_preserves_exact_ids_and_receipt_order(self):
+        binding = 'b' * 64
+        receipts = [
+            {'binding': binding, 'base': None, 'target': 'f' * 40, 'plan': '1' * 64},
+            {'binding': binding, 'base': 'c' * 40, 'target': 'a' * 40, 'plan': '2' * 64},
+            {'binding': binding, 'base': 'e' * 64, 'target': 'd' * 64, 'plan': '3' * 64},
+            {'binding': binding, 'base': 'd' * 64, 'target': 'a' * 40, 'plan': '4' * 64},
+        ]
+        for source, completed in ((' café/文 ', receipts), ('s' * 256, [])):
+            data = {'source_id': source, 'completed': completed}
+            with self.subTest(source=source), authority_fixture(tool_result={
+                    'structuredContent': data}) as (url, _):
+                client = self.client(url)
+                with patch.object(client._opener, 'open', wraps=client._opener.open) as opened:
+                    self.assertEqual(client.source_sync_history(source), data)
+                bearer = 'Bearer ' + 'w' * 32
+                self.assertEqual(self.wire_calls(opened), [
+                    (bearer, {'name': 'memory_health', 'arguments': {}}),
+                    (bearer, {'name': 'source_sync_history', 'arguments': {'source_id': source}}),
+                ])
+
+    def test_source_sync_history_rejects_invalid_ids_and_missing_writer_before_rpc(self):
+        with authority_fixture() as (url, calls):
+            client = self.client(url)
+            for source in (None, False, 1, [], '', ' \u2003', 's' * 257, 'a\x00b', 'a\nb',
+                           'a\x7fb', 'a\x9fb', 'a\ud800b'):
+                with self.subTest(source=source), self.assertRaises(AuthorityClientError):
+                    client.source_sync_history(source)  # type: ignore[arg-type]
+            with self.assertRaises(AuthorityClientError):
+                self.client(url, write=None).source_sync_history('fixture/source')
+            self.assertFalse(calls)
+
+    def test_source_sync_history_checks_writer_and_scope_before_dispatch(self):
+        for health in ({'credential_role': 'read'}, {'credential_role': None}, {'namespace': 'agent/other'},
+                       {'workspace': 'other'}, {'memory_backend': 'sqlite'}, {'authoritative': False}):
+            with self.subTest(health=health), authority_fixture(health) as (url, calls):
+                with self.assertRaises(AuthorityClientError):
+                    self.client(url).source_sync_history('fixture/source')
+                self.assertEqual(calls, [('/mcp', 'Bearer ' + 'w' * 32, 'memory_health')])
+
+    def test_source_sync_history_rejects_invalid_or_ambiguous_receipts_without_fallback(self):
+        source = 'fixture/source'
+        receipt = {'binding': 'b' * 64, 'base': None, 'target': 'a' * 40, 'plan': '1' * 64}
+        valid = {'source_id': source, 'completed': [receipt]}
+        malformed = [None, [], {}, {'source_id': source}, {'completed': []},
+                     {**valid, 'source_id': 'other'}, {**valid, 'source_id': True},
+                     {**valid, 'confirmed_target_commit': 'a' * 40}]
+        malformed.extend({**valid, 'completed': value} for value in (
+            None, False, {}, [None], [receipt, receipt.copy()],
+            [receipt, {**receipt, 'binding': 'c' * 64}],
+            [{**receipt, 'plan': str(i) * 64} for i in range(5)],
+            [{**receipt, 'phase': 'confirmed'}], [{**receipt, 'path': 'private'}],
+            [{key: value for key, value in receipt.items() if key != 'base'}],
+        ))
+        for field, values in {
+            'base': (False, [], 'HEAD', 'A' * 40, 'a' * 40 + '\n'),
+            'target': (None, 1, '', 'a' * 41, 'a' * 63, 'g' * 64),
+            'binding': (False, 'a' * 40, 'a' * 64 + '\n', 'A' * 64),
+            'plan': (None, 'x' * 64, 'a' * 65, 'a' * 63),
+        }.items():
+            malformed.extend({**valid, 'completed': [{**receipt, field: value}]} for value in values)
+
+        exact_text = {'type': 'text', 'text': json.dumps(valid)}
+        results = [{'structuredContent': data} for data in malformed] + [
+            {}, {'isError': True}, {'isError': True, 'structuredContent': valid},
+            {'isError': 'false', 'structuredContent': valid},
+            {'content': [exact_text]},
+            {'structuredContent': None, 'content': [exact_text]},
+            {'structuredContent': valid, 'content': [exact_text, exact_text]},
+            {'structuredContent': valid, 'content': [{'type': 'text', 'text': '{}'}]},
+            json.dumps({'structuredContent': valid}).replace('"source_id":', '"source_id":"other","source_id":'),
+            json.dumps({'structuredContent': valid}).replace('"base":', '"base":"other","base":'),
+        ]
+        for result in results:
+            with self.subTest(result=result), authority_fixture(tool_result=result) as (url, calls):
+                with self.assertRaises(AuthorityClientError):
+                    self.client(url).source_sync_history(source)
+                bearer = 'Bearer ' + 'w' * 32
+                self.assertEqual(calls, [('/mcp', bearer, 'memory_health'), ('/mcp', bearer, 'source_sync_history')])
+
+    def test_source_sync_history_native_handler_with_pending_plan_and_opt_in(self):
+        try:
+            import uvicorn
+
+            from adapters.opensearch_authority_mcp import create_authority_app
+        except ModuleNotFoundError as error:
+            if error.name in {'mcp', 'uvicorn'}:
+                self.skipTest('install the MCP extra to exercise the real HTTP envelope')
+            raise
+        from adapters.opensearch_credential_integration import (
+            OpenSearchAuthorityCredentialAdapter,
+        )
+        from adapters.opensearch_document_checkpoint import GitSyncCheckpoint, _Journal
+        from adapters.opensearch_document_runtime import OpenSearchDocumentRuntime
+        from palimpsest.opensearch_authority import OpenSearchAuthority
+        from palimpsest.security import AuthenticationError
+        from tests.test_opensearch_authority import Embeddings, OpenSearchFixture
+        from tests.test_opensearch_document_runtime import (
+            ACTOR,
+            REF,
+            SCOPE,
+            SyntheticBackend,
+        )
+
+        read, write, ungranted = 'r' * 32, 'w' * 32, 'u' * 32
+
+        class Registry:
+            namespace, workspace = SCOPE
+
+            def authenticate(self, token, *, workspace):
+                if workspace != SCOPE[1] or token not in (read, write, ungranted):
+                    raise AuthenticationError('unauthorized')
+                if token == read:
+                    return replace(ACTOR, role='agent')
+                return replace(ACTOR, principal_id='another-fixture-writer') if token == ungranted else ACTOR
+
+        root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix='history-client-')))
+        repo, state = root / 'repo', root / 'state'
+        (repo / '.git').mkdir(parents=True)
+        state.mkdir(mode=0o700)
+        source = ' café/文 '
+        config = {'repositories': {'approved': str(repo)}, 'sync_state_dir': str(state),
+                  'sources': [{'source_id': source, 'alias': 'approved', 'ref': REF, 'index': 'fixture-documents',
+                               'principal': {key: getattr(ACTOR, key) for key in
+                                             ('principal_id', 'agent', 'deployment', 'workspace')}}]}
+        backend = SyntheticBackend()
+        store = OpenSearchAuthority(OpenSearchFixture(), Embeddings(), *SCOPE)
+        store.initialize()
+        runtime = OpenSearchDocumentRuntime(backend, *SCOPE, config)
+        runtime.initialize()
+        with runtime._locked_sync_journal(ACTOR, source, checkpoint_history=True) as (_, journal, binding):
+            completed = [
+                {'binding': binding, 'base': None, 'target': 'f' * 40, 'plan': '1' * 64},
+                {'binding': binding, 'base': 'f' * 40, 'target': 'a' * 40, 'plan': '2' * 64},
+            ]
+            for receipt in completed:
+                journal.save(GitSyncCheckpoint(phase='pending', **receipt))
+                journal.save(GitSyncCheckpoint(phase='confirmed', **receipt))
+            journal.save(GitSyncCheckpoint(binding, 'a' * 40, 'c' * 40, '3' * 64, 'pending'))
+        slot, = state.glob('*.json')
+        lock, = state.glob('*.lock')
+        before, lock_inode = slot.read_bytes(), lock.stat().st_ino
+        credentials = OpenSearchAuthorityCredentialAdapter(Registry())
+        self.enterContext(patch('subprocess.Popen', side_effect=AssertionError('unexpected Git subprocess')))
+        self.enterContext(patch('sqlite3.connect', side_effect=AssertionError('unexpected SQLite access')))
+        self.enterContext(patch.object(_Journal, 'save', side_effect=AssertionError('unexpected journal write')))
+        backend.calls.clear()
+
+        for enabled in (False, True):
+            runtime = OpenSearchDocumentRuntime(backend, *SCOPE, {**config, 'expose_sync_history': enabled})
+            app = create_authority_app(store, credentials, document_runtime=runtime)
+            with self.subTest(enabled=enabled), native_authority_listener(app, uvicorn) as url:
+                for token in (write, ungranted) if enabled else (write,):
+                    client = AuthorityClient(url, *SCOPE, read, token)
+                    with patch.object(client._opener, 'open', wraps=client._opener.open) as opened:
+                        if enabled and token == write:
+                            self.assertEqual(client.source_sync_history(source),
+                                             {'source_id': source, 'completed': completed})
+                        else:
+                            with self.assertRaises(AuthorityClientError):
+                                client.source_sync_history(source)
+                    bearer = 'Bearer ' + token
+                    self.assertEqual(self.wire_calls(opened), [
+                        (bearer, {'name': 'memory_health', 'arguments': {}}),
+                        (bearer, {'name': 'source_sync_history', 'arguments': {'source_id': source}}),
+                    ])
+        self.assertEqual(slot.read_bytes(), before)
+        self.assertEqual(lock.stat().st_ino, lock_inode)
+        self.assertTrue(backend.calls)
+        self.assertTrue(all(method == 'GET' and path in ('/', '') for _, method, path, _ in backend.calls))
 
     def test_literal_sequence_query_requires_exact_scope_and_read_role(self):
         tool = 'memory_bsc_query_sequence'
