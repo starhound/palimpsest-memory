@@ -220,7 +220,7 @@ class _Journal:
 
 
 @contextmanager
-def maintain_git_sync(state_dir, index, binding, *, history=False):
+def maintain_git_sync(state_dir, index, binding, *, history=False, require_existing_lock=False):
     """Lock the stable index slot, not the replaceable checkpoint inode."""
     import fcntl
 
@@ -231,7 +231,9 @@ def maintain_git_sync(state_dir, index, binding, *, history=False):
     try:
         if not _private(os.fstat(directory), stat.S_ISDIR):
             raise ValueError("Git sync state directory must be private and owned by the maintainer")
-        lock = os.open(slot + ".lock", os.O_RDWR | os.O_CREAT | _OPEN, 0o600, dir_fd=directory)
+        # MCP readers use the same stable lock but must never create it.
+        lock_flags = os.O_RDONLY if require_existing_lock else os.O_RDWR | os.O_CREAT
+        lock = os.open(slot + ".lock", lock_flags | _OPEN, 0o600, dir_fd=directory)
         try:
             _private_file(lock)
             try:

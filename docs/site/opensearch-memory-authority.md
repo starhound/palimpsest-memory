@@ -787,7 +787,8 @@ Without opt-in, the CLI still uses the legacy format. Once a slot is versioned,
 writers without history enabled (including older maintainers) refuse it. Keep
 passing the flag on retries and future CLI syncs for that slot, and do not upgrade
 slots that must remain writable by legacy maintainers. Preserve the same state
-directory and lock. There is no remote history tool or automatic downgrade.
+directory and lock. There is no automatic downgrade. Remote history is off by
+default.
 
 To inspect history without refreshing, run the offline action with the same
 OpenSearch workspace, document configuration, native registry, and
@@ -814,6 +815,16 @@ identity, and reads either journal format under the same maintainer lock. It
 returns only confirmed plan receipts, not document content or refresh metrics,
 and does not invoke Git or ingest documents. It may create the local lock file
 and sync the state directory; it does not rewrite the journal or mutate OpenSearch.
+
+To expose confirmed plan history on the scoped HTTP MCP server, set
+`"expose_sync_history": true` in the same `--authority-document-config` JSON.
+This opt-in requires `sync_state_dir` and adds only `source_sync_history(source_id)`;
+it does not expose Git sync, filesystem paths, or alternate scopes. The request's
+own native bearer must have a write-capable role and the exact source grant.
+The tool reads confirmed receipts in journal order and excludes pending plans.
+It refuses a missing or busy maintainer lock instead of creating one, and does
+not invoke Git, rewrite the journal, or mutate OpenSearch. Reading nonempty
+history may sync the state directory to confirm durability.
 
 When serving, the granted principal can call `source_documents` and
 `source_document`. Neither tool accepts filesystem paths or Git refs. Reads

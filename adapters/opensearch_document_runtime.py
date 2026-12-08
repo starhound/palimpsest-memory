@@ -25,8 +25,11 @@ it is not a document MCP tool. Authenticate it through the native registry too.
 Config is a mapping with ``repositories`` (alias -> absolute local Git path),
 ``sources`` (list of objects with ``source_id``, ``alias``, ``ref``, ``index``,
 ``principal`` and optional ``indexed_commit``), and optional ``list_limit`` and
-``sync_state_dir``. A principal grant is exactly ``principal_id``, ``agent``,
-``deployment`` and ``workspace``. Credentials are not configuration fields.
+``sync_state_dir``. For the shipped HTTP CLI, ``expose_sync_history: true`` in
+this JSON enables ``source_sync_history`` and requires ``sync_state_dir`` and
+an existing maintainer lock for each history read. A principal grant is exactly
+``principal_id``, ``agent``, ``deployment`` and ``workspace``. Credentials are
+not configuration fields.
 Sync requires a private persistent state directory shared by its maintainer
 processes. Retry an interrupted sync with the original configuration; it replays
 its recorded target. Advance ``indexed_commit`` to the confirmed receipt's target
@@ -243,10 +246,14 @@ class OpenSearchDocumentRuntime:
         namespace = _text(namespace, "namespace", 128)
         workspace = _text(workspace, "workspace", 128)
         self.scope = namespace, workspace
-        _fields(config, ("repositories", "sources"), ("list_limit", "sync_state_dir", "expose_sync_status"))
+        _fields(config, ("repositories", "sources"),
+                ("list_limit", "sync_state_dir", "expose_sync_status", "expose_sync_history"))
         self.expose_sync_status = config.get("expose_sync_status", False)
         if type(self.expose_sync_status) is not bool or (self.expose_sync_status and "sync_state_dir" not in config):
             raise ValueError("expose_sync_status must be boolean and requires sync_state_dir when enabled")
+        self.expose_sync_history = config.get("expose_sync_history", False)
+        if type(self.expose_sync_history) is not bool or (self.expose_sync_history and "sync_state_dir" not in config):
+            raise ValueError("expose_sync_history must be boolean and requires sync_state_dir when enabled")
         self._sync_state_dir = None
         if "sync_state_dir" in config:
             state_path = Path(_text(config["sync_state_dir"], "sync state directory", 4096))
@@ -414,7 +421,7 @@ class OpenSearchDocumentRuntime:
         return {"source_id": handle.source_id, **self._summary(document_id, rows[0]), "content": rows[0]["content"]}
 
     @contextmanager
-    def _locked_sync_journal(self, principal, source_id, *, checkpoint_history=False):
+    def _locked_sync_journal(self, principal, source_id, *, checkpoint_history=False, require_existing_lock=False):
         handle = self.resolve_source(principal, source_id)
         source = self._resolve_handle(principal, handle)
         if principal.role not in {"read-write", "admin"}:
@@ -425,7 +432,7 @@ class OpenSearchDocumentRuntime:
                 raise ValueError("source sync requires an operator sync_state_dir")
             binding = _hash(source.config_identity, source.authority._identity)
             with maintain_git_sync(self._sync_state_dir, source.authority.backend.index, binding,
-                                   history=checkpoint_history) as journal:
+                                   history=checkpoint_history, require_existing_lock=require_existing_lock) as journal:
                 yield source, journal, binding
 
     def read_sync_status(self, principal, source_id):
@@ -436,13 +443,15 @@ class OpenSearchDocumentRuntime:
             return {"source_id": source.handle.source_id,
                     "confirmed_target_commit": receipt.target if receipt is not None else None}
 
-    def read_sync_history(self, principal, source_id):
+    def read_sync_history(self, principal, source_id, *, require_existing_lock=False):
         """Return bounded verified plan receipts, not runs or live index contents.
 
         Trusted Python callers must pass a Principal authenticated by the native
         credential registry for this workspace, not one built from request data.
+        A read-only transport requires the maintainer's existing lock file.
         """
-        with self._locked_sync_journal(principal, source_id) as (source, journal, _):
+        with self._locked_sync_journal(principal, source_id,
+                                       require_existing_lock=require_existing_lock) as (source, journal, _):
             completed = journal.completed_history()
             source.authority.verify()
             return completed

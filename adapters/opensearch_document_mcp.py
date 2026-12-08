@@ -1,6 +1,7 @@
 """Registration contract for authenticated OpenSearch source/document MCP reads."""
 from __future__ import annotations
 
+from dataclasses import asdict
 from functools import partial, wraps
 from typing import Any
 
@@ -60,12 +61,12 @@ class OpenSearchDocumentMCPRegistration:
             raise PermissionError("source is not configured or granted")
         return principal, source, source_id
 
-    def register(self, server, *, invoke=None, read_sync_status=None):
-        """Register ``source_documents`` and ``source_document`` on an MCP server.
+    def register(self, server, *, invoke=None, read_sync_status=None, read_sync_history=None):
+        """Register current document reads and explicitly enabled Git sync reads.
 
         The authenticated principal is obtained per invocation, not captured at
-        registration. Both handlers authorize the configured source before the
-        ACL reader is called. The tool schemas intentionally expose no path, ref,
+        registration. Handlers authorize the configured source before calling
+        the reader. The tool schemas intentionally expose no path, ref,
         credential, principal, workspace, or ACL arguments.
         """
         def source_documents(source_id: str) -> dict[str, Any]:
@@ -101,12 +102,26 @@ class OpenSearchDocumentMCPRegistration:
                 return read_sync_status(principal, source_id)
 
             readers.append(source_sync_status)
-        return {reader.__name__: server.tool()(reader if invoke is None else wrap(reader, invoke))
-                for reader in readers}
+        tools = {reader.__name__: server.tool()(reader if invoke is None else wrap(reader, invoke))
+                 for reader in readers}
+        if read_sync_history is not None:
+            from mcp.types import ToolAnnotations
+
+            def source_sync_history(source_id: str) -> dict[str, Any]:
+                """Read retained confirmed Git sync plan receipts in order, not live document state."""
+                principal, _, source_id = self._authorized_source(source_id)
+                completed = read_sync_history(principal, source_id)
+                return {"source_id": source_id, "completed": [asdict(receipt) for receipt in completed]}
+
+            handler = source_sync_history if invoke is None else wrap(source_sync_history, invoke)
+            annotations = ToolAnnotations.model_validate({"readOnlyHint": True})
+            tools["source_sync_history"] = server.tool(annotations=annotations)(handler)
+        return tools
 
 
 def register_opensearch_document_tools(
-    server, *, resolve_source, read_documents, read_document, current_principal, invoke=None, read_sync_status=None
+    server, *, resolve_source, read_documents, read_document, current_principal, invoke=None,
+    read_sync_status=None, read_sync_history=None,
 ):
     """Explicit app/CLI integration hook for authenticated OpenSearch readers.
 
@@ -114,9 +129,10 @@ def register_opensearch_document_tools(
     this function with its own request-scoped ``current_principal`` resolver,
     source-grant resolver, and authoritative ACL readers. This module deliberately
     does not discover either surface, authenticate tokens itself, open SQLite, or
-    access OpenSearch directly. The supplied reader must perform current-state
-    filtering so withdrawn documents disappear on the next request.
+    access OpenSearch directly. The supplied document readers must perform current-state
+    filtering so withdrawn documents disappear on the next request. The optional
+    history reader must enforce the write-capable grant and exact journal binding.
     """
     return OpenSearchDocumentMCPRegistration(
         resolve_source, read_documents, read_document, current_principal
-    ).register(server, invoke=invoke, read_sync_status=read_sync_status)
+    ).register(server, invoke=invoke, read_sync_status=read_sync_status, read_sync_history=read_sync_history)
