@@ -1,0 +1,70 @@
+{
+  "schema_version": 1,
+  "scope_note": "Semantic resolution of the five same-name schema differences between the SQLite public MCP surface and the default OpenSearch authority surface. A difference is not a parity failure when it encodes an authority-specific safety contract that the typed client enforces; it is a failure when a caller can silently receive SQLite behavior or an unchecked response.",
+  "shared_schema_differences": [
+    {
+      "tool": "memory_correct",
+      "kind": "authority_required_optimistic_revision",
+      "public_contract": "id, content, source, optional t_valid and request_id",
+      "authority_contract": "adds required expected_revision",
+      "resolution": "The authority replaces a concrete document only when the caller's inspected revision still matches. SQLite correct() reads the current row inside its write transaction, so it needs no caller revision. The typed client requires expected_revision and the server returns a WriteConflict refusal on mismatch; it never retries or falls back.",
+      "client_method": "AuthorityClient.correct",
+      "evidence": [
+        "palimpsest/opensearch_authority.py:OpenSearchAuthority.correct",
+        "adapters/opensearch_authority_mcp.py:memory_correct",
+        "palimpsest/authority_client.py:AuthorityClient.correct"
+      ]
+    },
+    {
+      "tool": "memory_forget",
+      "kind": "authority_required_optimistic_revision",
+      "public_contract": "id, optional request_id replay identity",
+      "authority_contract": "id, required expected_revision, no request_id",
+      "resolution": "The authority tombstone is bound to the inspected revision so a concurrent correction cannot be forgotten under an older handle; the server requires expected_revision. Authority forget has no request-id replay surface; a retry must inspect the tombstoned record instead. The typed client exposes only the revision-guarded form, so a caller cannot obtain unguarded delete behavior.",
+      "client_method": "AuthorityClient.forget",
+      "evidence": [
+        "palimpsest/opensearch_authority.py:OpenSearchAuthority.forget",
+        "adapters/opensearch_authority_mcp.py:memory_forget",
+        "palimpsest/authority_client.py:AuthorityClient.forget"
+      ]
+    },
+    {
+      "tool": "memory_set_retention",
+      "kind": "authority_revision_guard_and_field_rename",
+      "public_contract": "fact_id, expires_at, policy=delete",
+      "authority_contract": "id, expires_at, required expected_revision, no policy",
+      "resolution": "The authority names the record id and guards the expiry write with the inspected revision. It has one retention mechanism, expiry tombstones; the SQLite delete policy has no authority equivalent. The typed client maps ident to id, requires expected_revision, and does not send policy, so an unsupported policy never becomes a silent SQLite delete.",
+      "client_method": "AuthorityClient.set_retention",
+      "evidence": [
+        "palimpsest/opensearch_authority.py:OpenSearchAuthority.set_retention",
+        "adapters/opensearch_authority_mcp.py:memory_set_retention",
+        "palimpsest/authority_client.py:AuthorityClient.set_retention"
+      ]
+    },
+    {
+      "tool": "memory_retention_preview",
+      "kind": "backend_specific_policy_version",
+      "public_contract": "policy_version default retention-purge-v1",
+      "authority_contract": "policy_version default opensearch-retention-v1",
+      "resolution": "Policy versions name backend-specific preview/execute contracts. The authority validates its version and refuses any other value before selecting candidates, so a SQLite preview hash can never be replayed against OpenSearch. The typed client always sends the authority version returned by the server.",
+      "client_method": "AuthorityClient.retention_preview",
+      "evidence": [
+        "palimpsest/opensearch_authority.py:OpenSearchAuthority.retention_preview",
+        "adapters/opensearch_authority_mcp.py:memory_retention_preview"
+      ]
+    },
+    {
+      "tool": "memory_search_hybrid",
+      "kind": "authority_narrowed_control_surface",
+      "public_contract": "limit <= 1000 plus expansion, typo, normalization, diversity, relationship and subject controls",
+      "authority_contract": "limit <= 20 plus only validated relationship, typo, temporal and prefetch controls",
+      "resolution": "The authority registers only controls it can enforce against the authoritative document. Unsupported policies are absent from the schema and fail tool validation rather than being ignored. Relationship and typo recall are separate typed client methods that require the server's per-response mode confirmation; ordinary search never widens candidates through an unimplemented policy.",
+      "client_method": "AuthorityClient.search_hybrid",
+      "evidence": [
+        "adapters/opensearch_authority_mcp.py:search_hybrid",
+        "palimpsest/authority_client.py:AuthorityClient.search_hybrid",
+        "palimpsest/authority_client.py:AuthorityClient.search_relationships"
+      ]
+    }
+  ]
+}

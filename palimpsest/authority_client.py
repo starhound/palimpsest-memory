@@ -198,10 +198,52 @@ class SourceSyncHistory(TypedDict):
 
 _READ_TOOLS = frozenset({'memory_health', 'memory_usage', 'memory_search_hybrid',
                          'memory_browse', 'memory_inspect', 'memory_correction_history',
-                         'memory_retention_preview', 'memory_retention_receipt'})
+                         'memory_retention_preview', 'memory_retention_receipt',
+                         'memory_audit_verify', 'memory_conflict_explain',
+                         'memory_attribution_receipt',
+                         'memory_attribution_feedback_receipt',
+                         'memory_evidence_list', 'source_document', 'source_documents'})
 _WRITE_TOOLS = frozenset({'memory_remember', 'memory_correct', 'memory_forget',
                           'memory_set_retention', 'memory_retention_execute',
-                          'memory_bsc_put_association', 'memory_bsc_put_sequence'})
+                          'memory_bsc_put_association', 'memory_bsc_put_sequence',
+                          'memory_audit_checkpoint', 'memory_evidence_verify',
+                          'memory_attribution_feedback',
+                          'candidate_inspect', 'candidate_list', 'candidate_approve',
+                          'candidate_reject', 'candidate_recover',
+                          'capture_consent_inspect', 'capture_consent_history',
+                          'capture_consent_set'})
+# Authority tools without a typed client method. Each needs a principal-bound
+# source binding, an admin credential, or the confirmed gateway capture
+# consumer; a generic retry helper would weaken those contracts.
+RAW_ONLY_AUTHORITY_TOOLS = frozenset({
+    'candidate_capture', 'candidate_capture_automatic',
+    'credential_create', 'credential_list', 'credential_revoke', 'credential_rotate',
+    'memory_document', 'memory_doc_sync',
+    'memory_evidence_append', 'memory_evidence_read', 'memory_evidence_revalidate',
+    'memory_evidence_review', 'memory_evidence_close',
+})
+# Every other registered authority tool has one typed method below. The set is
+# asserted against the live registration inventory so a new tool cannot appear
+# without either a method or an explicit raw-only reason.
+TYPED_AUTHORITY_TOOLS = frozenset({
+    'candidate_approve', 'candidate_inspect', 'candidate_list', 'candidate_recover',
+    'candidate_reject', 'capture_consent_history', 'capture_consent_inspect',
+    'capture_consent_set', 'memory_attribution_feedback',
+    'memory_attribution_feedback_receipt', 'memory_attribution_receipt',
+    'memory_attribution_revision', 'memory_audit_checkpoint', 'memory_audit_verify',
+    'memory_browse', 'memory_bsc_association_recall', 'memory_bsc_project_source',
+    'memory_bsc_put_association', 'memory_bsc_put_sequence',
+    'memory_bsc_query_association', 'memory_bsc_query_sequence',
+    'memory_bsc_sequence_recall', 'memory_conflict_explain', 'memory_conflict_review',
+    'memory_correct', 'memory_correction_history', 'memory_evidence_list',
+    'memory_evidence_verify', 'memory_forget', 'memory_health', 'memory_inspect',
+    'memory_remember', 'memory_retention_execute', 'memory_retention_preview',
+    'memory_retention_receipt', 'memory_retrieve_with_attribution',
+    'memory_search_hybrid', 'memory_search_hybrid_page',
+    'memory_select_correction_edge', 'memory_select_retained_revision',
+    'memory_set_retention', 'memory_usage', 'source_document', 'source_documents',
+    'source_sync_history', 'source_sync_status',
+})
 _MAX_RESPONSE_BYTES = 1_048_576
 # Wire bounds for the shipped confirmed Git journal receipt contract.
 _MAX_SYNC_RECEIPTS = 4
@@ -615,6 +657,192 @@ class AuthorityClient:
                 raise AuthorityClientError('Authority returned invalid conflict review results.')
             seen.add(pair)
         return rows
+
+    def audit_verify(self, *, checkpoint: dict | None = None) -> dict:
+        """Verify the scoped audit chain; a checkpoint is anchored by server trust."""
+        result = self.call('memory_audit_verify', {} if checkpoint is None else {'checkpoint': checkpoint})
+        if (not isinstance(result, dict) or result.get('valid') not in (True, False)
+                or type(result.get('event_count')) is not int):
+            raise AuthorityClientError('Authority returned invalid audit verification.')
+        return result
+
+    def audit_checkpoint(self) -> dict:
+        """Sign the scoped audit head with the server-owned admin key."""
+        result = self.call('memory_audit_checkpoint', {})
+        if not isinstance(result, dict) or 'payload' not in result or 'signature' not in result:
+            raise AuthorityClientError('Authority returned invalid audit checkpoint.')
+        return result
+
+    def conflict_explain(self, left: str, right: str) -> dict:
+        """Compare two exact scoped claims; the authority never selects a winner."""
+        if not _matches(_MEMORY_ID, left) or not _matches(_MEMORY_ID, right) or left == right:
+            raise ValueError('two distinct memory IDs are required')
+        result = self.call('memory_conflict_explain', {'left': left, 'right': right})
+        if (not isinstance(result, dict) or result.get('decision') != 'abstain'
+                or result.get('automatic_selection') is not False):
+            raise AuthorityClientError('Authority returned an invalid conflict explanation.')
+        return result
+
+    def attribution_receipt(self, attribution_id: str) -> dict:
+        """Read an owned attribution receipt without query or evidence content."""
+        if not _matches(_SYNC_DIGEST, attribution_id):
+            raise ValueError('invalid attribution id')
+        result = self.call('memory_attribution_receipt', {'attribution_id': attribution_id})
+        if not isinstance(result, dict) or result.get('id') != attribution_id:
+            raise AuthorityClientError('Authority returned an invalid attribution receipt.')
+        return result
+
+    def attribution_feedback(self, attribution_id: str, *, usefulness: float | None = None,
+                             factuality: float | None = None, note: str = '',
+                             request_id: str | None = None) -> dict:
+        """Record writer-scoped feedback for one owned attribution receipt."""
+        if not _matches(_SYNC_DIGEST, attribution_id):
+            raise ValueError('invalid attribution id')
+        for value, name in ((usefulness, 'usefulness'), (factuality, 'factuality')):
+            if value is not None and (type(value) not in (int, float) or not 0 <= value <= 1):
+                raise ValueError(f'{name} must be between 0 and 1')
+        if not isinstance(note, str) or not isinstance(request_id, (str, type(None))):
+            raise ValueError('invalid feedback arguments')
+        result = self.call('memory_attribution_feedback', {
+            'attribution_id': attribution_id, 'usefulness': usefulness,
+            'factuality': factuality, 'note': note, 'request_id': request_id,
+        })
+        if (not isinstance(result, dict) or result.get('attribution_id') != attribution_id
+                or not isinstance(result.get('id'), str) or not result['id']):
+            raise AuthorityClientError('Authority returned an invalid feedback receipt.')
+        return result
+
+    def attribution_feedback_receipt(self, attribution_id: str, feedback_id: str) -> dict:
+        """Read metadata for one owned attribution feedback receipt."""
+        if not _matches(_SYNC_DIGEST, attribution_id) or not isinstance(feedback_id, str) or not feedback_id:
+            raise ValueError('invalid attribution feedback selector')
+        result = self.call('memory_attribution_feedback_receipt', {
+            'attribution_id': attribution_id, 'feedback_id': feedback_id,
+        })
+        if (not isinstance(result, dict) or result.get('id') != feedback_id
+                or result.get('attribution_id') != attribution_id):
+            raise AuthorityClientError('Authority returned an invalid feedback receipt.')
+        return result
+
+    def evidence_list(self, *, limit: int = 50, after: str | None = None,
+                      include_ineligible: bool = False) -> dict:
+        """List scoped evidence metadata; bodies and source locators stay withheld."""
+        if type(limit) is not int or not 1 <= limit <= 500 or type(include_ineligible) is not bool:
+            raise ValueError('invalid evidence list arguments')
+        if after is not None and (not isinstance(after, str) or not after):
+            raise ValueError('invalid evidence cursor')
+        result = self.call('memory_evidence_list', {
+            'limit': limit, 'after': after, 'include_ineligible': include_ineligible,
+        })
+        if (not isinstance(result, dict) or not isinstance(result.get('results'), list)
+                or result.get('content_included') is not False):
+            raise AuthorityClientError('Authority returned an invalid evidence list.')
+        return result
+
+    def evidence_verify(self) -> dict:
+        """Verify scoped evidence records without returning their bodies."""
+        result = self.call('memory_evidence_verify', {})
+        if not isinstance(result, dict):
+            raise AuthorityClientError('Authority returned an invalid evidence verification.')
+        return result
+
+    def candidate_inspect(self, candidate_id: str) -> dict:
+        """Inspect one candidate; content requires the write credential."""
+        if not isinstance(candidate_id, str) or not candidate_id:
+            raise ValueError('invalid candidate id')
+        return self.call('candidate_inspect', {'candidate_id': candidate_id})
+
+    def candidate_list(self, *, state: str = 'pending', limit: int = 20,
+                       after: str | None = None) -> dict:
+        """List candidate metadata without plaintext under the write credential."""
+        if state not in ('pending', 'approved', 'rejected', 'failed', 'expired'):
+            raise ValueError('invalid candidate state')
+        if type(limit) is not int or not 1 <= limit <= 50:
+            raise ValueError('candidate limit must be between 1 and 50')
+        return self.call('candidate_list', {'state': state, 'limit': limit, 'after': after})
+
+    def candidate_approve(self, candidate_id: str, confirmed_content_sha256: str,
+                          *, request_id: str) -> dict:
+        """Approve only the exact content confirmed by its SHA-256 digest."""
+        if not isinstance(candidate_id, str) or not candidate_id:
+            raise ValueError('invalid candidate id')
+        if not _matches(_SYNC_DIGEST, confirmed_content_sha256):
+            raise ValueError('invalid confirmed content digest')
+        if not isinstance(request_id, str) or not request_id:
+            raise ValueError('request_id is required')
+        return self.call('candidate_approve', {
+            'candidate_id': candidate_id,
+            'confirmed_content_sha256': confirmed_content_sha256,
+            'request_id': request_id,
+        })
+
+    def candidate_reject(self, candidate_id: str, *, request_id: str) -> dict:
+        """Reject one pending candidate without promoting it into recall."""
+        if not isinstance(candidate_id, str) or not candidate_id:
+            raise ValueError('invalid candidate id')
+        if not isinstance(request_id, str) or not request_id:
+            raise ValueError('request_id is required')
+        return self.call('candidate_reject', {'candidate_id': candidate_id, 'request_id': request_id})
+
+    def candidate_recover(self, candidate_id: str, confirmed_content_sha256: str,
+                          *, request_id: str) -> dict:
+        """Resume an uncertain promotion using its original review request id."""
+        if not isinstance(candidate_id, str) or not candidate_id:
+            raise ValueError('invalid candidate id')
+        if not _matches(_SYNC_DIGEST, confirmed_content_sha256):
+            raise ValueError('invalid confirmed content digest')
+        if not isinstance(request_id, str) or not request_id:
+            raise ValueError('request_id is required')
+        return self.call('candidate_recover', {
+            'candidate_id': candidate_id,
+            'confirmed_content_sha256': confirmed_content_sha256,
+            'request_id': request_id,
+        })
+
+    def capture_consent_inspect(self) -> dict:
+        """Inspect capture policy for the configured reviewer identity."""
+        return self.call('capture_consent_inspect', {})
+
+    def capture_consent_history(self, *, limit: int = 50) -> dict:
+        """Read append-only capture consent receipts without source content."""
+        if type(limit) is not int or not 1 <= limit <= 500:
+            raise ValueError('consent history limit must be between 1 and 500')
+        return self.call('capture_consent_history', {'limit': limit})
+
+    def capture_consent_set(self, *, state: str, denied_categories: list[str],
+                            retention: str, existing_history: str, source: str,
+                            expected_version: int) -> dict:
+        """Replace capture policy with an optimistic version check."""
+        if state not in ('active', 'paused', 'revoked'):
+            raise ValueError('invalid consent state')
+        if retention not in ('durable', 'no_capture'):
+            raise ValueError('invalid retention mode')
+        if existing_history not in ('retain', 'separate_erasure'):
+            raise ValueError('invalid existing history mode')
+        if type(expected_version) is not int or expected_version < 0:
+            raise ValueError('invalid expected version')
+        return self.call('capture_consent_set', {
+            'state': state, 'denied_categories': list(denied_categories),
+            'retention': retention, 'existing_history': existing_history,
+            'source': source, 'expected_version': expected_version,
+        })
+
+    def source_documents(self, source_id: str) -> dict:
+        """List current, visible documents for one authorized source."""
+        if not isinstance(source_id, str) or not source_id:
+            raise ValueError('invalid source id')
+        result = self.call('source_documents', {'source_id': source_id})
+        if not isinstance(result, dict) or not isinstance(result.get('documents'), list):
+            raise AuthorityClientError('Authority returned an invalid document list.')
+        return result
+
+    def source_document(self, source_id: str, document_id: str) -> dict:
+        """Read one current document after source and document ACL checks."""
+        if not isinstance(source_id, str) or not source_id:
+            raise ValueError('invalid source id')
+        if not isinstance(document_id, str) or not document_id:
+            raise ValueError('invalid document id')
+        return self.call('source_document', {'source_id': source_id, 'document_id': document_id})
 
     def bsc_association_recall(self, subject: str, relation: str, *, limit: int = 5,
                                prefetch: bool = False) -> dict:

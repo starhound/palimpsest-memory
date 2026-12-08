@@ -634,6 +634,107 @@ through turn capture. Attaching an MCP client alone does not install the Hermes
 provider or enable capture. See the Hermes integration's setup instructions for
 scope, credentials, and workflow limits.
 
+### Public-only operation classification
+
+The registration inventory reports 157 public MCP tools that have no same-name
+authority registration. A name difference is not a missing capability: the
+authority registers several operations without the public `memory_` prefix, and
+several public operations map to a deliberately different authority contract.
+[`contracts/ac4_surface_classification.json`](https://github.com/starhound/palimpsest-memory/blob/feat/opensearch-sqlite-parity/contracts/ac4_surface_classification.json)
+therefore traces every one of the 157 registrations to its canonical operation,
+dispatch owner, defining handler and source line, SQLite tables or process
+state, and either the authority tool that covers it or the evidence-backed
+non-goal subsystem. Regenerate or verify it with:
+
+```bash
+python scripts/ac4_surface_classification.py --check
+```
+
+The contract is enforced by `tests/test_ac4_surface_classification.py`; a stale
+contract, an untraced handler, or a registration without a verdict fails the
+suite. The current classifications are:
+
+| Class | Registrations | Meaning |
+| --- | --- | --- |
+| `authority_equivalent` | 17 | Same canonical operation on the authority surface, sometimes under a different MCP tool name; selected only when the authority server runs |
+| `authority_conditional` | 2 | Implemented only when `memory_documents` is configured (`memory_document`, `memory_doc_sync`) |
+| `authority_substitute` | 5 | The user intent is served by a different, bounded authority contract: `search` -> `memory_search_hybrid`, `search_page` -> `memory_search_hybrid_page`, `retrieval_attribution` -> `memory_retrieve_with_attribution`, `ingest_turn` and `candidate_enqueue` -> `candidate_capture` |
+| `local_subsystem_non_goal` | 133 | The handler owns SQLite-only state or local process state with no authority service; listed by subsystem below |
+
+The 133 non-goal registrations resolve to eleven traced subsystems: code index
+(`code_*` tables), research layer (clarifications, episodes, learning,
+consolidation), improvements layer (prospective memory, intent routing,
+usefulness ledgers), local sessions and pins, working memory, preference
+lifecycle, memory lifecycle/trust/rehearsal/staleness/entity identity/filtered
+audit, SQLite BSC projection bookkeeping, the candidate review workflow
+(batch proposal, duplicate groups, explanation, retry, reviewer approval),
+source connectors (registration, ACL, Git refresh, upload preview), local
+Service/admin features, and the compound canary status tool. These are not
+advertised on any OpenSearch service or client surface. Excluding them is an
+explicit scope decision, not a claim that SQLite and OpenSearch behave
+identically.
+
+The authority server never constructs a SQLite `Store`
+(`tests/test_opensearch_authority_mcp.py::test_authenticated_crud_is_sqlite_free_and_fail_closed`
+patches `sqlite3.connect` to fail), so a non-goal cannot silently execute
+SQLite work in authority mode; the operation is simply absent or refused.
+
+### Same-name schema differences
+
+Five shared tool names have different input schemas. They are resolved
+semantically, not by copying one schema over the other, in
+[`contracts/ac4_shared_schema_semantics.json`](https://github.com/starhound/palimpsest-memory/blob/feat/opensearch-sqlite-parity/contracts/ac4_shared_schema_semantics.json):
+
+- `memory_correct`, `memory_forget` and `memory_set_retention` require
+  `expected_revision` on the authority so a concurrent correction cannot be
+  overwritten or forgotten under a stale handle. SQLite reads the current row
+  inside its transaction; its public schema stays unchanged. The typed client
+  exposes only the revision-guarded form.
+- `memory_retention_preview` uses backend-specific policy version strings. The
+  authority validates `opensearch-retention-v1` and refuses any other value
+  before selecting candidates, so a SQLite preview hash cannot be replayed.
+- `memory_search_hybrid` exposes a validated subset of controls (limit <= 20,
+  relationship, typo, temporal and prefetch). Policies the authority cannot
+  enforce are absent and fail tool validation instead of being ignored.
+  `AuthorityClient.search_relationships()` and `search_typos()` require the
+  server's per-response mode confirmation.
+
+Two further differences appear only with opt-in subsystems. The authority
+`memory_audit_verify` does not accept a caller-supplied `public_key`; trust is
+fixed by server configuration. `memory_evidence_append` requires the exact
+`id`, `source_id`, `source_hash`, `source_version` and `request_id` so evidence
+is bound to the current authoritative revision instead of caller-asserted
+provenance. Both are listed in the opt-in inventory report.
+
+The typed client covers every registered authority tool except eleven
+explicitly raw-only operations that need an admin credential, a
+principal-bound source binding, or the confirmed gateway capture consumer
+(`palimpsest/authority_client.py:RAW_ONLY_AUTHORITY_TOOLS`), plus the two
+conditional Hermes document tools. A registration that is neither typed nor
+declared raw-only fails the suite.
+
+### First missing upstream Hermes capture contract
+
+The repository-side gateway consumer exists (`GatewayTurnCapture` in
+`integrations/hermes/authority.py`, default off per profile) and refuses
+malformed or unconsented completions. It cannot be invoked through the pinned
+Hermes host because the host has no receipt-bearing committed-turn hook. Exact
+source evidence at Hermes `a428f5344f777ccafe389c79d5b09384abef1437`:
+
+| Host path | Observed contract |
+| --- | --- |
+| `agent/memory_manager.py:486-519` | `sync_all` submits `provider.sync_turn` to a background worker and returns no durable receipt; a caller cannot distinguish committed, failed or still-pending capture |
+| `agent/conversation_loop.py:1380-1394` | `_notify_context_engine_turn_complete` calls `on_turn_complete` fail-open with copied messages; delivery is not bound to a capture receipt |
+| `gateway/run_inbound_hooks.py:63` | `post_gateway_admission` is offered once at ingress, before the turn commits |
+| `gateway/stream_consumer_transport.py:494-525` | Telegram `_first_send` treats transport success as completion and never checks a capture receipt |
+
+The required upstream addition is a committed-turn hook that returns a durable
+receipt binding the exact original user input, profile/scope/admission, the full
+accepted assistant completion, idempotent replay identity, and
+revocation/generation fencing, with final delivery gated on that receipt. Until
+then, automatic Hermes capture is an open AC4 facet and this page does not claim
+capture parity.
+
 ### Exact audit revision metadata
 
 Add `--authority-exact-revision-metadata` when serving MCP with

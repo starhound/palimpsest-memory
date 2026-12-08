@@ -1,0 +1,3508 @@
+{
+  "authority_conditional_options": [
+    "doc_sync",
+    "document"
+  ],
+  "operations": [
+    {
+      "authority_tools": [
+        "memory_audit_checkpoint"
+      ],
+      "authority_via": "opt_in",
+      "canonical": "audit_checkpoint",
+      "classification": "authority_equivalent",
+      "handler": "Store.audit_checkpoint",
+      "handler_line": 3056,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "memory_audit_checkpoint"
+      ],
+      "owner": "store",
+      "reason": "The authority surface registers the same canonical operation under the same MCP name; no SQLite dispatch is selected when the authority server is used.",
+      "registry_handler": "audit_checkpoint",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": null,
+      "tables": []
+    },
+    {
+      "authority_tools": [
+        "memory_audit_verify"
+      ],
+      "authority_via": "opt_in",
+      "canonical": "audit_verify",
+      "classification": "authority_equivalent",
+      "handler": "Store.audit_verify",
+      "handler_line": 3052,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "memory_audit_verify"
+      ],
+      "owner": "store",
+      "reason": "The authority surface registers the same canonical operation under the same MCP name; no SQLite dispatch is selected when the authority server is used.",
+      "registry_handler": "audit_verify",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": null,
+      "tables": []
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "belief_audit",
+      "classification": "local_subsystem_non_goal",
+      "handler": "Store.belief_audit",
+      "handler_line": 2603,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "memory_belief_audit"
+      ],
+      "owner": "store",
+      "reason": "These handlers own SQLite lifecycle, trust, rehearsal, staleness, entity-identity and filtered-audit tables. The documented authority bounded core excludes them; none is silently served by OpenSearch.",
+      "registry_handler": "belief_audit",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "SQLite memory lifecycle (trust/rehearsal/staleness/entities)",
+      "tables": [
+        "citations",
+        "episodes",
+        "fact_rehearsal",
+        "fact_rehearsal_events",
+        "fact_trust_events",
+        "memories"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "brain_map",
+      "classification": "local_subsystem_non_goal",
+      "handler": "palimpsest.brain_map.brain_map",
+      "handler_line": 20,
+      "handler_module": "palimpsest/brain_map.py",
+      "mcp_tools": [
+        "memory_brain_map"
+      ],
+      "owner": "service",
+      "reason": "The handler selects local process state, SQLite conflict events, admin settings, tracing or pure computation. The authority surface exposes no equivalent operation and does not fall back to SQLite.",
+      "registry_handler": "brain_map",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "local Service/admin features",
+      "tables": [
+        "memory_entities"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "bsc_invalidate_projection",
+      "classification": "local_subsystem_non_goal",
+      "handler": "Store.bsc_invalidate_projection",
+      "handler_line": 3931,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "memory_bsc_invalidate_projection"
+      ],
+      "owner": "store",
+      "reason": "These operations update the SQLite bsc_projections status/idempotency ledger. Authority BSC materializes typed OpenSearch documents from the current revision; it has no status column to invalidate/recover.",
+      "registry_handler": "bsc_invalidate_projection",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "SQLite BSC projection bookkeeping (bsc_projections)",
+      "tables": [
+        "bsc_projections"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "bsc_purge_expired",
+      "classification": "local_subsystem_non_goal",
+      "handler": "Store.bsc_purge_expired",
+      "handler_line": 3990,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "memory_bsc_purge_expired"
+      ],
+      "owner": "store",
+      "reason": "These operations update the SQLite bsc_projections status/idempotency ledger. Authority BSC materializes typed OpenSearch documents from the current revision; it has no status column to invalidate/recover.",
+      "registry_handler": "bsc_purge_expired",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "SQLite BSC projection bookkeeping (bsc_projections)",
+      "tables": []
+    },
+    {
+      "authority_tools": [
+        "memory_bsc_put_association"
+      ],
+      "authority_via": "opt_in",
+      "canonical": "bsc_put_association",
+      "classification": "authority_equivalent",
+      "handler": "Store.bsc_put_association",
+      "handler_line": 3739,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "memory_bsc_put_association"
+      ],
+      "owner": "store",
+      "reason": "The authority surface registers the same canonical operation under the same MCP name; no SQLite dispatch is selected when the authority server is used.",
+      "registry_handler": "bsc_put_association",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": null,
+      "tables": [
+        "bsc_projections"
+      ]
+    },
+    {
+      "authority_tools": [
+        "memory_bsc_put_sequence"
+      ],
+      "authority_via": "opt_in",
+      "canonical": "bsc_put_sequence",
+      "classification": "authority_equivalent",
+      "handler": "Store.bsc_put_sequence",
+      "handler_line": 3791,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "memory_bsc_put_sequence"
+      ],
+      "owner": "store",
+      "reason": "The authority surface registers the same canonical operation under the same MCP name; no SQLite dispatch is selected when the authority server is used.",
+      "registry_handler": "bsc_put_sequence",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": null,
+      "tables": [
+        "bsc_projections"
+      ]
+    },
+    {
+      "authority_tools": [
+        "memory_bsc_query_association"
+      ],
+      "authority_via": "opt_in",
+      "canonical": "bsc_query_association",
+      "classification": "authority_equivalent",
+      "handler": "Store.bsc_query_association",
+      "handler_line": 3859,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "memory_bsc_query_association"
+      ],
+      "owner": "store",
+      "reason": "The authority surface registers the same canonical operation under the same MCP name; no SQLite dispatch is selected when the authority server is used.",
+      "registry_handler": "bsc_query_association",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": null,
+      "tables": [
+        "bsc_projections"
+      ]
+    },
+    {
+      "authority_tools": [
+        "memory_bsc_query_sequence"
+      ],
+      "authority_via": "opt_in",
+      "canonical": "bsc_query_sequence",
+      "classification": "authority_equivalent",
+      "handler": "Store.bsc_query_sequence",
+      "handler_line": 3900,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "memory_bsc_query_sequence"
+      ],
+      "owner": "store",
+      "reason": "The authority surface registers the same canonical operation under the same MCP name; no SQLite dispatch is selected when the authority server is used.",
+      "registry_handler": "bsc_query_sequence",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": null,
+      "tables": [
+        "bsc_projections"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "bsc_rebuild",
+      "classification": "local_subsystem_non_goal",
+      "handler": "Store.bsc_rebuild",
+      "handler_line": 2031,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "memory_bsc_rebuild"
+      ],
+      "owner": "store",
+      "reason": "These operations update the SQLite bsc_projections status/idempotency ledger. Authority BSC materializes typed OpenSearch documents from the current revision; it has no status column to invalidate/recover.",
+      "registry_handler": "bsc_rebuild",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "SQLite BSC projection bookkeeping (bsc_projections)",
+      "tables": []
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "bsc_rebuild_projections",
+      "classification": "local_subsystem_non_goal",
+      "handler": "Store.bsc_rebuild_projections",
+      "handler_line": 4005,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "memory_bsc_rebuild_projections"
+      ],
+      "owner": "store",
+      "reason": "These operations update the SQLite bsc_projections status/idempotency ledger. Authority BSC materializes typed OpenSearch documents from the current revision; it has no status column to invalidate/recover.",
+      "registry_handler": "bsc_rebuild_projections",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "SQLite BSC projection bookkeeping (bsc_projections)",
+      "tables": [
+        "bsc_projections",
+        "memories"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "bsc_recover_projections",
+      "classification": "local_subsystem_non_goal",
+      "handler": "Store.bsc_recover_projections",
+      "handler_line": 3964,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "memory_bsc_recover_projections"
+      ],
+      "owner": "store",
+      "reason": "These operations update the SQLite bsc_projections status/idempotency ledger. Authority BSC materializes typed OpenSearch documents from the current revision; it has no status column to invalidate/recover.",
+      "registry_handler": "bsc_recover_projections",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "SQLite BSC projection bookkeeping (bsc_projections)",
+      "tables": [
+        "bsc_projections"
+      ]
+    },
+    {
+      "authority_tools": [
+        "candidate_approve"
+      ],
+      "authority_via": "opt_in",
+      "canonical": "candidate_approve",
+      "classification": "authority_equivalent",
+      "handler": "Store.candidate_approve",
+      "handler_line": 3588,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "semantic_candidate_approve"
+      ],
+      "owner": "service",
+      "reason": "The authority surface registers the same canonical operation under the authority MCP name(s) candidate_approve; no SQLite dispatch is selected when the authority server is used.",
+      "registry_handler": "candidate_approve",
+      "resolution": [
+        "alias"
+      ],
+      "subsystem": null,
+      "tables": [
+        "fires",
+        "promotion_events",
+        "semantic_candidates"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "candidate_duplicate_groups",
+      "classification": "local_subsystem_non_goal",
+      "handler": "Store.candidate_duplicate_groups",
+      "handler_line": 3443,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "memory_candidate_duplicate_groups"
+      ],
+      "owner": "store",
+      "reason": "Batch proposal, duplicate grouping, explanation, retry and reviewer approval are SQLite review-workflow operations; the authority candidate service exposes capture/inspect/list/approve/reject/recover.",
+      "registry_handler": "candidate_duplicate_groups",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "SQLite candidate review workflow (semantic_candidates/source_turns)",
+      "tables": []
+    },
+    {
+      "authority_tools": [
+        "candidate_capture"
+      ],
+      "authority_via": "substitute",
+      "canonical": "candidate_enqueue",
+      "classification": "authority_substitute",
+      "handler": "Store.candidate_enqueue",
+      "handler_line": 3552,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "semantic_candidate_enqueue"
+      ],
+      "owner": "store",
+      "reason": "Authority candidates are admitted from a captured turn, not from arbitrary content enqueue (adapters/opensearch_candidate_mcp.py:candidate_capture)",
+      "registry_handler": "candidate_enqueue",
+      "resolution": [
+        "alias"
+      ],
+      "subsystem": null,
+      "tables": [
+        "semantic_candidates"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "candidate_explain",
+      "classification": "local_subsystem_non_goal",
+      "handler": "Store.candidate_explain",
+      "handler_line": 3548,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "memory_candidate_explain"
+      ],
+      "owner": "store",
+      "reason": "Batch proposal, duplicate grouping, explanation, retry and reviewer approval are SQLite review-workflow operations; the authority candidate service exposes capture/inspect/list/approve/reject/recover.",
+      "registry_handler": "candidate_explain",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "SQLite candidate review workflow (semantic_candidates/source_turns)",
+      "tables": []
+    },
+    {
+      "authority_tools": [
+        "candidate_inspect"
+      ],
+      "authority_via": "opt_in",
+      "canonical": "candidate_inspect",
+      "classification": "authority_equivalent",
+      "handler": "Store.candidate_inspect",
+      "handler_line": 3582,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "semantic_candidate_inspect"
+      ],
+      "owner": "store",
+      "reason": "The authority surface registers the same canonical operation under the authority MCP name(s) candidate_inspect; no SQLite dispatch is selected when the authority server is used.",
+      "registry_handler": "candidate_inspect",
+      "resolution": [
+        "alias"
+      ],
+      "subsystem": null,
+      "tables": [
+        "semantic_candidates"
+      ]
+    },
+    {
+      "authority_tools": [
+        "candidate_list"
+      ],
+      "authority_via": "opt_in",
+      "canonical": "candidate_list",
+      "classification": "authority_equivalent",
+      "handler": "Store.candidate_list",
+      "handler_line": 3565,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "memory_candidate_list",
+        "semantic_candidate_list"
+      ],
+      "owner": "store",
+      "reason": "The authority surface registers the same canonical operation under the authority MCP name(s) candidate_list; no SQLite dispatch is selected when the authority server is used.",
+      "registry_handler": "candidate_list",
+      "resolution": [
+        "alias",
+        "direct"
+      ],
+      "subsystem": null,
+      "tables": [
+        "semantic_candidates",
+        "source_turn_receipts",
+        "source_turns"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "candidate_propose_batch",
+      "classification": "local_subsystem_non_goal",
+      "handler": "palimpsest.candidate_capture.propose_candidates",
+      "handler_line": 26,
+      "handler_module": "palimpsest/candidate_capture.py",
+      "mcp_tools": [
+        "candidate_propose_batch"
+      ],
+      "owner": "service",
+      "reason": "Batch proposal, duplicate grouping, explanation, retry and reviewer approval are SQLite review-workflow operations; the authority candidate service exposes capture/inspect/list/approve/reject/recover.",
+      "registry_handler": "candidate_propose_batch",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "SQLite candidate review workflow (semantic_candidates/source_turns)",
+      "tables": []
+    },
+    {
+      "authority_tools": [
+        "candidate_reject"
+      ],
+      "authority_via": "opt_in",
+      "canonical": "candidate_reject",
+      "classification": "authority_equivalent",
+      "handler": "Store.candidate_reject",
+      "handler_line": 3655,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "semantic_candidate_reject"
+      ],
+      "owner": "store",
+      "reason": "The authority surface registers the same canonical operation under the authority MCP name(s) candidate_reject; no SQLite dispatch is selected when the authority server is used.",
+      "registry_handler": "candidate_reject",
+      "resolution": [
+        "alias"
+      ],
+      "subsystem": null,
+      "tables": [
+        "semantic_candidates"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "candidate_retry",
+      "classification": "local_subsystem_non_goal",
+      "handler": "Store.candidate_retry",
+      "handler_line": 3698,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "semantic_candidate_retry"
+      ],
+      "owner": "store",
+      "reason": "Batch proposal, duplicate grouping, explanation, retry and reviewer approval are SQLite review-workflow operations; the authority candidate service exposes capture/inspect/list/approve/reject/recover.",
+      "registry_handler": "candidate_retry",
+      "resolution": [
+        "alias"
+      ],
+      "subsystem": "SQLite candidate review workflow (semantic_candidates/source_turns)",
+      "tables": [
+        "semantic_candidates"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "candidate_review_approve",
+      "classification": "local_subsystem_non_goal",
+      "handler": "Store.candidate_review_approve",
+      "handler_line": 3651,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "candidate_review_approve"
+      ],
+      "owner": "service",
+      "reason": "Batch proposal, duplicate grouping, explanation, retry and reviewer approval are SQLite review-workflow operations; the authority candidate service exposes capture/inspect/list/approve/reject/recover.",
+      "registry_handler": "candidate_review_approve",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "SQLite candidate review workflow (semantic_candidates/source_turns)",
+      "tables": []
+    },
+    {
+      "authority_tools": [
+        "capture_consent_history"
+      ],
+      "authority_via": "opt_in",
+      "canonical": "capture_consent_history",
+      "classification": "authority_equivalent",
+      "handler": "Store.capture_consent_history",
+      "handler_line": 3421,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "memory_capture_consent_history"
+      ],
+      "owner": "service",
+      "reason": "The authority surface registers the same canonical operation under the authority MCP name(s) capture_consent_history; no SQLite dispatch is selected when the authority server is used.",
+      "registry_handler": "capture_consent_history",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": null,
+      "tables": [
+        "capture_consent_events"
+      ]
+    },
+    {
+      "authority_tools": [
+        "capture_consent_inspect"
+      ],
+      "authority_via": "opt_in",
+      "canonical": "capture_consent_inspect",
+      "classification": "authority_equivalent",
+      "handler": "Store.capture_consent_inspect",
+      "handler_line": 3412,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "memory_capture_consent_inspect"
+      ],
+      "owner": "service",
+      "reason": "The authority surface registers the same canonical operation under the authority MCP name(s) capture_consent_inspect; no SQLite dispatch is selected when the authority server is used.",
+      "registry_handler": "capture_consent_inspect",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": null,
+      "tables": []
+    },
+    {
+      "authority_tools": [
+        "capture_consent_set"
+      ],
+      "authority_via": "opt_in",
+      "canonical": "capture_consent_set",
+      "classification": "authority_equivalent",
+      "handler": "Store.capture_consent_set",
+      "handler_line": 3417,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "memory_capture_consent_set"
+      ],
+      "owner": "service",
+      "reason": "The authority surface registers the same canonical operation under the authority MCP name(s) capture_consent_set; no SQLite dispatch is selected when the authority server is used.",
+      "registry_handler": "capture_consent_set",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": null,
+      "tables": []
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "clarification_answer",
+      "classification": "local_subsystem_non_goal",
+      "handler": "ResearchLayer.clarification_answer",
+      "handler_line": 327,
+      "handler_module": "palimpsest/research.py",
+      "mcp_tools": [
+        "memory_clarification_answer"
+      ],
+      "owner": "research",
+      "reason": "ResearchLayer owns local clarification, consolidation, learning and reconsolidation tables; the authority bounded core has no such service.",
+      "registry_handler": "clarification_answer",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "research layer (SQLite clarifications/episodes/learning tables)",
+      "tables": []
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "clarification_defer",
+      "classification": "local_subsystem_non_goal",
+      "handler": "ResearchLayer.clarification_defer",
+      "handler_line": 329,
+      "handler_module": "palimpsest/research.py",
+      "mcp_tools": [
+        "memory_clarification_defer"
+      ],
+      "owner": "research",
+      "reason": "ResearchLayer owns local clarification, consolidation, learning and reconsolidation tables; the authority bounded core has no such service.",
+      "registry_handler": "clarification_defer",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "research layer (SQLite clarifications/episodes/learning tables)",
+      "tables": []
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "clarification_reopen",
+      "classification": "local_subsystem_non_goal",
+      "handler": "ResearchLayer.clarification_reopen",
+      "handler_line": 330,
+      "handler_module": "palimpsest/research.py",
+      "mcp_tools": [
+        "memory_clarification_reopen"
+      ],
+      "owner": "research",
+      "reason": "ResearchLayer owns local clarification, consolidation, learning and reconsolidation tables; the authority bounded core has no such service.",
+      "registry_handler": "clarification_reopen",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "research layer (SQLite clarifications/episodes/learning tables)",
+      "tables": []
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "clarification_resolve",
+      "classification": "local_subsystem_non_goal",
+      "handler": "ResearchLayer.clarification_resolve",
+      "handler_line": 328,
+      "handler_module": "palimpsest/research.py",
+      "mcp_tools": [
+        "memory_clarification_resolve"
+      ],
+      "owner": "research",
+      "reason": "ResearchLayer owns local clarification, consolidation, learning and reconsolidation tables; the authority bounded core has no such service.",
+      "registry_handler": "clarification_resolve",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "research layer (SQLite clarifications/episodes/learning tables)",
+      "tables": []
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "clarifications",
+      "classification": "local_subsystem_non_goal",
+      "handler": "ResearchLayer.clarifications",
+      "handler_line": 272,
+      "handler_module": "palimpsest/research.py",
+      "mcp_tools": [
+        "memory_clarifications"
+      ],
+      "owner": "research",
+      "reason": "ResearchLayer owns local clarification, consolidation, learning and reconsolidation tables; the authority bounded core has no such service.",
+      "registry_handler": "clarifications",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "research layer (SQLite clarifications/episodes/learning tables)",
+      "tables": [
+        "clarifications"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "code_architecture_preview",
+      "classification": "local_subsystem_non_goal",
+      "handler": "CodeIndex.architecture_preview",
+      "handler_line": 1614,
+      "handler_module": "palimpsest/code_index.py",
+      "mcp_tools": [
+        "code_architecture_preview"
+      ],
+      "owner": "code_index",
+      "reason": "Handler is CodingTools/CodeIndex over the local code_* schema; no OpenSearch authority service owns repositories, symbols or edges.",
+      "registry_handler": "architecture_preview",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "code index (SQLite code_* tables)",
+      "tables": []
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "code_architecture_propose",
+      "classification": "local_subsystem_non_goal",
+      "handler": "CodeIndex.architecture_propose",
+      "handler_line": 1619,
+      "handler_module": "palimpsest/code_index.py",
+      "mcp_tools": [
+        "code_architecture_propose"
+      ],
+      "owner": "code_index",
+      "reason": "Handler is CodingTools/CodeIndex over the local code_* schema; no OpenSearch authority service owns repositories, symbols or edges.",
+      "registry_handler": "architecture_propose",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "code index (SQLite code_* tables)",
+      "tables": []
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "code_change_analysis",
+      "classification": "local_subsystem_non_goal",
+      "handler": "palimpsest.coding.CodingTools.change_analysis",
+      "handler_line": 588,
+      "handler_module": "palimpsest/coding.py",
+      "mcp_tools": [
+        "code_change_analysis"
+      ],
+      "owner": "service",
+      "reason": "Handler is CodingTools/CodeIndex over the local code_* schema; no OpenSearch authority service owns repositories, symbols or edges.",
+      "registry_handler": "code_change_analysis",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "code index (SQLite code_* tables)",
+      "tables": [
+        "code_edges",
+        "code_files",
+        "code_symbols"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "code_evidence",
+      "classification": "local_subsystem_non_goal",
+      "handler": "CodeIndex.evidence",
+      "handler_line": 2380,
+      "handler_module": "palimpsest/code_index.py",
+      "mcp_tools": [
+        "code_evidence"
+      ],
+      "owner": "code_index",
+      "reason": "Handler is CodingTools/CodeIndex over the local code_* schema; no OpenSearch authority service owns repositories, symbols or edges.",
+      "registry_handler": "evidence",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "code index (SQLite code_* tables)",
+      "tables": [
+        "code_edges",
+        "code_files",
+        "code_symbols"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "code_freshness",
+      "classification": "local_subsystem_non_goal",
+      "handler": "palimpsest.coding.CodingTools.freshness",
+      "handler_line": 33,
+      "handler_module": "palimpsest/coding.py",
+      "mcp_tools": [
+        "code_freshness"
+      ],
+      "owner": "service",
+      "reason": "Handler is CodingTools/CodeIndex over the local code_* schema; no OpenSearch authority service owns repositories, symbols or edges.",
+      "registry_handler": "code_freshness",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "code index (SQLite code_* tables)",
+      "tables": [
+        "code_files"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "code_graph_walk",
+      "classification": "local_subsystem_non_goal",
+      "handler": "CodeIndex.graph_walk",
+      "handler_line": 2323,
+      "handler_module": "palimpsest/code_index.py",
+      "mcp_tools": [
+        "code_graph_walk"
+      ],
+      "owner": "code_index",
+      "reason": "Handler is CodingTools/CodeIndex over the local code_* schema; no OpenSearch authority service owns repositories, symbols or edges.",
+      "registry_handler": "graph_walk",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "code index (SQLite code_* tables)",
+      "tables": [
+        "code_edges"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "code_impact",
+      "classification": "local_subsystem_non_goal",
+      "handler": "CodeIndex.impact",
+      "handler_line": 2333,
+      "handler_module": "palimpsest/code_index.py",
+      "mcp_tools": [
+        "code_impact"
+      ],
+      "owner": "code_index",
+      "reason": "Handler is CodingTools/CodeIndex over the local code_* schema; no OpenSearch authority service owns repositories, symbols or edges.",
+      "registry_handler": "impact",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "code index (SQLite code_* tables)",
+      "tables": []
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "code_incoming_calls",
+      "classification": "local_subsystem_non_goal",
+      "handler": "palimpsest.coding.CodingTools.incoming_calls",
+      "handler_line": 49,
+      "handler_module": "palimpsest/coding.py",
+      "mcp_tools": [
+        "code_incoming_calls"
+      ],
+      "owner": "service",
+      "reason": "Handler is CodingTools/CodeIndex over the local code_* schema; no OpenSearch authority service owns repositories, symbols or edges.",
+      "registry_handler": "code_incoming_calls",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "code index (SQLite code_* tables)",
+      "tables": [
+        "code_edges",
+        "code_files",
+        "code_symbols"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "code_index_repository",
+      "classification": "local_subsystem_non_goal",
+      "handler": "CodeIndex.index_repository",
+      "handler_line": 1573,
+      "handler_module": "palimpsest/code_index.py",
+      "mcp_tools": [
+        "code_index_repository"
+      ],
+      "owner": "code_index",
+      "reason": "Handler is CodingTools/CodeIndex over the local code_* schema; no OpenSearch authority service owns repositories, symbols or edges.",
+      "registry_handler": "index_repository",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "code index (SQLite code_* tables)",
+      "tables": []
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "code_index_status",
+      "classification": "local_subsystem_non_goal",
+      "handler": "CodeIndex.status",
+      "handler_line": 2166,
+      "handler_module": "palimpsest/code_index.py",
+      "mcp_tools": [
+        "code_index_status"
+      ],
+      "owner": "code_index",
+      "reason": "Handler is CodingTools/CodeIndex over the local code_* schema; no OpenSearch authority service owns repositories, symbols or edges.",
+      "registry_handler": "status",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "code index (SQLite code_* tables)",
+      "tables": [
+        "code_edges",
+        "code_files",
+        "code_repositories",
+        "code_symbols",
+        "code_upstream_backends"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "code_link_memory",
+      "classification": "local_subsystem_non_goal",
+      "handler": "CodeIndex.link_memory",
+      "handler_line": 2338,
+      "handler_module": "palimpsest/code_index.py",
+      "mcp_tools": [
+        "code_link_memory"
+      ],
+      "owner": "code_index",
+      "reason": "Handler is CodingTools/CodeIndex over the local code_* schema; no OpenSearch authority service owns repositories, symbols or edges.",
+      "registry_handler": "link_memory",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "code index (SQLite code_* tables)",
+      "tables": [
+        "code_files",
+        "code_memory_links"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "code_memory_links",
+      "classification": "local_subsystem_non_goal",
+      "handler": "CodeIndex.code_memory_links",
+      "handler_line": 2353,
+      "handler_module": "palimpsest/code_index.py",
+      "mcp_tools": [
+        "code_memory_links"
+      ],
+      "owner": "code_index",
+      "reason": "Handler is CodingTools/CodeIndex over the local code_* schema; no OpenSearch authority service owns repositories, symbols or edges.",
+      "registry_handler": "code_memory_links",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "code index (SQLite code_* tables)",
+      "tables": [
+        "code_memory_links"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "code_outgoing_dependencies",
+      "classification": "local_subsystem_non_goal",
+      "handler": "palimpsest.coding.CodingTools.outgoing_dependencies",
+      "handler_line": 230,
+      "handler_module": "palimpsest/coding.py",
+      "mcp_tools": [
+        "code_outgoing_dependencies"
+      ],
+      "owner": "service",
+      "reason": "Handler is CodingTools/CodeIndex over the local code_* schema; no OpenSearch authority service owns repositories, symbols or edges.",
+      "registry_handler": "code_outgoing_dependencies",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "code index (SQLite code_* tables)",
+      "tables": [
+        "code_edges",
+        "code_files",
+        "code_symbols"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "code_project_overview",
+      "classification": "local_subsystem_non_goal",
+      "handler": "palimpsest.project_overview.project_overview",
+      "handler_line": 167,
+      "handler_module": "palimpsest/project_overview.py",
+      "mcp_tools": [
+        "code_project_overview"
+      ],
+      "owner": "service",
+      "reason": "Handler is CodingTools/CodeIndex over the local code_* schema; no OpenSearch authority service owns repositories, symbols or edges.",
+      "registry_handler": "code_project_overview",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "code index (SQLite code_* tables)",
+      "tables": [
+        "code_edges",
+        "code_files",
+        "code_symbols",
+        "code_upstream_backends",
+        "individually"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "code_references",
+      "classification": "local_subsystem_non_goal",
+      "handler": "CodeIndex.references",
+      "handler_line": 2315,
+      "handler_module": "palimpsest/code_index.py",
+      "mcp_tools": [
+        "code_references"
+      ],
+      "owner": "code_index",
+      "reason": "Handler is CodingTools/CodeIndex over the local code_* schema; no OpenSearch authority service owns repositories, symbols or edges.",
+      "registry_handler": "references",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "code index (SQLite code_* tables)",
+      "tables": [
+        "code_edges",
+        "code_files"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "code_refresh",
+      "classification": "local_subsystem_non_goal",
+      "handler": "palimpsest.coding.CodingTools.refresh",
+      "handler_line": 41,
+      "handler_module": "palimpsest/coding.py",
+      "mcp_tools": [
+        "code_refresh"
+      ],
+      "owner": "service",
+      "reason": "Handler is CodingTools/CodeIndex over the local code_* schema; no OpenSearch authority service owns repositories, symbols or edges.",
+      "registry_handler": "code_refresh",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "code index (SQLite code_* tables)",
+      "tables": []
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "code_repository_unregister",
+      "classification": "local_subsystem_non_goal",
+      "handler": "palimpsest.code_index.CodeIndex.unregister_repository",
+      "handler_line": 1019,
+      "handler_module": "palimpsest/code_index.py",
+      "mcp_tools": [
+        "code_repository_unregister"
+      ],
+      "owner": "service",
+      "reason": "Handler is CodingTools/CodeIndex over the local code_* schema; no OpenSearch authority service owns repositories, symbols or edges.",
+      "registry_handler": "code_repository_unregister",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "code index (SQLite code_* tables)",
+      "tables": [
+        "code_context_documents",
+        "code_context_postings",
+        "code_edges",
+        "code_files",
+        "code_memory_links",
+        "code_repository_scopes",
+        "code_symbols",
+        "code_upstream_backends",
+        "code_upstream_symbols"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "code_repository_unregister_preview",
+      "classification": "local_subsystem_non_goal",
+      "handler": "CodeIndex.preview_unregister_repository",
+      "handler_line": 966,
+      "handler_module": "palimpsest/code_index.py",
+      "mcp_tools": [
+        "code_repository_unregister_preview"
+      ],
+      "owner": "code_index",
+      "reason": "Handler is CodingTools/CodeIndex over the local code_* schema; no OpenSearch authority service owns repositories, symbols or edges.",
+      "registry_handler": "preview_unregister_repository",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "code index (SQLite code_* tables)",
+      "tables": []
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "code_review_context",
+      "classification": "local_subsystem_non_goal",
+      "handler": "CodeIndex.review_context",
+      "handler_line": 2421,
+      "handler_module": "palimpsest/code_index.py",
+      "mcp_tools": [
+        "code_review_context"
+      ],
+      "owner": "code_index",
+      "reason": "Handler is CodingTools/CodeIndex over the local code_* schema; no OpenSearch authority service owns repositories, symbols or edges.",
+      "registry_handler": "review_context",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "code index (SQLite code_* tables)",
+      "tables": [
+        "code_files",
+        "code_symbols"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "code_revision_compare",
+      "classification": "local_subsystem_non_goal",
+      "handler": "CodeIndex.revision_compare",
+      "handler_line": 1604,
+      "handler_module": "palimpsest/code_index.py",
+      "mcp_tools": [
+        "code_revision_compare"
+      ],
+      "owner": "code_index",
+      "reason": "Handler is CodingTools/CodeIndex over the local code_* schema; no OpenSearch authority service owns repositories, symbols or edges.",
+      "registry_handler": "revision_compare",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "code index (SQLite code_* tables)",
+      "tables": []
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "code_revision_snapshots",
+      "classification": "local_subsystem_non_goal",
+      "handler": "CodeIndex.revision_snapshots",
+      "handler_line": 1598,
+      "handler_module": "palimpsest/code_index.py",
+      "mcp_tools": [
+        "code_revision_snapshots"
+      ],
+      "owner": "code_index",
+      "reason": "Handler is CodingTools/CodeIndex over the local code_* schema; no OpenSearch authority service owns repositories, symbols or edges.",
+      "registry_handler": "revision_snapshots",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "code index (SQLite code_* tables)",
+      "tables": []
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "code_scope_preview",
+      "classification": "local_subsystem_non_goal",
+      "handler": "CodeIndex.scope_preview",
+      "handler_line": 377,
+      "handler_module": "palimpsest/code_index.py",
+      "mcp_tools": [
+        "code_scope_preview"
+      ],
+      "owner": "code_index",
+      "reason": "Handler is CodingTools/CodeIndex over the local code_* schema; no OpenSearch authority service owns repositories, symbols or edges.",
+      "registry_handler": "scope_preview",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "code index (SQLite code_* tables)",
+      "tables": []
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "code_search",
+      "classification": "local_subsystem_non_goal",
+      "handler": "CodeIndex.search",
+      "handler_line": 2214,
+      "handler_module": "palimpsest/code_index.py",
+      "mcp_tools": [
+        "code_search"
+      ],
+      "owner": "code_index",
+      "reason": "Handler is CodingTools/CodeIndex over the local code_* schema; no OpenSearch authority service owns repositories, symbols or edges.",
+      "registry_handler": "search",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "code index (SQLite code_* tables)",
+      "tables": [
+        "code_files",
+        "code_repositories",
+        "code_symbols"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "code_symbol",
+      "classification": "local_subsystem_non_goal",
+      "handler": "CodeIndex.symbol",
+      "handler_line": 2311,
+      "handler_module": "palimpsest/code_index.py",
+      "mcp_tools": [
+        "code_symbol"
+      ],
+      "owner": "code_index",
+      "reason": "Handler is CodingTools/CodeIndex over the local code_* schema; no OpenSearch authority service owns repositories, symbols or edges.",
+      "registry_handler": "symbol",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "code index (SQLite code_* tables)",
+      "tables": [
+        "code_files",
+        "code_symbols"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "code_symbol_search",
+      "classification": "local_subsystem_non_goal",
+      "handler": "CodeIndex.symbol_search",
+      "handler_line": 2225,
+      "handler_module": "palimpsest/code_index.py",
+      "mcp_tools": [
+        "code_symbol_search"
+      ],
+      "owner": "code_index",
+      "reason": "Handler is CodingTools/CodeIndex over the local code_* schema; no OpenSearch authority service owns repositories, symbols or edges.",
+      "registry_handler": "symbol_search",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "code index (SQLite code_* tables)",
+      "tables": [
+        "code_files",
+        "code_repositories",
+        "code_repository_scopes",
+        "code_symbols",
+        "code_upstream_backends"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "code_task_context",
+      "classification": "local_subsystem_non_goal",
+      "handler": "palimpsest.coding.CodingTools.task_context",
+      "handler_line": 456,
+      "handler_module": "palimpsest/coding.py",
+      "mcp_tools": [
+        "code_task_context"
+      ],
+      "owner": "service",
+      "reason": "Handler is CodingTools/CodeIndex over the local code_* schema; no OpenSearch authority service owns repositories, symbols or edges.",
+      "registry_handler": "code_task_context",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "code index (SQLite code_* tables)",
+      "tables": [
+        "code_edges",
+        "code_files",
+        "code_memory_links",
+        "code_symbols"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "code_untracked_index",
+      "classification": "local_subsystem_non_goal",
+      "handler": "CodeIndex.index_untracked",
+      "handler_line": 1591,
+      "handler_module": "palimpsest/code_index.py",
+      "mcp_tools": [
+        "code_untracked_index"
+      ],
+      "owner": "code_index",
+      "reason": "Handler is CodingTools/CodeIndex over the local code_* schema; no OpenSearch authority service owns repositories, symbols or edges.",
+      "registry_handler": "index_untracked",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "code index (SQLite code_* tables)",
+      "tables": []
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "code_untracked_preview",
+      "classification": "local_subsystem_non_goal",
+      "handler": "CodeIndex.preview_untracked",
+      "handler_line": 1082,
+      "handler_module": "palimpsest/code_index.py",
+      "mcp_tools": [
+        "code_untracked_preview"
+      ],
+      "owner": "code_index",
+      "reason": "Handler is CodingTools/CodeIndex over the local code_* schema; no OpenSearch authority service owns repositories, symbols or edges.",
+      "registry_handler": "preview_untracked",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "code index (SQLite code_* tables)",
+      "tables": []
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "compound:memory_canary_status",
+      "classification": "local_subsystem_non_goal",
+      "handler": null,
+      "handler_line": null,
+      "handler_module": null,
+      "mcp_tools": [
+        "memory_canary_status"
+      ],
+      "owner": null,
+      "reason": "These handlers own SQLite lifecycle, trust, rehearsal, staleness, entity-identity and filtered-audit tables. The documented authority bounded core excludes them; none is silently served by OpenSearch.",
+      "registry_handler": null,
+      "resolution": [
+        "compound"
+      ],
+      "subsystem": "SQLite memory lifecycle (trust/rehearsal/staleness/entities)",
+      "tables": []
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "conflict_history",
+      "classification": "local_subsystem_non_goal",
+      "handler": "Store.conflict_history",
+      "handler_line": 3011,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "memory_conflict_history"
+      ],
+      "owner": "store",
+      "reason": "The handler selects local process state, SQLite conflict events, admin settings, tracing or pure computation. The authority surface exposes no equivalent operation and does not fall back to SQLite.",
+      "registry_handler": "conflict_history",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "local Service/admin features",
+      "tables": [
+        "conflict_events"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "conflict_resolve",
+      "classification": "local_subsystem_non_goal",
+      "handler": "Store.conflict_resolve",
+      "handler_line": 2951,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "memory_conflict_resolve"
+      ],
+      "owner": "store",
+      "reason": "The handler selects local process state, SQLite conflict events, admin settings, tracing or pure computation. The authority surface exposes no equivalent operation and does not fall back to SQLite.",
+      "registry_handler": "conflict_resolve",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "local Service/admin features",
+      "tables": [
+        "conflict_events",
+        "memories"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "consolidate",
+      "classification": "local_subsystem_non_goal",
+      "handler": "ResearchLayer.consolidate",
+      "handler_line": 78,
+      "handler_module": "palimpsest/research.py",
+      "mcp_tools": [
+        "memory_consolidate"
+      ],
+      "owner": "research",
+      "reason": "ResearchLayer owns local clarification, consolidation, learning and reconsolidation tables; the authority bounded core has no such service.",
+      "registry_handler": "consolidate",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "research layer (SQLite clarifications/episodes/learning tables)",
+      "tables": [
+        "gist_sources",
+        "gists",
+        "graph_edges"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "context_packet",
+      "classification": "local_subsystem_non_goal",
+      "handler": "MemoryImprovements.context_packet",
+      "handler_line": 384,
+      "handler_module": "palimpsest/improvements.py",
+      "mcp_tools": [
+        "memory_context_packet"
+      ],
+      "owner": "improvements",
+      "reason": "MemoryImprovements owns local prospective memory, intent routing and usefulness/learning ledgers; no authority operation selects it.",
+      "registry_handler": "context_packet",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "improvements layer (SQLite prospective/learning tables)",
+      "tables": []
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "correction_batch",
+      "classification": "local_subsystem_non_goal",
+      "handler": "palimpsest.explicit_corrections.batch_request",
+      "handler_line": 152,
+      "handler_module": "palimpsest/explicit_corrections.py",
+      "mcp_tools": [
+        "memory_correction_batch"
+      ],
+      "owner": "service",
+      "reason": "The handler selects local process state, SQLite conflict events, admin settings, tracing or pure computation. The authority surface exposes no equivalent operation and does not fall back to SQLite.",
+      "registry_handler": "correction_batch",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "local Service/admin features",
+      "tables": [
+        "an",
+        "source_turn_receipts",
+        "source_turns"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "correction_request",
+      "classification": "local_subsystem_non_goal",
+      "handler": "Store.correction_request",
+      "handler_line": 2213,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "memory_correction_request"
+      ],
+      "owner": "service",
+      "reason": "The handler selects local process state, SQLite conflict events, admin settings, tracing or pure computation. The authority surface exposes no equivalent operation and does not fall back to SQLite.",
+      "registry_handler": "correction_request",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "local Service/admin features",
+      "tables": []
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "decide",
+      "classification": "local_subsystem_non_goal",
+      "handler": "Store.decide",
+      "handler_line": 2538,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "memory_decide"
+      ],
+      "owner": "store",
+      "reason": "These handlers own SQLite lifecycle, trust, rehearsal, staleness, entity-identity and filtered-audit tables. The documented authority bounded core excludes them; none is silently served by OpenSearch.",
+      "registry_handler": "decide",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "SQLite memory lifecycle (trust/rehearsal/staleness/entities)",
+      "tables": [
+        "citations"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": "memory_documents",
+      "canonical": "doc_sync",
+      "classification": "authority_conditional",
+      "handler": "Store.doc_sync",
+      "handler_line": 3374,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "memory_doc_sync"
+      ],
+      "owner": "store",
+      "reason": "Hermes document CAS sync requires the memory_documents runtime (adapters/opensearch_authority_mcp.py:memory_doc_sync)",
+      "registry_handler": "doc_sync",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "memory_documents",
+      "tables": [
+        "documents",
+        "memories"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": "memory_documents",
+      "canonical": "document",
+      "classification": "authority_conditional",
+      "handler": "Store.document",
+      "handler_line": 3366,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "memory_document"
+      ],
+      "owner": "store",
+      "reason": "Hermes MEMORY.md/USER.md reads require the memory_documents runtime (adapters/opensearch_authority_mcp.py:memory_document)",
+      "registry_handler": "document",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "memory_documents",
+      "tables": [
+        "documents"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "embed_current_memories",
+      "classification": "local_subsystem_non_goal",
+      "handler": "palimpsest.research.ResearchLayer.embed_current_memories",
+      "handler_line": 365,
+      "handler_module": "palimpsest/research.py",
+      "mcp_tools": [
+        "memory_embed_current_memories"
+      ],
+      "owner": "service",
+      "reason": "The handler selects local process state, SQLite conflict events, admin settings, tracing or pure computation. The authority surface exposes no equivalent operation and does not fall back to SQLite.",
+      "registry_handler": "embed_current_memories",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "local Service/admin features",
+      "tables": [
+        "a",
+        "forget_cleanup_jobs",
+        "memories",
+        "retention",
+        "vector_materializations"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "embedding_search",
+      "classification": "local_subsystem_non_goal",
+      "handler": "ResearchLayer.embedding_search",
+      "handler_line": 338,
+      "handler_module": "palimpsest/observability.py",
+      "mcp_tools": [
+        "memory_embedding_search"
+      ],
+      "owner": "research",
+      "reason": "ResearchLayer owns local clarification, consolidation, learning and reconsolidation tables; the authority bounded core has no such service.",
+      "registry_handler": "embedding_search",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "research layer (SQLite clarifications/episodes/learning tables)",
+      "tables": []
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "engine_settings_read",
+      "classification": "local_subsystem_non_goal",
+      "handler": "palimpsest.admin_settings.EngineSettings.read",
+      "handler_line": 100,
+      "handler_module": "palimpsest/admin_settings.py",
+      "mcp_tools": [
+        "memory_engine_settings_read"
+      ],
+      "owner": "service",
+      "reason": "The handler selects local process state, SQLite conflict events, admin settings, tracing or pure computation. The authority surface exposes no equivalent operation and does not fall back to SQLite.",
+      "registry_handler": "engine_settings_read",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "local Service/admin features",
+      "tables": []
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "engine_settings_update",
+      "classification": "local_subsystem_non_goal",
+      "handler": "palimpsest.admin_settings.EngineSettings.update",
+      "handler_line": 107,
+      "handler_module": "palimpsest/admin_settings.py",
+      "mcp_tools": [
+        "memory_engine_settings_update"
+      ],
+      "owner": "service",
+      "reason": "The handler selects local process state, SQLite conflict events, admin settings, tracing or pure computation. The authority surface exposes no equivalent operation and does not fall back to SQLite.",
+      "registry_handler": "engine_settings_update",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "local Service/admin features",
+      "tables": []
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "enqueue_clarification",
+      "classification": "local_subsystem_non_goal",
+      "handler": "ResearchLayer.enqueue_clarification",
+      "handler_line": 244,
+      "handler_module": "palimpsest/research.py",
+      "mcp_tools": [
+        "memory_clarification"
+      ],
+      "owner": "research",
+      "reason": "ResearchLayer owns local clarification, consolidation, learning and reconsolidation tables; the authority bounded core has no such service.",
+      "registry_handler": "enqueue_clarification",
+      "resolution": [
+        "exception"
+      ],
+      "subsystem": "research layer (SQLite clarifications/episodes/learning tables)",
+      "tables": [
+        "clarification_links",
+        "clarifications"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "entity_facts",
+      "classification": "local_subsystem_non_goal",
+      "handler": "Store.entity_facts",
+      "handler_line": 2485,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "memory_entities"
+      ],
+      "owner": "store",
+      "reason": "These handlers own SQLite lifecycle, trust, rehearsal, staleness, entity-identity and filtered-audit tables. The documented authority bounded core excludes them; none is silently served by OpenSearch.",
+      "registry_handler": "entity_facts",
+      "resolution": [
+        "exception"
+      ],
+      "subsystem": "SQLite memory lifecycle (trust/rehearsal/staleness/entities)",
+      "tables": [
+        "memories",
+        "memory_entities"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "entity_identity_link",
+      "classification": "local_subsystem_non_goal",
+      "handler": "Store.entity_identity_link",
+      "handler_line": 2501,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "memory_entity_identity_link"
+      ],
+      "owner": "store",
+      "reason": "These handlers own SQLite lifecycle, trust, rehearsal, staleness, entity-identity and filtered-audit tables. The documented authority bounded core excludes them; none is silently served by OpenSearch.",
+      "registry_handler": "entity_identity_link",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "SQLite memory lifecycle (trust/rehearsal/staleness/entities)",
+      "tables": []
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "entity_identity_preview",
+      "classification": "local_subsystem_non_goal",
+      "handler": "Store.entity_identity_preview",
+      "handler_line": 2497,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "memory_entity_identity_preview"
+      ],
+      "owner": "store",
+      "reason": "These handlers own SQLite lifecycle, trust, rehearsal, staleness, entity-identity and filtered-audit tables. The documented authority bounded core excludes them; none is silently served by OpenSearch.",
+      "registry_handler": "entity_identity_preview",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "SQLite memory lifecycle (trust/rehearsal/staleness/entities)",
+      "tables": []
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "entity_identity_revoke",
+      "classification": "local_subsystem_non_goal",
+      "handler": "Store.entity_identity_revoke",
+      "handler_line": 2505,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "memory_entity_identity_revoke"
+      ],
+      "owner": "store",
+      "reason": "These handlers own SQLite lifecycle, trust, rehearsal, staleness, entity-identity and filtered-audit tables. The documented authority bounded core excludes them; none is silently served by OpenSearch.",
+      "registry_handler": "entity_identity_revoke",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "SQLite memory lifecycle (trust/rehearsal/staleness/entities)",
+      "tables": []
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "episode",
+      "classification": "local_subsystem_non_goal",
+      "handler": "Store.episode",
+      "handler_line": 2509,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "memory_episode"
+      ],
+      "owner": "store",
+      "reason": "These handlers own SQLite lifecycle, trust, rehearsal, staleness, entity-identity and filtered-audit tables. The documented authority bounded core excludes them; none is silently served by OpenSearch.",
+      "registry_handler": "episode",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "SQLite memory lifecycle (trust/rehearsal/staleness/entities)",
+      "tables": [
+        "episodes"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "episodes",
+      "classification": "local_subsystem_non_goal",
+      "handler": "Store.episodes",
+      "handler_line": 2522,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "memory_episodes"
+      ],
+      "owner": "store",
+      "reason": "These handlers own SQLite lifecycle, trust, rehearsal, staleness, entity-identity and filtered-audit tables. The documented authority bounded core excludes them; none is silently served by OpenSearch.",
+      "registry_handler": "episodes",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "SQLite memory lifecycle (trust/rehearsal/staleness/entities)",
+      "tables": [
+        "episodes"
+      ]
+    },
+    {
+      "authority_tools": [
+        "memory_evidence_append"
+      ],
+      "authority_via": "opt_in",
+      "canonical": "evidence_append",
+      "classification": "authority_equivalent",
+      "handler": "MemoryImprovements.evidence_append",
+      "handler_line": 112,
+      "handler_module": "palimpsest/improvements.py",
+      "mcp_tools": [
+        "memory_evidence_append"
+      ],
+      "owner": "improvements",
+      "reason": "The authority surface registers the same canonical operation under the same MCP name; no SQLite dispatch is selected when the authority server is used.",
+      "registry_handler": "evidence_append",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": null,
+      "tables": []
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "filtered_audit",
+      "classification": "local_subsystem_non_goal",
+      "handler": "Store.filtered_audit",
+      "handler_line": 3032,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "memory_filtered_audit"
+      ],
+      "owner": "store",
+      "reason": "These handlers own SQLite lifecycle, trust, rehearsal, staleness, entity-identity and filtered-audit tables. The documented authority bounded core excludes them; none is silently served by OpenSearch.",
+      "registry_handler": "filtered_audit",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "SQLite memory lifecycle (trust/rehearsal/staleness/entities)",
+      "tables": [
+        "memories"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "forget_cleanup_process",
+      "classification": "local_subsystem_non_goal",
+      "handler": "ResearchLayer.forget_cleanup_process",
+      "handler_line": 117,
+      "handler_module": "palimpsest/research.py",
+      "mcp_tools": [
+        "memory_forget_cleanup_process"
+      ],
+      "owner": "research",
+      "reason": "ResearchLayer owns local clarification, consolidation, learning and reconsolidation tables; the authority bounded core has no such service.",
+      "registry_handler": "forget_cleanup_process",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "research layer (SQLite clarifications/episodes/learning tables)",
+      "tables": [
+        "forget_cleanup_jobs",
+        "vector_materializations"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "freshness_scan",
+      "classification": "local_subsystem_non_goal",
+      "handler": "Store.freshness_scan",
+      "handler_line": 2805,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "memory_freshness_scan"
+      ],
+      "owner": "store",
+      "reason": "These handlers own SQLite lifecycle, trust, rehearsal, staleness, entity-identity and filtered-audit tables. The documented authority bounded core excludes them; none is silently served by OpenSearch.",
+      "registry_handler": "freshness_scan",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "SQLite memory lifecycle (trust/rehearsal/staleness/entities)",
+      "tables": [
+        "memories"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "graph_walk",
+      "classification": "local_subsystem_non_goal",
+      "handler": "ResearchLayer.graph_walk",
+      "handler_line": 225,
+      "handler_module": "palimpsest/research.py",
+      "mcp_tools": [
+        "memory_graph_walk"
+      ],
+      "owner": "research",
+      "reason": "ResearchLayer owns local clarification, consolidation, learning and reconsolidation tables; the authority bounded core has no such service.",
+      "registry_handler": "graph_walk",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "research layer (SQLite clarifications/episodes/learning tables)",
+      "tables": [
+        "graph_edges",
+        "memories",
+        "memory_entities"
+      ]
+    },
+    {
+      "authority_tools": [
+        "candidate_capture"
+      ],
+      "authority_via": "substitute",
+      "canonical": "ingest_turn",
+      "classification": "authority_substitute",
+      "handler": "Store.ingest_turn",
+      "handler_line": 3438,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "memory_ingest_turn"
+      ],
+      "owner": "service",
+      "reason": "Authority capture admits an explicit turn_id plus extracted facts; it does not persist SQLite source_turns (adapters/opensearch_candidate_mcp.py:candidate_capture)",
+      "registry_handler": "ingest_turn",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": null,
+      "tables": []
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "inspect_context",
+      "classification": "local_subsystem_non_goal",
+      "handler": "ResearchLayer.inspect_context",
+      "handler_line": 318,
+      "handler_module": "palimpsest/research.py",
+      "mcp_tools": [
+        "memory_inspect_context"
+      ],
+      "owner": "research",
+      "reason": "ResearchLayer owns local clarification, consolidation, learning and reconsolidation tables; the authority bounded core has no such service.",
+      "registry_handler": "inspect_context",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "research layer (SQLite clarifications/episodes/learning tables)",
+      "tables": []
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "intent_route",
+      "classification": "local_subsystem_non_goal",
+      "handler": "MemoryImprovements.intent_route",
+      "handler_line": 232,
+      "handler_module": "palimpsest/improvements.py",
+      "mcp_tools": [
+        "memory_intent_route"
+      ],
+      "owner": "improvements",
+      "reason": "MemoryImprovements owns local prospective memory, intent routing and usefulness/learning ledgers; no authority operation selects it.",
+      "registry_handler": "intent_route",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "improvements layer (SQLite prospective/learning tables)",
+      "tables": []
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "knowledge_status",
+      "classification": "local_subsystem_non_goal",
+      "handler": "KnowledgeSources._op_knowledge_status",
+      "handler_line": 795,
+      "handler_module": "palimpsest/knowledge_sources.py",
+      "mcp_tools": [
+        "memory_knowledge_status"
+      ],
+      "owner": "service",
+      "reason": "The handler selects local process state, SQLite conflict events, admin settings, tracing or pure computation. The authority surface exposes no equivalent operation and does not fall back to SQLite.",
+      "registry_handler": "knowledge_status",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "local Service/admin features",
+      "tables": [
+        "knowledge_chunks",
+        "knowledge_documents",
+        "knowledge_revisions",
+        "knowledge_sources",
+        "sqlite_master"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "learning_feedback",
+      "classification": "local_subsystem_non_goal",
+      "handler": "ResearchLayer.learning_feedback",
+      "handler_line": 284,
+      "handler_module": "palimpsest/research.py",
+      "mcp_tools": [
+        "memory_learning_feedback"
+      ],
+      "owner": "research",
+      "reason": "ResearchLayer owns local clarification, consolidation, learning and reconsolidation tables; the authority bounded core has no such service.",
+      "registry_handler": "learning_feedback",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "research layer (SQLite clarifications/episodes/learning tables)",
+      "tables": [
+        "learning_events"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "learning_summary",
+      "classification": "local_subsystem_non_goal",
+      "handler": "ResearchLayer.learning_summary",
+      "handler_line": 292,
+      "handler_module": "palimpsest/research.py",
+      "mcp_tools": [
+        "memory_learning_summary"
+      ],
+      "owner": "research",
+      "reason": "ResearchLayer owns local clarification, consolidation, learning and reconsolidation tables; the authority bounded core has no such service.",
+      "registry_handler": "learning_summary",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "research layer (SQLite clarifications/episodes/learning tables)",
+      "tables": [
+        "attribution_events",
+        "citations",
+        "learning_events",
+        "sqlite_master"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "lifecycle_integrity",
+      "classification": "local_subsystem_non_goal",
+      "handler": "Store.lifecycle_integrity",
+      "handler_line": 3103,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "memory_lifecycle_integrity"
+      ],
+      "owner": "store",
+      "reason": "These handlers own SQLite lifecycle, trust, rehearsal, staleness, entity-identity and filtered-audit tables. The documented authority bounded core excludes them; none is silently served by OpenSearch.",
+      "registry_handler": "lifecycle_integrity",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "SQLite memory lifecycle (trust/rehearsal/staleness/entities)",
+      "tables": [
+        "embeddings",
+        "episodes",
+        "fact_trust_events",
+        "forget_cleanup_jobs",
+        "memories",
+        "semantic_candidates",
+        "source_turns",
+        "sqlite_master",
+        "vector_materializations"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "lifecycle_summary",
+      "classification": "local_subsystem_non_goal",
+      "handler": "Store.lifecycle_summary",
+      "handler_line": 3332,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "memory_lifecycle_summary"
+      ],
+      "owner": "store",
+      "reason": "These handlers own SQLite lifecycle, trust, rehearsal, staleness, entity-identity and filtered-audit tables. The documented authority bounded core excludes them; none is silently served by OpenSearch.",
+      "registry_handler": "lifecycle_summary",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "SQLite memory lifecycle (trust/rehearsal/staleness/entities)",
+      "tables": [
+        "fact_rehearsal_events",
+        "fact_trust_events",
+        "learning_events",
+        "memories",
+        "semantic_candidates",
+        "sqlite_master"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "localize_conflict",
+      "classification": "local_subsystem_non_goal",
+      "handler": "palimpsest.originals.localize_conflict",
+      "handler_line": 60,
+      "handler_module": "palimpsest/originals.py",
+      "mcp_tools": [
+        "memory_localize_conflict"
+      ],
+      "owner": "service",
+      "reason": "The handler selects local process state, SQLite conflict events, admin settings, tracing or pure computation. The authority surface exposes no equivalent operation and does not fall back to SQLite.",
+      "registry_handler": "localize_conflict",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "local Service/admin features",
+      "tables": []
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "maintenance_report",
+      "classification": "local_subsystem_non_goal",
+      "handler": "Store.maintenance_report",
+      "handler_line": 3362,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "memory_maintenance_report"
+      ],
+      "owner": "store",
+      "reason": "These handlers own SQLite lifecycle, trust, rehearsal, staleness, entity-identity and filtered-audit tables. The documented authority bounded core excludes them; none is silently served by OpenSearch.",
+      "registry_handler": "maintenance_report",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "SQLite memory lifecycle (trust/rehearsal/staleness/entities)",
+      "tables": []
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "memory_representations",
+      "classification": "local_subsystem_non_goal",
+      "handler": "palimpsest.atlas_representations.memory_representations",
+      "handler_line": 13,
+      "handler_module": "palimpsest/atlas_representations.py",
+      "mcp_tools": [
+        "memory_representations"
+      ],
+      "owner": "service",
+      "reason": "The handler selects local process state, SQLite conflict events, admin settings, tracing or pure computation. The authority surface exposes no equivalent operation and does not fall back to SQLite.",
+      "registry_handler": "memory_representations",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "local Service/admin features",
+      "tables": [
+        "memories"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "native_tls_inspect",
+      "classification": "local_subsystem_non_goal",
+      "handler": "palimpsest.native_tls_inspection.inspect_configured_native_tls",
+      "handler_line": 148,
+      "handler_module": "palimpsest/native_tls_inspection.py",
+      "mcp_tools": [
+        "memory_native_tls_inspect"
+      ],
+      "owner": "service",
+      "reason": "The handler selects local process state, SQLite conflict events, admin settings, tracing or pure computation. The authority surface exposes no equivalent operation and does not fall back to SQLite.",
+      "registry_handler": "native_tls_inspect",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "local Service/admin features",
+      "tables": []
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "outcome_feedback",
+      "classification": "local_subsystem_non_goal",
+      "handler": "Store.outcome_feedback",
+      "handler_line": 2552,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "memory_outcome_feedback"
+      ],
+      "owner": "store",
+      "reason": "These handlers own SQLite lifecycle, trust, rehearsal, staleness, entity-identity and filtered-audit tables. The documented authority bounded core excludes them; none is silently served by OpenSearch.",
+      "registry_handler": "outcome_feedback",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "SQLite memory lifecycle (trust/rehearsal/staleness/entities)",
+      "tables": [
+        "citations",
+        "fact_trust",
+        "fact_trust_events"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "preference_activate",
+      "classification": "local_subsystem_non_goal",
+      "handler": "Store.preference_activate",
+      "handler_line": 870,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "memory_preference_activate"
+      ],
+      "owner": "store",
+      "reason": "Preference handlers mutate the SQLite preference lifecycle; the authority contract has no preference activation/expiry operation.",
+      "registry_handler": "preference_activate",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "local preference lifecycle (SQLite preference tables)",
+      "tables": []
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "preference_expire",
+      "classification": "local_subsystem_non_goal",
+      "handler": "Store.preference_expire",
+      "handler_line": 876,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "memory_preference_expire"
+      ],
+      "owner": "store",
+      "reason": "Preference handlers mutate the SQLite preference lifecycle; the authority contract has no preference activation/expiry operation.",
+      "registry_handler": "preference_expire",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "local preference lifecycle (SQLite preference tables)",
+      "tables": []
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "preference_inspect",
+      "classification": "local_subsystem_non_goal",
+      "handler": "Store.preference_inspect",
+      "handler_line": 873,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "memory_preference_inspect"
+      ],
+      "owner": "store",
+      "reason": "Preference handlers mutate the SQLite preference lifecycle; the authority contract has no preference activation/expiry operation.",
+      "registry_handler": "preference_inspect",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "local preference lifecycle (SQLite preference tables)",
+      "tables": []
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "preference_list",
+      "classification": "local_subsystem_non_goal",
+      "handler": "Store.preference_list",
+      "handler_line": 861,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "memory_preference_list"
+      ],
+      "owner": "store",
+      "reason": "Preference handlers mutate the SQLite preference lifecycle; the authority contract has no preference activation/expiry operation.",
+      "registry_handler": "preference_list",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "local preference lifecycle (SQLite preference tables)",
+      "tables": [
+        "memories"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "preference_observe",
+      "classification": "local_subsystem_non_goal",
+      "handler": "Store.preference_observe",
+      "handler_line": 858,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "memory_preference_observe"
+      ],
+      "owner": "store",
+      "reason": "Preference handlers mutate the SQLite preference lifecycle; the authority contract has no preference activation/expiry operation.",
+      "registry_handler": "preference_observe",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "local preference lifecycle (SQLite preference tables)",
+      "tables": []
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "preference_promote",
+      "classification": "local_subsystem_non_goal",
+      "handler": "Store.preference_promote",
+      "handler_line": 867,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "memory_preference_promote"
+      ],
+      "owner": "store",
+      "reason": "Preference handlers mutate the SQLite preference lifecycle; the authority contract has no preference activation/expiry operation.",
+      "registry_handler": "preference_promote",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "local preference lifecycle (SQLite preference tables)",
+      "tables": []
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "prospective_add",
+      "classification": "local_subsystem_non_goal",
+      "handler": "MemoryImprovements.prospective_add",
+      "handler_line": 80,
+      "handler_module": "palimpsest/improvements.py",
+      "mcp_tools": [
+        "memory_prospective_add"
+      ],
+      "owner": "improvements",
+      "reason": "MemoryImprovements owns local prospective memory, intent routing and usefulness/learning ledgers; no authority operation selects it.",
+      "registry_handler": "prospective_add",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "improvements layer (SQLite prospective/learning tables)",
+      "tables": [
+        "prospective_memory"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "prospective_list",
+      "classification": "local_subsystem_non_goal",
+      "handler": "MemoryImprovements.prospective_list",
+      "handler_line": 89,
+      "handler_module": "palimpsest/improvements.py",
+      "mcp_tools": [
+        "memory_prospective_list"
+      ],
+      "owner": "improvements",
+      "reason": "MemoryImprovements owns local prospective memory, intent routing and usefulness/learning ledgers; no authority operation selects it.",
+      "registry_handler": "prospective_list",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "improvements layer (SQLite prospective/learning tables)",
+      "tables": [
+        "prospective_memory"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "provenance_inspect",
+      "classification": "local_subsystem_non_goal",
+      "handler": "Store.provenance_inspect",
+      "handler_line": 2771,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "memory_provenance_inspect"
+      ],
+      "owner": "store",
+      "reason": "These handlers own SQLite lifecycle, trust, rehearsal, staleness, entity-identity and filtered-audit tables. The documented authority bounded core excludes them; none is silently served by OpenSearch.",
+      "registry_handler": "provenance_inspect",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "SQLite memory lifecycle (trust/rehearsal/staleness/entities)",
+      "tables": []
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "provenance_repair",
+      "classification": "local_subsystem_non_goal",
+      "handler": "Store.provenance_repair",
+      "handler_line": 2776,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "memory_provenance_repair"
+      ],
+      "owner": "store",
+      "reason": "These handlers own SQLite lifecycle, trust, rehearsal, staleness, entity-identity and filtered-audit tables. The documented authority bounded core excludes them; none is silently served by OpenSearch.",
+      "registry_handler": "provenance_repair",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "SQLite memory lifecycle (trust/rehearsal/staleness/entities)",
+      "tables": [
+        "memories"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "reconsolidate",
+      "classification": "local_subsystem_non_goal",
+      "handler": "ResearchLayer.reconsolidate",
+      "handler_line": 196,
+      "handler_module": "palimpsest/research.py",
+      "mcp_tools": [
+        "memory_reconsolidate"
+      ],
+      "owner": "research",
+      "reason": "ResearchLayer owns local clarification, consolidation, learning and reconsolidation tables; the authority bounded core has no such service.",
+      "registry_handler": "reconsolidate",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "research layer (SQLite clarifications/episodes/learning tables)",
+      "tables": [
+        "citations",
+        "episodes",
+        "reconsolidation_events",
+        "uncertainty"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "reconsolidation_events",
+      "classification": "local_subsystem_non_goal",
+      "handler": "ResearchLayer.reconsolidation_events",
+      "handler_line": 218,
+      "handler_module": "palimpsest/research.py",
+      "mcp_tools": [
+        "memory_reconsolidation_events"
+      ],
+      "owner": "research",
+      "reason": "ResearchLayer owns local clarification, consolidation, learning and reconsolidation tables; the authority bounded core has no such service.",
+      "registry_handler": "reconsolidation_events",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "research layer (SQLite clarifications/episodes/learning tables)",
+      "tables": [
+        "reconsolidation_events"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "redact",
+      "classification": "local_subsystem_non_goal",
+      "handler": "ResearchLayer.redact",
+      "handler_line": 708,
+      "handler_module": "palimpsest/research.py",
+      "mcp_tools": [
+        "memory_redact"
+      ],
+      "owner": "research",
+      "reason": "ResearchLayer owns local clarification, consolidation, learning and reconsolidation tables; the authority bounded core has no such service.",
+      "registry_handler": "redact",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "research layer (SQLite clarifications/episodes/learning tables)",
+      "tables": []
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "rehearse",
+      "classification": "local_subsystem_non_goal",
+      "handler": "Store.rehearse",
+      "handler_line": 2586,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "memory_rehearse"
+      ],
+      "owner": "store",
+      "reason": "These handlers own SQLite lifecycle, trust, rehearsal, staleness, entity-identity and filtered-audit tables. The documented authority bounded core excludes them; none is silently served by OpenSearch.",
+      "registry_handler": "rehearse",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "SQLite memory lifecycle (trust/rehearsal/staleness/entities)",
+      "tables": [
+        "fact_rehearsal",
+        "fact_rehearsal_events"
+      ]
+    },
+    {
+      "authority_tools": [
+        "memory_retrieve_with_attribution"
+      ],
+      "authority_via": "substitute",
+      "canonical": "retrieval_attribution",
+      "classification": "authority_substitute",
+      "handler": "MemoryImprovements.retrieval_attribution",
+      "handler_line": 237,
+      "handler_module": "palimpsest/improvements.py",
+      "mcp_tools": [
+        "memory_retrieval_attribution"
+      ],
+      "owner": "improvements",
+      "reason": "Authority retrieval and scoped attribution receipt issuance are one confirmed write (adapters/opensearch_authority_mcp.py:memory_retrieve_with_attribution)",
+      "registry_handler": "retrieval_attribution",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": null,
+      "tables": [
+        "attribution_events"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "retrieval_diagnostics",
+      "classification": "local_subsystem_non_goal",
+      "handler": "Store.retrieval_diagnostics",
+      "handler_line": 1088,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "memory_retrieval_diagnostics"
+      ],
+      "owner": "service",
+      "reason": "The handler selects local process state, SQLite conflict events, admin settings, tracing or pure computation. The authority surface exposes no equivalent operation and does not fall back to SQLite.",
+      "registry_handler": "retrieval_diagnostics",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "local Service/admin features",
+      "tables": []
+    },
+    {
+      "authority_tools": [
+        "memory_search_hybrid"
+      ],
+      "authority_via": "substitute",
+      "canonical": "search",
+      "classification": "authority_substitute",
+      "handler": "Store.search",
+      "handler_line": 1157,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "memory_search"
+      ],
+      "owner": "store",
+      "reason": "Authority recall is fused lexical+vector current/temporal search; there is no separate lexical-only mode (palimpsest/opensearch_authority.py:search)",
+      "registry_handler": "search",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": null,
+      "tables": []
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "search_capabilities",
+      "classification": "local_subsystem_non_goal",
+      "handler": "palimpsest.search_capabilities.capabilities",
+      "handler_line": 32,
+      "handler_module": "palimpsest/search_capabilities.py",
+      "mcp_tools": [
+        "memory_search_capabilities"
+      ],
+      "owner": "service",
+      "reason": "The handler selects local process state, SQLite conflict events, admin settings, tracing or pure computation. The authority surface exposes no equivalent operation and does not fall back to SQLite.",
+      "registry_handler": "search_capabilities",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "local Service/admin features",
+      "tables": []
+    },
+    {
+      "authority_tools": [
+        "memory_search_hybrid_page"
+      ],
+      "authority_via": "substitute",
+      "canonical": "search_page",
+      "classification": "authority_substitute",
+      "handler": "palimpsest.search_pagination.search_page",
+      "handler_line": 152,
+      "handler_module": "palimpsest/search_pagination.py",
+      "mcp_tools": [
+        "memory_search_page"
+      ],
+      "owner": "service",
+      "reason": "Authority continuation paging is opt-in (paging_enabled) and returns prefetch_applied (palimpsest/opensearch_authority_mcp.py:memory_search_hybrid_page)",
+      "registry_handler": "search_page",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": null,
+      "tables": []
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "session_clear",
+      "classification": "local_subsystem_non_goal",
+      "handler": "Store.session_clear",
+      "handler_line": 974,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "memory_session_clear"
+      ],
+      "owner": "store",
+      "reason": "Session handlers read and write the local sessions and session_pins tables; the authority document store has no session subsystem.",
+      "registry_handler": "session_clear",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "local session state (SQLite sessions/session_pins)",
+      "tables": []
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "session_close",
+      "classification": "local_subsystem_non_goal",
+      "handler": "Store.session_close",
+      "handler_line": 975,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "memory_session_close"
+      ],
+      "owner": "store",
+      "reason": "Session handlers read and write the local sessions and session_pins tables; the authority document store has no session subsystem.",
+      "registry_handler": "session_close",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "local session state (SQLite sessions/session_pins)",
+      "tables": [
+        "sessions"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "session_delete",
+      "classification": "local_subsystem_non_goal",
+      "handler": "Store.session_delete",
+      "handler_line": 964,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "memory_session_delete"
+      ],
+      "owner": "store",
+      "reason": "Session handlers read and write the local sessions and session_pins tables; the authority document store has no session subsystem.",
+      "registry_handler": "session_delete",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "local session state (SQLite sessions/session_pins)",
+      "tables": [
+        "session_pins",
+        "sessions"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "session_expire",
+      "classification": "local_subsystem_non_goal",
+      "handler": "Store.session_expire",
+      "handler_line": 980,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "memory_session_expire"
+      ],
+      "owner": "store",
+      "reason": "Session handlers read and write the local sessions and session_pins tables; the authority document store has no session subsystem.",
+      "registry_handler": "session_expire",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "local session state (SQLite sessions/session_pins)",
+      "tables": [
+        "sessions"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "session_export",
+      "classification": "local_subsystem_non_goal",
+      "handler": "palimpsest.session_handoff.session_export",
+      "handler_line": 321,
+      "handler_module": "palimpsest/session_handoff.py",
+      "mcp_tools": [
+        "session_export"
+      ],
+      "owner": "service",
+      "reason": "Session handlers read and write the local sessions and session_pins tables; the authority document store has no session subsystem.",
+      "registry_handler": "session_export",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "local session state (SQLite sessions/session_pins)",
+      "tables": [
+        "a",
+        "memories",
+        "session_pins",
+        "sessions",
+        "working_memory"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "session_export_select",
+      "classification": "local_subsystem_non_goal",
+      "handler": "palimpsest.session_export_selection.export_selected",
+      "handler_line": 33,
+      "handler_module": "palimpsest/session_export_selection.py",
+      "mcp_tools": [
+        "session_export_select"
+      ],
+      "owner": "service",
+      "reason": "Session handlers read and write the local sessions and session_pins tables; the authority document store has no session subsystem.",
+      "registry_handler": "session_export_select",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "local session state (SQLite sessions/session_pins)",
+      "tables": [
+        "memories",
+        "session_pins",
+        "sessions",
+        "working_memory"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "session_get",
+      "classification": "local_subsystem_non_goal",
+      "handler": "Store.session_get",
+      "handler_line": 952,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "memory_session_get"
+      ],
+      "owner": "store",
+      "reason": "Session handlers read and write the local sessions and session_pins tables; the authority document store has no session subsystem.",
+      "registry_handler": "session_get",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "local session state (SQLite sessions/session_pins)",
+      "tables": []
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "session_import",
+      "classification": "local_subsystem_non_goal",
+      "handler": "palimpsest.session_handoff.session_import",
+      "handler_line": 439,
+      "handler_module": "palimpsest/session_handoff.py",
+      "mcp_tools": [
+        "session_import"
+      ],
+      "owner": "service",
+      "reason": "Session handlers read and write the local sessions and session_pins tables; the authority document store has no session subsystem.",
+      "registry_handler": "session_import",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "local session state (SQLite sessions/session_pins)",
+      "tables": [
+        "this"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "session_import_preview",
+      "classification": "local_subsystem_non_goal",
+      "handler": "palimpsest.session_handoff.session_import_preview",
+      "handler_line": 300,
+      "handler_module": "palimpsest/session_handoff.py",
+      "mcp_tools": [
+        "session_import_preview"
+      ],
+      "owner": "service",
+      "reason": "Session handlers read and write the local sessions and session_pins tables; the authority document store has no session subsystem.",
+      "registry_handler": "session_import_preview",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "local session state (SQLite sessions/session_pins)",
+      "tables": [
+        "a"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "session_list",
+      "classification": "local_subsystem_non_goal",
+      "handler": "Store.session_list",
+      "handler_line": 943,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "memory_session_list"
+      ],
+      "owner": "store",
+      "reason": "Session handlers read and write the local sessions and session_pins tables; the authority document store has no session subsystem.",
+      "registry_handler": "session_list",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "local session state (SQLite sessions/session_pins)",
+      "tables": [
+        "sessions"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "session_open",
+      "classification": "local_subsystem_non_goal",
+      "handler": "Store.session_open",
+      "handler_line": 931,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "memory_session_open"
+      ],
+      "owner": "service",
+      "reason": "Session handlers read and write the local sessions and session_pins tables; the authority document store has no session subsystem.",
+      "registry_handler": "session_open",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "local session state (SQLite sessions/session_pins)",
+      "tables": [
+        "sessions"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "session_pin",
+      "classification": "local_subsystem_non_goal",
+      "handler": "Store.session_pin",
+      "handler_line": 953,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "memory_session_pin"
+      ],
+      "owner": "store",
+      "reason": "Session handlers read and write the local sessions and session_pins tables; the authority document store has no session subsystem.",
+      "registry_handler": "session_pin",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "local session state (SQLite sessions/session_pins)",
+      "tables": [
+        "session_pins"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "session_promote",
+      "classification": "local_subsystem_non_goal",
+      "handler": "Store.session_promote",
+      "handler_line": 984,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "memory_session_promote"
+      ],
+      "owner": "store",
+      "reason": "Session handlers read and write the local sessions and session_pins tables; the authority document store has no session subsystem.",
+      "registry_handler": "session_promote",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "local session state (SQLite sessions/session_pins)",
+      "tables": []
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "session_put",
+      "classification": "local_subsystem_non_goal",
+      "handler": "Store.session_put",
+      "handler_line": 940,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "memory_session_put"
+      ],
+      "owner": "store",
+      "reason": "Session handlers read and write the local sessions and session_pins tables; the authority document store has no session subsystem.",
+      "registry_handler": "session_put",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "local session state (SQLite sessions/session_pins)",
+      "tables": []
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "session_signature_verify",
+      "classification": "local_subsystem_non_goal",
+      "handler": "palimpsest.handoff_signatures.verify",
+      "handler_line": 138,
+      "handler_module": "palimpsest/handoff_signatures.py",
+      "mcp_tools": [
+        "session_signature_verify"
+      ],
+      "owner": "service",
+      "reason": "Session handlers read and write the local sessions and session_pins tables; the authority document store has no session subsystem.",
+      "registry_handler": "session_signature_verify",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "local session state (SQLite sessions/session_pins)",
+      "tables": [
+        "cryptography"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "session_unpin",
+      "classification": "local_subsystem_non_goal",
+      "handler": "Store.session_unpin",
+      "handler_line": 959,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "memory_session_unpin"
+      ],
+      "owner": "store",
+      "reason": "Session handlers read and write the local sessions and session_pins tables; the authority document store has no session subsystem.",
+      "registry_handler": "session_unpin",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "local session state (SQLite sessions/session_pins)",
+      "tables": [
+        "session_pins"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "set_uncertainty",
+      "classification": "local_subsystem_non_goal",
+      "handler": "ResearchLayer.set_uncertainty",
+      "handler_line": 182,
+      "handler_module": "palimpsest/research.py",
+      "mcp_tools": [
+        "memory_set_uncertainty"
+      ],
+      "owner": "research",
+      "reason": "ResearchLayer owns local clarification, consolidation, learning and reconsolidation tables; the authority bounded core has no such service.",
+      "registry_handler": "set_uncertainty",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "research layer (SQLite clarifications/episodes/learning tables)",
+      "tables": [
+        "uncertainty"
+      ]
+    },
+    {
+      "authority_tools": [
+        "source_document"
+      ],
+      "authority_via": "opt_in",
+      "canonical": "source_document",
+      "classification": "authority_equivalent",
+      "handler": "KnowledgeSources._op_source_document",
+      "handler_line": 1771,
+      "handler_module": "palimpsest/knowledge_sources.py",
+      "mcp_tools": [
+        "memory_source_document"
+      ],
+      "owner": "service",
+      "reason": "The authority surface registers the same canonical operation under the authority MCP name(s) source_document; no SQLite dispatch is selected when the authority server is used.",
+      "registry_handler": "source_document",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": null,
+      "tables": [
+        "knowledge_chunks",
+        "knowledge_documents",
+        "knowledge_revisions",
+        "knowledge_sources"
+      ]
+    },
+    {
+      "authority_tools": [
+        "source_documents"
+      ],
+      "authority_via": "opt_in",
+      "canonical": "source_documents",
+      "classification": "authority_equivalent",
+      "handler": "KnowledgeSources._op_source_documents",
+      "handler_line": 1681,
+      "handler_module": "palimpsest/knowledge_sources.py",
+      "mcp_tools": [
+        "memory_source_documents"
+      ],
+      "owner": "service",
+      "reason": "The authority surface registers the same canonical operation under the authority MCP name(s) source_documents; no SQLite dispatch is selected when the authority server is used.",
+      "registry_handler": "source_documents",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": null,
+      "tables": [
+        "knowledge_documents",
+        "knowledge_sources"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "source_graph",
+      "classification": "local_subsystem_non_goal",
+      "handler": "KnowledgeSources._op_source_graph",
+      "handler_line": 2375,
+      "handler_module": "palimpsest/knowledge_sources.py",
+      "mcp_tools": [
+        "memory_source_graph"
+      ],
+      "owner": "service",
+      "reason": "KnowledgeBoundary owns source registration, ACLs, Git refresh and upload previews. The authority exposes only operator-managed document reads/sync status via document_runtime, not general connectors.",
+      "registry_handler": "source_graph",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "SQLite source connectors (knowledge_sources/source_* tables)",
+      "tables": [
+        "knowledge_memory_support",
+        "knowledge_revisions",
+        "knowledge_sources",
+        "memories",
+        "sqlite_master"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "source_inspect",
+      "classification": "local_subsystem_non_goal",
+      "handler": "KnowledgeSources._op_source_inspect",
+      "handler_line": 1730,
+      "handler_module": "palimpsest/knowledge_sources.py",
+      "mcp_tools": [
+        "memory_source_inspect"
+      ],
+      "owner": "service",
+      "reason": "KnowledgeBoundary owns source registration, ACLs, Git refresh and upload previews. The authority exposes only operator-managed document reads/sync status via document_runtime, not general connectors.",
+      "registry_handler": "source_inspect",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "SQLite source connectors (knowledge_sources/source_* tables)",
+      "tables": []
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "source_list",
+      "classification": "local_subsystem_non_goal",
+      "handler": "KnowledgeSources._op_source_list",
+      "handler_line": 1628,
+      "handler_module": "palimpsest/knowledge_sources.py",
+      "mcp_tools": [
+        "memory_source_list"
+      ],
+      "owner": "service",
+      "reason": "KnowledgeBoundary owns source registration, ACLs, Git refresh and upload previews. The authority exposes only operator-managed document reads/sync status via document_runtime, not general connectors.",
+      "registry_handler": "source_list",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "SQLite source connectors (knowledge_sources/source_* tables)",
+      "tables": [
+        "knowledge_documents",
+        "knowledge_sources",
+        "sqlite_master"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "source_memory_list",
+      "classification": "local_subsystem_non_goal",
+      "handler": "KnowledgeSources._op_source_memory_list",
+      "handler_line": 2116,
+      "handler_module": "palimpsest/knowledge_sources.py",
+      "mcp_tools": [
+        "memory_source_memory_list"
+      ],
+      "owner": "service",
+      "reason": "KnowledgeBoundary owns source registration, ACLs, Git refresh and upload previews. The authority exposes only operator-managed document reads/sync status via document_runtime, not general connectors.",
+      "registry_handler": "source_memory_list",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "SQLite source connectors (knowledge_sources/source_* tables)",
+      "tables": [
+        "knowledge_chunks",
+        "knowledge_documents",
+        "knowledge_proposals",
+        "knowledge_revisions",
+        "knowledge_sources"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "source_memory_propose",
+      "classification": "local_subsystem_non_goal",
+      "handler": "KnowledgeSources._op_source_memory_propose",
+      "handler_line": 1946,
+      "handler_module": "palimpsest/knowledge_sources.py",
+      "mcp_tools": [
+        "memory_source_memory_propose"
+      ],
+      "owner": "service",
+      "reason": "KnowledgeBoundary owns source registration, ACLs, Git refresh and upload previews. The authority exposes only operator-managed document reads/sync status via document_runtime, not general connectors.",
+      "registry_handler": "source_memory_propose",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "SQLite source connectors (knowledge_sources/source_* tables)",
+      "tables": [
+        "knowledge_chunks",
+        "knowledge_documents",
+        "knowledge_proposals",
+        "knowledge_revisions",
+        "knowledge_sources"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "source_policy_apply",
+      "classification": "local_subsystem_non_goal",
+      "handler": "palimpsest.knowledge_service.KnowledgeBoundary._source_policy_apply",
+      "handler_line": 428,
+      "handler_module": "palimpsest/knowledge_service.py",
+      "mcp_tools": [
+        "memory_source_policy_apply"
+      ],
+      "owner": "service",
+      "reason": "KnowledgeBoundary owns source registration, ACLs, Git refresh and upload previews. The authority exposes only operator-managed document reads/sync status via document_runtime, not general connectors.",
+      "registry_handler": "source_policy_apply",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "SQLite source connectors (knowledge_sources/source_* tables)",
+      "tables": [
+        "knowledge_documents",
+        "source_account_bindings"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "source_policy_preview",
+      "classification": "local_subsystem_non_goal",
+      "handler": "palimpsest.knowledge_service.KnowledgeBoundary.dispatch",
+      "handler_line": 72,
+      "handler_module": "palimpsest/knowledge_service.py",
+      "mcp_tools": [
+        "memory_source_policy_preview"
+      ],
+      "owner": "service",
+      "reason": "KnowledgeBoundary owns source registration, ACLs, Git refresh and upload previews. The authority exposes only operator-managed document reads/sync status via document_runtime, not general connectors.",
+      "registry_handler": "source_policy_preview",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "SQLite source connectors (knowledge_sources/source_* tables)",
+      "tables": [
+        "source_account_bindings",
+        "source_refresh_jobs",
+        "sqlite_master"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "source_refresh_history",
+      "classification": "local_subsystem_non_goal",
+      "handler": "KnowledgeSources._op_source_refresh_history",
+      "handler_line": 1734,
+      "handler_module": "palimpsest/knowledge_sources.py",
+      "mcp_tools": [
+        "memory_source_refresh_history"
+      ],
+      "owner": "service",
+      "reason": "KnowledgeBoundary owns source registration, ACLs, Git refresh and upload previews. The authority exposes only operator-managed document reads/sync status via document_runtime, not general connectors.",
+      "registry_handler": "source_refresh_history",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "SQLite source connectors (knowledge_sources/source_* tables)",
+      "tables": []
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "source_search",
+      "classification": "local_subsystem_non_goal",
+      "handler": "KnowledgeSources._op_source_search",
+      "handler_line": 1820,
+      "handler_module": "palimpsest/knowledge_sources.py",
+      "mcp_tools": [
+        "memory_source_search"
+      ],
+      "owner": "service",
+      "reason": "KnowledgeBoundary owns source registration, ACLs, Git refresh and upload previews. The authority exposes only operator-managed document reads/sync status via document_runtime, not general connectors.",
+      "registry_handler": "source_search",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "SQLite source connectors (knowledge_sources/source_* tables)",
+      "tables": [
+        "knowledge_chunks",
+        "knowledge_documents",
+        "knowledge_fts",
+        "knowledge_revisions",
+        "knowledge_sources"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "source_upload_preview",
+      "classification": "local_subsystem_non_goal",
+      "handler": "palimpsest.knowledge_service.KnowledgeBoundary.dispatch",
+      "handler_line": 72,
+      "handler_module": "palimpsest/knowledge_service.py",
+      "mcp_tools": [
+        "memory_source_upload_preview"
+      ],
+      "owner": "service",
+      "reason": "KnowledgeBoundary owns source registration, ACLs, Git refresh and upload previews. The authority exposes only operator-managed document reads/sync status via document_runtime, not general connectors.",
+      "registry_handler": "source_upload_preview",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "SQLite source connectors (knowledge_sources/source_* tables)",
+      "tables": [
+        "source_account_bindings",
+        "source_refresh_jobs",
+        "sqlite_master"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "stale_inspect",
+      "classification": "local_subsystem_non_goal",
+      "handler": "Store.stale_inspect",
+      "handler_line": 2861,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "memory_stale_inspect"
+      ],
+      "owner": "store",
+      "reason": "These handlers own SQLite lifecycle, trust, rehearsal, staleness, entity-identity and filtered-audit tables. The documented authority bounded core excludes them; none is silently served by OpenSearch.",
+      "registry_handler": "stale_inspect",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "SQLite memory lifecycle (trust/rehearsal/staleness/entities)",
+      "tables": []
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "stale_revalidate",
+      "classification": "local_subsystem_non_goal",
+      "handler": "Store.stale_revalidate",
+      "handler_line": 2865,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "memory_stale_revalidate"
+      ],
+      "owner": "store",
+      "reason": "These handlers own SQLite lifecycle, trust, rehearsal, staleness, entity-identity and filtered-audit tables. The documented authority bounded core excludes them; none is silently served by OpenSearch.",
+      "registry_handler": "stale_revalidate",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "SQLite memory lifecycle (trust/rehearsal/staleness/entities)",
+      "tables": [
+        "memories",
+        "stale_revalidation_events"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "stale_revalidation_events",
+      "classification": "local_subsystem_non_goal",
+      "handler": "Store.stale_revalidation_events",
+      "handler_line": 2925,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "memory_stale_revalidation_events"
+      ],
+      "owner": "store",
+      "reason": "These handlers own SQLite lifecycle, trust, rehearsal, staleness, entity-identity and filtered-audit tables. The documented authority bounded core excludes them; none is silently served by OpenSearch.",
+      "registry_handler": "stale_revalidation_events",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "SQLite memory lifecycle (trust/rehearsal/staleness/entities)",
+      "tables": [
+        "stale_revalidation_events"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "temporal_normalize",
+      "classification": "local_subsystem_non_goal",
+      "handler": "palimpsest.temporal.normalize",
+      "handler_line": 65,
+      "handler_module": "palimpsest/temporal.py",
+      "mcp_tools": [
+        "memory_temporal_normalize"
+      ],
+      "owner": "service",
+      "reason": "The handler selects local process state, SQLite conflict events, admin settings, tracing or pure computation. The authority surface exposes no equivalent operation and does not fall back to SQLite.",
+      "registry_handler": "temporal_normalize",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "local Service/admin features",
+      "tables": [
+        "exc"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "trace_status",
+      "classification": "local_subsystem_non_goal",
+      "handler": "palimpsest.service.Service._dispatch",
+      "handler_line": 793,
+      "handler_module": "palimpsest/service.py",
+      "mcp_tools": [
+        "trace_status"
+      ],
+      "owner": "service",
+      "reason": "The handler selects local process state, SQLite conflict events, admin settings, tracing or pure computation. The authority surface exposes no equivalent operation and does not fall back to SQLite.",
+      "registry_handler": "trace_status",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "local Service/admin features",
+      "tables": [
+        "credentials",
+        "principals"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "update_preference",
+      "classification": "local_subsystem_non_goal",
+      "handler": "Store.update_preference",
+      "handler_line": 879,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "memory_update_preference"
+      ],
+      "owner": "store",
+      "reason": "Preference handlers mutate the SQLite preference lifecycle; the authority contract has no preference activation/expiry operation.",
+      "registry_handler": "update_preference",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "local preference lifecycle (SQLite preference tables)",
+      "tables": [
+        "memories"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "usefulness_feedback",
+      "classification": "local_subsystem_non_goal",
+      "handler": "MemoryImprovements.usefulness_feedback",
+      "handler_line": 324,
+      "handler_module": "palimpsest/improvements.py",
+      "mcp_tools": [
+        "memory_usefulness_feedback"
+      ],
+      "owner": "improvements",
+      "reason": "MemoryImprovements owns local prospective memory, intent routing and usefulness/learning ledgers; no authority operation selects it.",
+      "registry_handler": "usefulness_feedback",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "improvements layer (SQLite prospective/learning tables)",
+      "tables": [
+        "attribution_events",
+        "learning_events",
+        "usefulness_feedback_events"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "working_memory_add",
+      "classification": "local_subsystem_non_goal",
+      "handler": "Store.working_memory_add",
+      "handler_line": 989,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "memory_working_add"
+      ],
+      "owner": "store",
+      "reason": "Working-memory handlers use the SQLite working_memory table and are not part of the authoritative record document.",
+      "registry_handler": "working_memory_add",
+      "resolution": [
+        "exception"
+      ],
+      "subsystem": "local working memory (SQLite working_memory)",
+      "tables": [
+        "memories",
+        "working_memory"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "working_memory_clear",
+      "classification": "local_subsystem_non_goal",
+      "handler": "Store.working_memory_clear",
+      "handler_line": 1012,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "memory_working_clear"
+      ],
+      "owner": "store",
+      "reason": "Working-memory handlers use the SQLite working_memory table and are not part of the authoritative record document.",
+      "registry_handler": "working_memory_clear",
+      "resolution": [
+        "exception"
+      ],
+      "subsystem": "local working memory (SQLite working_memory)",
+      "tables": [
+        "memories",
+        "working_memory"
+      ]
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "working_memory_get",
+      "classification": "local_subsystem_non_goal",
+      "handler": "Store.working_memory_get",
+      "handler_line": 1006,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "memory_working_get"
+      ],
+      "owner": "store",
+      "reason": "Working-memory handlers use the SQLite working_memory table and are not part of the authoritative record document.",
+      "registry_handler": "working_memory_get",
+      "resolution": [
+        "exception"
+      ],
+      "subsystem": "local working memory (SQLite working_memory)",
+      "tables": [
+        "memories",
+        "working_memory"
+      ]
+    }
+  ],
+  "schema_version": 1,
+  "surface": {
+    "basis": "public MCP registrations absent from both default and opt-in authority registrations",
+    "canonical_operations": 156,
+    "counts_by_classification": {
+      "authority_conditional": 2,
+      "authority_equivalent": 16,
+      "authority_substitute": 5,
+      "local_subsystem_non_goal": 133
+    },
+    "public_only_registrations": 157
+  }
+}
