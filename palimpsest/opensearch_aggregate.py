@@ -123,7 +123,8 @@ class OpenSearchAggregate:
     def _read(self, resource_id: str) -> dict[str, Any] | None:
         ident = self._doc_id(resource_id)
         doc = self.backend._request("GET", "/_doc/" + ident, allow_not_found=True)
-        if isinstance(doc, dict) and doc.get("found") is False and doc.get("_id") == ident and doc.get("_index") == self.backend.index:
+        if (isinstance(doc, dict) and doc.get("found") is False and doc.get("_id") == ident
+                and doc.get("_index") == self.backend.index and "_source" not in doc and "error" not in doc):
             return None
         if not self._valid(doc, resource_id):
             raise RuntimeError("invalid scoped aggregate readback")

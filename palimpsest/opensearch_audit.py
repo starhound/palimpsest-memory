@@ -12,7 +12,7 @@ import json
 from datetime import datetime, timezone
 from typing import Any
 
-from .opensearch_aggregate import AggregateConflict, OpenSearchAggregate
+from .opensearch_aggregate import AggregateConflict, AggregateNotFound, OpenSearchAggregate
 
 VERSION = "audit-chain-v1"
 _FIELDS = ("sequence", "request_id", "principal", "operation", "resource", "outcome", "created_at", "details")
@@ -74,7 +74,7 @@ class OpenSearchAuditChain:
     def _load(self):
         try:
             row = self.repository.get(_RESOURCE)
-        except ValueError:
+        except AggregateNotFound:
             return None
         payload = row["payload"]
         if payload.get("kind") != "audit_chain" or not isinstance(payload.get("events"), list):

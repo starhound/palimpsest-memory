@@ -1,5 +1,6 @@
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import patch
 
 from palimpsest.opensearch_aggregate import AggregateConflict
 from palimpsest.opensearch_audit import OpenSearchAuditChain
@@ -28,6 +29,31 @@ class OpenSearchAuditTests(unittest.TestCase):
         self.assertEqual(other.read(), [])
         with self.assertRaises(AggregateConflict):
             self.chain.append(self.event(resource='other-id'))
+
+    def test_verification_and_append_do_not_treat_invalid_identity_as_empty_chain(self):
+        self.assertEqual(self.chain.verify()['event_count'], 0)
+        self.chain.append(self.event())
+        with patch.object(self.chain.repository, '_check_mapping', side_effect=ValueError('invalid index mapping')), \
+                patch.object(self.backend, '_request', wraps=self.backend._request) as calls:
+            for operation in (self.chain.verify, lambda: self.chain.append(self.event('r2'))):
+                with self.subTest(operation=operation), self.assertRaisesRegex(ValueError, 'invalid index mapping'):
+                    operation()
+            self.assertTrue(all(call.args[0] == 'GET' for call in calls.call_args_list))
+        self.assertEqual(self.chain.verify()['event_count'], 1)
+
+    def test_verification_does_not_accept_contradictory_audit_document_miss(self):
+        self.chain.append(self.event())
+        request = self.backend._request
+
+        def malformed(method, path, body=None, **kwargs):
+            result = request(method, path, body, **kwargs)
+            if method == 'GET' and path.startswith('/_doc/'):
+                return {**result, 'found': False}
+            return result
+
+        with patch.object(self.backend, '_request', side_effect=malformed):
+            with self.assertRaisesRegex(RuntimeError, 'invalid scoped aggregate readback'):
+                self.chain.verify()
 
     def test_concurrent_append_is_sequential_and_tampering_detected(self):
         with ThreadPoolExecutor(max_workers=6) as pool:
