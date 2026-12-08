@@ -679,6 +679,16 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
             return await run(partial(attribution_service.attribution_receipt,
                                      principal=attribution_principal()), attribution_id)
 
+        from palimpsest.opensearch_attribution import resolve_attribution_revision
+
+        if enable_exact_revision_metadata:
+            @server.tool(annotations=ToolAnnotations.model_validate({'readOnlyHint': True}))
+            async def memory_attribution_revision(attribution_id: str) -> dict[str, Any]:
+                """Resolve an owned attribution handle to exact body-free retained revision metadata."""
+                principal = attribution_principal()
+                return await run(partial(resolve_attribution_revision, attribution_service,
+                                         principal=principal), attribution_id)
+
         @server.tool(annotations=ToolAnnotations.model_validate({'readOnlyHint': False}))
         async def memory_attribution_feedback(attribution_id: str, usefulness: float | None = None,
                                               factuality: float | None = None, note: str = '',

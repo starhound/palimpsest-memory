@@ -68,6 +68,20 @@ class RetainedRevisionSelector(TypedDict):
     revision: int
 
 
+class AttributionRevision(TypedDict):
+    attribution_id: str
+    namespace: str
+    workspace: str
+    id: str
+    revision: int
+    updated_at: str
+    category: str
+    status: Literal['active', 'superseded']
+    t_valid: str | None
+    t_invalid: str | None
+    content_sha256: str
+
+
 class RelationshipRecallPolicy(TypedDict, total=False):
     version: Literal['relationship-v1']
     max_hops: int
@@ -346,6 +360,26 @@ class AuthorityClient:
             if prefetch and page.get('prefetch_applied') is not True:
                 raise AuthorityClientError('Authority did not confirm prefetch paging on this result.')
             return page
+        if tool == 'memory_attribution_revision':
+            if (arguments.keys() != {'attribution_id'} or not isinstance(arguments['attribution_id'], str)
+                    or not re.fullmatch(r'[0-9a-f]{64}', arguments['attribution_id'])):
+                raise ValueError('invalid attribution id')
+            self.health()
+            result = self._rpc(tool, arguments, self._read_token)
+            expected = AttributionRevision.__required_keys__
+            valid = (isinstance(result, dict) and result.keys() == expected
+                     and result['attribution_id'] == arguments['attribution_id']
+                     and result['namespace'] == self.namespace and result['workspace'] == self.workspace
+                     and _matches(_MEMORY_ID, result['id'])
+                     and type(result['revision']) is int and result['revision'] > 0
+                     and all(isinstance(result[key], str) for key in ('updated_at', 'category'))
+                     and result['status'] in ('active', 'superseded')
+                     and all(result[key] is None or isinstance(result[key], str) for key in ('t_valid', 't_invalid'))
+                     and isinstance(result['content_sha256'], str)
+                     and re.fullmatch(r'[0-9a-f]{64}', result['content_sha256']) is not None)
+            if not valid:
+                raise AuthorityClientError('Authority returned invalid attribution revision metadata.')
+            return result
         if tool in ('memory_bsc_query_association', 'memory_bsc_query_sequence',
                     'memory_bsc_sequence_recall', 'memory_select_retained_revision'):
             self.health()  # Confirm the configured authority before requesting evidence.
@@ -449,6 +483,14 @@ class AuthorityClient:
     def inspect(self, ident: str) -> dict:
         """Read one active memory and its current revision."""
         return self.call('memory_inspect', {'id': ident})
+
+    def attribution_revision(self, attribution_id: str) -> AttributionRevision:
+        """Resolve an owned receipt to its exact retained, body-free revision metadata."""
+        if not isinstance(attribution_id, str) or re.fullmatch(r'[0-9a-f]{64}', attribution_id) is None:
+            raise ValueError('invalid attribution id')
+        return cast(AttributionRevision, self.call('memory_attribution_revision', {
+            'attribution_id': attribution_id,
+        }))
 
     def select_retained_revision(self, ident: str, *, revision: int) -> dict:
         """Read body-free metadata for one exact revision when enabled by the authority."""

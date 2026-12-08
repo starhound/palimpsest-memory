@@ -659,6 +659,18 @@ return `unknown_operation` for an authorized principal. Correction-edge
 selection is MCP-only; it is not part of trusted dispatch or the JSON adapter.
 The service does not register a JSON HTTP listener.
 
+When both native retrieval attribution and exact-revision metadata are enabled,
+`memory_attribution_revision(attribution_id)` resolves an owned receipt to the
+literal retained revision it names. `AuthorityClient.attribution_revision()` uses
+its configured read credential, which must identify the same owner, and binds the
+result to the requested receipt and authority scope. The result includes the
+record ID, revision, validity metadata, and content digest, never the historical
+text, source string, original query, or evidence body. The lookup does not rerun
+recall, substitute another revision, or fall back to SQLite. Missing, forgotten,
+or expired records and unavailable revisions are refused. The receipt and memory
+readbacks cross two indexes and are not atomic; this does not add historical
+retrieval attribution.
+
 ### Historical and interval evidence references: parity blocked
 
 Point and interval selectors choose memory revisions; they do not authorize

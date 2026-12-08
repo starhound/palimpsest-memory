@@ -145,6 +145,26 @@ def load_attribution_configuration(index, key_file, *, authority_index, reserved
     return index, key
 
 
+def resolve_attribution_revision(attribution_service, attribution_id, *, principal):
+    """Resolve a current-retrieval receipt to exact retained metadata, never retrieval evidence.
+
+    This is not historical retrieval attribution. Receipt and authority reads are
+    separate indexes and are not an atomic snapshot.
+    """
+    event = attribution_service.attribution_receipt(attribution_id, principal=principal)
+    from .opensearch_revision import select_retained_revision
+
+    metadata = select_retained_revision(attribution_service.authority, event['memory_id'], event['revision'])
+    if (metadata['id'] != event['memory_id'] or metadata['revision'] != event['revision']):
+        raise RuntimeError('attribution revision readback mismatch')
+    if attribution_service.attribution_receipt(attribution_id, principal=principal) != event:
+        raise RuntimeError('attribution receipt changed during revision lookup')
+    result = {key: metadata[key] for key in (
+        'id', 'revision', 'updated_at', 'category', 'status', 't_valid', 't_invalid', 'content_sha256',
+    )}
+    return {**result, 'attribution_id': event['id'], 'namespace': event['namespace'], 'workspace': event['workspace']}
+
+
 class OpenSearchRetrievalAttribution:
     """Persist minimal receipts; re-run and revalidate recall even on replay."""
 
