@@ -7,19 +7,35 @@ from __future__ import annotations
 
 import base64
 import hashlib
+import json
 import re
 
 from .document_entries import split_document_content
 
 _NAMES = frozenset({'MEMORY.md', 'USER.md'})
 _HEX = re.compile(r'[0-9a-f]{64}\Z')
+_COMPATIBILITY_MODES = frozenset({'sqlite-global-v1'})
 
 
 class OpenSearchMemoryDocuments:
-    def __init__(self, backend, namespace: str, workspace: str):
+    def __init__(self, backend, namespace: str, workspace: str, *,
+                 recall_authority=None, compatibility_mode=None):
         if any(not isinstance(value, str) or not value or '\x00' in value for value in (namespace, workspace)):
             raise ValueError('invalid memory document scope')
+        if compatibility_mode is not None and compatibility_mode not in _COMPATIBILITY_MODES:
+            raise ValueError('unsupported memory document compatibility mode')
+        if compatibility_mode is not None and recall_authority is None:
+            raise ValueError('memory document compatibility mode requires a recall authority')
+        if recall_authority is not None:
+            get = (lambda key: recall_authority.get(key)) if isinstance(recall_authority, dict) else (
+                lambda key: getattr(recall_authority, key, None))
+            if (get('namespace'), get('workspace')) != (namespace, workspace):
+                raise ValueError('memory document recall authority scope mismatch')
+            if getattr(recall_authority, 'backend', None) is backend:
+                raise ValueError('memory document recall requires a distinct authority index')
         self.backend, self.namespace, self.workspace = backend, namespace, workspace
+        self.recall_authority = recall_authority
+        self.compatibility_mode = compatibility_mode
         self._identity = None
 
     def _mapping(self):
@@ -120,6 +136,34 @@ class OpenSearchMemoryDocuments:
         return {'name': name, 'content': row['content'], 'revision': row['revision'],
                 'sha256': row['sha256'], 'entries': entries, 'entry_count': len(entries)}
 
+    def _entry_keys(self, name, content):
+        keys, seen = [], {}
+        for entry in split_document_content(content):
+            occurrence = seen.get(entry, 0)
+            seen[entry] = occurrence + 1
+            digest = hashlib.sha256(json.dumps(
+                [self.namespace, self.workspace, name, entry, occurrence],
+                ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode('utf-8')).hexdigest()
+            keys.append(('document-recall:' + digest, entry))
+        return keys
+
+    def _sync_recall(self, name, previous_content, content):
+        """Reconcile SQLite-global compatibility entries; default is a no-op."""
+        if self.compatibility_mode != 'sqlite-global-v1':
+            return
+        old = self._entry_keys(name, previous_content)
+        new = self._entry_keys(name, content)
+        category = 'user_pref' if name == 'USER.md' else 'general'
+        # Create or replay every current entry before withdrawing removed ones,
+        # so a failed reconciliation never destroys the previous snapshot.
+        for key, entry in new:
+            self.recall_authority.remember(entry, 'document:' + name, category,
+                                           request_id=key)
+        new_keys = {key for key, _ in new}
+        for key, _ in old:
+            if key not in new_keys:
+                self.recall_authority.withdraw_request(key)
+
     def sync(self, name, content_b64, sha256, expected_revision, *, principal):
         if name not in _NAMES:
             raise ValueError('invalid memory document name')
@@ -149,6 +193,7 @@ class OpenSearchMemoryDocuments:
             if any(old.get(k) != v for k, v in expected.items()):
                 raise RuntimeError('memory document scope mismatch')
             if old['sha256'] == digest:
+                self._sync_recall(name, old['content'], old['content'])
                 return {'name': name, 'revision': old['revision'], 'sha256': digest,
                         'entry_count': len(split_document_content(old['content']))}
         current = old['revision'] if old else 0
@@ -157,6 +202,10 @@ class OpenSearchMemoryDocuments:
         row = {'namespace': self.namespace, 'workspace': self.workspace,
                'owner_agent': owner[0], 'owner_deployment': owner[1], 'name': name,
                'content': content, 'revision': current + 1, 'sha256': digest}
+        # Reconcile the compatibility recall view before advancing the document
+        # revision. A reconciliation error leaves the old snapshot readable and
+        # the same request can be replayed.
+        self._sync_recall(name, old['content'] if old else '', content)
         if previous is None:
             path = f'/_create/{ident}?refresh=wait_for&wait_for_active_shards=all'
         else:

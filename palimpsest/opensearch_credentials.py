@@ -348,3 +348,21 @@ class OpenSearchCredentialRegistry:
                              "rotated_at": credential["rotated_at"], "created_at": credential["created_at"]})
         rows.sort(key=lambda row: (row["created_at"], row["credential_id"]), reverse=True)
         return {"results": rows}
+
+    def recovery_principals(self):
+        """Read-only principal/credential inventory for explicit staged recovery.
+
+        Raw tokens and token hashes never leave the registry. The caller uses
+        this to validate principals and scopes before reissuing target-bound
+        credentials; this method performs no write.
+        """
+        rows = []
+        for doc in self._enumerate():
+            source = doc["_source"]
+            rows.append({"principal_id": source["principal_id"], "agent": source["agent"],
+                         "deployment": source["deployment"], "workspace": self.workspace,
+                         "role": source["role"],
+                         "credentials": [{"id": credential["id"],
+                                          "revoked_at": credential["revoked_at"]}
+                                         for credential in source["credentials"]]})
+        return rows

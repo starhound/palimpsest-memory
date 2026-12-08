@@ -71,9 +71,16 @@ def _revisions(row):
                 or (not tip and times and end is None)
                 or (start_value is not None and end_value is not None and end_value < start_value)):
             raise RuntimeError('invalid OpenSearch revision interval')
+        redacted = snapshot.get('redacted') is True
+        content_sha256 = snapshot.get('content_sha256') if redacted else None
+        if redacted and (not isinstance(content_sha256, str) or len(content_sha256) != 64):
+            raise RuntimeError('invalid OpenSearch redacted revision')
         revisions.append({'revision': revision, 'updated_at': snapshot['updated_at'],
-                          'content': snapshot['content'], 'source': snapshot['source'],
-                          'category': snapshot['category'], 'status': 'active' if tip else 'superseded',
+                          'content': None if redacted else snapshot['content'],
+                          'content_sha256': content_sha256,
+                          'source': snapshot['source'],
+                          'category': snapshot['category'],
+                          'status': 'redacted' if redacted else ('active' if tip else 'superseded'),
                           't_valid': start, 't_invalid': end})
     return revisions
 
@@ -87,7 +94,11 @@ def select_retained_revision(authority, ident, revision):
     selected = next((item for item in _revisions(doc['_source']) if item['revision'] == revision), None)
     if selected is None:
         raise ValueError('memory not available')
-    digest = hashlib.sha256(selected.pop('content').encode('utf-8')).hexdigest()
+    if selected['content'] is None:
+        selected.pop('content')
+        digest = selected.pop('content_sha256')
+    else:
+        digest = hashlib.sha256(selected.pop('content').encode('utf-8')).hexdigest()
     _confirm_retained(authority, ident, doc)
     return {'id': ident, **selected, 'content_sha256': digest}
 
@@ -98,9 +109,13 @@ def _validate_correction_event(event, before, after):
         raise RuntimeError('inconsistent OpenSearch correction boundary')
     if opened is not None and instant_value(opened) != instant_value(event['effective_at']):
         raise RuntimeError('inconsistent OpenSearch correction event')
+
+    def content_sha(row):
+        return row.get('content_sha256') if row.get('content') is None else hashlib.sha256(row['content'].encode('utf-8')).hexdigest()
+
     if (event['old_source'] != before['source'] or event['source_ref'] != after['source']
-            or event['old_content_sha256'] != hashlib.sha256(before['content'].encode('utf-8')).hexdigest()
-            or event['new_content_sha256'] != hashlib.sha256(after['content'].encode('utf-8')).hexdigest()):
+            or event['old_content_sha256'] != content_sha(before)
+            or event['new_content_sha256'] != content_sha(after)):
         raise RuntimeError('OpenSearch correction event does not match revisions')
     return closed is not None and opened is not None
 

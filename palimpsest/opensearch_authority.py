@@ -66,8 +66,17 @@ _QUERY_CHUNK_SIZE = 1024
 _MAX_QUERY_SIZE = 4096  # At most five chunks, each non-final cut consuming at least 819 characters.
 _MIN_COSINE = 0.70
 _RETENTION_VERSION = 'opensearch-retention-v1'
+_REVISION_RETENTION_VERSION = 'opensearch-revision-retention-v1'
 _RETENTION_BATCH_MAX = 100
 _RETENTION_CUTOFF_LOOKAHEAD = 100
+_REVISION_POLICIES = frozenset({'suppress', 'delete'})
+_REVISION_POLICY_FIELDS = frozenset({'revision', 'expires_at', 'policy', 'status',
+                                     'request_id', 'request_digest', 'updated_at',
+                                     'content_sha256'})
+_REVISION_POLICY_STATES = frozenset({'pending', 'suppressed', 'deleted'})
+_HISTORY_FIELDS = frozenset({'revision', 'updated_at', 'content', 'source', 'category'})
+_REDACTED_FIELDS = frozenset({'revision', 'updated_at', 'source', 'category',
+                              'redacted', 'content_sha256'})
 
 
 @dataclass(frozen=True)
@@ -231,6 +240,9 @@ class OpenSearchAuthority:
         fields.update(content={'type': 'text'}, revision={'type': 'integer'},
                       expires_at={'type': 'date'}, retention_request_id={'type': 'keyword'},
                       retention_receipt={'type': 'object', 'enabled': False},
+                      revision_retention={'type': 'object', 'enabled': False},
+                      revision_expiry={'type': 'date'},
+                      revision_retention_request={'type': 'keyword'},
                       updated_at={'type': 'date'},
                       valid_from={'type': 'date'}, valid_to={'type': 'date'},
                       history={'type': 'object', 'enabled': False},
@@ -274,7 +286,8 @@ class OpenSearchAuthority:
             history_field['properties'] = history_properties
             fields['temporal_history'] = history_field
         upgradeable = ('history', 'temporal_history', 'valid_from', 'valid_to', 'expires_at',
-                       'retention_request_id', 'retention_receipt', 'correction_events')
+                       'retention_request_id', 'retention_receipt', 'correction_events',
+                       'revision_retention', 'revision_expiry', 'revision_retention_request')
         legacy = False
         for mask in range(1, 1 if self._operational or self._historical_lexical
                           or self._conflict_resolution else 1 << len(upgradeable)):
@@ -336,7 +349,9 @@ class OpenSearchAuthority:
                 reply = self.backend._request('PUT', '/_mapping',
                     {'properties': {key: self._mapping()['properties'][key]
                                     for key in ('history', 'temporal_history', 'valid_from', 'valid_to', 'expires_at',
-                                                'retention_request_id', 'retention_receipt', 'correction_events')
+                                                'retention_request_id', 'retention_receipt', 'correction_events',
+                                                'revision_retention', 'revision_expiry',
+                                                'revision_retention_request')
                                     if key not in existing_fields}})
                 if not isinstance(reply, dict) or reply.get('acknowledged') is not True:
                     raise RuntimeError('OpenSearch did not acknowledge authority history mapping upgrade')
@@ -352,6 +367,7 @@ class OpenSearchAuthority:
             raise ValueError('unsupported authoritative memory category')
         return {**self.scope, 'state': 'active', 'revision': revision, 'updated_at': _now(),
                 'valid_from': valid_from or _now(), 'valid_to': valid_to, 'expires_at': expires_at,
+                'revision_retention': [], 'revision_expiry': [], 'revision_retention_request': [],
                 'creation_digest': creation_digest, 'content': content, 'source': source,
                 'category': category, 'history': list(history or []), 'temporal_history': [],
                 'entity_keys': [e.casefold() for e in extract_entities(content)],
@@ -389,31 +405,29 @@ class OpenSearchAuthority:
                     and isinstance(receipt, dict) and isinstance(receipt.get('digest'), str)
                     and _ID.fullmatch(receipt['digest']) is not None and type(receipt.get('count')) is int
                     and 1 <= receipt['count'] <= _RETENTION_BATCH_MAX)
-        if not (row.get('state') == 'active' and row.get('model') == self.model
-                and isinstance(row.get('content'), str) and 0 < len(row['content']) <= _MAX_TEXT
-                and isinstance(row.get('category'), str) and row['category'] in self._categories
-                and isinstance(row.get('entity_keys'), list)
-                and len(row['entity_keys']) <= 16 and all(isinstance(e, str) for e in row['entity_keys'])
-                and isinstance(row.get('source'), str) and 0 < len(row['source']) <= 256
-                and isinstance(row.get('updated_at'), str) and 0 < len(row['updated_at']) <= 64
-                and (row.get('valid_from') is None or
-                     (isinstance(row.get('valid_from'), str) and 0 < len(row['valid_from']) <= 64))
-                and (row.get('valid_to') is None or isinstance(row.get('valid_to'), str))
-                and (row.get('expires_at') is None or
-                     (isinstance(row.get('expires_at'), str) and instant_value(row['expires_at']) is not None))
-                and isinstance(row.get('creation_digest'), str) and _ID.fullmatch(row['creation_digest'])):
-            return False
+        if row.get('state') == 'revision_deleted':
+            if active_only or not self._valid_deleted_tip(row):
+                return False
+            deleted_tip = True
+        else:
+            deleted_tip = False
+            if not (row.get('state') == 'active' and row.get('model') == self.model
+                    and isinstance(row.get('content'), str) and 0 < len(row['content']) <= _MAX_TEXT
+                    and isinstance(row.get('category'), str) and row['category'] in self._categories
+                    and isinstance(row.get('entity_keys'), list)
+                    and len(row['entity_keys']) <= 16 and all(isinstance(e, str) for e in row['entity_keys'])
+                    and isinstance(row.get('source'), str) and 0 < len(row['source']) <= 256
+                    and isinstance(row.get('updated_at'), str) and 0 < len(row['updated_at']) <= 64
+                    and (row.get('valid_from') is None or
+                         (isinstance(row.get('valid_from'), str) and 0 < len(row['valid_from']) <= 64))
+                    and (row.get('valid_to') is None or isinstance(row.get('valid_to'), str))
+                    and (row.get('expires_at') is None or
+                         (isinstance(row.get('expires_at'), str) and instant_value(row['expires_at']) is not None))
+                    and isinstance(row.get('creation_digest'), str) and _ID.fullmatch(row['creation_digest'])):
+                return False
         history = row.get('history', [])
         if (not isinstance(history, list) or len(history) > row['revision'] - 1
-                or any(not isinstance(item, dict)
-                       or set(item) != {'revision', 'updated_at', 'content', 'source', 'category'}
-                       or type(item.get('revision')) is not int or item['revision'] < 1
-                       or item['revision'] >= row['revision']
-                       or not isinstance(item.get('updated_at'), str) or not 0 < len(item['updated_at']) <= 64
-                       or not isinstance(item.get('content'), str) or not 0 < len(item['content']) <= _MAX_TEXT
-                       or not isinstance(item.get('source'), str) or not 0 < len(item['source']) <= 256
-                       or not isinstance(item.get('category'), str)
-                       or item['category'] not in self._categories for item in history)):
+                or any(not self._valid_history_item(item) for item in history)):
             return False
         history_revision_order = [item['revision'] for item in history]
         if history_revision_order != sorted(set(history_revision_order)):
@@ -447,34 +461,125 @@ class OpenSearchAuthority:
             before, after = pair
             if (event['new_revision'] > after['revision'] or event['old_source'] != before['source']
                     or event['source_ref'] != after['source']
-                    or event['old_content_sha256'] != hashlib.sha256(before['content'].encode('utf-8')).hexdigest()
-                    or event['new_content_sha256'] != hashlib.sha256(after['content'].encode('utf-8')).hexdigest()):
+                    or event['old_content_sha256'] != self._snapshot_sha256(before)
+                    or event['new_content_sha256'] != self._snapshot_sha256(after)):
                 return False
+        policies = row.get('revision_retention', [])
+        if (not isinstance(policies, list) or len(policies) > row['revision']
+                or any(not self._valid_revision_policy(item, row) for item in policies)
+                or len({item['revision'] for item in policies}) != len(policies)):
+            return False
         history_revisions = {item['revision'] for item in history}
+        if any(item['revision'] not in history_revisions | {row['revision']} for item in policies):
+            return False
+        if not self._valid_revision_expiry(row, policies):
+            return False
+        revision_requests = row.get('revision_retention_request', [])
+        if (not isinstance(revision_requests, list) or len(revision_requests) > len(policies)
+                or any(not isinstance(value, str) or not _ID.fullmatch(value)
+                       for value in revision_requests)
+                or len(set(revision_requests)) != len(revision_requests)):
+            return False
+        expected_requests = sorted({item['request_id'] for item in policies
+                                    if item['request_id'] is not None})
+        if sorted(revision_requests) != expected_requests:
+            return False
         snapshots_by_revision = {item['revision']: item for item in history}
         temporal_fields = {'revision', 'valid_from', 'valid_to', 'vector'}
         if self._historical_lexical:
             temporal_fields.update(('content', 'start_us', 'end_us', 'is_canary'))
+        redacted_fields = {'revision', 'valid_from', 'valid_to', 'redacted', 'content_sha256'}
         temporal_revisions = [item.get('revision') for item in temporal_history if isinstance(item, dict)] if isinstance(temporal_history, list) else []
         if (not isinstance(temporal_history, list) or len(temporal_history) > len(history)
                 or len(temporal_revisions) != len(temporal_history)
                 or any(type(revision) is not int for revision in temporal_revisions)
                 or len(temporal_revisions) != len(set(temporal_revisions))
-                or any(not isinstance(item, dict) or set(item) != temporal_fields
+                or any(not isinstance(item, dict)
+                       or (set(item) != temporal_fields and not (
+                           set(item) == redacted_fields and item.get('redacted') is True
+                           and isinstance(item.get('content_sha256'), str)
+                           and _ID.fullmatch(item['content_sha256']) is not None))
                        or item.get('revision') not in history_revisions
-                       or (self._historical_lexical and not self._valid_historical_lexical(
-                           item, snapshots_by_revision[item['revision']]))
+                       or (self._historical_lexical and item.get('redacted') is not True
+                           and not self._valid_historical_lexical(
+                               item, snapshots_by_revision[item['revision']]))
                        or not isinstance(item.get('valid_from'), str)
                        or (item.get('valid_to') is not None and not isinstance(item.get('valid_to'), str))
                        for item in temporal_history)):
             return False
         try:
-            unit_vector(row.get('vector'), self.backend.dimension)
+            if not deleted_tip:
+                unit_vector(row.get('vector'), self.backend.dimension)
             for item in temporal_history:
-                unit_vector(item['vector'], self.backend.dimension)
+                if item.get('redacted') is not True:
+                    unit_vector(item['vector'], self.backend.dimension)
         except ValueError:
             return False
         return True
+
+    @staticmethod
+    def _snapshot_sha256(snapshot):
+        if snapshot.get('redacted') is True:
+            return snapshot.get('content_sha256')
+        content = snapshot.get('content')
+        if isinstance(content, str):
+            return hashlib.sha256(content.encode('utf-8')).hexdigest()
+        return snapshot.get('content_sha256')
+
+    def _valid_history_item(self, item):
+        if not isinstance(item, dict) or type(item.get('revision')) is not int or item['revision'] < 1:
+            return False
+        if (not isinstance(item.get('updated_at'), str) or not 0 < len(item['updated_at']) <= 64
+                or not isinstance(item.get('source'), str) or not 0 < len(item['source']) <= 256
+                or not isinstance(item.get('category'), str) or item['category'] not in self._categories):
+            return False
+        if set(item) == _HISTORY_FIELDS:
+            return (isinstance(item.get('content'), str) and 0 < len(item['content']) <= _MAX_TEXT)
+        return (set(item) == _REDACTED_FIELDS and item.get('redacted') is True
+                and isinstance(item.get('content_sha256'), str)
+                and _ID.fullmatch(item['content_sha256']) is not None)
+
+    def _valid_revision_policy(self, item, row):
+        if not isinstance(item, dict) or set(item) != _REVISION_POLICY_FIELDS:
+            return False
+        if (type(item.get('revision')) is not int or not 1 <= item['revision'] <= row['revision']
+                or item.get('policy') not in _REVISION_POLICIES
+                or item.get('status') not in _REVISION_POLICY_STATES
+                or not isinstance(item.get('expires_at'), str)
+                or instant_value(item['expires_at']) is None
+                or not isinstance(item.get('updated_at'), str) or not 0 < len(item['updated_at']) <= 64
+                or not isinstance(item.get('content_sha256'), str)
+                or _ID.fullmatch(item['content_sha256']) is None):
+            return False
+        request_id, digest = item.get('request_id'), item.get('request_digest')
+        if item['status'] == 'pending':
+            return request_id is None and digest is None
+        if (not isinstance(request_id, str) or _ID.fullmatch(request_id) is None
+                or not isinstance(digest, str) or _ID.fullmatch(digest) is None):
+            return False
+        return ((item['policy'] == 'suppress' and item['status'] == 'suppressed')
+                or (item['policy'] == 'delete' and item['status'] == 'deleted'))
+
+    @staticmethod
+    def _valid_revision_expiry(row, policies):
+        expected = sorted(item['expires_at'] for item in policies if item['status'] == 'pending')
+        actual = row.get('revision_expiry', [])
+        if not isinstance(actual, list) or any(not isinstance(value, str) for value in actual):
+            return False
+        if any(instant_value(value) is None for value in actual):
+            return False
+        return sorted(actual) == expected
+
+    @staticmethod
+    def _valid_deleted_tip(row):
+        return (not {'content', 'vector'}.intersection(row)
+                and isinstance(row.get('source'), str) and 0 < len(row['source']) <= 256
+                and isinstance(row.get('category'), str)
+                and isinstance(row.get('updated_at'), str) and 0 < len(row['updated_at']) <= 64
+                and isinstance(row.get('content_sha256'), str)
+                and _ID.fullmatch(row['content_sha256']) is not None
+                and isinstance(row.get('creation_digest'), str)
+                and _ID.fullmatch(row['creation_digest']) is not None)
 
     @staticmethod
     def _public(ident, row):
@@ -482,10 +587,27 @@ class OpenSearchAuthority:
                 'entities': row['entity_keys'], 'status': 'active'}
 
     @staticmethod
-    def _not_expired(row, now=None):
+    def _revision_policy(row, revision):
+        for item in row.get('revision_retention', []):
+            if item.get('revision') == revision:
+                return item
+        return None
+
+    @classmethod
+    def _not_expired(cls, row, now=None, revision=None):
         expiry = instant_value(row.get('expires_at'))
         clock = instant_value(now or _now())
-        return expiry is None or (clock is not None and expiry > clock)
+        if expiry is not None and (clock is None or expiry <= clock):
+            return False
+        if row.get('state') == 'revision_deleted':
+            return True
+        policy = cls._revision_policy(row, row.get('revision') if revision is None else revision)
+        if policy is None:
+            return True
+        if policy['status'] == 'deleted':
+            return False
+        deadline = instant_value(policy['expires_at'])
+        return deadline is not None and clock is not None and deadline > clock
 
     def _write(self, ident, row, previous=None):
         self.verify()
@@ -528,6 +650,18 @@ class OpenSearchAuthority:
             return self._replay(ident, digest, self._read(ident))
         return self._public(ident, row)
 
+    def request_ident(self, request_id):
+        """Return the deterministic record id bound to an explicit request id."""
+        return _digest(self.namespace, self.workspace, _string(request_id, 'request id', 256))
+
+    def withdraw_request(self, request_id):
+        """Withdraw the active record bound to an exact request id, if present."""
+        ident = self.request_ident(request_id)
+        document = self._read(ident)
+        if document is None or not self._current(document, ident):
+            return {'id': ident, 'status': 'absent'}
+        return {**self.forget(ident, document['_source']['revision']), 'status': 'withdrawn'}
+
     def _replay(self, ident, digest, current):
         if (not self._current(current, ident) or not self._not_expired(current['_source'])
                 or current['_source'].get('creation_digest') != digest
@@ -546,16 +680,28 @@ class OpenSearchAuthority:
             raise WriteConflict('memory revision changed; inspect before retrying')
         return current
 
-    def correct(self, ident, content, source, expected_revision, *, t_valid=None, actor=None, request_id=None):
-        """CAS correction and event; exact per-record retries work only while its revision remains current."""
+    def correct(self, ident, content, source, expected_revision, *, t_valid=None, actor=None,
+                request_id=None, expires_at=None, retention_policy=None):
+        """CAS correction and event; exact per-record retries work only while its revision remains current.
+
+        A correction is a new revision. It inherits no deadline or revision
+        policy unless the caller supplies both ``expires_at`` and
+        ``retention_policy`` for this revision.
+        """
         if actor is not None:
             _string(actor, 'actor', 256)
         if request_id is not None:
             _string(request_id, 'request id', 256)
+        if (expires_at is None) != (retention_policy is None):
+            raise ValueError('correction retention requires both expires_at and retention policy')
+        explicit_expiry = _temporal_value(expires_at, 'expires_at') if expires_at is not None else None
+        if retention_policy is not None and retention_policy not in _REVISION_POLICIES:
+            raise ValueError('unsupported correction retention policy')
         _string(content, 'content', _MAX_TEXT)
         _string(source, 'source', 256)
         explicit = _temporal_value(t_valid, 't_valid') if t_valid is not None else None
-        request_digest = _digest(ident, content, source, expected_revision, explicit, actor)
+        request_digest = _digest(ident, content, source, expected_revision, explicit, actor,
+                                 explicit_expiry, retention_policy)
         self.verify()
         prior = self._read(ident)
         if prior is not None and prior['_source']['state'] == 'active' and request_id is not None:
@@ -590,7 +736,19 @@ class OpenSearchAuthority:
                 snapshot.update(self._historical_lexical_fields(snapshot, old))
             temporal_history.append(snapshot)
         row = self._active(content, source, old['category'], expected_revision + 1,
-                           old['creation_digest'], history, effective, old.get('valid_to'), old.get('expires_at'))
+                           old['creation_digest'], history, effective, old.get('valid_to'), None)
+        policies = [dict(item) for item in old.get('revision_retention', [])]
+        if retention_policy is not None:
+            policies.append({'revision': expected_revision + 1, 'expires_at': explicit_expiry,
+                             'policy': retention_policy, 'status': 'pending',
+                             'request_id': None, 'request_digest': None,
+                             'updated_at': row['updated_at'],
+                             'content_sha256': hashlib.sha256(content.encode('utf-8')).hexdigest()})
+        row['revision_retention'] = policies
+        row['revision_expiry'] = sorted(item['expires_at'] for item in policies
+                                        if item['status'] == 'pending')
+        row['revision_retention_request'] = sorted(
+            {item['request_id'] for item in policies if item['request_id'] is not None})
         row['temporal_history'] = temporal_history
         row['correction_events'] = [*old.get('correction_events', []), {
             'event_id': uuid.uuid4().hex, 'old_revision': expected_revision,
@@ -621,6 +779,250 @@ class OpenSearchAuthority:
         self._write(ident, row, current)
         return {'id': ident, 'expires_at': expiry, 'revision': row['revision']}
 
+    def set_revision_retention(self, ident, revision, expires_at, policy, *, expected_revision):
+        """Attach an independent retention policy to one retained revision.
+
+        The record-wide ``expires_at``/``set_retention`` contract is unchanged.
+        A correction is a new revision and inherits neither a deadline nor a
+        prior revision's policy.
+        """
+        if policy not in _REVISION_POLICIES:
+            raise ValueError('unsupported revision retention policy')
+        expiry = _temporal_value(expires_at, 'expires_at')
+        if type(revision) is not int or revision < 1:
+            raise ValueError('revision retention requires a retained revision')
+        current = self._at_revision(ident, expected_revision)
+        old = current['_source']
+        if old.get('state') != 'active' or not self._not_expired(old):
+            raise ValueError('memory not available')
+        content_sha256 = self._revision_content_hash(old, revision)
+        policies = [dict(item) for item in old.get('revision_retention', [])]
+        existing = next((item for item in policies if item['revision'] == revision), None)
+        if existing is not None and existing['status'] != 'pending':
+            raise ValueError('revision retention is already applied')
+        entry = {'revision': revision, 'expires_at': expiry, 'policy': policy,
+                 'status': 'pending', 'request_id': None, 'request_digest': None,
+                 'updated_at': _now(), 'content_sha256': content_sha256}
+        policies = [item for item in policies if item['revision'] != revision] + [entry]
+        policies.sort(key=lambda item: item['revision'])
+        row = {**old, 'updated_at': _now(), 'revision_retention': policies,
+               'revision_expiry': sorted(item['expires_at'] for item in policies
+                                         if item['status'] == 'pending'),
+               'revision_retention_request': sorted(
+                   {item['request_id'] for item in policies if item['request_id'] is not None})}
+        self._write(ident, row, current)
+        return {'id': ident, 'revision': revision, 'expires_at': expiry,
+                'policy': policy, 'revision_status': 'pending',
+                'document_revision': row['revision']}
+
+    def _revision_content_hash(self, row, revision):
+        if revision == row.get('revision') and row.get('state') == 'active':
+            content = row.get('content')
+            return (hashlib.sha256(content.encode('utf-8')).hexdigest()
+                    if isinstance(content, str) and content else None)
+        for item in row.get('history', []):
+            if item.get('revision') == revision:
+                return self._snapshot_sha256(item)
+        raise ValueError('revision is not retained in the authority chain')
+
+    def _revision_retention_candidates(self, now):
+        filters: list[dict] = [{'term': {key: value}} for key, value in
+                               {**self.scope, 'model': self.model}.items()]
+        filters.append({'terms': {'state': ['active', 'revision_deleted']}})
+        filters.append({'range': {'revision_expiry': {'lte': now}}})
+        scan_limit = _RETENTION_BATCH_MAX + _RETENTION_CUTOFF_LOOKAHEAD
+        ranks = self._hits({'bool': {'filter': filters}}, scan_limit + 1,
+                           sort=[{'updated_at': 'asc'}, {'_doc': 'asc'}])
+        if len(ranks) > scan_limit:
+            raise ValueError('revision retention preview exceeds bounded batch; narrow the expiry set')
+        ids = list(ranks)
+        docs = self._recall_docs(ids, include_history=True)
+        selected = []
+        clock = instant_value(now)
+        for ident, doc in zip(ids, docs, strict=True):
+            if not isinstance(doc, dict) or not doc.get('found'):
+                continue
+            row = doc.get('_source', {})
+            state = row.get('state')
+            if (not self._current(doc, ident, active_only=(state != 'revision_deleted'))
+                    or ranks[ident][1:] != (doc['_seq_no'], doc['_primary_term'])):
+                if any(policy.get('status') == 'pending' and
+                       clock is not None and
+                       instant_value(policy.get('expires_at')) is not None and
+                       instant_value(policy['expires_at']) <= clock
+                       for policy in row.get('revision_retention', [])):
+                    raise RuntimeError('invalid OpenSearch authority readback')
+                continue
+            for policy in row.get('revision_retention', []):
+                if policy['status'] != 'pending':
+                    continue
+                deadline = instant_value(policy['expires_at'])
+                if deadline is not None and clock is not None and deadline <= clock:
+                    selected.append((ident, doc, policy))
+                    if len(selected) > _RETENTION_BATCH_MAX:
+                        raise ValueError('revision retention preview exceeds bounded batch; narrow the expiry set')
+        return selected
+
+    def revision_retention_preview(self, now=None, policy_version=_REVISION_RETENTION_VERSION):
+        """Read-only, bounded per-revision retention preview; no payloads returned."""
+        if policy_version != _REVISION_RETENTION_VERSION:
+            raise ValueError('unsupported revision retention policy version')
+        timestamp = _temporal_value(now, 'now') if now is not None else _now()
+        self.verify()
+        selected = self._revision_retention_candidates(timestamp)
+        self.verify()
+        return self._preview_revision_selected(timestamp, policy_version, selected)
+
+    def _preview_revision_selected(self, timestamp, policy_version, selected):
+        fingerprint = [[ident, doc['_source']['revision'], policy['revision'],
+                        policy['expires_at'], policy['policy'], doc['_seq_no'],
+                        doc['_primary_term']] for ident, doc, policy in selected]
+        digest = hashlib.sha256(json.dumps([self.scope, self._pin, timestamp, policy_version, fingerprint],
+                                           sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+        return {'contract_version': _REVISION_RETENTION_VERSION, 'policy_version': policy_version,
+                'scope': dict(self.scope), 'now': timestamp,
+                'counts': {'scoped': len(selected), 'eligible': len(selected)},
+                'items': [{'id': ident, 'revision': policy['revision'],
+                           'expires_at': policy['expires_at'], 'policy': policy['policy']}
+                          for ident, _, policy in selected],
+                'preview_hash': digest}
+
+    def _revision_requests(self, request_token):
+        filters = [{'term': {key: value}} for key, value in
+                   {**self.scope, 'model': self.model}.items()]
+        filters.append({'term': {'revision_retention_request': request_token}})
+        ranks = self._hits({'bool': {'filter': filters}}, _RETENTION_BATCH_MAX + 1,
+                           sort=[{'updated_at': 'asc'}, {'_doc': 'asc'}])
+        if not ranks:
+            return []
+        docs = self._recall_docs(list(ranks), include_history=True)
+        found = []
+        for ident, doc in zip(list(ranks), docs, strict=True):
+            if not isinstance(doc, dict) or not doc.get('found'):
+                continue
+            if not self._current(doc, ident,
+                                 active_only=(doc['_source'].get('state') != 'revision_deleted')):
+                continue
+            found.append((ident, doc))
+        return found
+
+    def _redact_revision(self, row, revision, content_sha256):
+        if revision == row.get('revision') and row.get('state') == 'active':
+            redacted = {**row, 'state': 'revision_deleted', 'updated_at': _now(),
+                        'content_sha256': content_sha256}
+            for key in ('content', 'vector', 'entity_keys'):
+                redacted.pop(key, None)
+            return redacted
+        found = False
+        history = []
+        for item in row.get('history', []):
+            if item.get('revision') == revision:
+                found = True
+                history.append({'revision': item['revision'], 'updated_at': item['updated_at'],
+                                'source': item['source'], 'category': item['category'],
+                                'redacted': True, 'content_sha256': content_sha256})
+            else:
+                history.append(item)
+        if not found:
+            raise ValueError('revision is not retained in the authority chain')
+        temporal_history = []
+        for item in row.get('temporal_history', []):
+            if item.get('revision') == revision:
+                temporal_history.append({'revision': item['revision'],
+                                         'valid_from': item['valid_from'],
+                                         'valid_to': item.get('valid_to'),
+                                         'redacted': True,
+                                         'content_sha256': content_sha256})
+            else:
+                temporal_history.append(item)
+        return {**row, 'history': history, 'temporal_history': temporal_history,
+                'updated_at': _now()}
+
+    def revision_retention_execute(self, now, policy_version, preview_hash, confirmed, request_id):
+        """Suppress or redact due retained revisions with per-document CAS.
+
+        Suppression keeps the payload and only excludes the revision from
+        recall. Deletion removes that revision's content and vectors while
+        retaining hashes, events and lineage so the chain still verifies.
+        Replays with the same request id and plan are no-ops; a partial run is
+        resumed from the persisted per-revision request token.
+        """
+        _string(request_id, 'request id', 256)
+        if not isinstance(preview_hash, str) or len(preview_hash) != 64 or not _ID.fullmatch(preview_hash):
+            raise ValueError('invalid preview hash')
+        if confirmed is not True:
+            raise ValueError('revision retention execution requires confirmed=true')
+        timestamp = _temporal_value(now, 'now')
+        if policy_version != _REVISION_RETENTION_VERSION:
+            raise ValueError('unsupported revision retention policy version')
+        request_token = _digest(self.namespace, self.workspace, request_id)
+        digest = _digest(timestamp, policy_version, preview_hash)
+        existing = self._revision_requests(request_token)
+        previous_policies = [policy for _, doc in existing
+                             for policy in doc['_source'].get('revision_retention', [])
+                             if policy['request_id'] == request_token]
+        if previous_policies:
+            if any(policy['request_digest'] != digest for policy in previous_policies):
+                raise ValueError('revision retention request id is already bound to another plan')
+            pending = [policy for policy in previous_policies if policy['status'] == 'pending']
+            if not pending:
+                return self._revision_result(request_id, previous_policies)
+            selected = [(ident, doc, policy) for ident, doc in existing
+                        for policy in doc['_source'].get('revision_retention', [])
+                        if policy['request_id'] == request_token and policy['status'] == 'pending']
+        else:
+            selected = self._revision_retention_candidates(timestamp)
+            preview = self._preview_revision_selected(timestamp, policy_version, selected)
+            if preview['preview_hash'] != preview_hash:
+                raise ValueError('revision retention preview changed; preview again before confirming')
+        for ident, current, policy in selected:
+            old = current['_source']
+            if old.get('state') == 'revision_deleted' and policy['revision'] == old.get('revision'):
+                raise ValueError('revision retention would make the retained chain unverifiable')
+            row = {**old, 'revision_retention': [dict(item) for item in old['revision_retention']]}
+            target = next(item for item in row['revision_retention']
+                          if item['revision'] == policy['revision'])
+            if target['status'] != 'pending' or target['expires_at'] != policy['expires_at']:
+                raise ValueError('revision retention preview changed; preview again before confirming')
+            if policy['policy'] == 'delete':
+                row = self._redact_revision(row, policy['revision'], policy['content_sha256'])
+                target = next(item for item in row['revision_retention']
+                              if item['revision'] == policy['revision'])
+                target['status'] = 'deleted'
+            else:
+                target['status'] = 'suppressed'
+            target.update(request_id=request_token, request_digest=digest, updated_at=_now())
+            row['revision_expiry'] = sorted(item['expires_at'] for item in row['revision_retention']
+                                            if item['status'] == 'pending')
+            row['revision_retention_request'] = sorted(
+                {item['request_id'] for item in row['revision_retention']
+                 if item['request_id'] is not None})
+            simulated = {'_index': self.backend.index, '_id': ident, 'found': True,
+                         '_seq_no': current['_seq_no'], '_primary_term': current['_primary_term'],
+                         '_source': row}
+            if not self._current(simulated, ident, active_only=False):
+                raise ValueError('revision retention would make the retained chain unverifiable')
+            try:
+                self._write(ident, row, current)
+            except WriteConflict:
+                raise ValueError('revision retention preview changed; preview again before confirming') from None
+        found = self._revision_requests(request_token)
+        policies = [policy for _, doc in found
+                    for policy in doc['_source'].get('revision_retention', [])
+                    if policy['request_id'] == request_token]
+        if not policies:
+            return {'request_id': request_id, 'status': 'applied',
+                    'counts': {'suppressed': 0, 'deleted': 0, 'expected': 0}}
+        return self._revision_result(request_id, policies)
+
+    @staticmethod
+    def _revision_result(request_id, policies):
+        pending = sum(policy['status'] == 'pending' for policy in policies)
+        return {'request_id': request_id, 'status': 'partial' if pending else 'applied',
+                'counts': {'suppressed': sum(policy['status'] == 'suppressed' for policy in policies),
+                           'deleted': sum(policy['status'] == 'deleted' for policy in policies),
+                           'expected': len(policies)}}
+
     @staticmethod
     def _expiry_filter():
         # The indexed date is millisecond-resolution. Keep the entire current
@@ -631,10 +1033,15 @@ class OpenSearchAuthority:
             {'range': {'expires_at': {'gte': bucket}}},
         ], 'minimum_should_match': 1}}
 
-    def _active_filters(self):
-        return ([{'term': {key: value}} for key, value in
-                 {**self.scope, 'state': 'active', 'model': self.model}.items()]
-                + [self._expiry_filter()])
+    def _active_filters(self, *, include_revision_deleted=False):
+        scope = {**self.scope, 'model': self.model}
+        filters = [{'term': {key: value}} for key, value in scope.items()]
+        if include_revision_deleted:
+            filters.append({'terms': {'state': ['active', 'revision_deleted']}})
+        else:
+            filters.append({'term': {'state': 'active'}})
+        filters.append(self._expiry_filter())
+        return filters
 
     def _retention_candidates(self, now):
         filters: list[dict] = [{'term': {key: value}} for key, value in
@@ -1005,10 +1412,10 @@ class OpenSearchAuthority:
                 self.verify()
             return rows, view, len(hits), len(hits) > validated['candidate_limit']
 
-        rows, view, candidate_count, truncated = phase(False)
+        rows, _view, candidate_count, truncated = phase(False)
         method = 'exact'
         if not rows:
-            rows, view, candidate_count, truncated = phase(True)
+            rows, _view, candidate_count, truncated = phase(True)
             method = 'bounded-typo-fallback'
         metadata = dict(validated, method=method, fallback_attempted=method != 'exact',
                         candidates=min(validated['candidate_limit'], candidate_count),
@@ -1074,6 +1481,8 @@ class OpenSearchAuthority:
             ends[event['old_revision']] = effective
         for item in history:
             revision = item['revision']
+            if item.get('redacted') is True:
+                continue
             validity = temporal.get(revision)
             # A predecessor needs a closed interval. Check both boundaries
             # against durable events for the exact revision, without repair.
@@ -1085,7 +1494,9 @@ class OpenSearchAuthority:
                 continue
             yield {**item, **validity}
         revision = row['revision']
-        if revision not in starts or instant_value(row.get('valid_from')) == starts[revision]:
+        if (row.get('state') != 'revision_deleted' and row.get('redacted') is not True
+                and (revision not in starts
+                     or instant_value(row.get('valid_from')) == starts[revision])):
             yield row
 
     @staticmethod
@@ -1120,7 +1531,9 @@ class OpenSearchAuthority:
         self.verify()
         doc, = self._recall_docs([ident], include_history=True)
         self.verify()
-        if not self._current(doc, ident) or not self._not_expired(doc['_source']):
+        state = doc.get('_source', {}).get('state') if isinstance(doc, dict) else None
+        if (not self._current(doc, ident, active_only=(state != 'revision_deleted'))
+                or not self._not_expired(doc['_source'], revision=revision)):
             return None
         start = instant_value(bounds[0]) if bounds and bounds[0] else None
         end = instant_value(bounds[1]) if bounds and bounds[1] else None
@@ -1151,7 +1564,7 @@ class OpenSearchAuthority:
         """Search indexed vectors for retained revisions; current CAS state is authoritative."""
         self.verify()
         vector = self._vector(query)
-        filters: list[dict] = [*self._active_filters(), *self._conflict_filters()]
+        filters: list[dict] = [*self._active_filters(include_revision_deleted=True), *self._conflict_filters()]
         if prefetch:
             # Correction and the supported SQLite import preserve category
             # across the chain. Check the exact revision again at readback.
@@ -1190,14 +1603,18 @@ class OpenSearchAuthority:
         ids = list(candidates)
         docs = self._recall_docs(ids, include_history=True)
         rows = []
+        observed_at = _now()
         for ident, doc in zip(ids, docs, strict=True):
             row = doc.get('_source', {}) if isinstance(doc, dict) else {}
-            if not self._current(doc, ident) or not self._not_expired(row):
+            state = row.get('state')
+            if (not self._current(doc, ident, active_only=(state != 'revision_deleted'))
+                    or not self._not_expired(row, now=observed_at)):
                 continue
             if candidates[ident][1:] != (doc['_seq_no'], doc['_primary_term']):
                 continue
             for revision in self._temporal_revisions(row):
-                if (not self._temporal_eligible(revision, point_bound, start_bound, end_bound)
+                if (not self._not_expired(row, now=observed_at, revision=revision['revision'])
+                        or not self._temporal_eligible(revision, point_bound, start_bound, end_bound)
                         or row.get('conflict_status') in _CONFLICT_BLOCKED
                         or (prefetch and revision['category'] not in _PREFETCH_CATEGORIES)):
                     continue
