@@ -107,6 +107,16 @@ def native_authority_listener(app, uvicorn):
 
 
 class AuthorityClientTests(unittest.TestCase):
+    def test_bsc_project_source_dispatches_scoped_identifier_as_read(self):
+        result = {'id': 'bsc-source-1', 'status': 'current'}
+        with authority_fixture(tool_result={'structuredContent': result}) as (url, calls):
+            client = AuthorityClient(url, 'agent/default', 'profile', 'r' * 32)
+            self.assertEqual(client.bsc_project_source('bsc-source-1'), result)
+            self.assertEqual([(token, tool) for _, token, tool in calls], [
+                ('Bearer ' + 'r' * 32, 'memory_health'),
+                ('Bearer ' + 'r' * 32, 'memory_bsc_project_source'),
+            ])
+
     def test_usage_reads_content_free_service_counters_under_verified_read_scope(self):
         report = {'counters': {'memory_search_hybrid': 4}, 'window': 'process'}
         with authority_fixture(tool_result={'structuredContent': report}) as (url, calls):

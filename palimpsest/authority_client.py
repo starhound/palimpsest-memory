@@ -461,7 +461,8 @@ class AuthorityClient:
                 raise AuthorityClientError('Authority returned invalid attribution revision metadata.')
             return result
         if tool in ('memory_bsc_query_association', 'memory_bsc_query_sequence',
-                    'memory_bsc_association_recall', 'memory_bsc_sequence_recall', 'memory_select_retained_revision'):
+                    'memory_bsc_association_recall', 'memory_bsc_sequence_recall',
+                    'memory_bsc_project_source', 'memory_select_retained_revision'):
             self.health()  # Confirm the configured authority before requesting evidence.
             return self._rpc(tool, arguments, self._read_token)
         if tool == 'memory_search_hybrid' and arguments.get('relationship_policy') is not None:
@@ -661,6 +662,10 @@ class AuthorityClient:
     def usage(self) -> dict:
         """Read bounded, content-free operation counters for the authority process."""
         return self.call('memory_usage', {})
+
+    def bsc_project_source(self, ident: str) -> dict:
+        """Read the current authorized source binding for a literal BSC projection."""
+        return self.call('memory_bsc_project_source', {'id': ident})
 
     def browse(self, *, limit: int = 20, offset: int = 0) -> dict:
         """List active memories in the configured authority scope."""
