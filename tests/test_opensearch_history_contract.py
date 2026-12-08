@@ -169,6 +169,69 @@ class OpenSearchHistoryContractTests(unittest.TestCase):
         self.assertEqual(self.authority.inspect(self.ident)['revision'], 2)
         self.assertEqual([row['revision'] for row in self.authority.search(QUERY)], [2])
 
+    def test_stale_successor_start_cannot_authorize_temporal_recall_or_provenance(self):
+        self.remember()
+        self.correct('Silver Orchid archive', 'fixture:first-edit', FIRST_EDIT)
+        digest = hashlib.sha256(self.revisions[1]['content'].encode()).hexdigest()
+        check = self.authority._revalidate_temporal_revision
+        row = self.backend.documents[self.ident]['_source']
+        for location in ('tip', 'history'):
+            if location == 'history':
+                self.correct('Golden Orchid archive', 'fixture:second-edit', SECOND_EDIT)
+                row = self.backend.documents[self.ident]['_source']
+                row = next(item for item in row['temporal_history'] if item['revision'] == 2)
+            with self.subTest(location=location, projection='valid'):
+                self.assert_temporal_parity([2], as_of=FIRST_EDIT)
+                self.assertTrue(check(self.ident, 2, digest, as_of=FIRST_EDIT))
+            correct_start = row['valid_from']
+            row['valid_from'] = BEFORE_FIRST_EDIT
+            try:
+                for window in (dict(as_of=BEFORE_FIRST_EDIT),
+                               dict(overlap_start=BEFORE_FIRST_EDIT, overlap_end=FIRST_EDIT)):
+                    with self.subTest(location=location, window=window, path='recall'):
+                        self.assert_temporal_parity([1], **window)
+                    with self.subTest(location=location, window=window, path='provenance'):
+                        self.assertFalse(check(self.ident, 2, digest, **window))
+                with self.subTest(location=location, path='no interval repair'):
+                    self.assertEqual(self.authority.search(QUERY, as_of=FIRST_EDIT), [])
+                    self.assertFalse(check(self.ident, 2, digest, as_of=FIRST_EDIT))
+                if location == 'tip':
+                    with self.subTest(location=location, path='default recall'):
+                        self.assertEqual([r['revision'] for r in self.authority.search(QUERY)], [2])
+            finally:
+                row['valid_from'] = correct_start
+
+    def test_retention_revisions_preserve_correction_start_for_temporal_reads(self):
+        self.remember()
+        self.correct('Silver Orchid archive', 'fixture:first-edit', FIRST_EDIT)
+        digest = hashlib.sha256(self.revisions[1]['content'].encode()).hexdigest()
+        check = self.authority._revalidate_temporal_revision
+        expiry = '2099-12-31T00:00:00Z'
+        for revision in (2, 3):
+            receipt = self.authority.set_retention(self.ident, expiry, expected_revision=revision)
+            self.assertEqual(receipt['revision'], revision + 1)
+        self.assertEqual([row['revision'] for row in self.authority.search(QUERY, as_of=FIRST_EDIT)], [4])
+        self.assertTrue(check(self.ident, 4, digest, as_of=FIRST_EDIT))
+        for location in ('tip', 'history'):
+            if location == 'history':
+                self.authority.correct(self.ident, 'Golden Orchid archive', 'fixture:second-edit', 4,
+                                       t_valid=SECOND_EDIT)
+            row = self.backend.documents[self.ident]['_source']
+            projection = row if location == 'tip' else row['temporal_history'][-1]
+            start = projection['valid_from']
+            self.assertEqual(projection['revision'], 4)
+            self.assertTrue(check(self.ident, 4, digest, as_of=FIRST_EDIT))
+            projection['valid_from'] = BEFORE_FIRST_EDIT
+            try:
+                for window in (dict(as_of=BEFORE_FIRST_EDIT),
+                               dict(overlap_start=BEFORE_FIRST_EDIT, overlap_end=FIRST_EDIT)):
+                    with self.subTest(location=location, window=window, path='recall'):
+                        self.assert_temporal_parity([1], **window)
+                    with self.subTest(location=location, window=window, path='provenance'):
+                        self.assertFalse(check(self.ident, 4, digest, **window))
+            finally:
+                projection['valid_from'] = start
+
     def test_overlap_scores_each_revision_with_its_own_vector(self):
         self.remember()
         self.correct('Steel Otter archive', 'fixture:first-edit', FIRST_EDIT)

@@ -870,19 +870,31 @@ class OpenSearchAuthority:
     @staticmethod
     def _temporal_revisions(row):
         temporal = {item['revision']: item for item in row.get('temporal_history', [])}
-        corrections = {event['old_revision']: instant_value(event['effective_at'])
-                       for event in row.get('correction_events', [])}
-        for item in row.get('history', []):
+        history = row.get('history', [])
+        # Use the same adjacent snapshots as correction-event validation. An
+        # expiry-only update may renumber the successor without changing its
+        # validity interval or retaining the original successor revision.
+        successors = {before['revision']: after['revision'] for before, after in pairwise([*history, row])}
+        starts, ends = {}, {}
+        for event in row.get('correction_events', []):
+            effective = instant_value(event['effective_at'])
+            starts[successors[event['old_revision']]] = effective
+            ends[event['old_revision']] = effective
+        for item in history:
             revision = item['revision']
             validity = temporal.get(revision)
-            # A predecessor needs a closed interval. When a correction event
-            # exists, the temporal projection must agree with its boundary.
+            # A predecessor needs a closed interval. Check both boundaries
+            # against durable events for the exact revision, without repair.
             if validity is None or (end := instant_value(validity.get('valid_to'))) is None:
                 continue
-            if revision in corrections and end != corrections[revision]:
+            if revision in ends and end != ends[revision]:
+                continue
+            if revision in starts and instant_value(validity.get('valid_from')) != starts[revision]:
                 continue
             yield {**item, **validity}
-        yield row
+        revision = row['revision']
+        if revision not in starts or instant_value(row.get('valid_from')) == starts[revision]:
+            yield row
 
     @staticmethod
     def _temporal_eligible(revision, point, start, end):
