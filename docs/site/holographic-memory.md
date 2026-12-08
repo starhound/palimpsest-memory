@@ -150,6 +150,13 @@ validated for production model-task gains.
 | Experimental `bsc_put_association` / `bsc_put_sequence` and matching `bsc_query_*` (Store, Service/HTTP, MCP and Python clients) | Explicit `bsc_projections`; optional `bsc_source_bindings_v1` ties a linked projection to a source snapshot. Standalone rows are synthetic. | Experimental, not cited literal recall. Exact scope/key/dimension checks and a source hash do not prove that caller-supplied fields are stated by the source. |
 | Python `HolographicIndex`, `encode_sequence`, `FastCleanup` | In-memory role matching, position-permuted bundle, or implicit Hadamard codebook respectively. | Experimental utilities, not automatic indexing, a persistent associative corpus, or default recall. |
 
+Explicit association recall treats the subject and relation as literal role
+data on both backends. When the pair carries no ordinary query signal (for
+example two function words), SQLite uses a literal query and the OpenSearch
+authority's native candidate discovery does the same instead of applying
+ordinary query preparation. Case-sensitive role equality and the existing
+candidate window still decide what is returned.
+
 ## Follow one record through the system
 
 1. **Capture and review.** Capture can leave a pending candidate. Use the

@@ -18,7 +18,7 @@ from palimpsest.bsc_sequence import VERSION as SEQUENCE_VERSION
 from palimpsest.bsc_sequence import encode, parse
 from palimpsest.native_search_backends import NativeOpenSearchVectorStore
 from palimpsest.opensearch_authority import OpenSearchAuthority
-from palimpsest.opensearch_hms import OpenSearchBSC
+from palimpsest.opensearch_hms import OpenSearchBSC, _PROJECTION_ABSENT
 from palimpsest.store import Store
 from tests.retention_fixtures import remember_verified
 from tests.test_opensearch_authority import Embeddings, OpenSearchFixture
@@ -88,6 +88,37 @@ class LiteralRecallPolicyTests(unittest.TestCase):
         self.assertEqual(native["version"], sqlite["version"])
         self.assertEqual(sqlite["candidate_limit"], 64)
         self.assertEqual(native["candidate_limit"], sqlite["candidate_limit"])
+
+    def test_function_word_only_literal_roles_match_sqlite_reference(self):
+        # SQLite treats structured role values as literal data and switches to a
+        # literal lookup when the pair carries no ordinary query signal. The
+        # native literal control must not let ordinary preparation drop it.
+        subject, relation, content = "the", "of", "the | of | Mira"
+        with tempfile.TemporaryDirectory(dir=Path.cwd()) as directory:
+            store = Store(Path(directory) / "memory.db")
+            remember_verified(store, content, "fixture")
+            sqlite = store.bsc_association_recall(subject, relation)
+        self.assertEqual(sqlite["retrieval_status"], "supported")
+        self.assertEqual([row["value"] for row in sqlite["results"]], ["Mira"])
+        self.assertEqual(sqlite["results"][0]["query_support_version"], "bsc-literal-support-v1")
+
+        backend = OpenSearchFixture()
+        authority = OpenSearchAuthority(backend, Embeddings(), "fixture", "synthetic")
+        authority.initialize()
+        fact = authority.remember(content, "fixture")
+        bsc = OpenSearchBSC(authority)
+        with patch.object(bsc, "_typed", return_value=_PROJECTION_ABSENT) as typed:
+            native = bsc.recall_association(subject, relation)
+        self.assertEqual(native["retrieval_status"], sqlite["retrieval_status"])
+        self.assertEqual([row["value"] for row in native["results"]], ["Mira"])
+        self.assertEqual(native["results"][0]["id"], fact["id"])
+        self.assertEqual(native["abstention_reason"], None)
+        self.assertEqual(native["candidate_limit"], sqlite["candidate_limit"])
+        typed.assert_called_once()
+        selected = typed.call_args.args[0]
+        self.assertEqual((selected["namespace"], selected["workspace"], selected["id"],
+                          selected["revision"], selected["content"]),
+                         ("fixture", "synthetic", fact["id"], 1, content))
 
     def test_sequence_packet_reports_version_and_actual_candidate_limit(self):
         contents = [f"Cedar | step:{position} | {value}" for position, value in (

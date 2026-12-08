@@ -34,6 +34,7 @@ from .opensearch_relationship import (
 from .opensearch_search_envelope import complete_search_execution
 from .relationship_policy import OPENSEARCH_RELATIONSHIP_CANDIDATE_MAX, validate_policy
 from .retrieval import (
+    LiteralQuerySupport,
     normalize_query_support_input,
     phrase_match,
     query_candidate_tokens,
@@ -985,8 +986,12 @@ class OpenSearchAuthority:
         _string(query, 'query', 513)
         if type(limit) is not int or not 1 <= limit <= _LITERAL_CANDIDATE_MAX:
             raise ValueError('invalid literal candidate limit')
+        # Structured role values are literal data. A pair of function words has
+        # no ordinary query signal, so mirror SQLite's literal lookup instead of
+        # letting ordinary preparation filter the exact source out.
+        literal = not query_candidate_tokens(query)
         return [row for row, _ in self._search_chunk(
-            query, limit, prefetch=prefetch, channel_cap=_LITERAL_CANDIDATE_MAX)[:limit]]
+            query, limit, prefetch=prefetch, channel_cap=_LITERAL_CANDIDATE_MAX, literal=literal)[:limit]]
 
     def _search_current(self, query, limit, *, prefetch):
         chunks = _query_chunks(query)
@@ -1197,10 +1202,11 @@ class OpenSearchAuthority:
                 raise RuntimeError('invalid OpenSearch recall readback')
         return docs
 
-    def _search_chunk(self, query, limit, *, prefetch=False, channel_cap=24):
+    def _search_chunk(self, query, limit, *, prefetch=False, channel_cap=24, literal=False):
         self.verify()
         vector = self._vector(query)
         entities = {e.casefold() for e in extract_entities(query)}
+        support = LiteralQuerySupport(query) if literal else None
         filters: list[dict] = [*self._active_filters(),
                                {'bool': {'must_not': [{'term': {'source': 'canary'}}]}}]
         # Keep both endpoints of the current indexed millisecond bucket. The
@@ -1238,7 +1244,9 @@ class OpenSearchAuthority:
             if all(r is None for r in ranks):
                 continue
             row = doc['_source']
-            if not query_support_decision(query, [row['content']], ordinary=True).supported:
+            decision = (support.decision(query, [row['content']]) if support is not None
+                        else query_support_decision(query, [row['content']], ordinary=True))
+            if not decision.supported:
                 continue
             stored_vector = unit_vector(row.get('vector'), self.backend.dimension)
             cosine = sum(q * v for q, v in zip(vector, stored_vector, strict=True))
