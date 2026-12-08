@@ -67,3 +67,22 @@ class GatewayReceiptBoundaryTests(unittest.TestCase):
         consent.assert_not_called()
         extractor.assert_not_called()
         self.assertEqual(service.mock_calls, [])
+
+    def test_gateway_author_attribution_is_not_cli_capture_authorization(self):
+        module = load_provider()
+        capture, client = Mock(), Mock()
+        provider = module.PalimpsestProvider()
+        settings = SimpleNamespace(write_token_file=Path('synthetic-writer'))
+        with (patch.object(provider, '_probe', return_value=(settings, '')),
+              patch.object(module, 'build_authority_client', return_value=client),
+              patch.object(module, '_build_turn_capture', return_value=capture)):
+            provider.initialize('session', hermes_home='synthetic-profile',
+                                platform='cli', agent_context='primary')
+            user, reply = 'Remember that I prefer synthetic tea.', 'Synthetic final reply.'
+            for author in ({'id': 'uid:1234', 'name': None, 'is_bot': False},
+                           {'id': 'uid:1234', 'name': None, 'is_bot': True}, {}):
+                with self.subTest(author=author):
+                    provider.sync_turn(user, reply, session_id='session', turn_author=author)
+                    capture.assert_not_called()
+            provider.sync_turn(user, reply, session_id='session')
+            capture.assert_called_once_with('session', user, reply)

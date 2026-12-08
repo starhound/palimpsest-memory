@@ -18,9 +18,10 @@ explicit `--db`, and rejects a separate vector selector.
 
 !!! warning "Evaluate before you depend on it"
     This is a bounded core, not SQLite feature parity. Current-evidence
-    attribution, operator-managed Git document sync, and consent-gated primary
-    Hermes CLI capture have narrow opt-in paths. Historical attribution, generic
-    source sync, and Hermes gateway and TUI capture are not equivalent. Do not
+    attribution, operator-managed Git document sync, and the candidate queue
+    have narrow opt-in paths. Historical attribution, generic source sync, and
+    automatic capture from the pinned Hermes CLI, gateway, and TUI are not
+    supported as equivalent workflows. Do not
     cut over a live Hermes profile or remove an existing SQLite store until the
     missing integration and migration paths are proven. See
     [Limitations and migration](#limitations-and-migration).
@@ -89,12 +90,12 @@ precede 401.
 | Local database opened | Yes | No; the SQLite code path and refresh scheduler are not started |
 | Vector indexing | Optional derived projection selected separately | The `vector` field in the same authoritative document |
 | Main interfaces | Local CLI/Python, JSON HTTP, MCP, viewer | MCP HTTP (`/mcp`), optional bounded in-process JSON, and a separate read-only MCP viewer bridge |
-| Capture/review candidates | Yes | Opt-in writer-only candidate queue; a configured primary Hermes CLI can enqueue explicit statements with active consent. Approved items enter ordinary authority recall. No gateway or TUI capture. |
+| Capture/review candidates | Yes | Opt-in writer-only candidate queue and separate review. Approved items enter ordinary authority recall. |
 | Source evidence and retrieval attribution | Yes | Opt-in current-revision evidence references and separate owned retrieval receipts; no historical attribution |
 | Correction history | Full correction lineage | Durable metadata for new corrections while the record remains eligible; no reconstructed events for older snapshots. |
 | Source connectors and document sync | Yes | Opt-in operator-managed Git sync and grant-checked reads; no general connector parity. |
 | Retention preview/execute, audit checkpoints | Yes | Scoped expiry and confirmation-bound tombstones; opt-in signed audit checkpoints |
-| Automatic Hermes memory capture | Yes, against the local SQLite service | Opt-in consent-gated capture from primary Hermes CLI turns; not equivalent to gateway/background capture |
+| Automatic Hermes memory capture | Yes, against the local SQLite service | Provider callback tested in isolation only. The pinned CLI's real turn path does not enqueue; gateway and TUI capture remain disabled. |
 | Backup tooling | [Identity-bound SQLite backup and restore drill](recovery.md), including required evidence key sidecars | No application-level backup; use OpenSearch snapshots |
 | Supervised drain (`--drain-on-exit`) | Supported | Opt in on POSIX |
 | Status | Default, full feature set | Experimental, bounded core |
@@ -610,7 +611,7 @@ a bug and rotate the exposed credential.
 | Hybrid recall | Lexical, BSC and entity; optional embedding rerank of admitted candidates | Lexical, k-NN and entity candidate retrieval, then BSC fusion with provisional weights |
 | Browse and inspect | Yes | Yes, bounded |
 | Request-ID replay | Yes | Creation and current-revision correction replay are supported; semantics and scope differ from SQLite. |
-| Capture turns and review candidates | Yes | Opt-in candidate tools and actor-scoped capture consent support explicit statements from configured primary Hermes CLI sessions. Approved candidates can enter ordinary hybrid recall. Gateway and TUI capture remain disabled. |
+| Capture turns and review candidates | Yes | Opt-in candidate tools, actor-scoped capture consent, and separate review. Approved candidates can enter ordinary hybrid recall. This does not establish automatic Hermes capture. |
 | Evidence records, provenance graph, stale revalidation | Yes | With `--authority-evidence-index`, current hybrid recall filters evidence by returned record ID before checking up to 100 candidates against the exact revision and content. Older evidence indexes require OpenSearch derived-field search. No historical graph or persisted review verdicts. |
 | Revision history | Yes | New corrections record lineage, actor and optional request ID in the same conditional write. Exact per-record replay works while the corrected revision remains current. Exact audit metadata lookup is opt-in. History is withheld after expiry or forget; older snapshots are not reconstructed as ledger events. |
 | Temporal recall | SQLite eligibility and ranking policies | Bounded vector-candidate recall via `as_of`, `overlap_start`, or `overlap_end` for revisions with stored validity and embeddings |
@@ -623,7 +624,7 @@ a bug and rotate the exposed credential.
 | Credential provisioning/rotation API | Yes | Opt-in native registry via `--credential-registry-index`; offline `--bootstrap-admin` requires `--admin-agent` and `--admin-deployment` and returns a credential once on stdout. Protect that output. Static tokens remain the default. |
 | JSON HTTP `/v1/dispatch` and full viewer backend | Yes | Optional in-process JSON supports health, opt-in current browse, and opt-in exact revision metadata, not the full SQLite dispatch surface. The separate read-only MCP viewer bridge is not a full viewer backend. |
 | Supervised drain | Yes | Opt in with `--drain-on-exit` on POSIX. New calls are refused and active calls get bounded time to finish. Forced exit can leave write outcomes unknown. |
-| Hermes built-in/background memory flows | Yes, against SQLite | In a configured primary Hermes CLI session, an explicit `Remember that …` statement can enter the candidate queue with active capture consent. Review is separate. Gateway and general background capture are not equivalent. |
+| Hermes built-in/background memory flows | Yes, against SQLite | The native store is separate from automatic capture. The pinned CLI is gateway-backed and supplies author attribution on human turns. The callback rejects that metadata rather than treating it as capture authorization. No automatic CLI, gateway, TUI, or general background capture is supported at this pin. |
 | Derived vector projections | Yes | Not used; the vector is authoritative |
 
 The native Hermes provider does not persist the raw transcript or tool output

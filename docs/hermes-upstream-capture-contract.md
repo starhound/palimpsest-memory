@@ -14,6 +14,20 @@ Maintainer handoff, not a compatibility claim. Source-only audit: Hermes host `a
 
 The existing `register_post_delivery_callback` / `pop_post_delivery_callback` machinery (`gateway/platforms/base.py:3326,3360,4306`; `gateway/run_turn.py:1635`) is also not a supported durable capture route. Do not treat its invocation as a correlated commit-and-send receipt.
 
+The pinned classic CLI is a gateway client too. A disposable `hermes chat
+--oneshot` run completed an explicit remember turn with the provider active and
+the scoped writer's consent enabled, but queued no candidate. The provider was
+initialized as primary CLI; its completed-turn callback nevertheless received
+non-null author metadata. `gateway/session_ingress.py` derives that author for
+attribution, and `gateway/run_turn_runner.py` forwards author metadata on every
+transport. Neither `platform='cli'` on the provider nor `is_bot: false` in this
+metadata binds the current input to an authenticated, entitled CLI admission
+and its completion. Keep the author guard; do not fix this by dropping the
+author field or accepting a UID-shaped string. For the host acceptance test,
+drive the real CLI path and assert a candidate only after an independently
+verified owner, eligible admission, and completion; exercise sibling surfaces
+and automation as separate negative controls.
+
 ## Proposed v1 eligibility and handoff
 
 - Default off; require explicitly enabled, revocable profile registration. Admit only one authenticated human sender in an ordinary non-streamed, text-only DM. Carry a stable opaque admission ID bound to the admitted principal, profile, session and current turn owner. Preserve it across retries; do not infer it from transcript roles, text, or session ID.
