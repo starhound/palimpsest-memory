@@ -253,7 +253,8 @@ jobs:
   core:
     if: github.event.pull_request.head.repo.full_name == github.repository || github.event_name == 'workflow_dispatch'
     runs-on: ${{ vars.PALIMPSEST_CI_RUNNER || 'ubuntu-24.04' }}
-    timeout-minutes: 30
+    # Give both bounded suite steps time to finish before evaluation and release checks.
+    timeout-minutes: 50
     strategy:
       matrix:
         python: ['3.14']
@@ -307,6 +308,7 @@ jobs:
           python scripts/run_discovery.py --workers 2 --deadline 870
           --start tests --report discovery-report.json
       - name: Run the complete test suite
+        timeout-minutes: 25
         run: python -m unittest discover -s tests -p 'test_*.py' -q
       - name: Run the evaluation suite
         run: python -m unittest discover -s evaluation -p 'test_*.py' -q
