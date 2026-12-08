@@ -40,7 +40,8 @@ The base install does not load the adapter, and the factory opens no listener.
   fixed-shape scope and backend metadata, not documents or raw cluster data.
   JSON reports the effective `credential_role` (`read` for every accepted
   credential) and the verified mapping `schema` (`palimpsest-authority-v1`, or
-  `palimpsest-authority-v2` for an operational authority). MCP `memory_health`
+  the `v2`, `v3-historical-lexical` or `v4-conflict` generation selected by its
+  own opt-in). MCP `memory_health`
   instead reports the authenticated credential's `read` or `write` role and
   reports `palimpsest-authority-v1` as a fixed value. The payload fields match,
   but these values need not.
@@ -129,6 +130,8 @@ convert a v1 index or repair an incomplete v2 mapping. Each document has:
 | `model` | keyword | Pinned embedding model ID |
 | `creation_digest` | keyword | Stable digest used to validate idempotent replay |
 | `vector` | knn_vector | Cosine HNSW vector with the configured dimension |
+| `conflict_status`, `conflict_group`, `conflict_members` | keyword | Only in the v4-conflict generation: reviewed decision state, its group and both claim IDs |
+| `conflict_events` | object (stored only) | Only in the v4-conflict generation: appended decision records (`event_id`, `winner_id`, `rationale`, `citations`, evidence snapshot, actor, request ID) |
 
 The index is created with `knn: true`, `knn.derived_source.enabled: false`, no
 aliases, no required routing, and `dynamic: strict`. The mapping `_meta` records
@@ -410,6 +413,11 @@ not an OpenSearch `DELETE`.
 | `memory_remember` | write | Content ≤ 4096 chars; source ≤ 256 chars; category must be supported; stable `request_id` makes creation retryable |
 | `memory_correct` | write | Requires `expected_revision`; compare-and-swap; increments revision |
 | `memory_forget` | write | Requires `expected_revision`; writes a payload-free tombstone; increments revision |
+| `memory_correction_history` | read | Retained correction edges, actor and `field_diff` excerpts for one record |
+| `memory_conflict_explain` | read | Compares two exact scoped claims, reports any recorded decision, and never selects a winner |
+| `memory_conflict_review` | read | Bounded nomination of similar current claims for review; records nothing |
+| `memory_conflict_history` | read | Scoped conflict decision events for one claim pair in recorded order |
+| `memory_conflict_resolve` | write | Reviewed decision (`winner`, `authority_label`, `confirmed=true`, `reason`, `citations`, both `source_hashes`, `request_id`). Requires the v4-conflict generation and a write credential; the losing claim is withheld from recall, exact replay returns the stored decision, and stale evidence refuses |
 
 With the native credential registry, `memory_search_hybrid_page` returns a
 process-local snapshot of at most 20 current results. On continuation, repeat
@@ -854,6 +862,21 @@ empty intervals stay auditable but cannot enter phrase discovery. Recall still
 checks the exact revision, validity, content, and scope on realtime readback.
 Older layouts are unchanged. This does not add broad historical lexical or
 hybrid ranking parity, or authorize returning historical evidence references.
+
+The experimental `PALIMPSEST_OPENSEARCH_AUTHORITY_CONFLICT_RESOLUTION=true`
+setting selects a separate `palimpsest-authority-v4-conflict` index. Use a
+fresh, dedicated index; this does not upgrade existing indexes in place and
+cannot be combined with the operational or historical-lexical layouts. The
+generation adds only reviewed conflict state to the document: `conflict_status`
+and `conflict_group` keyword fields, `conflict_members`, and a stored-only
+`conflict_events` list. Resolution changes that state without touching content,
+`revision` or `updated_at`, so it never becomes a content update; recall
+withholds `unresolved`, `conflict` and `resolved_alternative` at discovery and
+again on readback, exactly as the SQLite reader does. The winner, and every
+claim without conflict state, stays recallable. `memory_inspect` still returns
+the withheld claim with its `conflict_status`. Both claims are written with
+their own conditional update: this is not a cross-document transaction, and a
+concurrent correction refuses the resolution instead of guessing.
 
 Point and interval selectors choose memory revisions; they do not authorize
 returning evidence IDs for those revisions. Native MCP deliberately attaches

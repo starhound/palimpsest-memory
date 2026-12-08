@@ -49,9 +49,14 @@ SCHEMA = 'palimpsest-authority-v1'
 PREFIX = 'PALIMPSEST_OPENSEARCH_AUTHORITY_'
 _OPERATIONAL_SCHEMA = 'palimpsest-authority-v2'
 _HISTORICAL_LEXICAL_SCHEMA = 'palimpsest-authority-v3-historical-lexical'
+_CONFLICT_SCHEMA = 'palimpsest-authority-v4-conflict'
+_CONFLICT_FIELDS = ('conflict_status', 'conflict_group', 'conflict_members', 'conflict_events')
 _CATEGORIES = frozenset({'general', 'user_pref', 'fact', 'procedure', 'preference'})
 _OPERATIONAL_CATEGORIES = _CATEGORIES | {'operational'}
 _PREFETCH_CATEGORIES = _CATEGORIES
+# SQLite rejects these conflict states at retrieval admission and keeps the
+# winner recallable. A record without the field is an ordinary claim.
+_CONFLICT_BLOCKED = ('unresolved', 'conflict', 'resolved_alternative')
 _ID = re.compile(r'[a-f0-9]{32,64}\Z')
 _MAX_TEXT = 4096
 # Keep active documents readable inside the transport's response-size limit.
@@ -135,13 +140,21 @@ def _verification_object(value):
 
 
 class OpenSearchAuthority:
-    def __init__(self, backend, embedder, namespace, workspace, *, operational=False, historical_lexical=False):
+    def __init__(self, backend, embedder, namespace, workspace, *, operational=False, historical_lexical=False,
+                 conflict_resolution=False):
         if type(operational) is not bool:
             raise ValueError('operational authority opt-in must be a boolean')
         self._operational = operational
         if type(historical_lexical) is not bool or (historical_lexical and operational):
             raise ValueError('historical lexical authority requires its own index layout')
         self._historical_lexical = historical_lexical
+        if type(conflict_resolution) is not bool:
+            raise ValueError('conflict resolution authority opt-in must be a boolean')
+        # Reviewed conflict state is additive record metadata, so it gets its
+        # own generation rather than changing the v1 layout in place.
+        if conflict_resolution and (operational or historical_lexical):
+            raise ValueError('conflict resolution authority requires its own index layout')
+        self._conflict_resolution = conflict_resolution
         self.backend = backend
         self.embedder = embedder
         self.namespace = _string(namespace, 'namespace', 128)
@@ -159,6 +172,8 @@ class OpenSearchAuthority:
     def schema(self):
         if self._historical_lexical:
             return _HISTORICAL_LEXICAL_SCHEMA
+        if self._conflict_resolution:
+            return _CONFLICT_SCHEMA
         return _OPERATIONAL_SCHEMA if self._operational else SCHEMA
 
     @property
@@ -173,13 +188,17 @@ class OpenSearchAuthority:
         historical_lexical = env.get(PREFIX + 'HISTORICAL_LEXICAL', 'false')
         if historical_lexical not in ('true', 'false'):
             raise ValueError('OpenSearch authority HISTORICAL_LEXICAL must be true or false')
+        conflict_resolution = env.get(PREFIX + 'CONFLICT_RESOLUTION', 'false')
+        if conflict_resolution not in ('true', 'false'):
+            raise ValueError('OpenSearch authority CONFLICT_RESOLUTION must be true or false')
         if env.get('PALIMPSEST_NATIVE_VECTOR_BACKEND'):
             raise ValueError('authoritative OpenSearch does not accept a separate vector backend')
         if not env.get('REMOTE_GPU_EMBEDDING_URL') or not env.get('REMOTE_GPU_EMBEDDING_MODEL'):
             raise ValueError('authoritative OpenSearch requires an explicit embedding endpoint and model')
         env_keys = {'URL', 'INDEX', 'DIMENSION', 'API_KEY', 'USERNAME', 'PASSWORD', 'AUTH_MODE',
                     'CA_FILE', 'TIMEOUT', 'ALLOW_REMOTE'}
-        cli_keys = {'READ_TOKEN', 'WRITE_TOKEN', 'WRITER_LABEL', 'CREDENTIAL_INDEX', 'OPERATIONAL', 'HISTORICAL_LEXICAL'}
+        cli_keys = {'READ_TOKEN', 'WRITE_TOKEN', 'WRITER_LABEL', 'CREDENTIAL_INDEX', 'OPERATIONAL',
+                    'HISTORICAL_LEXICAL', 'CONFLICT_RESOLUTION'}
         if any(k.startswith(PREFIX) and k[len(PREFIX):] not in env_keys | cli_keys for k in env):
             raise ValueError('unknown OpenSearch authority environment setting')
         if any(not env.get(PREFIX + key) for key in ('URL', 'INDEX', 'DIMENSION')):
@@ -203,7 +222,8 @@ class OpenSearchAuthority:
         if embedding_endpoint.hostname not in loopbacks and embedding_endpoint.scheme != 'https':
             raise ValueError('remote embedding requests require TLS')
         return cls(backend, RemoteGPUEmbeddingProvider.from_environment(environ=env), namespace, workspace,
-                   operational=operational == 'true', historical_lexical=historical_lexical == 'true')
+                   operational=operational == 'true', historical_lexical=historical_lexical == 'true',
+                   conflict_resolution=conflict_resolution == 'true')
 
     def _mapping(self):
         fields: dict[str, dict] = {key: {'type': 'keyword'} for key in ('namespace', 'workspace', 'entity_keys',
@@ -226,6 +246,12 @@ class OpenSearchAuthority:
             fields['temporal_history']['properties'].update(
                 content={'type': 'text'}, start_us={'type': 'long'}, end_us={'type': 'long'},
                 is_canary={'type': 'boolean'})
+        if self._conflict_resolution:
+            # Reviewed decision state: keyword filters for recall admission and
+            # stored-only events for the audit trail, never indexed content.
+            fields.update(conflict_status={'type': 'keyword'}, conflict_group={'type': 'keyword'},
+                          conflict_members={'type': 'keyword'},
+                          conflict_events={'type': 'object', 'enabled': False})
         return {'dynamic': 'strict', '_meta': {'schema': self.schema, 'model': self.model, **self.scope},
                 'properties': fields}
 
@@ -250,7 +276,8 @@ class OpenSearchAuthority:
         upgradeable = ('history', 'temporal_history', 'valid_from', 'valid_to', 'expires_at',
                        'retention_request_id', 'retention_receipt', 'correction_events')
         legacy = False
-        for mask in range(1, 1 if self._operational or self._historical_lexical else 1 << len(upgradeable)):
+        for mask in range(1, 1 if self._operational or self._historical_lexical
+                          or self._conflict_resolution else 1 << len(upgradeable)):
             removed = {key for index, key in enumerate(upgradeable) if mask & (1 << index)}
             if fields == {key: value for key, value in expected['properties'].items() if key not in removed}:
                 legacy = True
@@ -706,6 +733,10 @@ class OpenSearchAuthority:
         if current is None or not self._current(current, ident) or not self._not_expired(current['_source']):
             raise ValueError('memory not available')
         row = self._public(ident, current['_source'])
+        # Conflict state is reviewed metadata, not content; the losing claim
+        # stays inspectable while recall withholds it.
+        row['conflict_status'] = current['_source'].get('conflict_status')
+        row['conflict_group'] = current['_source'].get('conflict_group')
         row['history'] = list(current['_source'].get('history', []))
         return row
 
@@ -746,11 +777,18 @@ class OpenSearchAuthority:
             ranks[ident] = (position, hit['_seq_no'], hit['_primary_term'])
         return ranks
 
+    def _conflict_filters(self):
+        """Discovery-level withholding; v1 indexes have no conflict state."""
+        if not self._conflict_resolution:
+            return []
+        return [{'bool': {'must_not': [{'terms': {'conflict_status': list(_CONFLICT_BLOCKED)}}]}}]
+
     def _current_recall_eligible(self, doc, ident, *, prefetch, now=None):
         if not self._current(doc, ident) or not self._not_expired(doc['_source'], now):
             return False
         row = doc['_source']
-        return row['source'] != 'canary' and (not prefetch or row['category'] in _PREFETCH_CATEGORIES)
+        return (row['source'] != 'canary' and row.get('conflict_status') not in _CONFLICT_BLOCKED
+                and (not prefetch or row['category'] in _PREFETCH_CATEGORIES))
 
     def _current_hybrid_eligible(self, doc, ident, *, prefetch, observed):
         point = instant_value(observed)
@@ -800,6 +838,7 @@ class OpenSearchAuthority:
         filters: list[dict] = [{'term': {key: value}} for key, value in
                                {**self.scope, 'state': 'active', 'model': self.model}.items()]
         filters.extend([{'bool': {'must_not': [{'term': {'source': 'canary'}}]}},
+                        *self._conflict_filters(),
                         {'range': {'valid_from': {'lte': now}}}])
         if prefetch:
             filters.append({'terms': {'category': sorted(_PREFETCH_CATEGORIES)}})
@@ -904,6 +943,7 @@ class OpenSearchAuthority:
         observed = aware_timestamp(_now(), 'observed_at').isoformat(timespec='milliseconds')
         filters = [*self._active_filters(),
                    {'bool': {'must_not': [{'term': {'source': 'canary'}}]}},
+                   *self._conflict_filters(),
                    {'range': {'valid_from': {'lte': observed}}},
                    {'bool': {'should': [
                        {'bool': {'must_not': [{'exists': {'field': 'valid_to'}}]}},
@@ -1111,7 +1151,7 @@ class OpenSearchAuthority:
         """Search indexed vectors for retained revisions; current CAS state is authoritative."""
         self.verify()
         vector = self._vector(query)
-        filters: list[dict] = [*self._active_filters()]
+        filters: list[dict] = [*self._active_filters(), *self._conflict_filters()]
         if prefetch:
             # Correction and the supported SQLite import preserve category
             # across the chain. Check the exact revision again at readback.
@@ -1158,6 +1198,7 @@ class OpenSearchAuthority:
                 continue
             for revision in self._temporal_revisions(row):
                 if (not self._temporal_eligible(revision, point_bound, start_bound, end_bound)
+                        or row.get('conflict_status') in _CONFLICT_BLOCKED
                         or (prefetch and revision['category'] not in _PREFETCH_CATEGORIES)):
                     continue
                 if not query_support_decision(query, [revision['content']], ordinary=True).supported:
@@ -1216,7 +1257,8 @@ class OpenSearchAuthority:
         entities = {e.casefold() for e in extract_entities(query)}
         support = LiteralQuerySupport(query) if literal else None
         filters: list[dict] = [*self._active_filters(),
-                               {'bool': {'must_not': [{'term': {'source': 'canary'}}]}}]
+                               {'bool': {'must_not': [{'term': {'source': 'canary'}}]}},
+                               *self._conflict_filters()]
         # Keep both endpoints of the current indexed millisecond bucket. The
         # exact half-open validity check belongs to realtime readback.
         bucket = aware_timestamp(_now(), 'observed_at').isoformat(timespec='milliseconds')

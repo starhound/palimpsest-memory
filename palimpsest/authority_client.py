@@ -199,7 +199,7 @@ class SourceSyncHistory(TypedDict):
 _READ_TOOLS = frozenset({'memory_health', 'memory_usage', 'memory_search_hybrid',
                          'memory_browse', 'memory_inspect', 'memory_correction_history',
                          'memory_retention_preview', 'memory_retention_receipt',
-                         'memory_audit_verify', 'memory_conflict_explain',
+                         'memory_audit_verify', 'memory_conflict_explain', 'memory_conflict_history',
                          'memory_attribution_receipt',
                          'memory_attribution_feedback_receipt',
                          'memory_evidence_list', 'source_document', 'source_documents',
@@ -208,7 +208,7 @@ _WRITE_TOOLS = frozenset({'memory_remember', 'memory_correct', 'memory_forget',
                           'memory_set_retention', 'memory_retention_execute',
                           'memory_bsc_put_association', 'memory_bsc_put_sequence',
                           'memory_audit_checkpoint', 'memory_evidence_verify',
-                          'memory_attribution_feedback',
+                          'memory_attribution_feedback', 'memory_conflict_resolve',
                           'candidate_inspect', 'candidate_list', 'candidate_approve',
                           'candidate_reject', 'candidate_recover',
                           'capture_consent_inspect', 'capture_consent_history',
@@ -235,12 +235,13 @@ TYPED_AUTHORITY_TOOLS = frozenset({
     'memory_browse', 'memory_bsc_association_recall', 'memory_bsc_project_source',
     'memory_bsc_put_association', 'memory_bsc_put_sequence',
     'memory_bsc_query_association', 'memory_bsc_query_sequence',
-    'memory_bsc_sequence_recall', 'memory_conflict_explain', 'memory_conflict_review',
+    'memory_bsc_sequence_recall', 'memory_conflict_explain', 'memory_conflict_history',
+    'memory_conflict_resolve', 'memory_conflict_review',
     'memory_correct', 'memory_correction_history', 'memory_evidence_list',
     'memory_evidence_verify', 'memory_forget', 'memory_health', 'memory_inspect',
     'memory_remember', 'memory_retention_execute', 'memory_retention_preview',
     'memory_retention_receipt', 'memory_retrieve_with_attribution',
-    'memory_search_hybrid', 'memory_search_hybrid_page',
+    'memory_search_hybrid', 'memory_search_hybrid_page', 'memory_temporal_normalize',
     'memory_select_correction_edge', 'memory_select_retained_revision',
     'memory_set_retention', 'memory_usage', 'source_document', 'source_documents',
     'source_sync_history', 'source_sync_status',
@@ -513,6 +514,52 @@ class AuthorityClient:
         if tool in _READ_TOOLS and tool != 'memory_health':
             return self._rpc(tool, arguments, self._read_token)
         raise AuthorityClientError('Unsupported authority memory operation.')
+
+    def conflict_explain(self, left: str, right: str) -> dict:
+        """Compare two exact scoped claims and report any recorded decision."""
+        return cast(dict, self.call('memory_conflict_explain', {'left': left, 'right': right}))
+
+    def conflict_history(self, left: str, right: str, *, limit: int = 50) -> dict:
+        """Read scoped decision events for one claim pair in recorded order."""
+        if type(limit) is not int or not 1 <= limit <= 500:
+            raise ValueError('limit must be between 1 and 500')
+        return cast(dict, self.call('memory_conflict_history',
+                                    {'left': left, 'right': right, 'limit': limit}))
+
+    def resolve_conflict(self, left: str, right: str, *, winner: str, authority: str,
+                         confirmed: bool, reason: str, citations: list[str],
+                         source_hashes: dict[str, str], request_id: str) -> dict:
+        """Record one reviewed decision; the losing claim is withheld from recall.
+
+        Requires the authority write credential. Both claims are updated
+        independently, so this is not a cross-document transaction.
+        """
+        if (not all(isinstance(value, str) and value.strip() for value in (left, right, winner,
+                                                                          authority, reason, request_id))
+                or left == right or winner not in (left, right) or confirmed is not True
+                or not isinstance(citations, list) or not citations
+                or not all(isinstance(item, str) and item.strip() for item in citations)
+                or not isinstance(source_hashes, dict) or set(source_hashes) != {left, right}
+                or not all(isinstance(value, str) and re.fullmatch(r'[0-9a-f]{64}', value)
+                           for value in source_hashes.values())):
+            raise AuthorityClientError('Invalid conflict resolution arguments.')
+        token = self._write_token
+        if token is None:
+            raise AuthorityClientError('This client has no authority write credential.')
+        result = self._rpc('memory_conflict_resolve', {
+            'left': left, 'right': right, 'winner': winner, 'authority': authority,
+            'confirmed': confirmed, 'reason': reason, 'citations': list(citations),
+            'source_hashes': dict(source_hashes), 'request_id': request_id}, token)
+        if (not isinstance(result, dict) or result.get('status') != 'resolved'
+                or result.get('winner') != winner
+                or not isinstance(result.get('alternatives'), list)
+                or sorted(result['alternatives']) != sorted([left, right])
+                or result.get('authority') != authority
+                or result.get('automatic_selection') is not False
+                or not isinstance(result.get('conflict_group'), str)
+                or not isinstance(result.get('event_id'), str)):
+            raise AuthorityClientError('Authority did not confirm a valid conflict resolution.')
+        return cast(dict, result)
 
     def temporal_normalize(self, value: str, *, now: str | None = None,
                            timezone: str | None = None) -> dict:

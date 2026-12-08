@@ -580,7 +580,10 @@ class NativeMcpTests(unittest.TestCase):
                              'memory_bsc_association_recall', 'memory_bsc_sequence_recall',
                              'memory_set_retention', 'memory_retention_preview', 'memory_retention_execute',
                              'memory_retention_receipt', 'memory_correction_history', 'memory_conflict_explain',
-                             'memory_conflict_review'})
+                             'memory_conflict_history', 'memory_conflict_review'})
+            # Reviewed conflict state needs the opted-in v4 layout; a v1 index
+            # must not advertise a write it cannot persist.
+            self.assertNotIn('memory_conflict_resolve', {t['name'] for t in tools})
             sequence_tool = next(t for t in tools if t['name'] == 'memory_bsc_sequence_recall')
             cursor = sequence_tool['inputSchema']['properties']['from_position']
             # Match the shipped SQLite MCP sequence cursor contract.

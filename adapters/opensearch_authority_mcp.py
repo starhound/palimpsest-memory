@@ -682,7 +682,8 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
         from .opensearch_provenance_mcp import register_provenance_tools
         register_provenance_tools(server, provenance_service, store, invoke=run)
     from .opensearch_conflict_mcp import register_conflict_tools
-    register_conflict_tools(server, store, invoke=run)
+    register_conflict_tools(server, store, invoke=run,
+                            resolutions=getattr(store, '_conflict_resolution', False))
     if memory_documents is not None and (
         not paging_enabled or memory_documents.namespace != store.namespace
         or memory_documents.workspace != store.workspace

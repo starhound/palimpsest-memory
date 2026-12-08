@@ -45,6 +45,10 @@ def inspect_retained(authority, ident):
     doc = _read_retained(authority, ident)
     row = doc['_source']
     result = {**authority._public(ident, row), 'history': list(row.get('history', []))}
+    # Keep this view identical to the authority app's inspect, including the
+    # reviewed conflict state that recall withholds.
+    result['conflict_status'] = row.get('conflict_status')
+    result['conflict_group'] = row.get('conflict_group')
     _confirm_retained(authority, ident, doc)
     return result
 

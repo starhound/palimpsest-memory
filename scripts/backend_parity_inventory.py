@@ -187,7 +187,11 @@ def _collect_authority_tools(*, opt_in=False):
             return NativeOpenSearchVectorStore('http://127.0.0.1:9', name, 2, auth_mode='none')
 
         scope = store.namespace, store.workspace
-        store = OpenSearchAuthority(backend('inventory-authority'), SimpleNamespace(model_id='inventory'), *scope)
+        # Schema listing only; the opted-in conflict generation advertises its
+        # reviewed-resolution write, which a v1 index deliberately does not.
+        store = OpenSearchAuthority(backend('inventory-authority'),
+                                    SimpleNamespace(model_id='inventory'), *scope,
+                                    conflict_resolution=True)
         credentials = OpenSearchAuthorityCredentialAdapter(OpenSearchCredentialRegistry(backend('inventory-credentials'), *scope))
         # Source registration only needs callable, scope-bound readers. It
         # never dereferences the operator path while listing schemas.

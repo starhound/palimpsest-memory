@@ -12,7 +12,7 @@ _OPERATIONS = frozenset({'prefetch', 'search', 'browse', 'inspect', 'remember', 
                          'retrieve_attribution', 'attribution_feedback', 'capture_consent_set',
                          'document', 'doc_sync', 'conflict_explain', 'conflict_review',
                          'bsc_put_association', 'bsc_put_sequence', 'bsc_set_source_policy',
-                         'temporal_normalize'})
+                         'temporal_normalize', 'conflict_history', 'conflict_resolve'})
 _BUCKET_SECONDS = 300
 _BUCKETS = 288
 
