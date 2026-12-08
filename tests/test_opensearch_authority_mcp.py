@@ -575,6 +575,7 @@ class NativeMcpTests(unittest.TestCase):
             self.assertEqual(request('tools/list', {}, **{'x-palimpsest-workspace': 'other'}).status_code, 403)
             tools = request('tools/list', {}).json()['result']['tools']
             self.assertEqual({t['name'] for t in tools}, {'memory_health', 'memory_usage', 'memory_search_hybrid', 'memory_inspect', 'memory_browse',
+                             'memory_temporal_normalize',
                              'memory_remember', 'memory_correct', 'memory_forget', 'memory_bsc_project_source',
                              'memory_bsc_association_recall', 'memory_bsc_sequence_recall',
                              'memory_set_retention', 'memory_retention_preview', 'memory_retention_execute',

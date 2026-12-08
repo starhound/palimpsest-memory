@@ -477,6 +477,17 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
         """Read an active memory and its current revision."""
         return await run(inspect_retained, store, id, operation='inspect')
 
+    @server.tool(annotations=ToolAnnotations.model_validate({'readOnlyHint': True}))
+    async def memory_temporal_normalize(value: str, now: str = None,
+                                        timezone: str | None = None) -> dict:
+        """Propose explicit period/transition bounds; no memory or index read."""
+        from palimpsest.temporal import normalize
+
+        # A pure grammar proposal: the credential is still checked by the
+        # transport, but a degraded index must not make this unanswerable.
+        return await run(partial(normalize, value=value, now=now, timezone=timezone),
+                         operation='temporal_normalize')
+
     @server.tool(annotations=ToolAnnotations(readOnlyHint=False))
     async def memory_remember(content: str, source: str, category: str = 'general', request_id: str | None = None,
                               t_valid: str | None = None) -> dict:

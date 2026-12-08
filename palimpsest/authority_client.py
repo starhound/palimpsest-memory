@@ -202,7 +202,8 @@ _READ_TOOLS = frozenset({'memory_health', 'memory_usage', 'memory_search_hybrid'
                          'memory_audit_verify', 'memory_conflict_explain',
                          'memory_attribution_receipt',
                          'memory_attribution_feedback_receipt',
-                         'memory_evidence_list', 'source_document', 'source_documents'})
+                         'memory_evidence_list', 'source_document', 'source_documents',
+                         'memory_temporal_normalize'})
 _WRITE_TOOLS = frozenset({'memory_remember', 'memory_correct', 'memory_forget',
                           'memory_set_retention', 'memory_retention_execute',
                           'memory_bsc_put_association', 'memory_bsc_put_sequence',
@@ -512,6 +513,36 @@ class AuthorityClient:
         if tool in _READ_TOOLS and tool != 'memory_health':
             return self._rpc(tool, arguments, self._read_token)
         raise AuthorityClientError('Unsupported authority memory operation.')
+
+    def temporal_normalize(self, value: str, *, now: str | None = None,
+                           timezone: str | None = None) -> dict:
+        """Propose explicit bounds for one temporal expression; no memory or index I/O.
+
+        The proposal is uncalibrated and never changes a memory's validity. An
+        unsupported or ambiguous expression returns an unresolved proposal
+        rather than raising; malformed arguments raise.
+        """
+        if (not isinstance(value, str) or not value.strip() or '\x00' in value
+                or len(value.encode('utf-8')) > 4096
+                or (now is not None and (not isinstance(now, str) or '\x00' in now))
+                or (timezone is not None and (not isinstance(timezone, str) or '\x00' in timezone))):
+            raise AuthorityClientError('Invalid temporal expression.')
+        try:
+            value.encode('utf-8')
+        except UnicodeEncodeError:
+            raise AuthorityClientError('Invalid temporal expression.') from None
+        # The advertised contract types `now` as a string, so omit unset
+        # optional arguments rather than sending an explicit null.
+        arguments = {'value': value}
+        if now is not None:
+            arguments['now'] = now
+        if timezone is not None:
+            arguments['timezone'] = timezone
+        result = self._rpc('memory_temporal_normalize', arguments, self._read_token)
+        if not isinstance(result, dict) or not all(
+                key in result for key in ('input', 'resolved', 'normalized', 'policy_version')):
+            raise AuthorityClientError('Authority returned an invalid temporal proposal.')
+        return cast(dict, result)
 
     def search_hybrid(self, query: str, *, limit: int = 5, prefetch: bool = False,
                       as_of: str | None = None, overlap_start: str | None = None,

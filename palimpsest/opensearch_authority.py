@@ -1179,7 +1179,15 @@ class OpenSearchAuthority:
                     'content': revision['content'], 'source': revision['source'],
                     'category': revision['category'], 'entities': [e.casefold() for e in extract_entities(revision['content'])],
                     'status': 'active', 'embedding_score': round(cosine, 8), 'score': round(max(0., cosine), 8),
-                    'retrieval_method': method})
+                    'retrieval_method': method,
+                    # State the retained interval that admitted this revision;
+                    # a caller cannot otherwise reproduce the selection rule.
+                    't_valid': revision.get('valid_from'), 't_invalid': revision.get('valid_to'),
+                    **({'temporal_filter': {
+                        'overlap_start': bounds[0], 'overlap_end': bounds[1],
+                        'bounds': '[start,end)',
+                        # Temporal rows cite the fact itself, not graph evidence.
+                        'evidence_policy': 'independent_fact'}} if bounds is not None else {})})
         self.verify()
         return sorted(rows, key=lambda item: (-item['score'], item['id'], -item['revision']))[:limit]
 
