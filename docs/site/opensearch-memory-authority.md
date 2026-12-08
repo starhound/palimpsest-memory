@@ -415,6 +415,15 @@ process-local snapshot of at most 20 current results. On continuation, repeat
 credential. A stale revision or an expired snapshot is refused; start a new
 snapshot rather than combining old and new pages.
 
+An invalid continuation returns an MCP tool error with
+`structuredContent.error.code: cursor_invalid` and a `cursor-restart-v1`
+instruction to discard previous results. The Python client raises
+`AuthorityCursorError` (a subclass of `AuthorityClientError`) for a valid
+restart instruction. It never retries automatically. If the caller chooses to
+restart, issue a fresh request without a cursor and use only the new pages.
+Other failures and legacy servers without this instruction still produce a
+generic `AuthorityClientError`.
+
 Paging uses ordinary recall unless `prefetch: true` is requested. The prefetch
 mode applies native category restrictions and does not enable temporal paging.
 Before requesting it, `AuthorityClient.search_hybrid_page(..., prefetch=True)`

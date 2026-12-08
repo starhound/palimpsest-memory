@@ -12,15 +12,55 @@ from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
-from .relationship_policy import (
-    OPENSEARCH_RELATIONSHIP_CANDIDATE_MAX,
-    RELATIONSHIP_VERSION,
-    validate_policy,
-)
+if __package__:
+    from .relationship_policy import (
+        OPENSEARCH_RELATIONSHIP_CANDIDATE_MAX,
+        RELATIONSHIP_VERSION,
+        validate_policy,
+    )
+else:  # Historical bare-module load of the vendored Hermes assets.
+    from relationship_policy import (
+        OPENSEARCH_RELATIONSHIP_CANDIDATE_MAX,
+        RELATIONSHIP_VERSION,
+        validate_policy,
+    )
 
 
 class AuthorityClientError(RuntimeError):
     """Authority could not be identified or the requested operation did not complete."""
+
+
+class AuthorityCursorError(AuthorityClientError):
+    """A continuation was refused; a caller may explicitly start a new search."""
+
+    code = 'cursor_invalid'
+
+    def __init__(self):
+        super().__init__('Discard previous pages and explicitly restart the search without a cursor.')
+        self.restart = {
+            'version': 'cursor-restart-v1', 'action': 'restart_search',
+            'discard_previous_results': True, 'automatic_retry': False,
+        }
+
+
+def _is_cursor_refusal(envelope: dict, result: dict) -> bool:
+    if (envelope.keys() != {'jsonrpc', 'id', 'result'}
+            or result.keys() != {'isError', 'content', 'structuredContent'} or result['isError'] is not True):
+        return False
+    parts = result['content']
+    if (not isinstance(parts, list) or len(parts) != 1 or not isinstance(parts[0], dict)
+            or parts[0].keys() != {'type', 'text'} or parts[0]['type'] != 'text'
+            or not isinstance(parts[0]['text'], str)):
+        return False
+    data = result['structuredContent']
+    error = data['error'] if isinstance(data, dict) and data.keys() == {'error'} else None
+    if not isinstance(error, dict) or error.keys() != {'code', 'restart'} or error['code'] != 'cursor_invalid':
+        return False
+    restart = error['restart']
+    return (isinstance(restart, dict) and restart.keys() == {
+        'version', 'action', 'discard_previous_results', 'automatic_retry',
+    } and restart['version'] == 'cursor-restart-v1' and restart['action'] == 'restart_search'
+        and restart['discard_previous_results'] is True and restart['automatic_retry'] is False)
 
 
 class RetainedRevisionSelector(TypedDict):
@@ -548,6 +588,10 @@ class AuthorityClient:
             if envelope['jsonrpc'] != '2.0' or envelope['id'] != request_id or 'error' in envelope:
                 raise ValueError('invalid RPC response')
             result = envelope['result']
+            paging = method == 'tools/call' and params.get('name') == 'memory_search_hybrid_page'
+            if (isinstance(result, dict) and paging and isinstance(params['arguments'].get('cursor'), str)
+                    and _is_cursor_refusal(envelope, result)):
+                raise AuthorityCursorError()
             if not isinstance(result, dict) or result.get('isError', False) is not False:
                 raise ValueError('tool rejected request')
             if method == 'tools/list':
@@ -575,6 +619,8 @@ class AuthorityClient:
                     data = json.loads(parts[0]['text'], object_pairs_hook=_unique_object)
             if not isinstance(data, dict):
                 raise ValueError('object response required')
+            if paging and 'error' in data:
+                raise ValueError('invalid paging result')
             return data
         except HTTPError as error:
             error.close()

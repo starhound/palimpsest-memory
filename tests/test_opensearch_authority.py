@@ -412,6 +412,21 @@ class AuthorityTests(unittest.TestCase):
         with self.assertRaises(WriteConflict):
             self.store.correct(original['id'], 'Wrong', 'test', 1)
 
+    def test_remember_refuses_a_contradictory_document_miss_before_create(self):
+        request = self.backend._request
+        for extra in ({'_source': None}, {'error': {'type': 'index_not_found_exception'}}):
+            def contradictory(method, path, body=None, *, extra=extra, **kwargs):
+                result = request(method, path, body, **kwargs)
+                if method == 'GET' and path.startswith('/_doc/') and result.get('found') is False:
+                    return {**result, **extra}
+                return result
+
+            with self.subTest(extra=extra), patch.object(self.backend, '_request', side_effect=contradictory) as requests:
+                with self.assertRaisesRegex(RuntimeError, 'invalid OpenSearch authority readback'):
+                    self.remember()
+                self.assertFalse(any(record.args[0] == 'PUT' for record in requests.call_args_list))
+                self.assertEqual(self.backend.documents, {})
+
     def test_stale_search_hit_cannot_resurrect_deleted_memory(self):
         ident = self.remember()['id']
         self.backend.stale = [copy.deepcopy(self.backend.documents[ident])]

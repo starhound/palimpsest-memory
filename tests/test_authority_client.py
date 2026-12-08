@@ -19,7 +19,7 @@ from palimpsest.authority_client import (
 
 
 @contextmanager
-def authority_fixture(override=None, redirect=None, *, tool_result=None, tool_list=None):
+def authority_fixture(override=None, redirect=None, *, tool_result=None, tool_list=None, reply=None):
     calls = []
     health = {'status': 'ok', 'engine': 'Palimpsest', 'memory_backend': 'opensearch',
               'authoritative': True, 'namespace': 'agent/default', 'workspace': 'profile',
@@ -47,11 +47,15 @@ def authority_fixture(override=None, redirect=None, *, tool_result=None, tool_li
             else:
                 result = {'structuredContent': {'id': 'x', 'revision': 7}} if tool_result is None else tool_result
             envelope = {'jsonrpc': '2.0', 'id': request['id'], 'result': result}
-            if isinstance(result, str):  # Inject raw JSON to exercise duplicate members on the wire.
+            status = 200
+            if reply is not None and tool not in ('memory_health', 'tools/list'):
+                status, payload = reply(envelope)
+                raw = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
+            elif isinstance(result, str):  # Inject raw JSON to exercise duplicate members on the wire.
                 raw = (json.dumps({'jsonrpc': '2.0', 'id': request['id']})[:-1] + ',"result":' + result + '}').encode()
             else:
                 raw = json.dumps(envelope).encode()
-            self.send_response(200)
+            self.send_response(status)
             self.send_header('Content-Type', 'application/json')
             self.send_header('Content-Length', str(len(raw)))
             self.end_headers()
@@ -65,6 +69,18 @@ def authority_fixture(override=None, redirect=None, *, tool_result=None, tool_li
         finally:
             server.shutdown()
             thread.join()
+
+
+def cursor_refusal():
+    return {
+        'isError': True,
+        'content': [{'type': 'text', 'text':
+                     'Discard previous pages and explicitly restart the search without a cursor.'}],
+        'structuredContent': {'error': {'code': 'cursor_invalid', 'restart': {
+            'version': 'cursor-restart-v1', 'action': 'restart_search',
+            'discard_previous_results': True, 'automatic_retry': False,
+        }}},
+    }
 
 
 @contextmanager
@@ -115,6 +131,122 @@ class AuthorityClientTests(unittest.TestCase):
     def wire_calls(opened):
         return [(request.get_header('Authorization'), json.loads(request.data)['params'])
                 for (request,), _ in opened.call_args_list]
+
+    def test_cursor_refusal_is_typed_without_automatic_retry_or_restart(self):
+        tool = 'memory_search_hybrid_page'
+        for prefetch in (False, True):
+            result = cursor_refusal()
+            if prefetch:
+                result['content'][0]['text'] = 'Untrusted presentation text, not restart instructions.'
+            with self.subTest(prefetch=prefetch), authority_fixture(
+                    {'search_hybrid_page_prefetch': True}, tool_result=result) as (url, calls):
+                client = self.client(url)
+                with patch.object(client._opener, 'open', wraps=client._opener.open) as opened:
+                    with self.assertRaises(AuthorityClientError) as caught:
+                        client.search_hybrid_page('fixture query', cursor='opaque fixture cursor', limit=7,
+                                                  negative=['exclude'], prefetch=prefetch)
+                bearer = 'Bearer ' + 'r' * 32
+                arguments = {'query': 'fixture query', 'cursor': 'opaque fixture cursor', 'limit': 7,
+                             'negative': ['exclude']}
+                if prefetch:
+                    arguments['prefetch'] = True
+                self.assertEqual(self.wire_calls(opened), [
+                    (bearer, {'name': 'memory_health', 'arguments': {}}),
+                    (bearer, {'name': tool, 'arguments': arguments}),
+                ])
+                self.assertEqual(calls, [('/mcp', bearer, 'memory_health'), ('/mcp', bearer, tool)])
+                error = caught.exception
+                self.assertEqual(type(error).__name__, 'AuthorityCursorError')
+                self.assertEqual(error.code, 'cursor_invalid')
+                self.assertEqual(error.restart, cursor_refusal()['structuredContent']['error']['restart'])
+                self.assertIs(error.restart['discard_previous_results'], True)
+                self.assertIs(error.restart['automatic_retry'], False)
+                self.assertEqual(str(error), cursor_refusal()['content'][0]['text'])
+
+    def test_cursor_refusal_requires_exact_structured_error(self):
+        invalid = []
+        for path, key, values in (
+                ((), 'isError', (False, 1, 0, 'true', None)),
+                ((), '_meta', ({},)),
+                ((), 'content', ([], [{'type': 'text', 'text': 1}])),
+                ((), 'structuredContent', (None, [])),
+                (('structuredContent',), 'results', ([],)),
+                (('structuredContent', 'error'), 'code', ('other_error',)),
+                (('structuredContent', 'error'), 'message', ('private details',)),
+                (('structuredContent', 'error', 'restart'), 'version', ('cursor-restart-v2',)),
+                (('structuredContent', 'error', 'restart'), 'action', ('resume_search',)),
+                (('structuredContent', 'error', 'restart'), 'discard_previous_results', (1, False, 'true')),
+                (('structuredContent', 'error', 'restart'), 'automatic_retry', (0, True, 'false')),
+                (('structuredContent', 'error', 'restart'), 'cursor', ('private cursor',))):
+            for value in values:
+                result = cursor_refusal()
+                target = result
+                for part in path:
+                    target = target[part]
+                target[key] = value
+                invalid.append(result)
+        for key in ('isError', 'content', 'structuredContent'):
+            result = cursor_refusal()
+            del result[key]
+            invalid.append(result)
+        result = cursor_refusal()
+        del result['structuredContent']['error']['restart']['version']
+        invalid.append(result)
+        result = cursor_refusal()
+        result['content'][0]['text'] = json.dumps(result.pop('structuredContent'))
+        invalid.append(result)
+        for result in invalid:
+            with self.subTest(result=result), authority_fixture(tool_result=result) as (url, calls):
+                with self.assertRaises(AuthorityClientError) as caught:
+                    self.client(url).search_hybrid_page('fixture query', cursor='fixture cursor')
+                self.assertIs(type(caught.exception), AuthorityClientError)
+                self.assertEqual([call[2] for call in calls], ['memory_health', 'memory_search_hybrid_page'])
+
+    def test_cursor_refusal_requires_confirmed_authority_and_continuation(self):
+        tool = 'memory_search_hybrid_page'
+        for target, arguments, health, expected in (
+                (tool, {'query': 'fixture query'}, {}, ['memory_health', tool]),
+                (tool, {'query': 'fixture query', 'cursor': None}, {}, ['memory_health', tool]),
+                (tool, {'query': 'fixture query', 'cursor': 1}, {}, ['memory_health', tool]),
+                ('memory_search_hybrid', {'query': 'fixture query', 'cursor': 'fixture cursor'}, {},
+                 ['memory_search_hybrid']),
+                (tool, {'query': 'fixture query', 'cursor': 'fixture cursor'}, {'credential_role': 'write'},
+                 ['memory_health']),
+                (tool, {'query': 'fixture query', 'cursor': 'fixture cursor'}, {'workspace': 'other'},
+                 ['memory_health'])):
+            with self.subTest(target=target, arguments=arguments, health=health), authority_fixture(
+                    health, tool_result=cursor_refusal()) as (url, calls):
+                with self.assertRaises(AuthorityClientError) as caught:
+                    self.client(url).call(target, arguments)
+                self.assertIs(type(caught.exception), AuthorityClientError)
+                self.assertEqual([call[2] for call in calls], expected)
+
+    def test_cursor_refusal_rejects_duplicate_json_members(self):
+        for member, duplicate in (
+                ('"isError": true', '"isError": false, "isError": true'),
+                ('"automatic_retry": false', '"automatic_retry": true, "automatic_retry": false')):
+            def reply(envelope, member=member, duplicate=duplicate):
+                raw = json.dumps(envelope)
+                self.assertEqual(raw.count(member), 1)
+                return 200, raw.replace(member, duplicate, 1).encode()
+
+            with self.subTest(member=member), authority_fixture(tool_result=cursor_refusal(), reply=reply) as (url, calls):
+                with self.assertRaises(AuthorityClientError) as caught:
+                    self.client(url).search_hybrid_page('fixture query', cursor='fixture cursor')
+                self.assertIs(type(caught.exception), AuthorityClientError)
+                self.assertEqual([call[2] for call in calls], ['memory_health', 'memory_search_hybrid_page'])
+
+    def test_cursor_refusal_requires_matching_successful_rpc_transport(self):
+        for status, fields in ((401, {}), (200, {'id': 'unbound'}), (200, {'jsonrpc': '1.0'}),
+                               (200, {'error': {'code': -32603}}), (200, {'_meta': {}})):
+            with self.subTest(status=status, fields=fields), authority_fixture(
+                    tool_result=cursor_refusal(),
+                    reply=lambda envelope, status=status, fields=fields: (status, {**envelope, **fields}),
+            ) as (url, calls):
+                with self.assertRaises(AuthorityClientError) as caught:
+                    self.client(url).search_hybrid_page('fixture query', cursor='fixture cursor')
+                self.assertIs(type(caught.exception), AuthorityClientError)
+                self.assertEqual([call[2] for call in calls], ['memory_health', 'memory_search_hybrid_page'])
 
     def test_source_sync_status_uses_exact_source_and_writer_scope(self):
         for source_id, commit in (('fixture/source', 'a' * 40), (' café ', 'b' * 64), ('s' * 256, None)):

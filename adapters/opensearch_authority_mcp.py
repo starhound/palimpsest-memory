@@ -7,6 +7,7 @@ import json
 import logging
 import re
 import time
+from contextvars import ContextVar
 from functools import partial
 from ipaddress import ip_address
 from typing import Annotated, Any
@@ -15,8 +16,8 @@ from uuid import uuid4
 import anyio
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
-from mcp.types import ToolAnnotations
-from pydantic import Field, StrictBool, StrictInt
+from mcp.types import CallToolRequest, CallToolResult, ServerResult, ToolAnnotations
+from pydantic import Field, StrictBool, StrictInt, TypeAdapter
 from starlette.responses import JSONResponse
 
 from palimpsest.authority_usage import AuthorityUsage
@@ -91,11 +92,46 @@ class LoopbackOnly:
         await self.app(scope, receive, send)
 
 
+class _CursorRefused(Exception):
+    """Internal signal for an authenticated paging refusal."""
+
+
+_CURSOR_REFUSAL: ContextVar[bool] = ContextVar('opensearch_cursor_refusal', default=False)
+_MCP_SERVER_RESULT = TypeAdapter(ServerResult)
+
+
 class AuthorityToolServer(FastMCP):
     def __init__(self, *args, shutdown_event=None, **kwargs):
         super().__init__(*args, **kwargs)
         self._shutdown_event = shutdown_event
         self._active_calls = 0
+
+    def _setup_handlers(self):
+        super()._setup_handlers()
+        handlers = self._mcp_server.request_handlers
+        standard_call = handlers[CallToolRequest]
+
+        async def call(request):
+            if request.params.name != 'memory_search_hybrid_page':
+                return await standard_call(request)
+            marker = _CURSOR_REFUSAL.set(False)
+            try:
+                ordinary = await standard_call(request)
+                if not _CURSOR_REFUSAL.get():
+                    return ordinary
+                return _MCP_SERVER_RESULT.validate_python(CallToolResult.model_validate({
+                    'isError': True,
+                    'content': [{'type': 'text', 'text': (
+                        'Discard previous pages and explicitly restart the search without a cursor.')}],
+                    'structuredContent': {'error': {'code': 'cursor_invalid', 'restart': {
+                        'version': 'cursor-restart-v1', 'action': 'restart_search',
+                        'discard_previous_results': True, 'automatic_retry': False,
+                    }}},
+                }))
+            finally:
+                _CURSOR_REFUSAL.reset(marker)
+
+        handlers[CallToolRequest] = call
 
     async def drain_execution(self, *, timeout_ms):
         if self._shutdown_event is not None:
@@ -128,14 +164,25 @@ class AuthorityToolServer(FastMCP):
             if not isinstance(arguments.get('query'), str):
                 raise ToolError('query must be a string for relationship recall')
         if self._shutdown_event is None:
-            return await super().call_tool(name, arguments)
+            return await self._call_validated_tool(name, arguments)
         if self._shutdown_event.is_set():
             raise ToolError('server shutting down; no tool invocation')
         self._active_calls += 1
         try:
-            return await super().call_tool(name, arguments)
+            return await self._call_validated_tool(name, arguments)
         finally:
             self._active_calls -= 1
+
+    async def _call_validated_tool(self, name, arguments):
+        try:
+            return await super().call_tool(name, arguments)
+        except (ToolError, _CursorRefused) as exc:
+            if name != 'memory_search_hybrid_page' or not (
+                    isinstance(exc, _CursorRefused) or isinstance(exc.__cause__, _CursorRefused)):
+                raise
+            # Older SDKs cannot pass a typed error through the tool converter.
+            _CURSOR_REFUSAL.set(True)
+            raise ToolError('cursor refused') from None
 
 
 def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=1048576,
@@ -574,12 +621,14 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
                 server, resolve_source=document_runtime.resolve_source,
                 read_documents=document_runtime.read_documents, read_document=document_runtime.read_document,
                 current_principal=current_principal, invoke=run_document_reader,
-                read_sync_status=document_runtime.read_sync_status if expose_sync_status else None,
+                read_sync_status=(partial(document_runtime.read_sync_status, require_existing_lock=True)
+                                  if expose_sync_status else None),
                 read_sync_history=(partial(document_runtime.read_sync_history, require_existing_lock=True)
                                    if expose_sync_history else None),
             )
 
         from palimpsest.opensearch_retrieval_controls import OpenSearchRetrievalControls
+        from palimpsest.search_pagination import CursorError
 
         controls = OpenSearchRetrievalControls(store)
 
@@ -588,9 +637,19 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
                                             negative: list[str] | None = None,
                                             prefetch: StrictBool = False) -> dict[str, Any]:
             """Read a bounded current-result page. Repeat the same prefetch setting on continuation."""
-            page = await run(partial(controls.search_page, principal=current_principal(),
-                                     negative=negative, prefetch=prefetch), query, limit, cursor)
-            return {**page, 'prefetch_applied': True} if prefetch else page
+            principal = current_principal()
+
+            def read_page():
+                try:
+                    page = controls.search_page(query, limit, cursor, principal=principal,
+                                                negative=negative, prefetch=prefetch)
+                except CursorError:
+                    if cursor is None:
+                        raise
+                    raise _CursorRefused() from None
+                return {**page, 'prefetch_applied': True} if prefetch else page
+
+            return await run(read_page)
 
     if attribution_service is not None:
         from palimpsest.identity import Identity

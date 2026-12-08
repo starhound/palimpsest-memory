@@ -310,7 +310,8 @@ class OpenSearchAuthority:
         if not isinstance(ident, str) or not _ID.fullmatch(ident):
             raise ValueError('invalid memory id')
         result = self.backend._request('GET', '/_doc/' + ident, allow_not_found=True)
-        if isinstance(result, dict) and result.get('found') is False and result.get('_id') == ident and result.get('_index') == self.backend.index:
+        if (isinstance(result, dict) and result.get('found') is False and result.get('_id') == ident
+                and result.get('_index') == self.backend.index and '_source' not in result and 'error' not in result):
             return None
         if not self._current(result, ident, active_only=False):
             raise RuntimeError('invalid OpenSearch authority readback')

@@ -89,7 +89,11 @@ class NativeMcpTests(unittest.TestCase):
         from adapters.opensearch_credential_integration import (
             OpenSearchAuthorityCredentialAdapter,
         )
-        from palimpsest.authority_client import AuthorityClient, AuthorityClientError
+        from palimpsest.authority_client import (
+            AuthorityClient,
+            AuthorityClientError,
+            AuthorityCursorError,
+        )
         from palimpsest.security import AuthenticationError, Principal
         from tests.test_opensearch_retrieval_controls import (
             QUERY,
@@ -128,6 +132,17 @@ class NativeMcpTests(unittest.TestCase):
             def call(token=read, **options):
                 return rpc('tools/call', {'name': tool, 'arguments': {'query': QUERY, **options}}, token)
 
+            def assert_cursor_refused(result):
+                self.assertEqual(result, {
+                    'isError': True,
+                    'content': [{'type': 'text', 'text':
+                                 'Discard previous pages and explicitly restart the search without a cursor.'}],
+                    'structuredContent': {'error': {'code': 'cursor_invalid', 'restart': {
+                        'version': 'cursor-restart-v1', 'action': 'restart_search',
+                        'discard_previous_results': True, 'automatic_retry': False,
+                    }}},
+                })
+
             ordinary = call()['structuredContent']
             self.assertEqual(ordinary['snapshot_result_count'], 4)
             self.assertNotIn('prefetch_applied', ordinary)
@@ -150,11 +165,13 @@ class NativeMcpTests(unittest.TestCase):
                 continued = call(**opts, prefetch=True)['structuredContent']
                 self.assertEqual({row['content'] for row in page['results'] + continued['results']}, set(TEXTS[1:]))
                 self.assertIsNone(continued['next_cursor'])
-                self.assertTrue(call(**opts)['isError'])
-                self.assertTrue(call(**opts, prefetch=False)['isError'])
-                self.assertTrue(call(other, **opts, prefetch=True)['isError'])
+                assert_cursor_refused(call(**opts))
+                assert_cursor_refused(call(**opts, prefetch=False))
+                assert_cursor_refused(call(other, **opts, prefetch=True))
                 for invalid in (0, 1, 'true', None):
-                    self.assertTrue(call(prefetch=invalid)['isError'])
+                    failure = call(prefetch=invalid)
+                    self.assertIs(failure['isError'], True)
+                    self.assertNotIn('structuredContent', failure)
                 search.assert_not_called()
             with patch.object(store, '_search_chunk', side_effect=RuntimeError('synthetic')) as search:
                 self.assertTrue(call(prefetch=True)['isError'])
@@ -185,7 +202,18 @@ class NativeMcpTests(unittest.TestCase):
                 {'name': 'memory_health', 'arguments': {}},
             )])
             store.forget(page['results'][0]['id'], page['results'][0]['revision'])
-            self.assertTrue(call(**opts, prefetch=True)['isError'])
+            assert_cursor_refused(call(**opts, prefetch=True))
+            calls.clear()
+            with patch.object(client._opener, 'open', side_effect=open_in_process):
+                with self.assertRaises(AuthorityCursorError) as refusal:
+                    client.search_hybrid_page(QUERY, **opts, prefetch=True)
+                self.assertIs(refusal.exception.restart['automatic_retry'], False)
+                self.assertEqual(calls, [('Bearer ' + read, params) for params in (
+                    {'name': 'memory_health', 'arguments': {}},
+                    {'name': tool, 'arguments': {'query': QUERY, **opts, 'prefetch': True}},
+                )])
+                fresh = client.search_hybrid_page(QUERY, limit=1, negative=['copper'], prefetch=True)
+                self.assertEqual(fresh['snapshot_result_count'], 1)
 
     def test_authority_client_selects_exact_retained_revision_in_scope(self):
         from palimpsest.authority_client import AuthorityClient, AuthorityClientError
