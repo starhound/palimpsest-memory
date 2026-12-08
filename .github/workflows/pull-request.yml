@@ -119,7 +119,7 @@ jobs:
             tests.test_opensearch_credential_cli_live tests.test_opensearch_audit_mcp \
             tests.test_opensearch_revision_mcp tests.test_opensearch_exact_revision tests.test_opensearch_attribution \
             tests.test_opensearch_audit_cli tests.test_opensearch_audit_cli_live \
-            tests.test_opensearch_document_mcp tests.test_hermes_turn_capture \
+            tests.test_opensearch_document_mcp tests.test_opensearch_document_history_mcp tests.test_hermes_turn_capture \
             tests.test_opensearch_authority_mcp.NativeMcpTests.test_literal_bsc_dimension_schema_reports_native_bounds \
             tests.test_opensearch_authority_mcp.NativeMcpTests.test_literal_bsc_dimension_validation_precedes_dispatch_for_all_tools \
             tests.test_opensearch_authority_mcp.NativeMcpTests.test_native_paging_prefetch_on_wire \
