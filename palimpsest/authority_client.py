@@ -12,6 +12,12 @@ from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
+from .relationship_policy import (
+    OPENSEARCH_RELATIONSHIP_CANDIDATE_MAX,
+    RELATIONSHIP_VERSION,
+    validate_policy,
+)
+
 
 class AuthorityClientError(RuntimeError):
     """Authority could not be identified or the requested operation did not complete."""
@@ -20,6 +26,42 @@ class AuthorityClientError(RuntimeError):
 class RetainedRevisionSelector(TypedDict):
     id: str
     revision: int
+
+
+class RelationshipRecallPolicy(TypedDict, total=False):
+    version: Literal['relationship-v1']
+    max_hops: int
+    max_results: int
+    max_expansions: int
+    max_work: int
+
+
+class RelationshipRecallRow(RetainedRevisionSelector):
+    namespace: str
+    workspace: str
+    updated_at: str
+    content: str
+    source: str
+    category: str
+    entities: list[str]
+    status: Literal['active']
+
+
+class RelationshipRecallMetadata(TypedDict):
+    version: Literal['relationship-v1']
+    evidence_policy: Literal['lexical_chain_not_entailment']
+    chains: list[list[RetainedRevisionSelector]]
+    truncated: bool
+    truncation_reasons: list[str]
+
+
+class RelationshipRecallResult(TypedDict):
+    results: list[RelationshipRecallRow]
+    retrieval_status: Literal['supported', 'insufficient_evidence']
+    abstention_reason: Literal['no_eligible_evidence'] | None
+    retrieval_metadata_version: Literal['opensearch-authority-v1']
+    as_of: None
+    relationship_retrieval: RelationshipRecallMetadata
 
 
 class CorrectionEdge(TypedDict):
@@ -57,6 +99,110 @@ _MAX_RESPONSE_BYTES = 1_048_576
 _MAX_SYNC_RECEIPTS = 4
 _GIT_OID = re.compile(r'[0-9a-f]{40}|[0-9a-f]{64}')
 _SYNC_DIGEST = re.compile(r'[0-9a-f]{64}')
+_MEMORY_ID = re.compile(r'[0-9a-f]{32,64}')
+
+
+def _advertises_relationship_recall(tool_list: dict) -> bool:
+    tools = tool_list.get('tools')
+    if not isinstance(tools, list) or any(not isinstance(tool, dict) for tool in tools):
+        return False
+    search = [tool for tool in tools if tool.get('name') == 'memory_search_hybrid']
+    if len(search) != 1:
+        return False
+    schema = search[0].get('inputSchema')
+    properties = schema.get('properties') if isinstance(schema, dict) and schema.get('type') == 'object' else None
+    policy = properties.get('relationship_policy') if isinstance(properties, dict) else None
+    if not isinstance(policy, dict):
+        return False
+    # FastMCP advertises a plain object or an object branch in a nullable union.
+    # An outer type restriction and an anyOf must both permit objects.
+    kind = policy.get('type')
+    if 'type' in policy and kind != 'object' and not (isinstance(kind, list) and 'object' in kind):
+        return False
+    if 'anyOf' not in policy:
+        return 'type' in policy
+    variants = policy['anyOf']
+    return isinstance(variants, list) and any(
+        isinstance(variant, dict) and variant.get('type') == 'object' for variant in variants
+    )
+
+
+def _is_selector(data: dict) -> bool:
+    revision = data.get('revision')
+    return _matches(_MEMORY_ID, data.get('id')) and type(revision) is int and revision > 0
+
+
+def _is_string_list(data: object) -> bool:
+    return isinstance(data, list) and all(isinstance(item, str) for item in data)
+
+
+def _relationship_result(result: dict, namespace: str, workspace: str, *, row_limit: int,
+                         chain_limit: int, work_limit: int, expansion_limit: int) -> RelationshipRecallResult:
+    invalid = 'Authority did not confirm a valid current relationship-v1 result.'
+    witness_limit = min(OPENSEARCH_RELATIONSHIP_CANDIDATE_MAX, work_limit)
+    if (result.keys() != RelationshipRecallResult.__required_keys__ or result['as_of'] is not None
+            or result['retrieval_metadata_version'] != 'opensearch-authority-v1'):
+        raise AuthorityClientError(invalid)
+    rows, metadata = result['results'], result['relationship_retrieval']
+    if (not isinstance(rows, list) or len(rows) > row_limit
+            or result['retrieval_status'] != ('supported' if rows else 'insufficient_evidence')
+            or result['abstention_reason'] != (None if rows else 'no_eligible_evidence')):
+        raise AuthorityClientError(invalid)
+    if (not isinstance(metadata, dict) or metadata.keys() != RelationshipRecallMetadata.__required_keys__
+            or metadata['version'] != RELATIONSHIP_VERSION
+            or metadata['evidence_policy'] != 'lexical_chain_not_entailment'
+            or not _is_string_list(metadata['truncation_reasons'])
+            or metadata['truncated'] is not bool(metadata['truncation_reasons'])
+            or not isinstance(metadata['chains'], list)):
+        raise AuthorityClientError(invalid)
+    projected: dict[str, int] = {}
+    for row in rows:
+        if (not isinstance(row, dict) or row.keys() != RelationshipRecallRow.__required_keys__
+                or not _is_selector(row) or row['id'] in projected
+                or row['namespace'] != namespace or row['workspace'] != workspace or row['status'] != 'active'
+                or not all(isinstance(row[key], str) for key in ('updated_at', 'content', 'source', 'category'))
+                or not _is_string_list(row['entities'])):
+            raise AuthorityClientError(invalid)
+        projected[row['id']] = row['revision']
+
+    witnesses: dict[str, int] = {}
+    expansion_prefixes: set[tuple[str, ...]] = set()
+    traversal_roots: set[str] = set()
+    for chain in metadata['chains']:
+        if not isinstance(chain, list) or not 1 <= len(chain) <= chain_limit:
+            raise AuthorityClientError(invalid)
+        contributes = False
+        path: list[str] = []
+        for selector in chain:
+            if (not isinstance(selector, dict) or selector.keys() != RetainedRevisionSelector.__required_keys__
+                    or not _is_selector(selector)):
+                raise AuthorityClientError(invalid)
+            ident, revision = selector['id'], selector['revision']
+            if (ident in path or witnesses.setdefault(ident, revision) != revision
+                    or len(witnesses) > witness_limit):
+                raise AuthorityClientError(invalid)
+            path.append(ident)
+            if len(path) > 1:
+                # Every distinct non-root prefix requires at least one expansion.
+                expansion_prefixes.add(tuple(path))
+                if len(expansion_prefixes) > expansion_limit:
+                    raise AuthorityClientError(invalid)
+            if projected.get(ident) == revision:
+                contributes = True
+        # Retained chains each support a projected row, but may also name omitted witnesses.
+        if not contributes:
+            raise AuthorityClientError(invalid)
+        if len(path) > 1:
+            traversal_roots.add(path[0])
+    # Lower bound on producer work, not backend operations: one intake per
+    # witness, at least one charged neighbor inspection per queued non-root
+    # prefix, then a pop per traversed prefix (including each root). Singleton
+    # chains can be kept during intake, so they don't imply a pop by themselves.
+    if len(witnesses) + 2 * len(expansion_prefixes) + len(traversal_roots) > work_limit:
+        raise AuthorityClientError(invalid)
+    if any(witnesses.get(ident) != revision for ident, revision in projected.items()):
+        raise AuthorityClientError(invalid)
+    return cast(RelationshipRecallResult, result)
 
 
 def _validate_source_id(source_id: str) -> None:
@@ -164,6 +310,8 @@ class AuthorityClient:
                     'memory_bsc_sequence_recall', 'memory_select_retained_revision'):
             self.health()  # Confirm the configured authority before requesting evidence.
             return self._rpc(tool, arguments, self._read_token)
+        if tool == 'memory_search_hybrid' and arguments.get('relationship_policy') is not None:
+            return cast(dict, self._search_relationships(arguments))
         if tool in _READ_TOOLS and tool != 'memory_health':
             return self._rpc(tool, arguments, self._read_token)
         raise AuthorityClientError('Unsupported authority memory operation.')
@@ -176,6 +324,40 @@ class AuthorityClient:
             'query': query, 'limit': limit, 'prefetch': prefetch, 'as_of': as_of,
             'overlap_start': overlap_start, 'overlap_end': overlap_end,
         })
+
+    def search_relationships(self, query: str, *, limit: int = 5, prefetch: bool = False,
+                             policy: RelationshipRecallPolicy | None = None) -> RelationshipRecallResult:
+        """Recall current lexical chains, or raise if the authority cannot confirm this mode.
+
+        An omitted policy requests the server's default relationship bounds, not ordinary recall.
+        """
+        return self._search_relationships({
+            'query': query, 'limit': limit, 'prefetch': prefetch,
+            'relationship_policy': {} if policy is None else policy,
+        })
+
+    def _search_relationships(self, arguments: dict) -> RelationshipRecallResult:
+        # Match native defaults for validation without rewriting raw arguments.
+        query, limit, prefetch = arguments.get('query'), arguments.get('limit', 5), arguments.get('prefetch', False)
+        if (not isinstance(query, str) or type(limit) is not int or not 1 <= limit <= 20 or type(prefetch) is not bool
+                or any(arguments.get(bound) is not None for bound in ('as_of', 'overlap_start', 'overlap_end'))):
+            raise AuthorityClientError('Invalid current relationship recall arguments.')
+        requested = arguments['relationship_policy']
+        try:
+            bounds = validate_policy(requested)
+            if bounds['version'] != RELATIONSHIP_VERSION or 'max_sql_steps' in requested:
+                raise ValueError('unsupported authority policy')
+        except ValueError:
+            raise AuthorityClientError('Invalid current relationship recall policy.') from None
+        self.health()
+        # The producer advertises this feature in the tool schema, not in memory_health.
+        if not _advertises_relationship_recall(self._request('tools/list', {}, self._read_token)):
+            raise AuthorityClientError('Authority did not advertise current relationship recall support.')
+        result = self._rpc('memory_search_hybrid', arguments, self._read_token)
+        return _relationship_result(result, self.namespace, self.workspace,
+                                    row_limit=min(min(limit, 8) if prefetch else limit, bounds['max_results']),
+                                    chain_limit=bounds['max_hops'] + 1, work_limit=bounds['max_work'],
+                                    expansion_limit=bounds['max_expansions'])
 
     def search_hybrid_page(self, query: str, *, limit: int = 20, cursor: str | None = None,
                            negative: list[str] | None = None, prefetch: bool = False) -> dict:
@@ -343,10 +525,15 @@ class AuthorityClient:
         return self._rpc(tool, {'source_id': source_id}, token, require_structured=require_structured)
 
     def _rpc(self, tool: str, arguments: dict, token: str, *, require_structured: bool = False) -> dict:
+        return self._request('tools/call', {'name': tool, 'arguments': arguments}, token,
+                             require_structured=require_structured)
+
+    def _request(self, method: Literal['tools/call', 'tools/list'], params: dict, token: str, *,
+                 require_structured: bool = False) -> dict:
         request_id = secrets.token_hex(16)
         try:
-            body = json.dumps({'jsonrpc': '2.0', 'id': request_id, 'method': 'tools/call',
-                               'params': {'name': tool, 'arguments': arguments}}, allow_nan=False).encode()
+            body = json.dumps({'jsonrpc': '2.0', 'id': request_id, 'method': method,
+                               'params': params}, allow_nan=False).encode()
             request = Request(self.endpoint, data=body, headers={
                 'Authorization': 'Bearer ' + token, 'Content-Type': 'application/json',
                 'Accept': 'application/json, text/event-stream',
@@ -361,8 +548,10 @@ class AuthorityClient:
             if envelope['jsonrpc'] != '2.0' or envelope['id'] != request_id or 'error' in envelope:
                 raise ValueError('invalid RPC response')
             result = envelope['result']
-            if result.get('isError', False) is not False:
+            if not isinstance(result, dict) or result.get('isError', False) is not False:
                 raise ValueError('tool rejected request')
+            if method == 'tools/list':
+                return result
             data = result.get('structuredContent')
             if require_structured:
                 if (envelope.keys() != {'jsonrpc', 'id', 'result'}

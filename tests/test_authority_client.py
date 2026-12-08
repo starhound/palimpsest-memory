@@ -11,11 +11,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest.mock import patch
 
-from palimpsest.authority_client import AuthorityClient, AuthorityClientError
+from palimpsest.authority_client import (
+    AuthorityClient,
+    AuthorityClientError,
+    RelationshipRecallPolicy,
+)
 
 
 @contextmanager
-def authority_fixture(override=None, redirect=None, *, tool_result=None):
+def authority_fixture(override=None, redirect=None, *, tool_result=None, tool_list=None):
     calls = []
     health = {'status': 'ok', 'engine': 'Palimpsest', 'memory_backend': 'opensearch',
               'authoritative': True, 'namespace': 'agent/default', 'workspace': 'profile',
@@ -28,7 +32,7 @@ def authority_fixture(override=None, redirect=None, *, tool_result=None):
 
         def do_POST(self):
             request = json.loads(self.rfile.read(int(self.headers['Content-Length'])))
-            tool = request['params']['name']
+            tool = request['params']['name'] if request['method'] == 'tools/call' else request['method']
             calls.append((self.path, self.headers['Authorization'], tool))
             if redirect:
                 self.send_response(307)
@@ -38,6 +42,8 @@ def authority_fixture(override=None, redirect=None, *, tool_result=None):
             if tool == 'memory_health':
                 role = 'write' if self.headers['Authorization'] == 'Bearer ' + 'w' * 32 else 'read'
                 result = {'structuredContent': {'credential_role': role, **health}}
+            elif tool == 'tools/list':
+                result = {'tools': []} if tool_list is None else tool_list
             else:
                 result = {'structuredContent': {'id': 'x', 'revision': 7}} if tool_result is None else tool_result
             envelope = {'jsonrpc': '2.0', 'id': request['id'], 'result': result}
@@ -342,6 +348,262 @@ class AuthorityClientTests(unittest.TestCase):
         self.assertEqual(lock.stat().st_ino, lock_inode)
         self.assertTrue(backend.calls)
         self.assertTrue(all(method == 'GET' and path in ('/', '') for _, method, path, _ in backend.calls))
+
+    def test_native_current_relationship_recall_returns_ordered_exact_witnesses(self):
+        try:
+            import uvicorn
+
+            from adapters.opensearch_authority_mcp import (
+                AuthorityCredentials,
+                create_authority_app,
+            )
+        except ModuleNotFoundError as error:
+            if error.name in {'mcp', 'uvicorn'}:
+                self.skipTest('install the MCP extra to exercise the real HTTP envelope')
+            raise
+        from palimpsest.opensearch_authority import OpenSearchAuthority
+        from tests.test_opensearch_authority import Embeddings
+        from tests.test_opensearch_authority_relationship import (
+            RelationshipAuthorityFixture,
+        )
+        from tests.test_opensearch_relationship import (
+            NAMESPACE,
+            QUERY,
+            TEXTS,
+            WORKSPACE,
+        )
+
+        with patch('palimpsest.opensearch_authority._now', return_value='2026-11-01T00:00:00Z'):
+            store = OpenSearchAuthority(RelationshipAuthorityFixture(), Embeddings(), NAMESPACE, WORKSPACE)
+            store.initialize()
+            rows = [store.remember(text, 'evaluation:fixture', t_valid='2026-01-02T00:00:00Z') for text in TEXTS]
+            rows[1] = store.correct(rows[1]['id'], TEXTS[1], 'evaluation:fixture', rows[1]['revision'])
+            credentials = AuthorityCredentials('r' * 32, 'w' * 32, WORKSPACE)
+            for enabled in (True, False):
+                app = create_authority_app(store, credentials, enable_relationship_recall=enabled)
+                with (self.subTest(enabled=enabled), native_authority_listener(app, uvicorn) as url,
+                      patch.object(store, 'search', side_effect=AssertionError('ordinary recall fallback'))):
+                    client = AuthorityClient(url, NAMESPACE, WORKSPACE, 'r' * 32)
+                    with patch.object(client._opener, 'open', wraps=client._opener.open) as opened:
+                        if enabled:
+                            result = client.search_relationships(QUERY, limit=1, prefetch=True, policy={'max_hops': 2})
+                            self.assertEqual(result['results'], rows[:1])
+                            self.assertEqual(result['relationship_retrieval'], {
+                                'version': 'relationship-v1', 'evidence_policy': 'lexical_chain_not_entailment',
+                                'chains': [[{key: row[key] for key in ('id', 'revision')} for row in rows]],
+                                'truncated': True, 'truncation_reasons': ['result_limit'],
+                            })
+                        else:
+                            with self.assertRaisesRegex(AuthorityClientError, 'advertise'):
+                                client.search_relationships(QUERY)
+                    requests = [(request.get_header('Authorization'), json.loads(request.data))
+                                for (request,), _ in opened.call_args_list]
+                    self.assertTrue(all(bearer == 'Bearer ' + 'r' * 32 for bearer, _ in requests))
+                    self.assertEqual([(rpc['method'], rpc['params']) for _, rpc in requests], [
+                        ('tools/call', {'name': 'memory_health', 'arguments': {}}), ('tools/list', {}),
+                    ] + ([('tools/call', {'name': 'memory_search_hybrid', 'arguments': {
+                        'query': QUERY, 'limit': 1, 'prefetch': True, 'relationship_policy': {'max_hops': 2},
+                    }})] if enabled else []))
+                    if enabled:
+                        raw = {'query': QUERY, 'relationship_policy': {}, 'as_of': None, 'overlap_end': None}
+                        with patch.object(client._opener, 'open', wraps=client._opener.open) as opened:
+                            raw_result = client.call('memory_search_hybrid', raw)
+                        self.assertEqual(raw_result, client.search_relationships(QUERY))
+                        self.assertEqual(raw_result['results'], rows)
+                        bearer = 'Bearer ' + 'r' * 32
+                        self.assertEqual(self.wire_calls(opened), [
+                            (bearer, {'name': 'memory_health', 'arguments': {}}), (bearer, {}),
+                            (bearer, {'name': 'memory_search_hybrid', 'arguments': raw}),
+                        ])
+
+                        # One less unit cannot pop the full path. At 16 it survives
+                        # with both expansions used and only one projected row.
+                        for max_work in (2, 15, 16):
+                            with self.subTest(max_work=max_work):
+                                policy: RelationshipRecallPolicy = {'max_work': max_work, 'max_expansions': 2}
+                                bounded = client.search_relationships(QUERY, limit=1, prefetch=True, policy=policy)
+                                self.assertEqual(bounded, client.call('memory_search_hybrid', {
+                                    'query': QUERY, 'limit': 1, 'prefetch': True, 'relationship_policy': policy,
+                                }))
+                                metadata = bounded['relationship_retrieval']
+                                if max_work == 16:
+                                    self.assertEqual(bounded['results'], rows[:1])
+                                    self.assertEqual(metadata['chains'], raw_result['relationship_retrieval']['chains'])
+                                    self.assertEqual(metadata['truncation_reasons'], ['result_limit'])
+                                else:
+                                    self.assertEqual(bounded['results'], [])
+                                    self.assertEqual(metadata['chains'], [])
+                                    reasons = ['candidate_limit', 'work_limit'] if max_work == 2 else ['work_limit']
+                                    self.assertEqual(metadata['truncation_reasons'], reasons)
+
+                        # Direct chains are kept during intake, without traversal.
+                        direct = client.search_relationships('Atlas owner', policy={'max_work': 1})
+                        self.assertEqual(direct['results'], rows[:1])
+                        self.assertEqual(direct['relationship_retrieval']['chains'], [
+                            [{key: rows[0][key] for key in ('id', 'revision')}],
+                        ])
+
+    def test_current_relationship_recall_leaves_default_search_wire_unchanged(self):
+        ordinary = {'results': [{'id': 'x', 'revision': 7}], 'retrieval_status': 'supported'}
+        with authority_fixture(tool_result={'structuredContent': ordinary}) as (url, calls):
+            client = self.client(url)
+            with patch.object(client._opener, 'open', wraps=client._opener.open) as opened:
+                self.assertEqual(client.search_hybrid('fixture'), ordinary)
+            self.assertEqual(self.wire_calls(opened), [('Bearer ' + 'r' * 32, {
+                'name': 'memory_search_hybrid', 'arguments': {'query': 'fixture', 'limit': 5, 'prefetch': False,
+                'as_of': None, 'overlap_start': None, 'overlap_end': None},
+            })])
+            raw_options = ({'query': 'fixture'}, {'query': 'fixture', 'relationship_policy': None})
+            with patch.object(client._opener, 'open', wraps=client._opener.open) as opened:
+                for raw in raw_options:
+                    self.assertEqual(client.call('memory_search_hybrid', raw), ordinary)
+            self.assertEqual(self.wire_calls(opened), [('Bearer ' + 'r' * 32, {
+                'name': 'memory_search_hybrid', 'arguments': raw,
+            }) for raw in raw_options])
+            self.assertEqual([call[2] for call in calls], ['memory_search_hybrid'] * 3)
+
+    @staticmethod
+    def relationship_tool_list(policy_schema=None):
+        if policy_schema is None:
+            policy_schema = {'anyOf': [{'type': 'object'}, {'type': 'null'}], 'default': None}
+        return {'tools': [{'name': 'memory_search_hybrid', 'inputSchema': {
+            'type': 'object', 'properties': {'relationship_policy': policy_schema},
+        }}]}
+
+    def test_current_relationship_recall_refuses_contradictory_capability_before_query(self):
+        abstention = {'results': [], 'retrieval_status': 'insufficient_evidence', 'as_of': None,
+                      'abstention_reason': 'no_eligible_evidence',
+                      'retrieval_metadata_version': 'opensearch-authority-v1',
+                      'relationship_retrieval': {'version': 'relationship-v1',
+                          'evidence_policy': 'lexical_chain_not_entailment', 'chains': [],
+                          'truncated': False, 'truncation_reasons': []}}
+        for schema in ({'type': 'string', 'anyOf': [{'type': 'object'}, {'type': 'null'}]},
+                       {'type': 'object', 'anyOf': [{'type': 'null'}]}):
+            with (self.subTest(schema=schema), authority_fixture(tool_list=self.relationship_tool_list(schema),
+                  tool_result={'structuredContent': abstention}) as (url, calls)):
+                with self.assertRaisesRegex(AuthorityClientError, 'advertise'):
+                    self.client(url).search_relationships('fixture')
+                self.assertEqual([call[2] for call in calls], ['memory_health', 'tools/list'])
+
+    def test_current_relationship_recall_requires_scope_and_unambiguous_capability(self):
+        tool, = self.relationship_tool_list()['tools']
+        for tools in ([], [{**tool, 'name': 'other'}], [{**tool, 'inputSchema': {'properties': {}}}],
+                      [{**tool, 'inputSchema': {'properties': {'relationship_policy': {'type': 'string'}}}}],
+                      [tool, tool], 'not-a-list'):
+            with self.subTest(tools=tools), authority_fixture(tool_list={'tools': tools}) as (url, calls):
+                with self.assertRaises(AuthorityClientError):
+                    self.client(url).search_relationships('fixture')
+                self.assertEqual([call[2] for call in calls], ['memory_health', 'tools/list'])
+        for health in ({'workspace': 'other'}, {'credential_role': 'write'}):
+            with authority_fixture(health, tool_list=self.relationship_tool_list()) as (url, calls):
+                with self.assertRaises(AuthorityClientError):
+                    self.client(url).search_relationships('fixture')
+                self.assertEqual([call[2] for call in calls], ['memory_health'])
+
+    def test_current_relationship_recall_rejects_wrong_reply_with_no_fallback(self):
+        ordinary = {'results': [], 'retrieval_status': 'insufficient_evidence', 'as_of': None,
+                    'abstention_reason': 'no_eligible_evidence', 'retrieval_metadata_version': 'opensearch-authority-v1'}
+        metadata = {'version': 'relationship-v1', 'evidence_policy': 'lexical_chain_not_entailment',
+                    'chains': [], 'truncated': False, 'truncation_reasons': []}
+        valid = {**ordinary, 'relationship_retrieval': metadata}
+        results = [
+            {'structuredContent': ordinary},
+            {'structuredContent': {**ordinary, 'relationship_retrieval': {**metadata, 'version': 'relationship-interval-v1'}}},
+            {'structuredContent': {**ordinary, 'relationship_retrieval': {**metadata, 'evidence_policy': 'other'}}},
+            {'structuredContent': {**ordinary, 'relationship_retrieval': {**metadata, 'chains': [[{'id': 'a' * 32, 'revision': True}]]}}},
+            {'structuredContent': {**valid, 'as_of': '2026-01-01T00:00:00Z'}},
+            {'structuredContent': {**valid, 'results': [{}]}},
+            {'isError': True, 'structuredContent': valid},
+        ]
+        for tool_result in results:
+            with (self.subTest(tool_result=tool_result), authority_fixture(
+                    tool_list=self.relationship_tool_list(), tool_result=tool_result) as (url, calls)):
+                with self.assertRaises(AuthorityClientError):
+                    self.client(url).search_relationships('fixture')
+                self.assertEqual([call[2] for call in calls], ['memory_health', 'tools/list', 'memory_search_hybrid'])
+        with authority_fixture(tool_list=self.relationship_tool_list(), tool_result={
+                'structuredContent': valid}) as (url, _):
+            self.assertEqual(self.client(url).search_relationships('fixture'), valid)
+
+    def test_current_relationship_recall_rejects_impossible_witness_projections(self):
+        a, b, c, d = ({'id': ident * 32, 'revision': 1} for ident in 'abcd')
+        row = {'namespace': 'agent/default', 'workspace': 'profile', 'updated_at': '2026-01-01T00:00:00Z',
+               'content': 'fixture', 'source': 'fixture', 'category': 'general', 'entities': [], 'status': 'active'}
+        first, second = {**row, **a}, {**row, **b}
+        for name, rows, chains, policy in (
+            ('abstention with witnesses', [], [[a]], {}),
+            ('duplicate row', [first, first], [[a]], {}),
+            ('over policy max_results', [first, second], [[a, b]], {'max_results': 1}),
+            ('chain without a projected row', [first], [[a], [b]], {}),
+            ('over explicit max_hops', [first], [[a, b]], {'max_hops': 0}),
+            ('over default max_hops', [first], [[a, b, c, d]], {}),
+            ('conflicting omitted witness revisions', [first, second], [[a, c], [b, {**c, 'revision': 2}]], {}),
+            ('revisited witness', [first], [[a, b, a]], {}),
+            ('distinct witnesses exceed max_work', [first], [[a, b]], {'max_work': 1}),
+            ('witness union exceeds max_work', [first, second], [[a, c], [b, d]], {'max_work': 3}),
+            ('chain edges exceed max_expansions', [first], [[a, b, c]], {'max_expansions': 1}),
+            ('expansion prefixes exceed max_expansions', [first, second], [[a, c], [a, b]], {'max_expansions': 1}),
+        ):
+            data = {'results': rows, 'retrieval_status': 'supported' if rows else 'insufficient_evidence',
+                    'abstention_reason': None if rows else 'no_eligible_evidence',
+                    'retrieval_metadata_version': 'opensearch-authority-v1', 'as_of': None,
+                    'relationship_retrieval': {'version': 'relationship-v1',
+                        'evidence_policy': 'lexical_chain_not_entailment', 'chains': chains,
+                        'truncated': False, 'truncation_reasons': []}}
+            with (self.subTest(case=name), authority_fixture(tool_list=self.relationship_tool_list(),
+                  tool_result={'structuredContent': data}) as (url, calls)):
+                with self.assertRaisesRegex(AuthorityClientError, 'valid current relationship-v1 result'):
+                    self.client(url).search_relationships('fixture', policy=policy)
+                self.assertEqual([call[2] for call in calls], ['memory_health', 'tools/list', 'memory_search_hybrid'])
+
+    def test_current_relationship_recall_enforces_native_candidate_and_work_bounds(self):
+        selectors = [{'id': f'{index:032x}', 'revision': 1} for index in range(26)]
+        a, b, c, d = selectors[:4]
+        row = {'namespace': 'agent/default', 'workspace': 'profile', 'updated_at': '2026-01-01T00:00:00Z',
+               'content': 'fixture', 'source': 'fixture', 'category': 'general', 'entities': [], 'status': 'active'}
+        # All paths fit the hop cap and share a root. Most witnesses aren't projected.
+        branches = [[a, *selectors[start:start + 3]] for start in range(1, 26, 3)]
+        cases: tuple[tuple[str, list[list[dict]], RelationshipRecallPolicy, bool], ...] = (
+            ('26 selectors across chains', branches, {'max_hops': 3}, False),
+            ('25 selectors across chains', branches[:-1], {'max_hops': 3}, True),
+            ('intake only', [[a, b]], {'max_work': 2}, False),
+            ('not enough work to queue and pop all prefixes', [[a, b, c]], {'max_work': 7}, False),
+            ('shared prefixes still require work', [[a, b, c], [a, b, d]], {'max_work': 10}, False),
+        )
+        for name, chains, policy, allowed in cases:
+            data = {'results': [{**row, **chain[-1]} for chain in chains], 'retrieval_status': 'supported',
+                    'abstention_reason': None, 'retrieval_metadata_version': 'opensearch-authority-v1', 'as_of': None,
+                    'relationship_retrieval': {'version': 'relationship-v1',
+                        'evidence_policy': 'lexical_chain_not_entailment', 'chains': chains,
+                        'truncated': False, 'truncation_reasons': []}}
+            for raw in (False, True):
+                with (self.subTest(case=name, raw=raw), authority_fixture(tool_list=self.relationship_tool_list(),
+                      tool_result={'structuredContent': data}) as (url, calls)):
+                    client = self.client(url)
+
+                    def recall():
+                        if raw:
+                            return client.call('memory_search_hybrid', {
+                                'query': 'fixture', 'limit': 20, 'relationship_policy': policy,
+                            })
+                        return client.search_relationships('fixture', limit=20, policy=policy)
+
+                    if allowed:
+                        self.assertEqual(recall(), data)
+                    else:
+                        with self.assertRaisesRegex(AuthorityClientError, 'valid current relationship-v1 result'):
+                            recall()
+                    self.assertEqual([call[2] for call in calls], ['memory_health', 'tools/list', 'memory_search_hybrid'])
+
+    def test_raw_current_relationship_recall_uses_the_same_guards(self):
+        raw = {'query': 'fixture', 'relationship_policy': {}}
+        for tool_list, expected in ((None, ['memory_health', 'tools/list']),
+                                    (self.relationship_tool_list(), ['memory_health', 'tools/list',
+                                                                     'memory_search_hybrid'])):
+            with self.subTest(tool_list=tool_list), authority_fixture(tool_list=tool_list) as (url, calls):
+                with self.assertRaises(AuthorityClientError):
+                    self.client(url).call('memory_search_hybrid', raw)
+                self.assertEqual([call[2] for call in calls], expected)
 
     def test_literal_sequence_query_requires_exact_scope_and_read_role(self):
         tool = 'memory_bsc_query_sequence'

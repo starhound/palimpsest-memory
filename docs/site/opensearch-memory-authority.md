@@ -710,6 +710,14 @@ per-record reads are not an atomic snapshot. The response reports truncation
 when a bound or failed witness revalidation affects the result. This is a
 bounded subset of SQLite relationship recall, not full parity.
 
+For Python, `AuthorityClient.search_relationships(query, policy={})` requests
+this mode using the configured read credential. The client checks the scoped
+authority, confirms that MCP advertises `relationship_policy`, and validates
+that the response is a bounded `relationship-v1` packet. A missing capability
+or invalid packet raises `AuthorityClientError` without falling back to ordinary
+recall or SQLite. `AuthorityClient.search_hybrid(...)` still requests ordinary
+recall. These checks do not prove how much work the backend performed.
+
 ### Literal BSC associations and sequences
 
 With the optional literal BSC service enabled, `AuthorityClient` exposes

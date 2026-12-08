@@ -29,7 +29,7 @@ from .opensearch_relationship import (
     RelationshipRecall,
     recall_relationships,
 )
-from .relationship_policy import validate_policy
+from .relationship_policy import OPENSEARCH_RELATIONSHIP_CANDIDATE_MAX, validate_policy
 from .retrieval import normalize_query_support_input, query_support_decision
 from .store import extract_entities
 from .temporal import aware_timestamp, instant_value, overlap_bounds
@@ -51,7 +51,6 @@ _MAX_QUERY_SIZE = 4096  # At most five chunks, each non-final cut consuming at l
 _MIN_COSINE = 0.70
 _RETENTION_VERSION = 'opensearch-retention-v1'
 _RETENTION_BATCH_MAX = 100
-_RELATIONSHIP_CANDIDATE_MAX = 25
 
 
 @dataclass(frozen=True)
@@ -742,7 +741,7 @@ class OpenSearchAuthority:
             raise ValueError('unsupported relationship_policy field')
         bounds = validate_policy(policy)
         del bounds['max_sql_steps']  # SQLite's default is not a native budget.
-        cap = min(_RELATIONSHIP_CANDIDATE_MAX, bounds['max_work'])
+        cap = min(OPENSEARCH_RELATIONSHIP_CANDIDATE_MAX, bounds['max_work'])
         self.verify()
         now = _now()
         point = instant_value(now)
