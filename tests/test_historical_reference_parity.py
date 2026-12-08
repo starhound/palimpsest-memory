@@ -78,17 +78,25 @@ class HistoricalReferenceParity(unittest.TestCase):
                 self.assertEqual((len(local), len(graph['edges'])), (count, count))
                 self.assertFalse(graph['truncated'])
 
-    def test_tip_retention_records_the_cross_backend_history_difference(self):
-        # SQLite suppression is keyed to the selected fact ID. Native expiry
-        # is checked on the enclosing record, which owns all retained revisions.
+    def test_tip_retention_is_revision_scoped_like_sqlite(self):
+        # SQLite suppression is keyed to the selected fact ID: the corrected
+        # tip disappears while its predecessor remains recallable. Native
+        # revision retention must match that boundary, not expire the record.
         ResearchLayer(self.local).set_retention(self.new['id'], self.expiry, policy='suppress')
-        self.native.set_retention(self.native_new['id'], self.expiry, expected_revision=2)
-        for now, native_count in (('2098-12-31T23:59:59Z', 1), (self.expiry, 0)):
+        self.native.set_revision_retention(self.native_new['id'], 2, self.expiry,
+                                           'suppress', expected_revision=2)
+        preview = self.native.revision_retention_preview(self.expiry)
+        self.assertEqual(preview['items'], [{'id': self.native_new['id'], 'revision': 2,
+                                             'expires_at': self.expiry, 'policy': 'suppress'}])
+        self.native.revision_retention_execute(
+            preview['now'], preview['policy_version'], preview['preview_hash'], True,
+            'parity-tip-retention')
+        for now in ('2098-12-31T23:59:59Z', self.expiry):
             with (self.subTest(now=now), patch.object(self.local, '_now', return_value=now),
                   patch('palimpsest.opensearch_authority._now', return_value=now)):
                 local, graph = self.refs(self.old, self.native_old, self.first, self.digest)
                 self.assertEqual(local, ((self.local_ref, 'supports'),))
-                self.assertEqual(len(graph['edges']), native_count)
+                self.assertEqual(len(graph['edges']), 1)
                 self.assertFalse(graph['truncated'])
                 local_results = (self.local.search_hybrid(self.content, as_of=self.first),
                                  self.local.search_hybrid(self.content, overlap_start=self.first,
@@ -99,7 +107,7 @@ class HistoricalReferenceParity(unittest.TestCase):
                 for local_rows, native_rows in zip(local_results, native_results, strict=True):
                     self.assertEqual([row['id'] for row in local_rows], [self.old['id']])
                     self.assertEqual([(row['id'], row['revision']) for row in native_rows],
-                                     [(self.native_old['id'], 1)] if native_count else [])
+                                     [(self.native_old['id'], 1)])
 
     def test_sqlite_direct_receipt_also_rejects_digest_drift(self):
         with self.local._connection(write=True) as db:

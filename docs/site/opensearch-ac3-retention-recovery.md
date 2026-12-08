@@ -31,6 +31,44 @@ authority.revision_retention_execute(
   any write. Preview/execute are bounded and content-free; replay with the same
   request id and plan is a no-op, and a partial run resumes from the persisted
   per-revision request token.
+- New indexes declare `_meta.revision_retention =
+  "palimpsest-authority-revision-retention-v1"`. An index created before this
+  generation remains readable, but `set_revision_retention` fails closed until
+  the operator runs `--initialize-authority`; the upgrade only raises the
+  mapping marker and never runs on a read or write path.
+- `release_revision_retention` removes a pending or suppressed policy from
+  exactly one revision with the caller's CAS revision and exact readback. It
+  never changes another revision's deadline, and it refuses a deleted revision
+  or a `revision_deleted` tombstone rather than reviving it.
+- Current, point, interval and historical-lexical recall check the exact
+  revision being returned. Suppressing a corrected tip therefore leaves its
+  predecessor searchable, matching SQLite's per-fact retention; a record-wide
+  `expires_at` still hides every revision and is never relaxed. Provenance and
+  retained-revision evidence reads apply the same rule: a suppressed or
+  deleted revision's content is withheld, while its SHA-256 and correction
+  events remain verifiable. Unknown policy state fails closed.
+
+### Native target readback
+
+`palimpsest.revision_retention_migration.plan` stays the read-only SQLite
+source contract, and `require_representable` still refuses a partial or
+divergent chain for a single record-wide translation. Native per-revision
+retention can now represent that boundary, so the contract adds a target half:
+
+```python
+native = native_plan(report, authority=authority)
+readback = read_native_target(native, authority)
+```
+
+`native_plan` binds each fact in the source `chain_order` to the deterministic
+native record id and its exact revision, using authenticated
+`cluster_name`/`cluster_uuid`/`index`/`index_uuid` identity. A caller-supplied
+target identity must equal that verified identity. `read_native_target` reads
+each record back and refuses a missing record, a chain-length mismatch, a
+record-wide deadline, a divergent deadline or policy, and over-retention on an
+unscoped fact. The returned receipt binds the source plan digest, native plan
+digest and every per-revision readback; a source-only plan is never treated as
+proof of target state.
 
 ## SQLite-global document recall
 

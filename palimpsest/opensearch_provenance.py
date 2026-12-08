@@ -287,16 +287,18 @@ class OpenSearchProvenanceService:
             return set()  # _recall_docs already validated the miss.
         if not authority._current(doc, ident, active_only=False):
             raise RuntimeError('invalid temporal authority readback')
-        if doc['_source']['state'] != 'active' or not authority._not_expired(doc['_source']):
+        row = doc['_source']
+        if row['state'] not in {'active', 'revision_deleted'} or authority._record_expired(row):
             return set()
         selected = {}
-        for item in authority._temporal_revisions(doc['_source']):
+        for item in authority._temporal_revisions(row):
             version = str(item['revision'])
             if version in bindings:
                 # Duplicate retained revisions are ambiguous, even if only one
                 # of them has the expected digest or overlaps the selector.
                 selected[version] = None if version in selected else item
         return {version for version, item in selected.items() if item is not None
+                and authority._revision_recallable(row, item['revision'])
                 and authority._temporal_eligible(item, point, start, end)
                 and hashlib.sha256(item['content'].encode('utf-8')).hexdigest() == bindings[version]}
 

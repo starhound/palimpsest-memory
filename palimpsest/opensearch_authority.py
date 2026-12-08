@@ -67,6 +67,7 @@ _MAX_QUERY_SIZE = 4096  # At most five chunks, each non-final cut consuming at l
 _MIN_COSINE = 0.70
 _RETENTION_VERSION = 'opensearch-retention-v1'
 _REVISION_RETENTION_VERSION = 'opensearch-revision-retention-v1'
+_REVISION_RETENTION_SCHEMA = 'palimpsest-authority-revision-retention-v1'
 _RETENTION_BATCH_MAX = 100
 _RETENTION_CUTOFF_LOOKAHEAD = 100
 _REVISION_POLICIES = frozenset({'suppress', 'delete'})
@@ -172,6 +173,8 @@ class OpenSearchAuthority:
         self.model = _string(embedder.model_id, 'embedding model', 256)
         self._pin = None
         self._pin_lock = Lock()
+        self._retention_generation = None
+        self._identity = None
         if backend.vector_field != 'vector':
             raise ValueError('authoritative index requires vector field named vector')
         if type(backend.dimension) is not int or not 1 <= backend.dimension <= 4096:
@@ -184,6 +187,14 @@ class OpenSearchAuthority:
         if self._conflict_resolution:
             return _CONFLICT_SCHEMA
         return _OPERATIONAL_SCHEMA if self._operational else SCHEMA
+
+    @property
+    def revision_retention_generation(self):
+        """Verified per-revision retention generation, or ``legacy``."""
+        if self._retention_generation is None:
+            self.verify()
+        return (_REVISION_RETENTION_SCHEMA if self._retention_generation
+                else 'legacy')
 
     @property
     def _categories(self):
@@ -266,8 +277,9 @@ class OpenSearchAuthority:
             fields.update(conflict_status={'type': 'keyword'}, conflict_group={'type': 'keyword'},
                           conflict_members={'type': 'keyword'},
                           conflict_events={'type': 'object', 'enabled': False})
-        return {'dynamic': 'strict', '_meta': {'schema': self.schema, 'model': self.model, **self.scope},
-                'properties': fields}
+        return {'dynamic': 'strict', '_meta': {'schema': self.schema, 'model': self.model,
+                                                'revision_retention': _REVISION_RETENTION_SCHEMA,
+                                                **self.scope}, 'properties': fields}
 
     def _check_mapping(self, result, *, allow_legacy=False):
         if not isinstance(result, dict) or set(result) != {self.backend.index}:
@@ -307,7 +319,14 @@ class OpenSearchAuthority:
             if fields == {key: value for key, value in expected['properties'].items() if key not in removed}:
                 legacy = True
                 break
-        if (mapping.get('_meta') != expected['_meta'] or mapping.get('dynamic') != 'strict'
+        observed_meta = mapping.get('_meta')
+        legacy_meta = {key: value for key, value in expected['_meta'].items()
+                       if key != 'revision_retention'}
+        generation = (isinstance(observed_meta, dict)
+                      and observed_meta.get('revision_retention') == _REVISION_RETENTION_SCHEMA)
+        self._retention_generation = generation
+        if (observed_meta not in (expected['_meta'], legacy_meta)
+                or mapping.get('dynamic') != 'strict'
                 or not (fields == expected['properties'] or legacy)):
             raise ValueError('OpenSearch authority index schema, model or scope does not match')
         derived_source = _verification_object(settings.get('knn.derived_source', {}))
@@ -329,9 +348,12 @@ class OpenSearchAuthority:
         root = _verification_object(self.backend._request('GET', '/', root=True))
         version = _verification_object(root.get('version', {}))
         cluster_id = root.get('cluster_uuid')
+        cluster_name = root.get('cluster_name')
         if version.get('distribution') != 'opensearch' or any(
                 not isinstance(value, str) or not re.fullmatch(r'[\w-]{1,128}', value, re.ASCII)
                 or value == '_na_' for value in (index_id, cluster_id)):
+            raise ValueError('unverified OpenSearch authority identity')
+        if not isinstance(cluster_name, str) or not 0 < len(cluster_name) <= 128:
             raise ValueError('unverified OpenSearch authority identity')
         with self._pin_lock:
             observed = (cluster_id, index_id)
@@ -339,7 +361,14 @@ class OpenSearchAuthority:
                 self._pin = observed
             elif self._pin != observed:
                 raise RuntimeError('OpenSearch authority index or cluster changed; restart only after operator verification')
+            self._identity = {'cluster_name': cluster_name, 'cluster_uuid': cluster_id,
+                              'index': self.backend.index, 'index_uuid': index_id}
         return verified_schema
+
+    def identity(self):
+        """Return the verified concrete cluster and index identity."""
+        self.verify()
+        return dict(self._identity)
 
     def initialize(self):
         """Explicit create or verify; never adapt a legacy vector-only index."""
@@ -356,23 +385,30 @@ class OpenSearchAuthority:
             self.verify()
         else:
             _, legacy = self._check_mapping(result, allow_legacy=True)
-            if legacy:
+            if legacy or not self._retention_generation:
                 existing_fields = result[self.backend.index].get('mappings', {}).get('properties', {})
-                properties = {key: self._mapping()['properties'][key]
-                              for key in ('history', 'temporal_history', 'valid_from', 'valid_to', 'expires_at',
-                                          'retention_request_id', 'retention_receipt', 'correction_events',
-                                          'revision_retention', 'revision_expiry',
-                                          'revision_retention_request')
-                              if key not in existing_fields}
-                existing_temporal = existing_fields.get('temporal_history', {})
-                existing_nested = (existing_temporal.get('properties', {})
-                                   if isinstance(existing_temporal, dict) else {})
-                if 'temporal_history' in existing_fields:
-                    if any(key not in existing_nested for key in
-                           ('redacted', 'content_sha256')):
-                        properties['temporal_history'] = \
-                            self._mapping()['properties']['temporal_history']
-                reply = self.backend._request('PUT', '/_mapping', {'properties': properties})
+                properties = {}
+                if legacy:
+                    properties = {key: self._mapping()['properties'][key]
+                                  for key in ('history', 'temporal_history', 'valid_from', 'valid_to',
+                                              'expires_at', 'retention_request_id', 'retention_receipt',
+                                              'correction_events', 'revision_retention', 'revision_expiry',
+                                              'revision_retention_request')
+                                  if key not in existing_fields}
+                    existing_temporal = existing_fields.get('temporal_history', {})
+                    existing_nested = (existing_temporal.get('properties', {})
+                                       if isinstance(existing_temporal, dict) else {})
+                    if 'temporal_history' in existing_fields:
+                        if any(key not in existing_nested for key in
+                               ('redacted', 'content_sha256')):
+                            properties['temporal_history'] = \
+                                self._mapping()['properties']['temporal_history']
+                body = {'properties': properties}
+                if not self._retention_generation:
+                    # Raising the mapping generation is explicit operator
+                    # initialization; it never happens on a read or write path.
+                    body['_meta'] = self._mapping()['_meta']
+                reply = self.backend._request('PUT', '/_mapping', body)
                 if not isinstance(reply, dict) or reply.get('acknowledged') is not True:
                     raise RuntimeError('OpenSearch did not acknowledge authority history mapping upgrade')
             self.verify()
@@ -615,21 +651,53 @@ class OpenSearchAuthority:
                 return item
         return None
 
-    @classmethod
-    def _not_expired(cls, row, now=None, revision=None):
+    @staticmethod
+    def _record_expired(row, now=None):
+        """The top-level record deadline, independent of revision policies."""
         expiry = instant_value(row.get('expires_at'))
         clock = instant_value(now or _now())
-        if expiry is not None and (clock is None or expiry <= clock):
+        return expiry is not None and (clock is None or expiry <= clock)
+
+    @classmethod
+    def _revision_recallable(cls, row, revision=None, now=None):
+        """Whether content for the exact revision may be returned.
+
+        A missing policy means the revision is not retained-scoped. A pending
+        policy applies its own deadline; applied ``suppress``/``delete`` and
+        any unknown state fail closed.
+        """
+        revision = row.get('revision') if revision is None else revision
+        if row.get('state') == 'revision_deleted' and revision == row.get('revision'):
             return False
-        if row.get('state') == 'revision_deleted':
-            return True
-        policy = cls._revision_policy(row, row.get('revision') if revision is None else revision)
+        policy = cls._revision_policy(row, revision)
         if policy is None:
             return True
-        if policy['status'] == 'deleted':
+        if policy.get('status') != 'pending':
             return False
-        deadline = instant_value(policy['expires_at'])
+        deadline = instant_value(policy.get('expires_at'))
+        clock = instant_value(now or _now())
         return deadline is not None and clock is not None and deadline > clock
+
+    @classmethod
+    def _revision_evidence_state(cls, row, revision, now=None):
+        """Classify the exact revision for provenance/evidence reads."""
+        policy = cls._revision_policy(row, revision)
+        if policy is None:
+            return 'available'
+        if policy.get('status') == 'deleted':
+            return 'redacted'
+        if policy.get('status') == 'pending':
+            deadline = instant_value(policy.get('expires_at'))
+            clock = instant_value(now or _now())
+            return ('available' if deadline is not None and clock is not None and deadline > clock
+                    else 'withheld')
+        return 'withheld'
+
+    @classmethod
+    def _not_expired(cls, row, now=None, revision=None):
+        if cls._record_expired(row, now):
+            return False
+        return cls._revision_recallable(row, revision, now)
 
     def _write(self, ident, row, previous=None):
         self.verify()
@@ -719,6 +787,11 @@ class OpenSearchAuthority:
         explicit_expiry = _temporal_value(expires_at, 'expires_at') if expires_at is not None else None
         if retention_policy is not None and retention_policy not in _REVISION_POLICIES:
             raise ValueError('unsupported correction retention policy')
+        if retention_policy is not None:
+            self.verify()
+            if not self._retention_generation:
+                raise ValueError('revision retention requires the current mapping generation; '
+                                 'run --initialize-authority')
         _string(content, 'content', _MAX_TEXT)
         _string(source, 'source', 256)
         explicit = _temporal_value(t_valid, 't_valid') if t_valid is not None else None
@@ -813,6 +886,10 @@ class OpenSearchAuthority:
         expiry = _temporal_value(expires_at, 'expires_at')
         if type(revision) is not int or revision < 1:
             raise ValueError('revision retention requires a retained revision')
+        self.verify()
+        if not self._retention_generation:
+            raise ValueError('revision retention requires the current mapping generation; '
+                             'run --initialize-authority')
         current = self._at_revision(ident, expected_revision)
         old = current['_source']
         if old.get('state') != 'active' or not self._not_expired(old):
@@ -836,6 +913,52 @@ class OpenSearchAuthority:
         return {'id': ident, 'revision': revision, 'expires_at': expiry,
                 'policy': policy, 'revision_status': 'pending',
                 'document_revision': row['revision']}
+
+    def release_revision_retention(self, ident, revision, *, expected_revision,
+                                   policy_version=_REVISION_RETENTION_VERSION):
+        """Release a pending or suppressed policy from exactly one revision.
+
+        A physical deletion cannot be released: the payload is gone and
+        pretending otherwise would revive a tombstone. Releasing never changes
+        another revision's deadline, and the write is confirmed by exact
+        readback under the caller's CAS revision.
+        """
+        if policy_version != _REVISION_RETENTION_VERSION:
+            raise ValueError('unsupported revision retention policy version')
+        if type(revision) is not int or revision < 1:
+            raise ValueError('revision retention requires a retained revision')
+        self.verify()
+        if not self._retention_generation:
+            raise ValueError('revision retention requires the current mapping generation; '
+                             'run --initialize-authority')
+        current = self._read(ident)
+        if current is None or not self._current(current, ident, active_only=False):
+            raise ValueError('memory not available')
+        if current['_source']['revision'] != expected_revision:
+            raise WriteConflict('memory revision changed; inspect before retrying')
+        old = current['_source']
+        if old.get('state') == 'revision_deleted':
+            raise ValueError('a physically deleted revision cannot be released or revived')
+        policies = [dict(item) for item in old.get('revision_retention', [])]
+        target = next((item for item in policies if item['revision'] == revision), None)
+        if target is None:
+            raise ValueError('revision retention is not set for this revision')
+        if target['status'] == 'deleted':
+            raise ValueError('a physically deleted revision cannot be released or revived')
+        retained = [item for item in policies if item['revision'] != revision]
+        row = {**old, 'updated_at': _now(), 'revision_retention': retained,
+               'revision_expiry': sorted(item['expires_at'] for item in retained
+                                         if item['status'] == 'pending'),
+               'revision_retention_request': sorted(
+                   {item['request_id'] for item in retained if item['request_id'] is not None})}
+        self._write(ident, row, current)
+        persisted = self._read(ident)
+        if (persisted is None or persisted['_source'] != row
+                or any(item['revision'] == revision
+                       for item in persisted['_source'].get('revision_retention', []))):
+            raise RuntimeError('OpenSearch revision release could not be confirmed by readback')
+        return {'id': ident, 'revision': revision, 'policy': target['policy'],
+                'revision_status': 'released', 'document_revision': row['revision']}
 
     def _revision_content_hash(self, row, revision):
         if revision == row.get('revision') and row.get('state') == 'active':
@@ -1162,11 +1285,13 @@ class OpenSearchAuthority:
         if current is None or not self._current(current, ident) or not self._not_expired(current['_source']):
             raise ValueError('memory not available')
         row = self._public(ident, current['_source'])
+        row['history'] = [item for item in current['_source'].get('history', [])
+                          if self._revision_evidence_state(
+                              current['_source'], item['revision']) != 'withheld']
         # Conflict state is reviewed metadata, not content; the losing claim
         # stays inspectable while recall withholds it.
         row['conflict_status'] = current['_source'].get('conflict_status')
         row['conflict_group'] = current['_source'].get('conflict_group')
-        row['history'] = list(current['_source'].get('history', []))
         return row
 
     def browse(self, limit=20, offset=0):
@@ -1630,7 +1755,7 @@ class OpenSearchAuthority:
             row = doc.get('_source', {}) if isinstance(doc, dict) else {}
             state = row.get('state')
             if (not self._current(doc, ident, active_only=(state != 'revision_deleted'))
-                    or not self._not_expired(row, now=observed_at)):
+                    or self._record_expired(row, now=observed_at)):
                 continue
             if candidates[ident][1:] != (doc['_seq_no'], doc['_primary_term']):
                 continue

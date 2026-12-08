@@ -7,12 +7,26 @@ production or configured index is used.
 import base64
 import hashlib
 import os
+import tempfile
 import unittest
 import uuid
+from pathlib import Path
+from unittest.mock import patch
 
+from palimpsest.identity import Identity
 from palimpsest.native_search_backends import NativeOpenSearchVectorStore
 from palimpsest.opensearch_authority import OpenSearchAuthority
 from palimpsest.opensearch_memory_documents import OpenSearchMemoryDocuments
+from palimpsest.opensearch_revision import select_retained_revision
+from palimpsest.revision_retention_migration import (
+    native_plan,
+    plan,
+    read_native_target,
+)
+from palimpsest.service import Service
+from palimpsest.sqlite_opensearch_migration import deterministic_id
+from palimpsest.store import Store
+from tests.retention_fixtures import repair_verified
 from tests.test_opensearch_authority import Embeddings
 
 _PORT = os.environ.get('PALIMPSEST_TEST_OPENSEARCH_PORT')
@@ -80,6 +94,86 @@ class LiveAc3RetentionAndDocumentTests(unittest.TestCase):
         history = reopened.inspect(ident)['history'][0]
         self.assertTrue(history['redacted'])
         self.assertNotIn('content', history)
+
+    def test_suppressed_tip_leaves_predecessor_recallable_and_release_restores_it(self):
+        authority = OpenSearchAuthority(self.backend('authority'), Embeddings(),
+                                        'ac3-live', 'workspace')
+        authority.initialize()
+        self.assertEqual(authority.revision_retention_generation,
+                         'palimpsest-authority-revision-retention-v1')
+        first = 'Copper Orchid first live scope revision'
+        second = 'Silver Orchid second live scope revision'
+        ident = authority.remember(first, 'fixture', request_id='live-scope-create',
+                                   t_valid='2026-01-01T00:00:00Z')['id']
+        authority.correct(ident, second, 'fixture', 1, request_id='live-scope-correct',
+                          t_valid='2026-02-01T00:00:00Z')
+        authority.set_revision_retention(ident, 2, '2026-02-05T00:00:00Z', 'suppress',
+                                         expected_revision=2)
+        preview = authority.revision_retention_preview('2026-02-06T00:00:00Z')
+        self.assertEqual(authority.revision_retention_execute(
+            preview['now'], preview['policy_version'], preview['preview_hash'], True,
+            'live-scope-suppress')['counts'],
+            {'suppressed': 1, 'deleted': 0, 'expected': 1})
+        with patch('palimpsest.opensearch_authority._now',
+                   return_value='2026-02-06T00:00:00Z'):
+            self.assertEqual(authority.search('Silver Orchid'), [])
+            point = authority.search('Copper Orchid', as_of='2026-01-15T00:00:00Z')
+            interval = authority.search('Copper Orchid', overlap_start='2026-01-01T00:00:00Z',
+                                        overlap_end='2026-02-01T00:00:00Z')
+        self.assertEqual([(row['revision'], row['content']) for row in point], [(1, first)])
+        self.assertEqual([(row['revision'], row['content']) for row in interval], [(1, first)])
+        reopened = OpenSearchAuthority(self.backends[-1], Embeddings(), 'ac3-live', 'workspace')
+        self.assertEqual(select_retained_revision(reopened, ident, 1)['content_sha256'],
+                         hashlib.sha256(first.encode()).hexdigest())
+        released = reopened.release_revision_retention(ident, 2, expected_revision=2)
+        self.assertEqual(released['revision_status'], 'released')
+        with patch('palimpsest.opensearch_authority._now',
+                   return_value='2026-02-06T00:00:00Z'):
+            self.assertEqual([row['revision'] for row in reopened.search('Silver Orchid')], [2])
+
+    def test_native_retention_readback_binds_a_real_index_identity(self):
+        env = patch.dict(os.environ, {'PALIMPSEST_EMBEDDING_ENABLED': '0',
+                                      'PALIMPSEST_LANGFUSE_ENABLED': '0'})
+        env.start()
+        self.addCleanup(env.stop)
+        directory = tempfile.TemporaryDirectory(dir=Path.cwd())
+        self.addCleanup(directory.cleanup)
+        local = Store(Path(directory.name) / 'memory.db', namespace='ac3-live', workspace='workspace')
+        service = Service(local)
+        owner = Identity('owner', 'deploy', 'workspace')
+        row = service.dispatch('remember', {'content': 'Copper Orchid source root',
+                                            'source': 'user', 'visibility': 'private'},
+                               principal=owner)
+        repair_verified(service, row, owner)
+        tip = service.dispatch('correct', {'id': row['id'], 'content': 'Copper Orchid source tip',
+                                           'source': 'user'}, principal=owner)['id']
+        service.dispatch('set_retention', {'fact_id': tip, 'expires_at': '2026-02-05T00:00:00Z',
+                                           'policy': 'suppress'}, principal=owner)
+        report = plan(Path(directory.name) / 'memory.db', namespace='ac3-live',
+                      workspace='workspace')
+        self.assertEqual(report['status'], 'refused')
+
+        authority = OpenSearchAuthority(self.backend('authority'), Embeddings(),
+                                        'ac3-live', 'workspace')
+        authority.initialize()
+        native_id = deterministic_id(local.health()['database_identity'], 'ac3-live',
+                                     'workspace', row['id'])
+        saved = authority._active('Copper Orchid source root', 'fixture', 'general', 1,
+                                  hashlib.sha256(b'Copper Orchid source root').hexdigest(),
+                                  valid_from='2026-01-01T00:00:00Z')
+        authority._write(native_id, saved)
+        authority.correct(native_id, 'Copper Orchid source tip', 'fixture', 1,
+                          t_valid='2026-02-01T00:00:00Z')
+        authority.set_revision_retention(native_id, 2, '2026-02-05T00:00:00Z', 'suppress',
+                                         expected_revision=2)
+        native = native_plan(report, authority=authority)
+        self.assertEqual(native['target']['cluster_uuid'],
+                         authority.identity()['cluster_uuid'])
+        readback = read_native_target(native, authority)
+        self.assertEqual(readback['status'], 'verified')
+        self.assertEqual([(entry['fact_id'], entry['revision'], entry.get('policy'))
+                          for entry in readback['items'][0]['revisions']],
+                         [(row['id'], 1, None), (tip, 2, 'suppress')])
 
     def test_sqlite_global_document_recall_replaces_and_withdraws_real_entries(self):
         authority = OpenSearchAuthority(self.backend('authority'), Embeddings(),

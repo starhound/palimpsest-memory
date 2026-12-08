@@ -11,49 +11,56 @@ from .temporal import instant_value
 _POLICY = 'opensearch-correction-event-v1'
 
 
-def _read_retained(authority, ident):
+def _read_retained(authority, ident, *, current=False):
     # _read checks concrete index, ID, scope, CAS token and document shape.
     try:
         doc = authority._read(ident)
     except TypeError:
         raise RuntimeError('invalid OpenSearch revision readback') from None
-    if doc is None or doc['_source']['state'] != 'active':
+    if doc is None or doc['_source']['state'] not in {'active', 'revision_deleted'}:
         raise ValueError('memory not available')
     if '_shards' in doc:
         shards = doc['_shards']
         if not isinstance(shards, dict) or type(shards.get('failed')) is not int or shards['failed'] != 0:
             raise RuntimeError('incomplete OpenSearch revision readback')
-    if not authority._not_expired(doc['_source']):
+    if authority._record_expired(doc['_source']):
+        raise ValueError('memory not available')
+    if current and not authority._revision_recallable(doc['_source']):
         raise ValueError('memory not available')
     return doc
 
 
-def _confirm_retained(authority, ident, original):
+def _confirm_retained(authority, ident, original, *, current=False):
     # Check again before releasing a prepared payload. This is a per-document
     # readback guard, not a lock against writes after that readback.
-    current = _read_retained(authority, ident)
+    current_doc = _read_retained(authority, ident, current=current)
     authority.verify()
-    if current != original:
+    if current_doc != original:
         raise RuntimeError('OpenSearch revision changed during readback')
-    if not authority._not_expired(current['_source']):
+    if authority._record_expired(current_doc['_source']):
         raise ValueError('memory not available')
+    return current_doc
 
 
 def inspect_retained(authority, ident):
     """Expiry-aware replacement for the authority app's history-bearing inspect."""
     authority.verify()
-    doc = _read_retained(authority, ident)
+    doc = _read_retained(authority, ident, current=True)
     row = doc['_source']
-    result = {**authority._public(ident, row), 'history': list(row.get('history', []))}
-    # Keep this view identical to the authority app's inspect, including the
-    # reviewed conflict state that recall withholds.
+    history = [item for item in row.get('history', [])
+               if authority._revision_evidence_state(row, item['revision']) != 'withheld']
+    result = {**authority._public(ident, row), 'history': history}
+    # Preserve the review decision metadata exposed by the authority inspect path.
     result['conflict_status'] = row.get('conflict_status')
     result['conflict_group'] = row.get('conflict_group')
-    _confirm_retained(authority, ident, doc)
+    _confirm_retained(authority, ident, doc, current=True)
     return result
 
 
-def _revisions(row):
+def _revisions(row, authority, now=None):
+    from .opensearch_authority import _now
+
+    clock = now or _now()
     history = row.get('history', [])
     temporal = {item['revision']: item for item in row.get('temporal_history', [])}
     revisions = []
@@ -71,16 +78,27 @@ def _revisions(row):
                 or (not tip and times and end is None)
                 or (start_value is not None and end_value is not None and end_value < start_value)):
             raise RuntimeError('invalid OpenSearch revision interval')
-        redacted = snapshot.get('redacted') is True
+        state = authority._revision_evidence_state(row, revision, now=clock)
+        redacted = snapshot.get('redacted') is True or (tip and row.get('state') == 'revision_deleted')
         content_sha256 = snapshot.get('content_sha256') if redacted else None
         if redacted and (not isinstance(content_sha256, str) or len(content_sha256) != 64):
             raise RuntimeError('invalid OpenSearch redacted revision')
+        withheld = state == 'withheld' or (state == 'redacted' and not redacted)
+        if withheld:
+            policy = next((item for item in row.get('revision_retention', [])
+                           if item.get('revision') == revision), None)
+            if policy is None or not isinstance(policy.get('content_sha256'), str):
+                raise RuntimeError('invalid OpenSearch suppressed revision')
+            content_sha256 = policy['content_sha256']
+        content = None if redacted or withheld else snapshot['content']
         revisions.append({'revision': revision, 'updated_at': snapshot['updated_at'],
-                          'content': None if redacted else snapshot['content'],
+                          'content': content,
                           'content_sha256': content_sha256,
                           'source': snapshot['source'],
                           'category': snapshot['category'],
-                          'status': 'redacted' if redacted else ('active' if tip else 'superseded'),
+                          'status': ('redacted' if redacted else
+                                     'suppressed' if withheld else
+                                     'active' if tip else 'superseded'),
                           't_valid': start, 't_invalid': end})
     return revisions
 
@@ -91,8 +109,9 @@ def select_retained_revision(authority, ident, revision):
         raise ValueError('revision must be a positive integer')
     authority.verify()
     doc = _read_retained(authority, ident)
-    selected = next((item for item in _revisions(doc['_source']) if item['revision'] == revision), None)
-    if selected is None:
+    selected = next((item for item in _revisions(doc['_source'], authority)
+                     if item['revision'] == revision), None)
+    if selected is None or selected['status'] == 'suppressed':
         raise ValueError('memory not available')
     if selected['content'] is None:
         selected.pop('content')
@@ -135,7 +154,10 @@ def select_correction_edge(authority, ident, event_id):
     if len(matches) != 1:
         raise RuntimeError('ambiguous OpenSearch correction event')
     event = matches[0]
-    revisions = {item['revision']: item for item in _revisions(row)}
+    if any(authority._revision_evidence_state(row, endpoint) == 'withheld'
+           for endpoint in (event['old_revision'], event['new_revision'])):
+        raise ValueError('memory not available')
+    revisions = {item['revision']: item for item in _revisions(row, authority)}
     # A retention write can advance the tip without retaining the event's endpoint.
     before, after = revisions.get(event['old_revision']), revisions.get(event['new_revision'])
     if before is None or after is None:
@@ -155,7 +177,7 @@ def correction_history(authority, ident, limit=50):
     authority.verify()
     doc = _read_retained(authority, ident)
     scope = dict(authority.scope)
-    revisions = _revisions(doc['_source'])
+    revisions = _revisions(doc['_source'], authority)
     if len(doc['_source'].get('correction_events', [])) != len(revisions) - 1:
         raise RuntimeError('legacy correction history has no durable event evidence')
     events = []

@@ -36,7 +36,8 @@ class OpenSearchFixture:
     def _request(self, method, path, body=None, **kwargs):
         route, _, query = path.partition('?')
         if route == '/' and kwargs.get('root'):
-            return {'cluster_uuid': 'cluster-a', 'version': {'distribution': 'opensearch'}}
+            return {'cluster_name': 'authority-fixture', 'cluster_uuid': 'cluster-a',
+                    'version': {'distribution': 'opensearch'}}
         if route == '':
             if method == 'PUT':
                 assert body is not None
@@ -47,7 +48,9 @@ class OpenSearchFixture:
                                            'knn.derived_source.enabled': 'false'}}}} if self.mapping else {
                 'status': 404, 'error': {'type': 'index_not_found_exception'}}
         if route == '/_mapping' and method == 'PUT':
-            self.mapping['properties'].update(copy.deepcopy(body['properties']))
+            self.mapping['properties'].update(copy.deepcopy(body.get('properties', {})))
+            if '_meta' in body:
+                self.mapping['_meta'] = copy.deepcopy(body['_meta'])
             return {'acknowledged': True}
         if route == '/_search':
             hits = self.stale if self.stale is not None else list(self.documents.values())
