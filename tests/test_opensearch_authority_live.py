@@ -51,6 +51,47 @@ class LiveOpenSearchAuthorityTests(unittest.TestCase):
                 'test_json_health_verifies_live_schema_with_fresh_credentials',
             })
 
+    def test_opt_in_typo_prefers_exact_then_finds_single_edit(self):
+        query = 'Cedar bakcup'
+        policy = {'terms': ['bakcup']}
+        good = self.store.remember('Cedar backup uses SQLite', 'fixture')['id']
+        self.store.remember('Willow backup uses SQLite', 'fixture')
+        self.store.remember('Cedar buckup uses SQLite', 'fixture')
+        self.store.remember('Cedar bakcup is not effective yet', 'fixture', t_valid='2999-01-01T00:00:00Z')
+        rows = self.store._search_typo_current(query, policy)
+        self.assertEqual([(r['id'], r['retrieval_method']) for r in rows], [(good, 'bounded-typo-fallback')])
+        exact = self.store.remember('Cedar bakcup uses SQLite', 'fixture')['id']
+        rows = self.store._search_typo_current(query, policy)
+        self.assertEqual([(r['id'], r['retrieval_method']) for r in rows], [(exact, 'exact')])
+        request = self.backend._request
+        changed = False
+
+        def withdraw_after_admission(method, path, body=None, **kwargs):
+            nonlocal changed
+            response = request(method, path, body, **kwargs)
+            if not changed and path.startswith('/_mget?realtime=true'):
+                self.assertEqual([doc['_id'] for doc in response['docs']], [exact])
+                changed = True
+                self.store.forget(exact, 1)
+            return response
+
+        with patch.object(self.backend, '_request', side_effect=withdraw_after_admission):
+            rows = self.store._search_typo_current(query, policy)
+        self.assertTrue(changed)
+        self.assertEqual([(r['id'], r['retrieval_method']) for r in rows], [(good, 'bounded-typo-fallback')])
+
+    def test_opt_in_typo_supports_long_selected_terms_without_clause_overflow(self):
+        for length in (19, 20, 24):
+            with self.subTest(length=length):
+                word = 'a' * length
+                variant = word[:-1] + 'b'
+                record = self.store.remember(f'Cedar {variant}', 'fixture')['id']
+                self.store.remember(f'Willow {variant}', 'fixture')
+                rows = self.store._search_typo_current(f'Cedar {word}', {'terms': [word]})
+                self.assertEqual([(r['id'], r['retrieval_method']) for r in rows],
+                                 [(record, 'bounded-typo-fallback')])
+                self.store.forget(record, 1)
+
     def test_json_health_verifies_live_schema_with_fresh_credentials(self):
         import asyncio
 

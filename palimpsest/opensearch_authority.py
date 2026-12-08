@@ -16,6 +16,7 @@ from itertools import pairwise
 from threading import Lock
 from urllib.parse import urlsplit
 
+from . import typo_fallback
 from .embedding_provider import RemoteGPUEmbeddingProvider
 from .native_hms import score_candidates
 from .native_search_backends import (
@@ -31,7 +32,12 @@ from .opensearch_relationship import (
 )
 from .opensearch_search_envelope import complete_search_execution
 from .relationship_policy import OPENSEARCH_RELATIONSHIP_CANDIDATE_MAX, validate_policy
-from .retrieval import normalize_query_support_input, query_support_decision
+from .retrieval import (
+    normalize_query_support_input,
+    query_candidate_tokens,
+    query_support_decision,
+    query_support_tokens,
+)
 from .store import extract_entities
 from .temporal import aware_timestamp, instant_value, overlap_bounds
 from .vector_identity import batch_vectors, unit_vector
@@ -836,6 +842,99 @@ class OpenSearchAuthority:
         if bounds is not None or point is not None:
             return self._search_temporal(support_query, limit, point, bounds)
         return self._search_current(support_query, limit, prefetch=prefetch)
+
+    def _search_typo_current(self, query, policy, *, limit=5, prefetch=False):
+        """Private opt-in lexical typo slice; native current state remains authority."""
+        _string(query, 'query', _MAX_QUERY_SIZE)
+        if type(limit) is not int or not 1 <= limit <= 20:
+            raise ValueError('limit must be 1 through 20')
+        if type(prefetch) is not bool:
+            raise ValueError('prefetch must be a boolean')
+        if isinstance(policy, dict) and 'max_sql_steps' in policy:
+            raise ValueError('unsupported typo max_sql_steps for OpenSearch')
+        validated = typo_fallback.validate_policy(policy, query, limit)
+        work = typo_fallback.Work(validated['max_work'])
+        selected = query_support_tokens(validated['terms'][0])[0]
+        terms = tuple(dict.fromkeys(query_support_tokens(query)))
+        self.verify()
+        observed = _now()
+        filters = [*self._active_filters(),
+                   {'bool': {'must_not': [{'term': {'source': 'canary'}}]}},
+                   {'range': {'valid_from': {'lte': observed}}},
+                   {'bool': {'should': [
+                       {'bool': {'must_not': [{'exists': {'field': 'valid_to'}}]}},
+                       {'range': {'valid_to': {'gt': observed}}},
+                   ], 'minimum_should_match': 1}}]
+        if prefetch:
+            filters.append({'terms': {'category': sorted(_PREFETCH_CATEGORIES)}})
+
+        def phase(fallback):
+            view = typo_fallback.QueryView(query, validated, work, fallback=fallback)
+            # Match treats its input as text, not SQLite's FTS expression.
+            # Require each term group, with alternatives only within a group.
+            groups = []
+            for term in terms:
+                if fallback and term == selected:
+                    # The generated variants are lowercase ASCII word tokens.
+                    # A single term-set clause avoids a Boolean clause per form.
+                    groups.append({'terms': {'content': view.forms}})
+                else:
+                    forms = query_candidate_tokens(term)
+                    groups.append({'match': {'content': {'query': ' '.join(forms), 'operator': 'or'}}})
+            body = {'bool': {'filter': filters, 'must': groups}}
+            hits = self._hits(body, validated['candidate_limit'] + 1)
+            ids = list(hits)[:validated['candidate_limit']]
+            admitted = {}
+            rows = []
+            if ids:
+                docs = self._recall_docs(ids)
+                checked_at = _now()
+                point = instant_value(checked_at)
+                if point is None:
+                    raise RuntimeError('invalid OpenSearch typo recall clock')
+                for ident, doc in zip(ids, docs, strict=True):
+                    if (not self._current_recall_eligible(doc, ident, prefetch=prefetch, now=checked_at)
+                            or (doc['_seq_no'], doc['_primary_term']) != hits[ident][1:]):
+                        continue
+                    source = doc['_source']
+                    if (not self._temporal_eligible(source, point, None, None)
+                            or not query_support_decision(view.text(query), [view.text(source['content'])]).supported
+                            or not view.literals_supported([source['content']])
+                            or not view.names_supported(query, source.get('entity_keys', []))):
+                        continue
+                    admitted[ident] = doc
+            self.verify()
+            if admitted:
+                # Recheck every admitted row, not only the first `limit`: losing
+                # an early row must not displace an unchanged later one.
+                confirmed = self._recall_docs(list(admitted))
+                checked_at = _now()
+                point = instant_value(checked_at)
+                if point is None:
+                    raise RuntimeError('invalid OpenSearch typo recall clock')
+                for ident, doc in zip(admitted, confirmed, strict=True):
+                    if doc == admitted[ident] and self._current_recall_eligible(
+                            doc, ident, prefetch=prefetch, now=checked_at):
+                        source = doc['_source']
+                        if self._temporal_eligible(source, point, None, None):
+                            rows.append(dict(self._public(ident, source), score=0.0))
+                self.verify()
+            return rows, view, len(hits), len(hits) > validated['candidate_limit']
+
+        rows, view, candidate_count, truncated = phase(False)
+        method = 'exact'
+        if not rows:
+            rows, view, candidate_count, truncated = phase(True)
+            method = 'bounded-typo-fallback'
+        metadata = dict(validated, method=method, fallback_attempted=method != 'exact',
+                        candidates=min(validated['candidate_limit'], candidate_count),
+                        candidate_limit_reached=truncated, candidate_window='bounded_not_exhaustive',
+                        work=work.used, evidence_policy='single_fact_lexical_not_entailment'
+                        if method != 'exact' else 'exact_authorized_packet')
+        for row in rows[:limit]:
+            row['retrieval_method'] = method
+            row['typo_retrieval'] = metadata.copy()
+        return rows[:limit]
 
     def _search_literal_candidates(self, query, limit, *, prefetch):
         """Retain raw BSC role text through bounded native candidate discovery."""
