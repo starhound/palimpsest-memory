@@ -586,6 +586,35 @@ class AuthorityClient:
             'query': query, 'limit': limit, 'cursor': cursor, 'negative': negative, 'prefetch': prefetch,
         })
 
+    def conflict_review(self, *, limit: int = 50) -> list[dict]:
+        """Nominate scoped claim pairs for review; never choose a winner."""
+        if type(limit) is not int or not 1 <= limit <= 200:
+            raise ValueError('conflict review limit must be between 1 and 200')
+        self.health()
+        # FastMCP mirrors a typed list as individual content parts; use the
+        # result wrapper instead of interpreting those parts as claim pairs.
+        packet = self._rpc('memory_conflict_review', {'limit': limit}, self._read_token)
+        rows = packet.get('result')
+        if packet.keys() != {'result'} or not isinstance(rows, list) or len(rows) > limit:
+            raise AuthorityClientError('Authority returned invalid conflict review results.')
+        seen: set[tuple[str, str]] = set()
+        for row in rows:
+            if (not isinstance(row, dict) or row.keys() != {
+                    'left', 'right', 'shared_entities', 'similarity', 'left_content', 'right_content'}
+                    or not _matches(_MEMORY_ID, row['left']) or not _matches(_MEMORY_ID, row['right'])
+                    or row['left'] == row['right'] or type(row['similarity']) not in (int, float)
+                    or not 0.18 <= row['similarity'] <= 1
+                    or not isinstance(row['shared_entities'], list) or not row['shared_entities']
+                    or not all(isinstance(value, str) and value for value in row['shared_entities'])
+                    or not all(isinstance(row[key], str) and row[key] for key in ('left_content', 'right_content'))
+                    or row['left_content'] == row['right_content']):
+                raise AuthorityClientError('Authority returned invalid conflict review results.')
+            pair = (min(row['left'], row['right']), max(row['left'], row['right']))
+            if pair in seen:
+                raise AuthorityClientError('Authority returned invalid conflict review results.')
+            seen.add(pair)
+        return rows
+
     def bsc_association_recall(self, subject: str, relation: str, *, limit: int = 5,
                                prefetch: bool = False) -> dict:
         """Return the scoped literal-association evidence and abstention envelope."""

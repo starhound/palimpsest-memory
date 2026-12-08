@@ -359,5 +359,25 @@ class LiveConflictMcpTests(unittest.TestCase):
             authority.forget(right, 1)
             self.assertEqual(review(), [])
 
+        import uvicorn
+        from palimpsest.authority_client import AuthorityClient, AuthorityClientError
+        from tests.test_authority_client import AuthorityClientTests, native_authority_listener
+
+        replacement = authority.remember('Cedar retention is 90 days.', 'policy:cedar')['id']
+        native_app = create_authority_app(authority, AuthorityCredentials(reader, writer, 'default'))
+        with native_authority_listener(native_app, uvicorn) as url, \
+                patch('sqlite3.connect', side_effect=AssertionError('SQLite fallback forbidden')):
+            sdk = AuthorityClient(url, 'vm', 'default', reader)
+            actual, = sdk.conflict_review(limit=1)
+            self.assertEqual({actual['left'], actual['right']}, {left, replacement})
+            authority.forget(replacement, 1)
+            self.assertEqual(sdk.conflict_review(), [])
+            wrong = AuthorityClient(url, 'vm', 'wrong-scope', reader)
+            with patch.object(wrong._opener, 'open', wraps=wrong._opener.open) as opened:
+                with self.assertRaises(AuthorityClientError):
+                    wrong.conflict_review()
+                self.assertEqual(AuthorityClientTests.wire_calls(opened), [
+                    ('Bearer ' + reader, {'name': 'memory_health', 'arguments': {}})])
+
 if __name__ == '__main__':
     unittest.main()

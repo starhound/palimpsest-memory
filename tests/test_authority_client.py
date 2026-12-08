@@ -107,6 +107,31 @@ def native_authority_listener(app, uvicorn):
 
 
 class AuthorityClientTests(unittest.TestCase):
+    def test_conflict_review_checks_scope_and_rejects_malformed_pairs(self):
+        row = {'left': 'a' * 32, 'right': 'b' * 32, 'shared_entities': ['cedar'],
+               'similarity': 0.5, 'left_content': 'Cedar policy A', 'right_content': 'Cedar policy B'}
+        for rows, valid in (([row], True), ([], True), ([{**row, 'similarity': True}], False),
+                            ([{**row, 'right': row['left']}], False), ([row, row], False)):
+            with self.subTest(rows=rows), authority_fixture(tool_result={'structuredContent': {'result': rows}}) as (url, calls):
+                client = AuthorityClient(url, 'agent/default', 'profile', 'r' * 32)
+                if valid:
+                    self.assertEqual(client.conflict_review(limit=1), rows)
+                else:
+                    with self.assertRaisesRegex(AuthorityClientError, 'invalid conflict review'):
+                        client.conflict_review(limit=1)
+                self.assertEqual([(token, tool) for _, token, tool in calls], [
+                    ('Bearer ' + 'r' * 32, 'memory_health'), ('Bearer ' + 'r' * 32, 'memory_conflict_review')])
+        with authority_fixture(override={'workspace': 'other'}) as (url, calls):
+            client = AuthorityClient(url, 'agent/default', 'profile', 'r' * 32)
+            with self.assertRaises(AuthorityClientError):
+                client.conflict_review()
+            self.assertEqual([tool for _, _, tool in calls], ['memory_health'])
+        with authority_fixture() as (url, calls):
+            client = AuthorityClient(url, 'agent/default', 'profile', 'r' * 32)
+            with self.assertRaisesRegex(ValueError, 'limit'):
+                client.conflict_review(limit=True)
+            self.assertEqual(calls, [])
+
     def test_point_attribution_requires_writer_capability_and_confirmation(self):
         tool = 'memory_retrieve_with_attribution'
         instant = '2024-01-15T00:00:00Z'
