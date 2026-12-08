@@ -340,6 +340,13 @@ class AuthorityTests(unittest.TestCase):
                 self.store.search(query)
                 embed.assert_called_once_with([query])
 
+    def test_current_record_is_not_proof_of_current_approval(self):
+        self.store.remember('The formerly approved valve for Cedar pump was V-3.', 'test')
+        query = 'Which valve is currently approved for Cedar pump?'
+        self.assertEqual(self.store.search(query), [])
+        current = self.store.remember('The currently approved valve for Cedar pump is V-7.', 'test')
+        self.assertEqual([row['id'] for row in self.store.search(query)], [current['id']])
+
     def test_query_wrapper_is_removed_before_chunking_but_never_per_chunk(self):
         self.store.remember('You can find the Orchid project here.', 'test')
         first = 'Who ' + ('Orchid ' * 139).rstrip()

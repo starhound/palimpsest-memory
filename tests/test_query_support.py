@@ -78,6 +78,14 @@ class QuerySupportTests(unittest.TestCase):
         self.remember("Cedar backup encryption keynote is tomorrow")
         self.assert_abstains("Cedar backup encryption key")
 
+    def test_current_record_is_not_proof_of_current_approval(self):
+        self.remember('The formerly approved valve for Cedar pump was V-3.')
+        query = 'Which valve is currently approved for Cedar pump?'
+        self.assert_abstains(query)
+        current = self.remember('The currently approved valve for Cedar pump is V-7.')
+        for search in self.routes():
+            self.assertEqual([row['id'] for row in search(query)], [current['id']])
+
     def test_one_hop_packet_can_cover_a_single_relational_request(self):
         seed = self.remember("Atlas gateway owner is Mira")
         neighbor = self.remember("Mira belongs to Platform team")
