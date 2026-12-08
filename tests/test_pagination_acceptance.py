@@ -101,11 +101,11 @@ class PaginationAcceptanceTests(unittest.TestCase):
         clock = [0]
         examined = []
         original = retrieval.query_support_tokens
-        def tokens(text):
+        def tokens(text, *, ordinary=False):
             if 'synthetic' in text:
                 examined.append(text)
                 clock[0] = paging.MAX_REQUEST_SECONDS + 1
-            return original(text)
+            return original(text, ordinary=ordinary)
         with patch.object(paging.time, 'monotonic', side_effect=lambda: clock[0]), \
                 patch.object(retrieval, 'query_support_tokens', side_effect=tokens):
             with self.assertRaisesRegex(paging.CursorError, 'work budget'):

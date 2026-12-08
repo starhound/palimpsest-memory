@@ -17,6 +17,10 @@ from tests.test_opensearch_authority import Embeddings, OpenSearchFixture
 from tests.test_sqlite_opensearch_migration import source_db
 
 
+_PREFLIGHT = '/_search?allow_partial_search_results=false&search_pipeline=_none&preference=_primary'
+_EXACT_COUNT = {'size': 0, 'track_total_hits': True, '_source': False, 'query': {'match_all': {}}}
+
+
 class ChangingEmbeddings(Embeddings):
     def __init__(self):
         self.calls = 0
@@ -34,9 +38,10 @@ class ImportBackend(OpenSearchFixture):
 
     def _request(self, method, path, body=None, **kwargs):
         shards = {'total': 1, 'successful': 1, 'failed': 0}
-        if path == '/_count':
-            assert method == 'GET'
-            return {'count': len(self.documents.keys() - self.hidden), '_shards': {**shards, 'skipped': 0}}
+        if path == _PREFLIGHT:
+            assert method == 'GET' and body == _EXACT_COUNT
+            return {'timed_out': False, '_shards': {**shards, 'skipped': 0},
+                    'hits': {'total': {'value': len(self.documents.keys() - self.hidden), 'relation': 'eq'}, 'hits': []}}
         if path == '/_refresh':
             assert method == 'POST' and body is None and not kwargs
             self.hidden = frozenset()
@@ -576,10 +581,31 @@ class ImportTests(unittest.TestCase):
         self.assertFalse(self.checkpoint.exists())
         self.assertEqual(self.source.read_bytes(), before)
 
+    def test_destination_preflight_requires_complete_exact_primary_search(self):
+        request = self.backend._request
+        valid = {'timed_out': False, '_shards': {'total': 1, 'successful': 1, 'skipped': 0, 'failed': 0},
+                 'hits': {'total': {'value': 0, 'relation': 'eq'}, 'hits': []}}
+        for reply in ({**valid, 'timed_out': True}, {**valid, 'terminated_early': True},
+                      {**valid, 'hits': {'total': {'value': 0, 'relation': 'gte'}, 'hits': []}},
+                      {**valid, 'hits': {'total': {'value': 0, 'relation': 'eq'}, 'hits': [{}]}}):
+            with self.subTest(reply=reply):
+                def respond(method, path, body=None, **kwargs):
+                    if path == _PREFLIGHT:
+                        self.assertEqual(method, 'GET')
+                        self.assertEqual(body, _EXACT_COUNT)
+                        return reply
+                    return request(method, path, body, **kwargs)
+
+                with patch.object(self.backend, '_request', side_effect=respond):
+                    with self.assertRaisesRegex(MigrationRefused, 'authority count was incomplete'):
+                        self.run_import(dry_run=True)
+                self.assertFalse(self.checkpoint.exists())
+                self.assertEqual(self.backend.documents, {})
+
     def test_malformed_preflight_envelopes_fail_closed(self):
         request = self.backend._request
-        for route, dry_run in (('/_count', True), ('/_refresh', False)):
-            valid = request('GET' if dry_run else 'POST', route)
+        for route, dry_run in ((_PREFLIGHT, True), ('/_refresh', False)):
+            valid = request('GET' if dry_run else 'POST', route, _EXACT_COUNT if dry_run else None)
             shards = valid['_shards']
             assert isinstance(shards, dict)
             cases = [None, {}, {**valid, '_shards': []}, {**valid, 'error': {}},
@@ -590,7 +616,8 @@ class ImportTests(unittest.TestCase):
                 if key != 'skipped' or dry_run:
                     cases.append({**valid, '_shards': {k: v for k, v in shards.items() if k != key}})
             if dry_run:
-                cases.extend({**valid, 'count': value} for value in (None, False, 0.0, -1))
+                cases.extend({**valid, 'hits': {'total': {'value': value, 'relation': 'eq'}, 'hits': []}}
+                             for value in (None, False, 0.0, -1))
             for envelope in cases:
                 with self.subTest(route=route, envelope=envelope):
                     def respond(method, path, *args, envelope=envelope, route=route, **kwargs):

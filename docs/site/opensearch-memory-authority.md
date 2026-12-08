@@ -996,6 +996,10 @@ Before extending an incomplete import, the importer reads every planned ID:
 committed rows must match, pending rows may be missing but must match if
 present, and unprepared IDs must be absent. It then refreshes the index and
 requires the complete count to match the reconciled rows before writing.
+The count is an exact, pipeline-disabled search across primary shards. A timed
+out or early-terminated response, skipped shard, or approximate total cannot
+establish destination emptiness or completeness. The search credential must
+see every destination record.
 A resumed dry run only reconciles planned IDs (also for complete checkpoints)
 and reports `planned_range_reconciled` and `reconciled_present_count`. This
 read-only check does not cover unrelated destination IDs. Neither refresh nor

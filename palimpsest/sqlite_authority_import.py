@@ -11,6 +11,7 @@ from pathlib import Path
 
 from .native_search_backends import WriteConflict
 from .opensearch_authority import _MAX_HISTORY_BYTES, OpenSearchAuthority
+from .opensearch_search_envelope import complete_search_execution
 from .sqlite_authority_source import digest as _digest
 from .sqlite_authority_source import event_id, inspect_snapshot
 from .sqlite_opensearch_migration import (
@@ -86,10 +87,17 @@ def _refresh(authority):
 
 def _count(authority):
     authority.verify()
-    response = authority.backend._request('GET', '/_count')
-    _require_complete_shards(response, 'count')
-    count = response.get('count')
-    if type(count) is not int or count < 0:
+    response = authority.backend._request(
+        'GET', '/_search?allow_partial_search_results=false&search_pipeline=_none&preference=_primary',
+        {'size': 0, 'track_total_hits': True, '_source': False, 'query': {'match_all': {}}},
+    )
+    if not complete_search_execution(response) or response['_shards']['skipped'] != 0:
+        raise MigrationRefused('authority count was incomplete')
+    hits = response.get('hits')
+    total = hits.get('total') if isinstance(hits, dict) else None
+    count = total.get('value') if isinstance(total, dict) else None
+    if (not isinstance(total, dict) or total.get('relation') != 'eq' or hits.get('hits') != []
+            or type(count) is not int or count < 0):
         raise MigrationRefused('authority count was incomplete')
     authority.verify()
     return count

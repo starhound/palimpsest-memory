@@ -62,7 +62,7 @@ class OpenSearchAuthorityTemporalTests(unittest.TestCase):
                     self.assertEqual(self.store.search(f'Can you tell me\t{query}', as_of=at, overlap_end=end), expected)
                 embed.assert_called_once_with([query])
                 self.assertEqual(hits.call_args_list[1].args[0]['bool']['must'][0]['match']['content']['query'], query)
-                support.assert_called_once_with(query, [original['content']])
+                support.assert_called_once_with(query, [original['content']], ordinary=True)
 
     def selected_revision(self):
         row = self.store.remember('Copper Orchid project charter', 'test',
