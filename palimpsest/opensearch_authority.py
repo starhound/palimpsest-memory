@@ -249,7 +249,9 @@ class OpenSearchAuthority:
                       correction_events={'type': 'object', 'enabled': False},
                       temporal_history={'type': 'nested', 'properties': {
                           'revision': {'type': 'integer'}, 'valid_from': {'type': 'date'},
-                          'valid_to': {'type': 'date'}, 'vector': {
+                          'valid_to': {'type': 'date'},
+                          'redacted': {'type': 'boolean'},
+                          'content_sha256': {'type': 'keyword'}, 'vector': {
                               'type': 'knn_vector', 'dimension': self.backend.dimension,
                               'method': {'name': 'hnsw', 'engine': 'lucene', 'space_type': 'cosinesimil'}}}},
                       vector={'type': 'knn_vector', 'dimension': self.backend.dimension,
@@ -288,7 +290,17 @@ class OpenSearchAuthority:
         upgradeable = ('history', 'temporal_history', 'valid_from', 'valid_to', 'expires_at',
                        'retention_request_id', 'retention_receipt', 'correction_events',
                        'revision_retention', 'revision_expiry', 'revision_retention_request')
-        legacy = False
+        expected_nested = expected['properties']['temporal_history']['properties']
+        actual_nested = fields.get('temporal_history', {}).get('properties', {})
+        nested_missing = ({key for key in ('redacted', 'content_sha256')
+                           if key not in actual_nested}
+                          if isinstance(actual_nested, dict) else set())
+        if nested_missing:
+            expected['properties']['temporal_history'] = {
+                **expected['properties']['temporal_history'],
+                'properties': {key: value for key, value in expected_nested.items()
+                               if key not in nested_missing}}
+        legacy = bool(nested_missing)
         for mask in range(1, 1 if self._operational or self._historical_lexical
                           or self._conflict_resolution else 1 << len(upgradeable)):
             removed = {key for index, key in enumerate(upgradeable) if mask & (1 << index)}
@@ -346,13 +358,21 @@ class OpenSearchAuthority:
             _, legacy = self._check_mapping(result, allow_legacy=True)
             if legacy:
                 existing_fields = result[self.backend.index].get('mappings', {}).get('properties', {})
-                reply = self.backend._request('PUT', '/_mapping',
-                    {'properties': {key: self._mapping()['properties'][key]
-                                    for key in ('history', 'temporal_history', 'valid_from', 'valid_to', 'expires_at',
-                                                'retention_request_id', 'retention_receipt', 'correction_events',
-                                                'revision_retention', 'revision_expiry',
-                                                'revision_retention_request')
-                                    if key not in existing_fields}})
+                properties = {key: self._mapping()['properties'][key]
+                              for key in ('history', 'temporal_history', 'valid_from', 'valid_to', 'expires_at',
+                                          'retention_request_id', 'retention_receipt', 'correction_events',
+                                          'revision_retention', 'revision_expiry',
+                                          'revision_retention_request')
+                              if key not in existing_fields}
+                existing_temporal = existing_fields.get('temporal_history', {})
+                existing_nested = (existing_temporal.get('properties', {})
+                                   if isinstance(existing_temporal, dict) else {})
+                if 'temporal_history' in existing_fields:
+                    if any(key not in existing_nested for key in
+                           ('redacted', 'content_sha256')):
+                        properties['temporal_history'] = \
+                            self._mapping()['properties']['temporal_history']
+                reply = self.backend._request('PUT', '/_mapping', {'properties': properties})
                 if not isinstance(reply, dict) or reply.get('acknowledged') is not True:
                     raise RuntimeError('OpenSearch did not acknowledge authority history mapping upgrade')
             self.verify()
@@ -470,7 +490,9 @@ class OpenSearchAuthority:
                 or len({item['revision'] for item in policies}) != len(policies)):
             return False
         history_revisions = {item['revision'] for item in history}
-        if any(item['revision'] not in history_revisions | {row['revision']} for item in policies):
+        if 'history' in row and any(
+                item['revision'] not in history_revisions | {row['revision']}
+                for item in policies):
             return False
         if not self._valid_revision_expiry(row, policies):
             return False

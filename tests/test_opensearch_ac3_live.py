@@ -41,6 +41,13 @@ class LiveAc3RetentionAndDocumentTests(unittest.TestCase):
         name = 'palimpsest-ac3-' + uuid.uuid4().hex + '-' + suffix
         backend = NativeOpenSearchVectorStore(f'http://127.0.0.1:{int(_PORT)}', name, 2,
                                               auth_mode='none', timeout=30)
+        template = '/_index_template/' + name
+        self.addCleanup(backend._request, 'DELETE', template, root=True, allow_not_found=True)
+        result = backend._request('PUT', template, {
+            'index_patterns': [name],
+            'template': {'settings': {'number_of_replicas': 0}},
+        }, root=True)
+        self.assertEqual(result.get('acknowledged'), True)
         root = backend._request('GET', '/', root=True)
         self.assertEqual(root['cluster_name'], 'palimpsest-authority-contract-test')
         self.assertEqual(root['version']['distribution'], 'opensearch')

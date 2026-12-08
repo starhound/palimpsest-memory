@@ -32,9 +32,17 @@ class LiveSidecarRecoveryTests(unittest.TestCase):
         self.cleanups = []
 
         def backend(suffix):
-            return NativeOpenSearchVectorStore(f'http://127.0.0.1:{int(_PORT)}',
-                                               self.prefix + '-' + suffix, 2,
-                                               auth_mode='none', timeout=30)
+            name = self.prefix + '-' + suffix
+            store = NativeOpenSearchVectorStore(f'http://127.0.0.1:{int(_PORT)}', name, 2,
+                                                auth_mode='none', timeout=30)
+            template = '/_index_template/' + name
+            self.addCleanup(store._request, 'DELETE', template, root=True, allow_not_found=True)
+            result = store._request('PUT', template, {
+                'index_patterns': [name],
+                'template': {'settings': {'number_of_replicas': 0}},
+            }, root=True)
+            self.assertEqual(result.get('acknowledged'), True)
+            return store
 
         def owned(service):
             root = service.backend._request('GET', '/', root=True)
