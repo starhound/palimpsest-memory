@@ -9,6 +9,8 @@ import base64
 import hashlib
 import re
 
+from .document_entries import split_document_content
+
 _NAMES = frozenset({'MEMORY.md', 'USER.md'})
 _HEX = re.compile(r'[0-9a-f]{64}\Z')
 
@@ -114,7 +116,9 @@ class OpenSearchMemoryDocuments:
                     'owner_agent': owner[0], 'owner_deployment': owner[1], 'name': name}
         if any(row.get(k) != v for k, v in expected.items()):
             raise RuntimeError('memory document scope mismatch')
-        return {'name': name, 'content': row['content'], 'revision': row['revision'], 'sha256': row['sha256']}
+        entries = split_document_content(row['content'])
+        return {'name': name, 'content': row['content'], 'revision': row['revision'],
+                'sha256': row['sha256'], 'entries': entries, 'entry_count': len(entries)}
 
     def sync(self, name, content_b64, sha256, expected_revision, *, principal):
         if name not in _NAMES:
@@ -145,7 +149,8 @@ class OpenSearchMemoryDocuments:
             if any(old.get(k) != v for k, v in expected.items()):
                 raise RuntimeError('memory document scope mismatch')
             if old['sha256'] == digest:
-                return {'name': name, 'revision': old['revision'], 'sha256': digest}
+                return {'name': name, 'revision': old['revision'], 'sha256': digest,
+                        'entry_count': len(split_document_content(old['content']))}
         current = old['revision'] if old else 0
         if current != expected_revision:
             raise ValueError(f'revision conflict: expected {expected_revision}, current revision is {current}')
@@ -164,4 +169,5 @@ class OpenSearchMemoryDocuments:
         if (saved is None or saved['_source'] != row or saved['_seq_no'] != result.get('_seq_no')
                 or saved['_primary_term'] != result.get('_primary_term')):
             raise RuntimeError('memory document write was not confirmed by readback')
-        return {'name': name, 'revision': row['revision'], 'sha256': digest}
+        return {'name': name, 'revision': row['revision'], 'sha256': digest,
+                'entry_count': len(split_document_content(saved['_source']['content']))}

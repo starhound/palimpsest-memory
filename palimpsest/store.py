@@ -13,6 +13,7 @@ from pathlib import Path
 
 from contracts.operations import IdempotencyConflict
 
+from .document_entries import split_document_content
 from .freshness import FreshnessPolicy
 from .retrieval import (
     entity_match,
@@ -47,19 +48,6 @@ def validate_time(val, name):
         return
     if not isinstance(val, str) or not _ISO.match(val.strip()):
         raise ValueError(f"{name} must be an ISO 8601 string or None")
-
-def split_document_content(content):
-    normalized = re.sub(r'\n\s*\u00a7\s*\n', '\n\n', content)
-    normalized = re.sub(r'\n\s*\u00a7\s*', '\n\n', normalized)
-    parts = re.split(r'\n\n+', normalized)
-    entries = []
-    for part in parts:
-        p = part.strip()
-        if p and p != '\u00a7':
-            p = re.sub(r'^\u00a7\s*|\s*\u00a7$', '', p).strip()
-            if p:
-                entries.append(p)
-    return entries
 
 _CAP_WORD = re.compile(r"\b[A-Z][a-zA-Z0-9-]{1,}(?:\s+[A-Z][a-zA-Z0-9-]{1,})*\b")
 _ALLCAPS = re.compile(r"\b[A-Z][A-Z0-9-]{1,}\b")
