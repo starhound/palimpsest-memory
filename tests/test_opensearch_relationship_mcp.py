@@ -268,3 +268,41 @@ class RelationshipRecallCliTests(unittest.TestCase):
                 self.assertIn(f'{_FLAG} requires serving OpenSearch MCP HTTP', error.getvalue())
         setup.assert_not_called()
         sqlite.assert_not_called()
+
+
+class TypoRecallCliTests(unittest.TestCase):
+    flag = '--authority-typo-recall'
+
+    def test_flag_passes_explicit_opt_in_to_served_authority_factory(self):
+        store = OpenSearchAuthority(OpenSearchFixture(), Embeddings(), NAMESPACE, WORKSPACE)
+        store.initialize()
+        argv = ['palimpsest-mcp-http', '--storage-backend', 'opensearch']
+        for flags in ([], [self.flag]):
+            with (self.subTest(flags=flags), patch.object(sys, 'argv', argv + flags),
+                  patch.dict(os.environ, {PREFIX + 'READ_TOKEN': _READ, PREFIX + 'WRITE_TOKEN': _WRITE}, clear=True),
+                  patch.object(OpenSearchAuthority, 'from_environment', return_value=store),
+                  patch('uvicorn.run') as run, patch('sqlite3.connect', side_effect=AssertionError('no SQLite'))):
+                palimpsest_mcp_http.main()
+                run.assert_called_once()
+                with _client(run.call_args.args[0]) as client:
+                    properties = _tools(client)[_TOOL]['inputSchema']['properties']
+                    self.assertEqual('typo_policy' in properties, bool(flags))
+
+    def test_flag_refuses_sqlite_and_offline_actions_before_storage_setup(self):
+        authority = ['--storage-backend', 'opensearch']
+        document = ['--authority-document-config', 'synthetic-documents.json']
+        routes = ([], [*authority, '--initialize-authority'], [*authority, '--bootstrap-admin'],
+                  [*authority, *document, '--sync-authority-source', 'source'],
+                  [*authority, *document, '--read-authority-sync-history', 'source'],
+                  [*authority, *document, '--read-authority-sync-status', 'source'])
+        with (patch.dict(os.environ, {}, clear=True), patch.object(OpenSearchAuthority, 'from_environment') as setup,
+              patch.object(palimpsest_mcp_http.Service, 'open_database') as sqlite):
+            for options in routes:
+                error = io.StringIO()
+                with (self.subTest(options=options), patch.object(sys, 'argv', ['palimpsest-mcp-http', self.flag, *options]),
+                      redirect_stderr(error), self.assertRaises(SystemExit) as caught):
+                    palimpsest_mcp_http.main()
+                self.assertEqual(caught.exception.code, 2)
+                self.assertIn(f'{self.flag} requires serving OpenSearch MCP HTTP', error.getvalue())
+        setup.assert_not_called()
+        sqlite.assert_not_called()

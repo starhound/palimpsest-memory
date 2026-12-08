@@ -536,6 +536,8 @@ def main():
                     help='enable exact retained audit revision metadata and correction selectors on OpenSearch MCP')
     ap.add_argument('--authority-relationship-recall', action='store_true',
                     help='allow bounded current-only relationship_policy on OpenSearch MCP search (default: off)')
+    ap.add_argument('--authority-typo-recall', action='store_true',
+                    help='allow bounded current-only typo_policy on OpenSearch MCP search (default: off)')
     ap.add_argument('--authority-audit-index',
                     help='opt in to a dedicated scoped OpenSearch audit index')
     ap.add_argument('--authority-literal-bsc-index',
@@ -566,6 +568,11 @@ def main():
     args = ap.parse_args()
     authority = args.storage_backend == 'opensearch'
     read_history = args.read_authority_sync_history is not None
+    if args.authority_typo_recall and (
+        not authority or args.initialize_authority or args.bootstrap_admin or args.sync_authority_source is not None
+        or read_history or args.read_authority_sync_status is not None
+    ):
+        ap.error('--authority-typo-recall requires serving OpenSearch MCP HTTP')
     if read_history and (
         args.initialize_authority or args.bootstrap_admin or args.sync_authority_source is not None
         or args.drain_on_exit or args._supervised_server_child
@@ -831,6 +838,7 @@ def main():
                                         attribution_service=attribution, document_runtime=documents,
                                         enable_exact_revision_metadata=args.authority_exact_revision_metadata,
                                         enable_relationship_recall=args.authority_relationship_recall,
+                                        enable_native_typo_recall=args.authority_typo_recall,
                                         drain_on_exit=args.drain_on_exit, drain_timeout_ms=args.drain_timeout_ms, **kwargs)
     else:
         service = Service.open_database(args.db, namespace=args.namespace,

@@ -739,6 +739,31 @@ or invalid packet raises `AuthorityClientError` without falling back to ordinary
 recall or SQLite. `AuthorityClient.search_hybrid(...)` still requests ordinary
 recall. These checks do not prove how much work the backend performed.
 
+### Opt-in current typo recall
+
+Start the OpenSearch MCP HTTP server with `--storage-backend opensearch` and
+`--authority-typo-recall`. The flag is off by default. When enabled,
+`memory_search_hybrid` accepts a `typo_policy` object, for example:
+
+```json
+{"query":"terraformingg","typo_policy":{"version":"typo-fallback-v1","terms":["terraformingg"]}}
+```
+
+The policy selects one lowercase ASCII word of 5–24 letters from the query.
+The server looks for exact current evidence first. If no exact row survives
+validation, it checks a bounded set of single-edit forms for the selected word.
+The optional integer limits are `candidate_limit` (1–64) and `max_work`
+(1–2,000,000); SQLite's `max_sql_steps` is rejected. Passing `null` or omitting
+the policy keeps ordinary recall. A non-null policy cannot be combined with
+`as_of`, `overlap_start`, `overlap_end`, or `relationship_policy`.
+
+The native path returns the ordinary search envelope and labels admitted rows
+as `exact` or `bounded-typo-fallback`. It uses lexical evidence, not vector
+ranking or entailment, and its candidate window is not exhaustive. It rechecks
+each admitted record before returning it, without promising an atomic snapshot.
+Errors do not fall back to ordinary recall or SQLite. This experimental MCP
+mode does not establish full retrieval parity.
+
 ### Literal BSC associations and sequences
 
 With the optional literal BSC service enabled, `AuthorityClient` exposes

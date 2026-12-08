@@ -163,6 +163,29 @@ class AuthorityToolServer(FastMCP):
                 raise ToolError('prefetch must be a boolean for relationship recall')
             if not isinstance(arguments.get('query'), str):
                 raise ToolError('query must be a string for relationship recall')
+        if name == 'memory_search_hybrid' and arguments.get('typo_policy') is not None:
+            policy = arguments['typo_policy']
+            if not isinstance(policy, dict):
+                raise ToolError('typo_policy must be a JSON object or null')
+            if set(policy) - {'version', 'terms', 'candidate_limit', 'max_work'}:
+                raise ToolError('unsupported typo_policy fields')
+            terms = policy.get('terms')
+            if (not isinstance(terms, list) or len(terms) != 1
+                    or not isinstance(terms[0], str) or not re.fullmatch(r'[a-z]{5,24}', terms[0])):
+                raise ToolError('typo_policy.terms must contain one lowercase ASCII token')
+            if 'version' in policy and policy['version'] != 'typo-fallback-v1':
+                raise ToolError('unsupported typo_policy version')
+            for key, low, high in (('candidate_limit', 1, 64), ('max_work', 1, 2000000)):
+                if key in policy and (type(policy[key]) is not int or not low <= policy[key] <= high):
+                    raise ToolError(f'invalid typo_policy {key}')
+            if any(arguments.get(bound) is not None for bound in ('as_of', 'overlap_start', 'overlap_end')):
+                raise ToolError('typo_policy is current-only; omit as_of and overlap bounds')
+            if arguments.get('relationship_policy') is not None:
+                raise ToolError('typo_policy cannot combine with relationship_policy')
+            if type(arguments.get('prefetch', False)) is not bool:
+                raise ToolError('prefetch must be a boolean for typo recall')
+            if not isinstance(arguments.get('query'), str):
+                raise ToolError('query must be a string for typo recall')
         if self._shutdown_event is None:
             return await self._call_validated_tool(name, arguments)
         if self._shutdown_event.is_set():
@@ -191,13 +214,15 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
                          audit_checkpoint_signer=None, audit_checkpoint_verifier=None,
                          attribution_service=None, literal_bsc=None, document_runtime=None,
                          drain_on_exit=False, drain_timeout_ms=1000, enable_exact_revision_metadata=False,
-                         enable_relationship_recall=False):
+                         enable_relationship_recall=False, enable_native_typo_recall=False):
     from .palimpsest_mcp_http import RegistryAuthMiddleware, _request_authorization
 
     if type(enable_exact_revision_metadata) is not bool:
         raise ValueError('invalid exact revision metadata option; require boolean')
     if type(enable_relationship_recall) is not bool:
         raise ValueError('invalid relationship recall option; require boolean')
+    if type(enable_native_typo_recall) is not bool:
+        raise ValueError('invalid native typo recall option; require boolean')
 
     validate_worker_limit(max_requests, 'max_requests')
     validate_body_limit(max_body_bytes)
@@ -333,13 +358,17 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
         """Report bounded, content-free operation counters for this service process."""
         return await run(usage.report)
 
-    async def search_hybrid(query, limit, prefetch, as_of, overlap_start, overlap_end, *, relationship_policy=None):
+    async def search_hybrid(query, limit, prefetch, as_of, overlap_start, overlap_end, *,
+                            relationship_policy=None, typo_policy=None):
         if not 1 <= limit <= 20:
             raise ToolError('limit must be 1 through 20')
         if prefetch:
             limit = min(8, limit)
         if relationship_policy is not None and any(bound is not None for bound in (as_of, overlap_start, overlap_end)):
             raise ToolError('relationship_policy is current-only; omit as_of, overlap_start and overlap_end')
+        if typo_policy is not None and (relationship_policy is not None or any(
+                bound is not None for bound in (as_of, overlap_start, overlap_end))):
+            raise ToolError('typo_policy is current-only and cannot combine with relationship_policy or temporal bounds')
 
         def recall():
             if relationship_policy is not None:
@@ -356,6 +385,11 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
                             'truncated': bool(packet.truncation_reasons),
                             'truncation_reasons': list(packet.truncation_reasons),
                         }}
+            if typo_policy is not None:
+                rows = store._search_typo_current(query, typo_policy, limit=limit, prefetch=prefetch)
+                return {'results': rows, 'retrieval_status': 'supported' if rows else 'insufficient_evidence',
+                        'abstention_reason': None if rows else 'no_eligible_evidence',
+                        'retrieval_metadata_version': 'opensearch-authority-v1', 'as_of': None}
             rows = store.search(query, limit, as_of=as_of, overlap_start=overlap_start,
                                 overlap_end=overlap_end, prefetch=prefetch)
             response = {'results': rows, 'retrieval_status': 'supported' if rows else 'insufficient_evidence',
@@ -368,6 +402,16 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
         return await run(recall, operation='prefetch' if prefetch else 'search')
 
     def register_relationship_search():
+        if enable_native_typo_recall:
+            @server.tool(annotations=ToolAnnotations.model_validate({'readOnlyHint': True}))
+            async def memory_search_hybrid(query: str, limit: StrictInt = 5, prefetch: bool = False,
+                                           as_of: str | None = None, overlap_start: str | None = None,
+                                           overlap_end: str | None = None,
+                                           relationship_policy: dict[str, Any] | None = None,
+                                           typo_policy: dict[str, Any] | None = None) -> dict:
+                return await search_hybrid(query, limit, prefetch, as_of, overlap_start, overlap_end,
+                                           relationship_policy=relationship_policy, typo_policy=typo_policy)
+            return
         @server.tool(annotations=ToolAnnotations.model_validate({'readOnlyHint': True}))
         async def memory_search_hybrid(query: str, limit: StrictInt = 5, prefetch: bool = False,
                                        as_of: str | None = None, overlap_start: str | None = None,
@@ -382,8 +426,22 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
             return await search_hybrid(query, limit, prefetch, as_of, overlap_start, overlap_end,
                                        relationship_policy=relationship_policy)
 
-    if enable_relationship_recall:
+    def register_typo_search():
+        @server.tool(annotations=ToolAnnotations.model_validate({'readOnlyHint': True}))
+        async def memory_search_hybrid(query: str, limit: StrictInt = 5, prefetch: bool = False,
+                                       as_of: str | None = None, overlap_start: str | None = None,
+                                       overlap_end: str | None = None,
+                                       typo_policy: dict[str, Any] | None = None) -> dict:
+            """Recall current OpenSearch results with an explicit bounded typo fallback policy."""
+            return await search_hybrid(query, limit, prefetch, as_of, overlap_start, overlap_end,
+                                       typo_policy=typo_policy)
+
+    if enable_relationship_recall and enable_native_typo_recall:
         register_relationship_search()
+    elif enable_relationship_recall:
+        register_relationship_search()
+    elif enable_native_typo_recall:
+        register_typo_search()
     else:
         @server.tool(annotations=ToolAnnotations.model_validate({'readOnlyHint': True}))
         async def memory_search_hybrid(query: str, limit: StrictInt = 5, prefetch: bool = False,

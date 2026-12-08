@@ -92,6 +92,58 @@ class LiveOpenSearchAuthorityTests(unittest.TestCase):
                                  [(record, 'bounded-typo-fallback')])
                 self.store.forget(record, 1)
 
+    def test_live_mcp_typo_policy_reaches_native_authority(self):
+        from adapters.opensearch_authority_mcp import (
+            AuthorityCredentials,
+            create_authority_app,
+        )
+        from tests.test_opensearch_relationship_mcp import (
+            _READ,
+            _TOOL,
+            _WRITE,
+            _client,
+            _payload,
+            _recall,
+            _tools,
+        )
+
+        query = 'Cedar bakcup'
+        policy = {'terms': ['bakcup']}
+        eligible = self.store.remember('Cedar backup uses SQLite', 'fixture')['id']
+        self.store.remember('Willow backup uses SQLite', 'fixture')
+        credentials = AuthorityCredentials(_READ, _WRITE, self.store.workspace)
+        app = create_authority_app(self.store, credentials, enable_native_typo_recall=True)
+
+        with _client(app) as client:
+            self.assertIn('typo_policy', _tools(client)[_TOOL]['inputSchema']['properties'])
+
+            def recall(selected, **options):
+                response = _recall(client, selected, **options)
+                self.assertEqual(response.status_code, 200, response.text)
+                result = response.json()['result']
+                self.assertFalse(result.get('isError'), result)
+                return _payload(result)
+
+            self.assertEqual(recall('Cedar backup', typo_policy=None), recall('Cedar backup'))
+            fallback = recall(query, typo_policy=policy)
+            self.assertEqual(fallback['retrieval_status'], 'supported')
+            self.assertEqual([(r['id'], r['retrieval_method']) for r in fallback['results']],
+                             [(eligible, 'bounded-typo-fallback')])
+            exact = self.store.remember('Cedar bakcup uses SQLite', 'fixture')['id']
+            self.assertEqual([(r['id'], r['retrieval_method']) for r in recall(query, typo_policy=policy)['results']],
+                             [(exact, 'exact')])
+            self.store.forget(exact, 1)
+            self.store.forget(eligible, 1)
+            empty = recall(query, typo_policy=policy)
+            self.assertEqual((empty['results'], empty['retrieval_status'], empty['abstention_reason']),
+                             ([], 'insufficient_evidence', 'no_eligible_evidence'))
+
+        with _client(create_authority_app(self.store, credentials)) as client:
+            self.assertNotIn('typo_policy', _tools(client)[_TOOL]['inputSchema']['properties'])
+            response = _recall(client, query, typo_policy=policy)
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertIs(response.json()['result']['isError'], True)
+
     def test_json_health_verifies_live_schema_with_fresh_credentials(self):
         import asyncio
 

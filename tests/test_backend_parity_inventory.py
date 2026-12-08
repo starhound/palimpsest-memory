@@ -127,15 +127,16 @@ class BackendParityInventoryTests(unittest.TestCase):
         self.assertNotIn('source_sync_history', default)
         self.assertIn('source_sync_history', enabled['authority_tool_names'])
         self.assertIn('authority-only tool: source_sync_history', report['full_parity_claim_blockers'])
-        for inventory, relationship_enabled in ((report['inventory'], False), (enabled, True)):
+        for inventory, opt_in in ((report['inventory'], False), (enabled, True)):
             search = next(row for row in inventory['shared_name_contract_differences']
                           if row['name'] == 'memory_search_hybrid')
             properties = search['authority_schema']['properties']
-            self.assertEqual('relationship_policy' in properties, relationship_enabled)
-            if relationship_enabled:
-                policy = properties['relationship_policy']
-                self.assertIsNone(policy['default'])
-                self.assertEqual({variant['type'] for variant in policy['anyOf']}, {'object', 'null'})
+            for name in ('relationship_policy', 'typo_policy'):
+                self.assertEqual(name in properties, opt_in)
+                if opt_in:
+                    policy = properties[name]
+                    self.assertIsNone(policy['default'])
+                    self.assertEqual({variant['type'] for variant in policy['anyOf']}, {'object', 'null'})
         self.assertFalse(report['full_parity_claim_allowed'])
 
 
