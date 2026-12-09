@@ -3318,7 +3318,7 @@
       "canonical": "trace_status",
       "classification": "local_subsystem_non_goal",
       "handler": "palimpsest.service.Service._dispatch",
-      "handler_line": 793,
+      "handler_line": 825,
       "handler_module": "palimpsest/service.py",
       "mcp_tools": [
         "trace_status"

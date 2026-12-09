@@ -1082,7 +1082,7 @@ Consult deployed MCP discovery for tool names and JSON schemas. Required fields 
 - Permission: `write`; mutating: **true**.
 - Principal required: **true**; request replay contract: **false**.
 - Required arguments: `query`.
-- Optional arguments: `as_of`, `attribution_id`, `event`, `expansion_policy`, `feedback`, `limit`, `negative`, `prefetch`.
+- Optional arguments: `as_of`, `attribution_id`, `event`, `expansion_policy`, `feedback`, `limit`, `negative`, `overlap_end`, `overlap_start`, `prefetch`.
 
 ## `retrieval_diagnostics`
 

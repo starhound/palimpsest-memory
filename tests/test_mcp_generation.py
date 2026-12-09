@@ -40,7 +40,8 @@ class MCPGenerationTests(unittest.TestCase):
         additions |= {'memory_bsc_put_association', 'memory_bsc_query_association', 'memory_bsc_put_sequence', 'memory_bsc_query_sequence', 'memory_bsc_invalidate_projection', 'memory_bsc_rebuild_projections', 'memory_bsc_purge_expired', 'memory_bsc_recover_projections'}
         self.assertEqual(len(tools), len(expected) + len(additions))
         self.assertEqual({t['name'] for t in tools} - {t['name'] for t in expected}, additions)
-        changed_existing = {'session_import', 'memory_search', 'memory_search_hybrid'}
+        changed_existing = {'session_import', 'memory_search', 'memory_search_hybrid',
+                            'memory_retrieval_attribution'}
         for name in ('memory_search', 'memory_search_hybrid'):
             actual = next(t for t in tools if t['name'] == name)
             before = next(t for t in expected if t['name'] == name)
@@ -51,6 +52,14 @@ class MCPGenerationTests(unittest.TestCase):
                 before['inputSchema']['properties']['include_evidence_references'] = {
                     'default': False, 'title': 'Include Evidence References', 'type': 'boolean'}
             self.assertEqual(actual, before)
+        # Reviewed addition: point and interval attribution selectors.
+        attribution = next(t for t in tools if t['name'] == 'memory_retrieval_attribution')
+        attribution_before = next(t for t in expected if t['name'] == 'memory_retrieval_attribution')
+        for bound in ('overlap_start', 'overlap_end'):
+            attribution_before['inputSchema']['properties'][bound] = {
+                'anyOf': [{'type': 'string'}, {'type': 'null'}],
+                'default': None, 'title': bound.replace('_', ' ').title()}
+        self.assertEqual(attribution, attribution_before)
         self.assertEqual([t for t in tools if t['name'] not in additions | changed_existing],
                          [t for t in expected if t['name'] not in changed_existing])
         for tool in tools:
