@@ -246,12 +246,61 @@ class AttributionMigrationApplyTests(_MigrationFixture):
         self.assertEqual(self.target_receipts.documents, saved)
 
     def test_apply_refuses_plan_tampering_and_source_or_target_drift(self):
-        from palimpsest.opensearch_attribution_recovery import _digest
+        from palimpsest.opensearch_attribution_recovery import (
+            _digest, _source_fields, _target_digest, _target_fields,
+        )
         planned = self.make_plan()
         tampered = copy.deepcopy(planned)
         tampered['events'][0]['fields']['memory_revision'] = 2
         with self.assertRaisesRegex(AttributionMigrationRefused, 'plan digest'):
             self.make_apply(tampered)
+        self.assertEqual(self.target_receipts.documents, {})
+
+        # A re-digested plan cannot redirect an item to another owner's valid receipt.
+        # The plan has no owner names, so the authenticator must bind its hidden
+        # owner commitment and inventory-derived key to the receipt ID.
+        other_actor = Identity('other-agent', 'other-deployment', 'w')
+        other_items = self.source.retrieve(QUERY, principal=other_actor, as_of=self.as_of)['attributions']
+        other_event = next(item['attribution'] for item in other_items
+                           if item['attribution']['memory_id'] == self.row['id'])
+        self.restored_receipts.documents = copy.deepcopy(self.source_receipts.documents)
+        for doc in self.restored_receipts.documents.values():
+            doc['_index'] = self.restored_receipts.index
+        other_key = self.recovery._storage_key(
+            'event', [other_actor.agent, other_actor.deployment], other_event['id'])
+
+        def redigest(value):
+            value['plan_digest'] = _digest({key: item for key, item in value.items()
+                                            if key != 'plan_digest'})
+            return value
+
+        redirected = copy.deepcopy(planned)
+        event = redirected['events'][0]
+        event['source_key'] = other_key
+        source_fields, event['source_digest'] = _source_fields(self.recovery, event)
+        event['fields'] = _target_fields(event, source_fields)
+        event['target_digest'] = _target_digest(event, event['fields'])
+        redigest(redirected)
+        with self.assertRaises(AttributionMigrationRefused):
+            self.make_apply(redirected)
+        self.assertEqual(self.target_receipts.documents, {})
+
+        redirected_target = copy.deepcopy(planned)
+        event = redirected_target['events'][0]
+        other_id = 'f' * 64 if event['id'] != 'f' * 64 else 'e' * 64
+        event['target_key'] = self.live._storage_key(
+            'event', [self.actor.agent, self.actor.deployment], other_id)
+        event['target_digest'] = _target_digest(event, event['fields'])
+        redigest(redirected_target)
+        with self.assertRaises(AttributionMigrationRefused):
+            self.make_apply(redirected_target)
+        self.assertEqual(self.target_receipts.documents, {})
+
+        changed_owner = copy.deepcopy(planned)
+        changed_owner['events'][0]['owner_binding'] = '0' * 64
+        redigest(changed_owner)
+        with self.assertRaises(AttributionMigrationRefused):
+            self.make_apply(changed_owner)
         self.assertEqual(self.target_receipts.documents, {})
 
         # A fully re-digested plan still cannot change the source-derived binding.
@@ -260,8 +309,9 @@ class AttributionMigrationApplyTests(_MigrationFixture):
         event['fields']['memory_revision'] = 2
         event['target_digest'] = _digest([CONTRACT_VERSION, 'event', event['target_key'],
                                           event['fields']])
-        rewound['plan_digest'] = _digest({k: v for k, v in rewound.items() if k != 'plan_digest'})
-        with self.assertRaisesRegex(AttributionMigrationRefused, 'binding changed'):
+        rewound['plan_digest'] = _digest({k: v for k, v in rewound.items()
+                                          if k not in ('plan_digest', 'plan_authenticator')})
+        with self.assertRaisesRegex(AttributionMigrationRefused, 'authentication'):
             self.make_apply(rewound)
         self.assertEqual(self.target_receipts.documents, {})
 

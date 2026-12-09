@@ -274,6 +274,9 @@ def plan(recovery, live, *, inventory, target_receipts):
         'source_unchanged': True,
     }
     result['plan_digest'] = _digest({key: value for key, value in result.items() if key != 'plan_digest'})
+    result['plan_authenticator'] = hmac.new(
+        recovery._key, _canonical([CONTRACT_VERSION, 'plan-authenticator', result]).encode('ascii'),
+        hashlib.sha256).hexdigest()
     return result
 
 
@@ -281,7 +284,7 @@ _PLAN_KEYS = frozenset({
     'contract_version', 'status', 'scope', 'source_identity', 'source_receipts',
     'target_identity', 'recovered_receipts', 'target_receipts', 'counts', 'events',
     'feedback', 'automatic_retry', 'cross_index_atomicity', 'source_unchanged',
-    'plan_digest',
+    'plan_digest', 'plan_authenticator',
 })
 _ITEM_KEYS = {'id': str, 'kind': str, 'action': str, 'source_key': str, 'target_key': str,
               'fields': dict, 'source_digest': str, 'target_digest': str,
@@ -319,14 +322,23 @@ def _target_digest(entry, target_fields):
 _EVENT_INVENTORY_BASE = set(_ITEM_KEYS)
 
 
-def _verify_plan(planned, binding, target_pin, namespace, workspace):
+def _verify_plan(planned, binding, target_pin, namespace, workspace, key):
     if not isinstance(planned, dict) or set(planned) != _PLAN_KEYS:
         raise AttributionMigrationRefused('attribution migration plan is not a supported contract')
     if planned.get('contract_version') != CONTRACT_VERSION:
         raise AttributionMigrationRefused('attribution migration plan contract version mismatch')
-    payload = {key: value for key, value in planned.items() if key != 'plan_digest'}
+    payload = {key: value for key, value in planned.items()
+               if key not in ('plan_digest', 'plan_authenticator')}
     if planned.get('plan_digest') != _digest(payload):
         raise AttributionMigrationRefused('attribution migration plan digest mismatch')
+    auth_payload = {key: value for key, value in planned.items() if key != 'plan_authenticator'}
+    expected_auth = hmac.new(
+        # Operator key is supplied by the verified recovery view at apply time.
+        # `binding` intentionally contains no secret; caller passes it below.
+        key, _canonical([CONTRACT_VERSION, 'plan-authenticator', auth_payload]).encode('ascii'),
+        hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(planned.get('plan_authenticator', ''), expected_auth):
+        raise AttributionMigrationRefused('attribution migration plan authentication failed')
     if (planned.get('source_identity') != list(binding.source_authority)
             or planned.get('source_receipts') != binding.source_receipts_name
             or planned.get('target_identity') != list(binding.target_authority)
@@ -408,7 +420,7 @@ def _result(entry, action):
 def apply(planned, recovery, live, *, target_receipts):
     """Write verified target-bound copies; an exact replay is a no-op."""
     binding = _views(recovery, live, target_receipts)
-    _verify_plan(planned, binding, target_receipts, live.namespace, live.workspace)
+    _verify_plan(planned, binding, target_receipts, live.namespace, live.workspace, recovery._key)
     entries = [*planned['events'], *planned['feedback']]
     states, fields_by_id = {}, {}
     try:
