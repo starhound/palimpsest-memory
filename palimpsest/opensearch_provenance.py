@@ -362,7 +362,8 @@ class OpenSearchProvenanceService:
         return graph
 
     def _recall_temporal_references(self, authority, rows: list[dict[str, Any]], *,
-                                    as_of=None, overlap_start=None, overlap_end=None) -> dict[str, Any]:
+                                    as_of=None, overlap_start=None, overlap_end=None,
+                                    include_status: bool = False) -> dict[str, Any]:
         """Project the completed private join without changing the selected rows.
 
         Neither a match nor its discovery truncation is safe for caller-facing
@@ -370,8 +371,9 @@ class OpenSearchProvenanceService:
         """
         graph = self._recall_temporal_graph(authority, rows, as_of=as_of,
                                             overlap_start=overlap_start, overlap_end=overlap_end)
+        evidence_fields = ('id', 'revision', 'stale_status', 'review_status') if include_status else ('id', 'revision')
         edges = [{"record": {key: edge["record"][key] for key in ("id", "revision", "content_sha256")},
-                  "evidence": {key: edge["evidence"][key] for key in ("id", "revision")}}
+                  "evidence": {key: edge["evidence"][key] for key in evidence_fields}}
                  for edge in graph["edges"]]
         return {"edges": edges, "truncated": graph["truncated"]}
 
@@ -389,7 +391,8 @@ class OpenSearchProvenanceService:
         implies there is no evidence. Not a cross-record snapshot.
         """
         projection = self._recall_temporal_references(authority, rows, as_of=as_of,
-                                                      overlap_start=overlap_start, overlap_end=overlap_end)
+                                                      overlap_start=overlap_start, overlap_end=overlap_end,
+                                                      include_status=True)
         return {'version': 'opensearch-temporal-evidence-references-v1',
                 'policy': 'already-recalled-revision-v1', 'bodies': False, **projection}
 

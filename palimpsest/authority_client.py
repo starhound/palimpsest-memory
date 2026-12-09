@@ -656,12 +656,18 @@ class AuthorityClient:
         result = self.call('memory_search_hybrid', arguments)
         references = result.get('temporal_evidence_references') if isinstance(result, dict) else None
         if (not isinstance(references, dict) or references.get('bodies') is not False
+                or set(references) != {'version', 'policy', 'bodies', 'edges', 'truncated'}
+                or references.get('version') != 'opensearch-temporal-evidence-references-v1'
                 or references.get('policy') != 'already-recalled-revision-v1'
                 or type(references.get('truncated')) is not bool
                 or not isinstance(references.get('edges'), list)
                 or any(not isinstance(edge, dict)
                        or set(edge) != {'record', 'evidence'}
                        or not isinstance(edge['record'], dict) or not isinstance(edge['evidence'], dict)
+                       or set(edge['record']) != {'id', 'revision', 'content_sha256'}
+                       or set(edge['evidence']) != {'id', 'revision', 'stale_status', 'review_status'}
+                       or edge['evidence']['stale_status'] not in ('current', 'revalidated')
+                       or edge['evidence']['review_status'] not in ('unreviewed', 'approved')
                        or not isinstance(edge['evidence'].get('id'), str)
                        or type(edge['evidence'].get('revision')) is not int
                        or not isinstance(edge['record'].get('id'), str)

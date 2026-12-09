@@ -128,7 +128,7 @@ class TemporalJoinChecks(RetrievalContract):
         old = self.authority.remember('Copper Orchid is a synthetic project.', 'fixture',
                                       t_valid=self.first)
         self.append('old-ref', row=old)
-        self.correct(old)
+        new = self.correct(old)
         response = self.search(as_of=self.first, include_evidence_references=True)
         self.assertEqual([(row['id'], row['revision']) for row in response['results']],
                          [(old['id'], 1)])
@@ -139,17 +139,36 @@ class TemporalJoinChecks(RetrievalContract):
         self.assertFalse(references['truncated'])
         self.assertEqual(references['edges'], [{'record': {'id': old['id'], 'revision': 1,
                                                            'content_sha256': self.source_hash(old)},
-                                                'evidence': {'id': 'old-ref', 'revision': 1}}])
+                                                'evidence': {'id': 'old-ref', 'revision': 1,
+                                                             'stale_status': 'current',
+                                                             'review_status': 'unreviewed'}}])
         for private in ('private evidence body', 'private://locator', 'approved'):
             self.assertNotIn(private, repr(response))
 
-        interval = self.search(overlap_end=self.boundary, include_evidence_references=True)
+        selectors_to_old = ({'as_of': self.first},
+                            {'overlap_start': self.first, 'overlap_end': self.boundary})
+        interval = self.search(**selectors_to_old[1], include_evidence_references=True)
         self.assertEqual(interval['temporal_evidence_references']['edges'], references['edges'])
+
+        successor = self.search(as_of=self.boundary, include_evidence_references=True)
+        self.assertIn((new['id'], 2), [(row['id'], row['revision']) for row in successor['results']])
+        self.assertEqual(successor['temporal_evidence_references']['edges'], [])
+
+        expiry = '2099-01-01T00:00:00Z'
+        self.authority.set_retention(old['id'], expiry, expected_revision=new['revision'])
+        with patch('palimpsest.opensearch_authority._now', return_value=expiry):
+            for selectors in selectors_to_old:
+                expired = self.search(**selectors, include_evidence_references=True)
+                self.assertEqual(expired['results'], [])
+                self.assertEqual(expired['temporal_evidence_references']['edges'], [])
+                self.assertNotIn('private evidence body', repr(expired))
 
         self.provenance.review('old-ref', decision='rejected', request_id='reject-temporal',
                                actor='reviewer-1')
-        self.assertEqual(self.search(as_of=self.first, include_evidence_references=True)
-                         ['temporal_evidence_references']['edges'], [])
+        for selectors in selectors_to_old:
+            rejected = self.search(**selectors, include_evidence_references=True)
+            self.assertEqual([(row['id'], row['revision']) for row in rejected['results']], [(old['id'], 1)])
+            self.assertEqual(rejected['temporal_evidence_references']['edges'], [])
         self.assertNotIn('temporal_evidence_references', self.search(as_of=self.first))
 
     def check_flagged_references_refuse_untemporal_and_policy_combinations(self):

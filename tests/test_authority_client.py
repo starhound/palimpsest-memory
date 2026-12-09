@@ -236,7 +236,8 @@ class AuthorityClientTests(unittest.TestCase):
         references = {'version': 'opensearch-temporal-evidence-references-v1',
                       'policy': 'already-recalled-revision-v1', 'bodies': False,
                       'edges': [{'record': {'id': 'mem-1', 'revision': 1, 'content_sha256': 'a' * 64},
-                                 'evidence': {'id': 'ev-1', 'revision': 1}}],
+                                 'evidence': {'id': 'ev-1', 'revision': 1,
+                                              'stale_status': 'current', 'review_status': 'unreviewed'}}],
                       'truncated': False}
         for block, accepted in (
             (dict(ordinary, temporal_evidence_references=references), True),
@@ -244,6 +245,12 @@ class AuthorityClientTests(unittest.TestCase):
             (dict(ordinary, temporal_evidence_references={**references, 'bodies': True}), False),
             (dict(ordinary, temporal_evidence_references={**references, 'policy': 'other'}), False),
             (dict(ordinary, temporal_evidence_references={**references, 'truncated': 'no'}), False),
+            (dict(ordinary, temporal_evidence_references={**references, 'edges': [
+                {**references['edges'][0], 'evidence': {**references['edges'][0]['evidence'],
+                                                        'review_status': 'rejected'}}]}), False),
+            (dict(ordinary, temporal_evidence_references={**references, 'edges': [
+                {**references['edges'][0], 'evidence': {**references['edges'][0]['evidence'],
+                                                        'content': 'not a reference'}}]}), False),
             (dict(ordinary, temporal_evidence_references={**references,
                                                           'edges': [{'evidence': {'id': 'ev-1'}}]}), False),
             (dict(ordinary, temporal_evidence_references={**references,

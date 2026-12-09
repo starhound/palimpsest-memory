@@ -92,7 +92,7 @@ precede 401.
 | Vector indexing | Optional derived projection selected separately | The `vector` field in the same authoritative document |
 | Main interfaces | Local CLI/Python, JSON HTTP, MCP, viewer | MCP HTTP (`/mcp`), optional bounded in-process JSON, and a separate read-only MCP viewer bridge |
 | Capture/review candidates | Yes | Opt-in writer-only candidate queue and separate review. Approved items enter ordinary authority recall. |
-| Source evidence and retrieval attribution | Yes | Opt-in current-revision evidence references and separate owned current or point-in-time retrieval receipts |
+| Source evidence and retrieval attribution | Current evidence and attribution; opt-in temporal references for exact attested links | Opt-in current-revision and policy-gated temporal evidence references; separate owned current or point-in-time retrieval receipts |
 | Correction history | Full correction lineage | Durable metadata for new corrections while the record remains eligible; no reconstructed events for older snapshots. |
 | Source connectors and document sync | Yes | Opt-in operator-managed Git sync and grant-checked reads; no general connector parity. |
 | Retention preview/execute, audit checkpoints | Yes | Scoped expiry and confirmation-bound tombstones; opt-in signed audit checkpoints |
@@ -903,7 +903,8 @@ a reference exists only for a revision it already recalled at that selector,
 under its own scope and read credential. It is not a new credential role and it
 is not a body-read grant. Each edge carries the bound
 `record.id`/`record.revision`/`record.content_sha256` and the
-`evidence.id`/`evidence.revision`. Bodies, sources, provenance payloads, review
+`evidence.id`/`evidence.revision`, along with `evidence.stale_status` and
+`evidence.review_status`. Bodies, sources, provenance payloads, review
 verdict text and body digests never appear; bodies stay behind the exact-current
 `memory_evidence_read`. The join behind it
 (`OpenSearchProvenance._recall_temporal_graph`) validates retained revision
@@ -1386,7 +1387,7 @@ on the native record, including its retained revisions. Once that deadline
 passes, earlier revisions are withheld from point and interval recall too.
 SQLite suppression instead applies to the specified fact ID; suppressing a
 corrected tip does not suppress its separate predecessor ID. This difference
-also affects private historical evidence lookups and is a retention parity gap.
+also affects historical evidence references and is a retention parity gap.
 Do not weaken native expiry or translate SQLite suppression as a record-wide
 deadline during migration. Use `memory_retention_preview`
 to obtain a bounded candidate set and its digest. Native discovery accepts a

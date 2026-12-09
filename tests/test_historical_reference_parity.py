@@ -1,4 +1,4 @@
-"""Offline comparison of private historical reference reads, not access grants."""
+"""Exact historical reference parity and SQLite's public temporal opt-in."""
 import hashlib
 import tempfile
 import unittest
@@ -71,6 +71,13 @@ class HistoricalReferenceParity(unittest.TestCase):
         for private in (self.evidence_body, 'provenance_json', 'fixture'):
             self.assertNotIn(private, repr(references))
 
+        interval = {'query': arguments['query'], 'overlap_start': self.first,
+                    'overlap_end': self.boundary, 'include_evidence_references': True}
+        self.assertEqual(service.dispatch('search_hybrid', interval)['temporal_evidence_references'], references)
+        successor = service.dispatch('search_hybrid', {**arguments, 'as_of': self.boundary})
+        self.assertEqual([row['id'] for row in successor['results']], [self.new['id']])
+        self.assertEqual(successor['temporal_evidence_references']['edges'], [])
+
         self.assertNotIn('temporal_evidence_references', service.dispatch(
             'search_hybrid', {'query': 'Synthetic copper orchid', 'as_of': self.first}))
         for refused in ({'include_evidence_references': True},
@@ -81,11 +88,16 @@ class HistoricalReferenceParity(unittest.TestCase):
 
         ResearchLayer(self.local).set_retention(self.old['id'], self.expiry)
         with patch.object(self.local, '_now', return_value='2098-12-31T23:59:59Z'):
-            self.assertEqual(len(service.dispatch('search_hybrid', arguments)
-                                 ['temporal_evidence_references']['edges']), 1)
+            for requested in (arguments, interval):
+                self.assertEqual(service.dispatch('search_hybrid', requested)['temporal_evidence_references'],
+                                 references)
         with patch.object(self.local, '_now', return_value=self.expiry):
-            self.assertEqual(service.dispatch('search_hybrid', arguments)
-                             ['temporal_evidence_references']['edges'], [])
+            for requested in (arguments, interval):
+                expired = service.dispatch('search_hybrid', requested)
+                ordinary = {key: value for key, value in requested.items() if key != 'include_evidence_references'}
+                self.assertEqual(expired['results'], service.dispatch('search_hybrid', ordinary)['results'])
+                self.assertEqual(expired['temporal_evidence_references']['edges'], [])
+                self.assertNotIn(self.evidence_body, repr(expired))
 
     def test_same_digest_is_not_a_substitute_for_revision_identity(self):
         for row, version, source in ((self.native_old, 1, 'fixture'), (self.native_new, 2, 'corrected')):
