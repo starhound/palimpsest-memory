@@ -198,6 +198,42 @@ class LiveAc3RetentionAndDocumentTests(unittest.TestCase):
         sync('', 2)
         self.assertEqual(authority.browse()['results'], [])
 
+    def test_shipped_helper_wires_owner_scoped_sqlite_global_recall(self):
+        from adapters.palimpsest_mcp_http import _authority_memory_documents
+
+        authority = OpenSearchAuthority(self.backend('authority'), Embeddings(),
+                                        'ac3-live', 'workspace')
+        authority.initialize()
+        # The helper copies the store backend onto this registered concrete index.
+        documents = self.backend('documents')
+        docs = _authority_memory_documents(
+            authority, documents.index, compatibility_mode='sqlite-global-v1',
+            recall_authority=authority)
+        docs.initialize()
+        other = {'agent': 'mara', 'deployment': 'main', 'workspace': 'workspace',
+                 'role': 'read-write'}
+
+        def sync(text, revision, principal=_OWNER):
+            raw = text.encode()
+            return docs.sync('MEMORY.md', base64.b64encode(raw).decode(),
+                             hashlib.sha256(raw).hexdigest(), revision, principal=principal)
+
+        sync('Copper Orchid shipped alpha\n\nCopper Orchid shipped beta\n', 0)
+        sync('Copper Orchid shipped alpha\n\nCopper Orchid shipped beta\n', 0, other)
+        self.assertEqual(sorted(row['content'] for row in authority.browse()['results']),
+                         ['Copper Orchid shipped alpha', 'Copper Orchid shipped alpha',
+                          'Copper Orchid shipped beta', 'Copper Orchid shipped beta'])
+        sync('Copper Orchid shipped alpha\n\nCopper Orchid shipped gamma\n', 1)
+        sync('', 1, other)
+        rows = sorted((row['content'], row['source'], row['category'])
+                      for row in authority.browse()['results'])
+        self.assertEqual(rows, [
+            ('Copper Orchid shipped alpha', 'document:MEMORY.md', 'general'),
+            ('Copper Orchid shipped gamma', 'document:MEMORY.md', 'general'),
+        ])
+        self.assertEqual(docs.document('MEMORY.md', principal=_OWNER)['content'],
+                         'Copper Orchid shipped alpha\n\nCopper Orchid shipped gamma\n')
+
 
 if __name__ == '__main__':
     unittest.main()

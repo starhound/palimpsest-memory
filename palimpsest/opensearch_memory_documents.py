@@ -136,33 +136,59 @@ class OpenSearchMemoryDocuments:
         return {'name': name, 'content': row['content'], 'revision': row['revision'],
                 'sha256': row['sha256'], 'entries': entries, 'entry_count': len(entries)}
 
-    def _entry_keys(self, name, content):
+    def _entry_keys(self, owner, name, content):
+        """Deterministic entry identities, scoped to one owner and document.
+
+        The owner is part of the key so that two owners writing the same
+        paragraph in one workspace hold distinct derived entries; one owner's
+        withdrawal can therefore never withdraw another owner's entry.
+        """
         keys, seen = [], {}
         for entry in split_document_content(content):
             occurrence = seen.get(entry, 0)
             seen[entry] = occurrence + 1
             digest = hashlib.sha256(json.dumps(
-                [self.namespace, self.workspace, name, entry, occurrence],
+                [self.namespace, self.workspace, owner[0], owner[1], name, entry, occurrence],
                 ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode('utf-8')).hexdigest()
             keys.append(('document-recall:' + digest, entry))
         return keys
 
-    def _sync_recall(self, name, previous_content, content):
-        """Reconcile SQLite-global compatibility entries; default is a no-op."""
+    def _sync_recall(self, owner, name, previous_content, content):
+        """Reconcile SQLite-global compatibility entries; default is a no-op.
+
+        Returns the applied plan so a failed document write can be rolled back
+        to the exact previous recall snapshot.
+        """
         if self.compatibility_mode != 'sqlite-global-v1':
-            return
-        old = self._entry_keys(name, previous_content)
-        new = self._entry_keys(name, content)
+            return None
+        old = self._entry_keys(owner, name, previous_content)
+        new = self._entry_keys(owner, name, content)
         category = 'user_pref' if name == 'USER.md' else 'general'
-        # Create or replay every current entry before withdrawing removed ones,
+        source = 'document:' + name
+        old_keys = {key for key, _ in old}
+        new_keys = {key for key, _ in new}
+        # Create or revive every current entry before withdrawing removed ones,
         # so a failed reconciliation never destroys the previous snapshot.
         for key, entry in new:
-            self.recall_authority.remember(entry, 'document:' + name, category,
-                                           request_id=key)
-        new_keys = {key for key, _ in new}
-        for key, _ in old:
-            if key not in new_keys:
-                self.recall_authority.withdraw_request(key)
+            self.recall_authority.remember_derived(entry, source, category, key)
+        removed = []
+        for key, entry in old:
+            if key in new_keys:
+                continue
+            if self.recall_authority.withdraw_request(key).get('status') == 'withdrawn':
+                removed.append((key, entry))
+        return {'source': source, 'category': category,
+                'added': [(key, entry) for key, entry in new if key not in old_keys],
+                'removed': removed}
+
+    def _rollback_recall(self, plan):
+        """Restore the pre-sync recall snapshot after a refused document write."""
+        if plan is None:
+            return
+        for key, _ in plan['added']:
+            self.recall_authority.withdraw_request(key)
+        for key, entry in plan['removed']:
+            self.recall_authority.remember_derived(entry, plan['source'], plan['category'], key)
 
     def sync(self, name, content_b64, sha256, expected_revision, *, principal):
         if name not in _NAMES:
@@ -193,7 +219,7 @@ class OpenSearchMemoryDocuments:
             if any(old.get(k) != v for k, v in expected.items()):
                 raise RuntimeError('memory document scope mismatch')
             if old['sha256'] == digest:
-                self._sync_recall(name, old['content'], old['content'])
+                self._sync_recall(owner, name, old['content'], old['content'])
                 return {'name': name, 'revision': old['revision'], 'sha256': digest,
                         'entry_count': len(split_document_content(old['content']))}
         current = old['revision'] if old else 0
@@ -204,15 +230,25 @@ class OpenSearchMemoryDocuments:
                'content': content, 'revision': current + 1, 'sha256': digest}
         # Reconcile the compatibility recall view before advancing the document
         # revision. A reconciliation error leaves the old snapshot readable and
-        # the same request can be replayed.
-        self._sync_recall(name, old['content'] if old else '', content)
+        # the same request can be replayed. A refused document write rolls the
+        # recall view back to the exact previous snapshot.
+        plan = self._sync_recall(owner, name, old['content'] if old else '', content)
         if previous is None:
             path = f'/_create/{ident}?refresh=wait_for&wait_for_active_shards=all'
         else:
             path = (f'/_doc/{ident}?refresh=wait_for&wait_for_active_shards=all'
                     f'&if_seq_no={previous["_seq_no"]}&if_primary_term={previous["_primary_term"]}')
-        result = self.backend._request('PUT', path, row, allow_conflict=True)
-        self.backend._lifecycle_ack(result, ident, ('created',) if previous is None else ('updated',))
+        try:
+            result = self.backend._request('PUT', path, row, allow_conflict=True)
+            self.backend._lifecycle_ack(result, ident, ('created',) if previous is None else ('updated',))
+        except BaseException:
+            try:
+                landed = self._read(ident)
+                if landed is None or landed['_source'].get('sha256') != digest:
+                    self._rollback_recall(plan)
+            except Exception as rollback:
+                raise RuntimeError('document write failed and derived recall rollback failed') from rollback
+            raise
         saved = self._read(ident)
         self.verify()
         if (saved is None or saved['_source'] != row or saved['_seq_no'] != result.get('_seq_no')

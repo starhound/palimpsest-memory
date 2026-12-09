@@ -73,23 +73,41 @@ proof of target state.
 ## SQLite-global document recall
 
 Native memory documents stay owner-scoped by default. Exact SQLite workspace
-parity is an explicit, default-off compatibility mode:
+parity is an explicit, default-off compatibility mode, exposed on the shipped
+launcher next to the document index:
 
-```python
-docs = OpenSearchMemoryDocuments(
-    documents_backend, namespace, workspace,
-    recall_authority=authority, compatibility_mode='sqlite-global-v1')
+```console
+palimpsest-mcp-http --storage-backend opensearch \
+  --authority-memory-documents-index memory-documents \
+  --authority-memory-documents-compatibility sqlite-global-v1 \
+  --credential-registry-index credentials
 ```
 
-The mode requires a separately initialized authority with the same namespace
-and workspace and a different concrete index. When enabled, `MEMORY.md` and
-`USER.md` paragraphs are written as ordinary workspace-global recall entries
-with `source=document:<name>`. A new snapshot creates/replays current entries
-and then withdraws entries that disappeared. An empty snapshot withdraws every
-entry for that document. The document revision advances only after recall
-reconciliation succeeds, so a failed reconciliation is retryable with the same
-`expected_revision`. Default mode continues to keep these entries out of
-ordinary recall; there is no silent exposure.
+The helper `_authority_memory_documents(store, index, *, compatibility_mode=,
+recall_authority=)` accepts the same contract; the mode refuses to construct
+without the ordinary recall authority, and that authority must share the
+namespace/workspace and use a different concrete index. Ordinary hybrid recall
+then consumes the derived entries. `MEMORY.md` and `USER.md` paragraphs are
+written as ordinary workspace-global recall entries with
+`source=document:<name>` and `category=general` or `user_pref`, matching SQLite
+`doc_sync`. A new snapshot creates/replays current entries and then withdraws
+entries that disappeared. An unchanged snapshot is an exact replay: no
+duplicate entries and no document rewrite. An empty snapshot withdraws every
+entry for that document; SQLite `doc_sync` rejects blank base64 instead, so
+withdrawal-by-empty-snapshot is an explicit native contract, not a literal
+SQLite replay.
+
+Derived entry identities include the owning agent and deployment, so two owners
+that sync the same paragraph into one workspace hold distinct entries and one
+owner's withdrawal never withdraws another owner's. Re-adding a paragraph that
+an earlier snapshot removed revives its own derived entry instead of failing as
+an already-bound request id. Recall is reconciled before the conditional
+document write so a reconciliation failure leaves the document revision
+unchanged and retryable with the same `expected_revision`; if the conditional
+write is then refused, the recall view is rolled back to the previous snapshot,
+so a failed write leaves both the document and ordinary recall on the old
+content. Default mode continues to keep these entries out of ordinary recall;
+there is no silent exposure and no SQLite fallback.
 
 ## Staged sidecar recovery
 

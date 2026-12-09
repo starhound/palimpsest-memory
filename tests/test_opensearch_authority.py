@@ -472,6 +472,23 @@ class AuthorityTests(unittest.TestCase):
         with self.assertRaises(WriteConflict):
             self.store.correct(original['id'], 'Wrong', 'test', 1)
 
+    def test_derived_materialization_revives_only_withdrawn_records(self):
+        first = self.store.remember_derived('Copper Orchid derived', 'document:MEMORY.md',
+                                            'general', 'derived-1')
+        self.assertEqual(first['status'], 'active')
+        self.assertEqual(self.store.remember_derived('Copper Orchid derived', 'document:MEMORY.md',
+                                                     'general', 'derived-1')['id'], first['id'])
+        self.assertEqual(self.store.withdraw_request('derived-1')['status'], 'withdrawn')
+        self.assertEqual(self.store.search('Copper Orchid derived'), [])
+        revived = self.store.remember_derived('Copper Orchid derived', 'document:MEMORY.md',
+                                              'general', 'derived-1')
+        self.assertEqual((revived['id'], revived['revision']), (first['id'], 3))
+        self.assertEqual([row['content'] for row in self.store.search('Copper Orchid derived')],
+                         ['Copper Orchid derived'])
+        with self.assertRaisesRegex(ValueError, 'already bound'):
+            self.store.remember_derived('Copper Orchid different', 'document:MEMORY.md',
+                                        'general', 'derived-1')
+
     def test_remember_refuses_a_contradictory_document_miss_before_create(self):
         request = self.backend._request
         for extra in ({'_source': None}, {'fields': {}}, {'error': {'type': 'index_not_found_exception'}}):

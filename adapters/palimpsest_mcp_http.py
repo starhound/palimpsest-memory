@@ -501,7 +501,8 @@ def _authority_attribution(store, config):
     return OpenSearchRetrievalAttribution.for_index(store, *config)
 
 
-def _authority_memory_documents(store, index, *, reserved_indexes=()):
+def _authority_memory_documents(store, index, *, reserved_indexes=(), compatibility_mode=None,
+                                recall_authority=None):
     """Build a separately indexed native Hermes document authority, opt-in only."""
     if index is None:
         return None
@@ -516,7 +517,9 @@ def _authority_memory_documents(store, index, *, reserved_indexes=()):
     backend = copy(store.backend)
     backend.index = index
     setattr(backend, '_lifecycle_pin', None)
-    return OpenSearchMemoryDocuments(backend, store.namespace, store.workspace)
+    return OpenSearchMemoryDocuments(backend, store.namespace, store.workspace,
+                                     recall_authority=recall_authority,
+                                     compatibility_mode=compatibility_mode)
 
 
 def main():
@@ -566,6 +569,10 @@ def main():
                     help='enable native document reads for an operator-owned JSON source configuration')
     ap.add_argument('--authority-memory-documents-index',
                     help='enable MEMORY.md and USER.md sync in a separate native OpenSearch index')
+    ap.add_argument('--authority-memory-documents-compatibility',
+                    choices=('sqlite-global-v1',), default=None,
+                    help='opt in to SQLite-global ordinary recall for memory documents '
+                         '(default: owner-private documents only)')
     ap.add_argument('--sync-authority-source',
                     help='offline: refresh a configured Git source using PALIMPSEST_DOCUMENT_SYNC_TOKEN')
     ap.add_argument('--read-authority-sync-history', metavar='SOURCE',
@@ -683,6 +690,8 @@ def main():
         ap.error('--authority-audit-index requires --storage-backend opensearch')
     if args.authority_literal_bsc_index is not None and not authority:
         ap.error('--authority-literal-bsc-index requires --storage-backend opensearch')
+    if args.authority_memory_documents_compatibility is not None and args.authority_memory_documents_index is None:
+        ap.error('--authority-memory-documents-compatibility requires --authority-memory-documents-index')
     if args.authority_memory_documents_index is not None and not authority:
         ap.error('--authority-memory-documents-index requires --storage-backend opensearch')
     if args.authority_memory_documents_index is not None and not args.credential_registry_index:
@@ -794,7 +803,9 @@ def main():
                 binding.authority.backend.index for binding in getattr(documents, '_sources', {}).values()
             ) if documents is not None else ()
             memory_documents = _authority_memory_documents(store, args.authority_memory_documents_index,
-                reserved_indexes=(*reserved_memory_indexes, *reserved_doc_indexes))
+                reserved_indexes=(*reserved_memory_indexes, *reserved_doc_indexes),
+                compatibility_mode=args.authority_memory_documents_compatibility,
+                recall_authority=(store if args.authority_memory_documents_compatibility else None))
             if documents is not None:
                 documents.initialize()
             if memory_documents is not None:
@@ -916,7 +927,9 @@ def main():
                 binding.authority.backend.index for binding in getattr(documents, '_sources', {}).values()
             ) if documents is not None else ()
             memory_documents = _authority_memory_documents(store, args.authority_memory_documents_index,
-                reserved_indexes=(*reserved_memory_indexes, *reserved_doc_indexes))
+                reserved_indexes=(*reserved_memory_indexes, *reserved_doc_indexes),
+                compatibility_mode=args.authority_memory_documents_compatibility,
+                recall_authority=(store if args.authority_memory_documents_compatibility else None))
             store.verify()
             if documents is not None:
                 documents.verify()

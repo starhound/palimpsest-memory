@@ -752,6 +752,51 @@ class OpenSearchAuthority:
             return {'id': ident, 'status': 'absent'}
         return {**self.forget(ident, document['_source']['revision']), 'status': 'withdrawn'}
 
+    def remember_derived(self, content, source, category, request_id):
+        """Materialize a deterministic derived projection under an exact request id.
+
+        Unlike :meth:`remember`, a previously withdrawn (forgotten) derived
+        record is re-materialized at the next revision so that a document
+        snapshot which re-adds an entry becomes recallable again. Active
+        records replay only when the projection digest matches. Expired or
+        redaction-tombstoned records are refused; retention semantics are never
+        weakened. Intended for projections the caller can derive again exactly,
+        not for caller-authored memories.
+        """
+        _string(content, 'content', _MAX_TEXT)
+        _string(source, 'source', 256)
+        _string(category, 'category', 32)
+        if category not in self._categories:
+            raise ValueError('unsupported authoritative memory category')
+        digest = _digest(content, source, category)
+        ident = self.request_ident(request_id)
+        for _attempt in range(2):
+            self.verify()
+            current = self._read(ident)
+            if current is None:
+                row = self._active(content, source, category, 1, digest)
+                try:
+                    self._write(ident, row)
+                except WriteConflict:
+                    continue
+                return self._public(ident, row)
+            existing = current['_source']
+            if self._current(current, ident):
+                if (existing.get('creation_digest') != digest
+                        or not self._not_expired(existing)):
+                    raise ValueError('request id is already bound; inspect the original record')
+                return self._public(ident, existing)
+            if existing.get('state') != 'forgotten':
+                raise ValueError('request id is already bound; inspect the original record')
+            row = self._active(content, source, category, existing['revision'] + 1, digest)
+            try:
+                self._write(ident, row, current)
+            except WriteConflict:
+                continue
+            return self._public(ident, row)
+        raise RuntimeError('derived recall entry could not be materialized; inspect before retrying')
+
+
     def _replay(self, ident, digest, current):
         if (not self._current(current, ident) or not self._not_expired(current['_source'])
                 or current['_source'].get('creation_digest') != digest
