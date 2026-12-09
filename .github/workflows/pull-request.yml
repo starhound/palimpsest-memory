@@ -132,6 +132,7 @@ jobs:
             tests.test_historical_reference_parity \
             tests.test_hermes_gateway_receipt_boundary.GatewayReceiptBoundaryTests.test_installed_provider_keeps_gateway_and_tui_capture_ineligible \
             tests.test_opensearch_cross_cluster_fixture tests.test_opensearch_cross_cluster_snapshot_live \
+            tests.test_opensearch_sidecar_inventory_live \
             tests.test_authority_retrieval_bench tests.test_authority_retrieval_heldout \
             tests.test_opensearch_query_support_gate tests.test_opensearch_retrieval_controls \
             tests.test_opensearch_service tests.test_opensearch_json \
