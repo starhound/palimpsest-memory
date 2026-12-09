@@ -22,6 +22,7 @@ files); this module only reads and validates it.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import logging
@@ -460,9 +461,14 @@ class GatewayTurnCapture:
 class PalimpsestProvider(MemoryProvider):
     """Hermes memory provider backed by the profile's Palimpsest authority."""
 
+    # Opt-in to the host's receipt-bearing committed-turn contract. A host that
+    # predates it simply never calls on_committed_turn.
+    committed_turn_capture_api_version = 1
+
     def __init__(self, *, turn_capture_hook=None) -> None:
         self._injected_turn_capture_hook = turn_capture_hook
         self._turn_capture_hook = turn_capture_hook
+        self._committed_confirmed: dict[tuple[str, str], tuple[str, str, int, int]] = {}
         self._capture_lock = threading.Lock()
         self._capture_generation = 0
         self._home: Path | None = None
@@ -801,6 +807,131 @@ class PalimpsestProvider(MemoryProvider):
                 return payload
         return json.dumps({"error": "Palimpsest recall is unavailable for this profile",
                            "results": [], "count": 0})
+
+    # -- committed-turn capture (hermes.committed_turn.v1) -------------------
+
+    def _committed_writer(self) -> Callable[..., Any] | None:
+        """The authority write path: an injected test writer, else this profile's client."""
+        writer = getattr(self, "_write_rpc", None)
+        if callable(writer):
+            return writer
+        client = self._client
+        if client is None:
+            return None
+
+        def write(tool: str, arguments: dict[str, Any]) -> Any:
+            return client._rpc(tool, arguments, getattr(client, "_write_token", None))
+
+        return write
+
+    def _committed_profile(self) -> str:
+        explicit = getattr(self, "_profile_id", None)
+        if isinstance(explicit, str) and explicit:
+            return explicit
+        profile = getattr(self._settings, "profile", None)
+        if isinstance(profile, str) and profile:
+            return profile
+        return self._home.name if self._home is not None else ""
+
+    def on_committed_turn(self, envelope: dict[str, Any]) -> dict[str, Any] | None:
+        """Consume one confirmed committed turn as exactly one candidate write.
+
+        The host emits this only after the exact user/assistant pair is durably
+        committed and the final delivery is confirmed. Nothing leaves the host
+        except a digest-bound turn id, the capture digests, and the extracted
+        fact; a refusal writes nothing. Replays keyed by ``replay_id`` are
+        idempotent for this provider instance, and a changed payload under the
+        same replay id is refused.
+        """
+        try:
+            if not isinstance(envelope, dict) or envelope.get("schema") != "hermes.committed_turn.v1":
+                return None
+            replay_id = envelope.get("replay_id")
+            if type(replay_id) is not str or not replay_id.strip():
+                return None
+            writer = self._committed_writer()
+            profile = self._committed_profile()
+            if writer is None or not profile or envelope.get("profile") != profile:
+                return None
+            if type(envelope.get("generation")) is not int \
+                    or envelope["generation"] != self._capture_generation:
+                return None
+            encoded = envelope.get("input_b64")
+            if type(encoded) is not str:
+                return None
+            try:
+                raw = base64.b64decode(encoded, validate=True)
+                text = raw.decode("utf-8")
+            except (ValueError, UnicodeDecodeError):
+                return None
+            digest = hashlib.sha256(raw).hexdigest()
+            if envelope.get("input_sha256") != digest:
+                return None
+            assistant = envelope.get("assistant_text")
+            if type(assistant) is not str \
+                    or envelope.get("assistant_sha256") != _gateway_text_digest(assistant):
+                return None
+            user_id, assistant_id = envelope.get("user_row_id"), envelope.get("assistant_row_id")
+            if (type(user_id) is not int or type(assistant_id) is not int
+                    or user_id <= 0 or assistant_id <= 0 or user_id == assistant_id):
+                return None
+            request_id = envelope.get("request_id")
+            if type(request_id) is not str or not request_id.strip():
+                return None
+            if envelope.get("surface") not in {"gateway", "cli"}:
+                return None
+            delivery = envelope.get("delivery")
+            if not isinstance(delivery, dict) or delivery.get("confirmed") is not True:
+                return None
+            if not text[:len(_CAPTURE_PREFIX)].lower() == _CAPTURE_PREFIX:
+                return None
+            fact = text[len(_CAPTURE_PREFIX):].strip()
+            if not fact or len(fact) > _MAX_FACT_CHARS or _contains_sensitive_text(text):
+                return None
+
+            fingerprint = (digest, assistant, user_id, assistant_id)
+            key = (profile, replay_id)
+            previous = self._committed_confirmed.get(key)
+            if previous is not None:
+                return ({"accepted": True, "replay_id": replay_id}
+                        if previous == fingerprint else None)
+
+            generation = self._capture_generation
+            policy = writer("capture_consent_inspect", {})
+            if (not isinstance(policy, dict) or policy.get("policy_version") != "capture-consent-v1"
+                    or policy.get("explicit") is not True or policy.get("state") != "active"
+                    or policy.get("retention") != "durable" or policy.get("denied_categories") != []):
+                return None
+            expected_owner = getattr(self, "_owner_actor", None)
+            expected_namespace = getattr(self, "_namespace", None)
+            expected_workspace = getattr(self, "_workspace", None)
+            if expected_owner and policy.get("actor") != expected_owner:
+                return None
+            if expected_namespace and policy.get("namespace") != expected_namespace:
+                return None
+            if expected_workspace and policy.get("workspace") != expected_workspace:
+                return None
+            actor, version = policy.get("actor"), policy.get("version")
+            if (not isinstance(actor, str) or not actor.strip() or type(version) is not int
+                    or not 1 <= version <= 500):
+                return None
+
+            turn_digest = hashlib.sha256(raw + b"\x00" + assistant.encode("utf-8")).hexdigest()
+            result = writer("candidate_capture_automatic", {
+                "turn_id": "hermes-committed-turn-sha256:" + turn_digest,
+                "content": "hermes-committed-turn-sha256:" + digest,
+                "facts": [fact], "request_id": "hermes-committed-turn:" + replay_id,
+                "expected_consent_actor": actor, "expected_consent_version": version,
+            })
+            if not GatewayTurnCapture._candidates(result):
+                return None
+            if generation != self._capture_generation:
+                return None
+            self._committed_confirmed[key] = fingerprint
+            return {"accepted": True, "replay_id": replay_id}
+        except Exception as exc:  # An unverified write is never reported as success.
+            log.debug("Palimpsest committed-turn capture unavailable (%s)", type(exc).__name__)
+            return None
 
     def sync_turn(self, user_content: str, assistant_content: str, *, session_id: str = "",
                   messages: list[dict[str, Any]] | None = None,

@@ -722,13 +722,13 @@ principal-bound source binding, or the confirmed gateway capture consumer
 conditional Hermes document tools. A registration that is neither typed nor
 declared raw-only fails the suite.
 
-### First missing upstream Hermes capture contract
+### Hermes capture contracts
 
 The repository-side gateway consumer exists (`GatewayTurnCapture` in
 `integrations/hermes/authority.py`, default off per profile) and refuses
 malformed or unconsented completions. It cannot be invoked through the pinned
-Hermes host because the host has no receipt-bearing committed-turn hook. Exact
-source evidence at Hermes `a428f5344f777ccafe389c79d5b09384abef1437`:
+Hermes host because that host base has no receipt-bearing committed-turn hook.
+Exact source evidence at Hermes `a428f5344f777ccafe389c79d5b09384abef1437`:
 
 | Host path | Observed contract |
 | --- | --- |
@@ -737,12 +737,30 @@ source evidence at Hermes `a428f5344f777ccafe389c79d5b09384abef1437`:
 | `gateway/run_inbound_hooks.py:63` | `post_gateway_admission` is offered once at ingress, before the turn commits |
 | `gateway/stream_consumer_transport.py:494-525` | Telegram `_first_send` treats transport success as completion and never checks a capture receipt |
 
-The required upstream addition is a committed-turn hook that returns a durable
-receipt binding the exact original user input, profile/scope/admission, the full
-accepted assistant completion, idempotent replay identity, and
-revocation/generation fencing, with final delivery gated on that receipt. Until
-then, automatic Hermes capture is an open AC4 facet and this page does not claim
-capture parity.
+The provider now consumes the additive host contract that closes that gap
+(`hermes.committed_turn.v1`, implemented in the Hermes tree at
+`9903903a6c903ec9bdf55aa035513e714d2e9b5e`). `PalimpsestProvider` declares
+`committed_turn_capture_api_version = 1` and implements
+`on_committed_turn(envelope)`. The host emits only after the exact
+user/assistant pair is durably committed and the final delivery is confirmed;
+the provider revalidates the schema version, the exact input bytes against
+`input_sha256`, the assistant digest, two distinct row ids, the profile, the
+registration generation, the request identity, the surface and
+`delivery.confirmed`. On success it reads `capture_consent_inspect` with the
+profile's own write credential and writes exactly one
+`candidate_capture_automatic` candidate whose content is a digest-bound turn id
+and whose only fact is the extracted `remember that …` statement — never the
+turn text, the assistant reply, a locator or a credential. Replays keyed by
+`replay_id` are idempotent within the provider instance, a changed payload under
+the same replay id is refused, and a stale generation or unverified write is
+reported as refused, not success. A host that predates the contract simply never
+calls the callback, so older hosts are unaffected.
+
+Surfaces the host contract does not cover remain explicit: TUI capture has no
+display-ack receipt, restart replay of a settled admission emits no capture,
+and decorated/footer deliveries are refused rather than guessed. Capture is
+still off unless the scoped writer holds an explicit current consent grant.
+
 
 ### Exact audit revision metadata
 
