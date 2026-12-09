@@ -715,10 +715,10 @@ class CrossClusterSnapshotTests(unittest.TestCase):
                     }},
                 })
                 _assert_nested_revision_hit(self, nested_hits, restored.backend.index, ident, revision)
-        for when, query, revision in (
-            (start, 'Copper Orchid charter', original),
-            (first_edit, 'Steel Otter archive', middle),
-            (second_edit, 'Golden Orchid charter', acknowledged),
+        for when, query, revision, valid_from, valid_to in (
+            (start, 'Copper Orchid charter', original, start, first_edit),
+            (first_edit, 'Steel Otter archive', middle, first_edit, second_edit),
+            (second_edit, 'Golden Orchid charter', acknowledged, second_edit, None),
         ):
             with self.subTest(as_of=when):
                 # The middle revision has a different vector from the tip and
@@ -726,10 +726,19 @@ class CrossClusterSnapshotTests(unittest.TestCase):
                 self.assertEqual(restored.search(query, as_of=when), [{
                     **revision, 'embedding_score': 1.0, 'score': 1.0,
                     'retrieval_method': 'opensearch-temporal-revision-vector-v1',
+                    't_valid': valid_from, 't_invalid': valid_to,
                 }])
-        self.assertEqual(restored.search('Steel Otter archive', overlap_start=first_edit,
-                                         overlap_end=second_edit),
-                         restored.search('Steel Otter archive', as_of=first_edit))
+        overlap = restored.search('Steel Otter archive', overlap_start=first_edit,
+                                  overlap_end=second_edit)
+        self.assertEqual(overlap, [{
+            **middle, 'embedding_score': 1.0, 'score': 1.0,
+            'retrieval_method': 'opensearch-temporal-revision-vector-v1',
+            't_valid': first_edit, 't_invalid': second_edit,
+            'temporal_filter': {
+                'overlap_start': first_edit, 'overlap_end': second_edit,
+                'bounds': '[start,end)', 'evidence_policy': 'independent_fact',
+            },
+        }])
         self.assertEqual(restored.search('Steel Otter archive', as_of=second_edit), [])
         for unavailable, query in ((forgotten, 'Forgotten Orchid ledger'), (expired, 'Expired Orchid ledger')):
             with self.subTest(query=query):

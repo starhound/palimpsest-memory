@@ -281,7 +281,8 @@ class OpenSearchSnapshotRestoreTests(unittest.TestCase):
         ])
         history_keys = ('revision', 'content', 'source', 'category', 'updated_at')
         self.assertEqual(restored.inspect(ident), {
-            **tip, 'history': [{key: original[key] for key in history_keys}],
+            **tip, 'conflict_status': None, 'conflict_group': None,
+            'history': [{key: original[key] for key in history_keys}],
         })
         self.assertEqual(restored.correct(ident, 'Steel Otter charter', 'fixture:corrected', 1, **correction), tip)
         self.assertEqual({key: actual[forgotten][key] for key in ('state', 'revision')},
