@@ -88,6 +88,7 @@ class OpenSearchRelationshipMcpTests(unittest.TestCase):
             schema = next(item['inputSchema'] for item in rpc('tools/list', {})['tools'] if item['name'] == tool)
             self.assertEqual(set(schema['properties']), {
                 'query', 'limit', 'prefetch', 'as_of', 'overlap_start', 'overlap_end',
+                'include_evidence_references',
             })
             self.assertIs(schema['additionalProperties'], False)
 
