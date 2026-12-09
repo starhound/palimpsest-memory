@@ -1131,7 +1131,7 @@ Consult deployed MCP discovery for tool names and JSON schemas. Required fields 
 - Permission: `read`; mutating: **false**.
 - Principal required: **true**; request replay contract: **false**.
 - Required arguments: `query`.
-- Optional arguments: `as_of`, `diversity_policy`, `expansion_policy`, `limit`, `normalization_policy`, `overlap_end`, `overlap_start`, `prefetch`, `relationship_policy`, `resolve`, `subject_id`, `typo_policy`.
+- Optional arguments: `as_of`, `diversity_policy`, `expansion_policy`, `include_evidence_references`, `limit`, `normalization_policy`, `overlap_end`, `overlap_start`, `prefetch`, `relationship_policy`, `resolve`, `subject_id`, `typo_policy`.
 
 ## `search_page`
 

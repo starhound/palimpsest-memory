@@ -375,6 +375,24 @@ class OpenSearchProvenanceService:
                  for edge in graph["edges"]]
         return {"edges": edges, "truncated": graph["truncated"]}
 
+    def recall_temporal_evidence_references(self, authority, rows: list[dict[str, Any]], *,
+                                            as_of=None, overlap_start=None, overlap_end=None) -> dict[str, Any]:
+        """Policy-gated evidence references for already-recalled retained revisions.
+
+        Visibility policy ``already-recalled-revision-v1``: a caller may learn that a
+        reference exists for a revision it already recalled at this selector, in this
+        scope and with this read credential. No body, source locator, provenance
+        payload, verdict text, or body digest is ever returned; ``bodies`` is False
+        so a reader cannot mistake this for a body-read grant. Rejected, closed,
+        stale, expired or revision-mismatched evidence yields no edge, and discovery
+        overflow fails closed with no edges plus ``truncated`` so absence never
+        implies there is no evidence. Not a cross-record snapshot.
+        """
+        projection = self._recall_temporal_references(authority, rows, as_of=as_of,
+                                                      overlap_start=overlap_start, overlap_end=overlap_end)
+        return {'version': 'opensearch-temporal-evidence-references-v1',
+                'policy': 'already-recalled-revision-v1', 'bodies': False, **projection}
+
     def _scoped_id_pages(self, after: str | None = None, *, exact: bool = False):
         self.aggregates.verify()
         cursor = after

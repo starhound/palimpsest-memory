@@ -387,6 +387,38 @@ class Service:
                 response['retrieval_reason_trace'] = trace_summary
         return response
 
+    def _attach_evidence_references(self, response):
+        """Attach reference-only evidence IDs for revisions the caller already recalled.
+
+        Policy ``already-recalled-revision-v1``: visibility is bounded by the recall
+        that produced these rows, and each reference is the attested exact revision
+        binding. Bodies, sources and provenance payloads never leave the store.
+        Discovery that exceeds its fixed budget returns no references at all rather
+        than a partial set; SQLite cannot distinguish that from "no evidence".
+        """
+        edges = []
+        improvements = self.improvements
+        if improvements is None:
+            raise ValueError('evidence references require the improvements extension')
+        for row in response.get('results') or []:
+            ident, content = row.get('id'), row.get('content')
+            if not isinstance(ident, str) or not isinstance(content, str):
+                continue
+            digest = hashlib.sha256(content.encode('utf-8')).hexdigest()
+            for evidence_id, relation in improvements._discover_revision_evidence(
+                    ident, content_sha256=digest):
+                edges.append({'record': {'id': ident, 'content_sha256': digest},
+                              'evidence': {'id': evidence_id, 'relation': relation}})
+        response['temporal_evidence_references'] = {
+            'version': 'sqlite-temporal-evidence-references-v1',
+            'policy': 'already-recalled-revision-v1', 'bodies': False,
+            'edges': edges, 'truncated': False}
+        return response
+
+    def _search_hybrid_response(self, results, args, references):
+        response = self._retrieval_response(results, as_of=args.get('as_of'))
+        return self._attach_evidence_references(response) if references else response
+
     def _idempotent(self, operation, args, fn):
         request_id = args.get("request_id")
         if not request_id:
@@ -810,16 +842,31 @@ class Service:
             return search_page(self.store, **args, principal=principal)
         if operation == "trace_status":
             return self.tracer.status() if self.tracer else {"enabled": False, "redacted_default": True, "content_free": True, "external_exporter": None}
+        references = None
+        if operation == 'search_hybrid' and 'include_evidence_references' in args:
+            args = dict(args)
+            references = args.pop('include_evidence_references')
+            if type(references) is not bool:
+                raise ValueError('include_evidence_references must be a boolean')
+            if references:
+                if all(args.get(bound) is None for bound in ('as_of', 'overlap_start', 'overlap_end')):
+                    raise ValueError('include_evidence_references requires as_of, overlap_start or overlap_end')
+                if any(args.get(policy) is not None for policy in (
+                        'relationship_policy', 'typo_policy', 'expansion_policy',
+                        'normalization_policy', 'diversity_policy', 'subject_id')):
+                    raise ValueError('include_evidence_references is temporal-only')
+                if self.improvements is None:
+                    raise ValueError('include_evidence_references requires the improvements extension')
         if operation == "search_hybrid" and (args.get("expansion_policy") is not None or args.get("typo_policy") is not None or args.get("normalization_policy") is not None or args.get("diversity_policy") is not None or args.get("relationship_policy") is not None or args.get("overlap_start") is not None or args.get("overlap_end") is not None or args.get("subject_id") is not None):
             # Optional engines have no interval/relationship-policy contract.
             # Never widen candidates through a backend ignoring these bounds.
             results = self.store.search_hybrid(**dict(args, principal=principal))
-            return self._retrieval_response(results, as_of=args.get("as_of"))
+            return self._search_hybrid_response(results, args, references)
         if operation == "search_hybrid" and self.research is not None:
             results = self.research.configured_hybrid_search(
                 args["query"], args.get("limit", 5), principal=principal,
                 prefetch=args.get("prefetch", False), as_of=args.get("as_of"))
-            return self._retrieval_response(results, as_of=args.get("as_of"))
+            return self._search_hybrid_response(results, args, references)
         if operation == 'candidate_propose_batch':
             from .candidate_capture import propose_candidates
             return propose_candidates(self.store, **args, principal=principal)
@@ -941,5 +988,7 @@ class Service:
             args = dict(args, **{spec.principal_arg: principal})
         result = getattr(owner, spec.handler)(**args)
         if spec.result_key == 'retrieval':
+            if operation == 'search_hybrid':
+                return self._search_hybrid_response(result, args, references)
             return self._retrieval_response(result, as_of=args.get('as_of'))
         return {spec.result_key: result} if spec.result_key else result

@@ -228,6 +228,47 @@ class AuthorityClientTests(unittest.TestCase):
                 self.assertEqual([operation for _, _, operation in calls], expected_calls)
                 self.assertTrue(all(token == 'Bearer ' + 'r' * 32 for _, token, _ in calls))
 
+    def test_search_hybrid_temporal_evidence_references_require_confirmation(self):
+        as_of = '2026-01-01T00:00:00Z'
+        ordinary = {'results': [], 'retrieval_status': 'insufficient_evidence',
+                    'abstention_reason': 'no_eligible_evidence',
+                    'retrieval_metadata_version': 'opensearch-authority-v1', 'as_of': as_of}
+        references = {'version': 'opensearch-temporal-evidence-references-v1',
+                      'policy': 'already-recalled-revision-v1', 'bodies': False,
+                      'edges': [{'record': {'id': 'mem-1', 'revision': 1, 'content_sha256': 'a' * 64},
+                                 'evidence': {'id': 'ev-1', 'revision': 1}}],
+                      'truncated': False}
+        for block, accepted in (
+            (dict(ordinary, temporal_evidence_references=references), True),
+            (ordinary, False),
+            (dict(ordinary, temporal_evidence_references={**references, 'bodies': True}), False),
+            (dict(ordinary, temporal_evidence_references={**references, 'policy': 'other'}), False),
+            (dict(ordinary, temporal_evidence_references={**references, 'truncated': 'no'}), False),
+            (dict(ordinary, temporal_evidence_references={**references,
+                                                          'edges': [{'evidence': {'id': 'ev-1'}}]}), False),
+            (dict(ordinary, temporal_evidence_references={**references,
+                                                          'edges': [{'record': {'id': 'x'}, 'evidence': {}}]}), False),
+        ):
+            with (self.subTest(block=block, accepted=accepted),
+                  authority_fixture(tool_result={'structuredContent': block}) as (url, calls)):
+                client = self.client(url)
+                if accepted:
+                    self.assertEqual(client.search_hybrid(
+                        'Cedar', as_of=block.get('as_of', as_of), include_evidence_references=True), block)
+                else:
+                    with self.assertRaises(AuthorityClientError):
+                        client.search_hybrid('Cedar', as_of=as_of, include_evidence_references=True)
+                self.assertEqual([operation for _, _, operation in calls], ['memory_search_hybrid'])
+
+        with authority_fixture(tool_result={'structuredContent': ordinary}) as (url, calls):
+            client = self.client(url)
+            self.assertEqual(client.search_hybrid('Cedar', as_of=as_of), ordinary)
+            with self.assertRaises(AuthorityClientError):
+                client.search_hybrid('Cedar', include_evidence_references=True)
+            with self.assertRaises(AuthorityClientError):
+                client.search_hybrid('Cedar', as_of=as_of, include_evidence_references='yes')
+            self.assertEqual([operation for _, _, operation in calls], ['memory_search_hybrid'])
+
     def client(self, url, write: str | None = 'w' * 32):
         return AuthorityClient(url, 'agent/default', 'profile', 'r' * 32, write, timeout=2)
 

@@ -175,7 +175,9 @@ EXCLUDED_ARGUMENTS = {
     'memory_search_hybrid': {
         'resolve': 'not accepted by the existing MCP hybrid wrapper',
         'diversity_policy': 'opt-in extension not exposed by this provider',
-        'normalization_policy': 'opt-in extension not exposed by this provider'},
+        'normalization_policy': 'opt-in extension not exposed by this provider',
+        'include_evidence_references': 'temporal evidence references are an explicit client/agent '
+                                       'surface, not a model-callable capability'},
     'memory_remember': {
         'owner_agent': 'server-derived authenticated owner',
         'owner_deployment': 'server-derived authenticated owner',

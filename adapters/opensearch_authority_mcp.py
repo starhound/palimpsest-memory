@@ -369,6 +369,8 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
         if attribution_service is not None:
             status['attribution_point_in_time'] = True
             status['attribution_interval'] = True
+        if provenance_service is not None:
+            status['temporal_evidence_references'] = True
         return status
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
@@ -382,11 +384,22 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
         return await run(usage.report)
 
     async def search_hybrid(query, limit, prefetch, as_of, overlap_start, overlap_end, *,
-                            relationship_policy=None, typo_policy=None):
+                            relationship_policy=None, typo_policy=None,
+                            include_evidence_references=False):
         if not 1 <= limit <= 20:
             raise ToolError('limit must be 1 through 20')
         if prefetch:
             limit = min(8, limit)
+        if type(include_evidence_references) is not bool:
+            raise ToolError('include_evidence_references must be a boolean')
+        if include_evidence_references:
+            if as_of is None and overlap_start is None and overlap_end is None:
+                raise ToolError('include_evidence_references requires as_of, overlap_start or overlap_end')
+            if relationship_policy is not None or typo_policy is not None:
+                raise ToolError('include_evidence_references is temporal-only; omit relationship_policy '
+                                'and typo_policy')
+            if provenance_service is None:
+                raise ToolError('include_evidence_references requires source provenance')
         if relationship_policy is not None and any(bound is not None for bound in (as_of, overlap_start, overlap_end)):
             raise ToolError('relationship_policy is current-only; omit as_of, overlap_start and overlap_end')
         if typo_policy is not None and (relationship_policy is not None or any(
@@ -421,6 +434,10 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
                         'retrieval_metadata_version': 'opensearch-authority-v1', 'as_of': as_of}
             if provenance_service is not None and as_of is None and overlap_start is None and overlap_end is None:
                 response['source_provenance'] = provenance_service.recall_graph(store, rows)
+            service = provenance_service if include_evidence_references else None
+            if service is not None:
+                response['temporal_evidence_references'] = service.recall_temporal_evidence_references(
+                    store, rows, as_of=as_of, overlap_start=overlap_start, overlap_end=overlap_end)
             return response
 
         return await run(recall, operation='prefetch' if prefetch else 'search')
@@ -432,15 +449,18 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
                                            as_of: str | None = None, overlap_start: str | None = None,
                                            overlap_end: str | None = None,
                                            relationship_policy: dict[str, Any] | None = None,
-                                           typo_policy: dict[str, Any] | None = None) -> dict:
+                                           typo_policy: dict[str, Any] | None = None,
+                                           include_evidence_references: StrictBool = False) -> dict:
                 return await search_hybrid(query, limit, prefetch, as_of, overlap_start, overlap_end,
-                                           relationship_policy=relationship_policy, typo_policy=typo_policy)
+                                           relationship_policy=relationship_policy, typo_policy=typo_policy,
+                                           include_evidence_references=include_evidence_references)
             return
         @server.tool(annotations=ToolAnnotations.model_validate({'readOnlyHint': True}))
         async def memory_search_hybrid(query: str, limit: StrictInt = 5, prefetch: bool = False,
                                        as_of: str | None = None, overlap_start: str | None = None,
                                        overlap_end: str | None = None,
-                                       relationship_policy: dict[str, Any] | None = None) -> dict:
+                                       relationship_policy: dict[str, Any] | None = None,
+                                       include_evidence_references: StrictBool = False) -> dict:
             """Recall memories; ordinary current recall includes evidence references if configured.
 
             Use relationship_policy={} for bounded current-only lexical chains, not predicate proof.
@@ -448,17 +468,20 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
             Do not combine with as_of or overlap bounds. Chains contain ordered ID/revision selectors.
             """
             return await search_hybrid(query, limit, prefetch, as_of, overlap_start, overlap_end,
-                                       relationship_policy=relationship_policy)
+                                       relationship_policy=relationship_policy,
+                                       include_evidence_references=include_evidence_references)
 
     def register_typo_search():
         @server.tool(annotations=ToolAnnotations.model_validate({'readOnlyHint': True}))
         async def memory_search_hybrid(query: str, limit: StrictInt = 5, prefetch: bool = False,
                                        as_of: str | None = None, overlap_start: str | None = None,
                                        overlap_end: str | None = None,
-                                       typo_policy: dict[str, Any] | None = None) -> dict:
+                                       typo_policy: dict[str, Any] | None = None,
+                                       include_evidence_references: StrictBool = False) -> dict:
             """Recall current OpenSearch results with an explicit bounded typo fallback policy."""
             return await search_hybrid(query, limit, prefetch, as_of, overlap_start, overlap_end,
-                                       typo_policy=typo_policy)
+                                       typo_policy=typo_policy,
+                                       include_evidence_references=include_evidence_references)
 
     if enable_relationship_recall and enable_native_typo_recall:
         register_relationship_search()
@@ -470,9 +493,11 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
         @server.tool(annotations=ToolAnnotations.model_validate({'readOnlyHint': True}))
         async def memory_search_hybrid(query: str, limit: StrictInt = 5, prefetch: bool = False,
                                        as_of: str | None = None, overlap_start: str | None = None,
-                                       overlap_end: str | None = None) -> dict:
+                                       overlap_end: str | None = None,
+                                       include_evidence_references: StrictBool = False) -> dict:
             """Recall memories; current recall includes evidence references if configured."""
-            return await search_hybrid(query, limit, prefetch, as_of, overlap_start, overlap_end)
+            return await search_hybrid(query, limit, prefetch, as_of, overlap_start, overlap_end,
+                                       include_evidence_references=include_evidence_references)
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
     async def memory_browse(limit: StrictInt = 20, offset: StrictInt = 0) -> dict:

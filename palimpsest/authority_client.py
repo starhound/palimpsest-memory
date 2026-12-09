@@ -633,12 +633,43 @@ class AuthorityClient:
 
     def search_hybrid(self, query: str, *, limit: int = 5, prefetch: bool = False,
                       as_of: str | None = None, overlap_start: str | None = None,
-                      overlap_end: str | None = None) -> dict:
-        """Search current, point-in-time, or half-open interval authority evidence."""
-        return self.call('memory_search_hybrid', {
+                      overlap_end: str | None = None,
+                      include_evidence_references: bool = False) -> dict:
+        """Search current, point-in-time, or half-open interval authority evidence.
+
+        ``include_evidence_references`` is a default-off temporal grant: it returns
+        reference IDs for evidence bound to a revision this caller already recalled.
+        Bodies remain behind the exact-current ``memory_evidence_read`` surface.
+        """
+        if type(include_evidence_references) is not bool:
+            raise AuthorityClientError('include_evidence_references must be a boolean.')
+        arguments = {
             'query': query, 'limit': limit, 'prefetch': prefetch, 'as_of': as_of,
             'overlap_start': overlap_start, 'overlap_end': overlap_end,
-        })
+        }
+        if not include_evidence_references:
+            return self.call('memory_search_hybrid', arguments)
+        if as_of is None and overlap_start is None and overlap_end is None:
+            raise AuthorityClientError(
+                'include_evidence_references requires a temporal selector.')
+        arguments['include_evidence_references'] = True
+        result = self.call('memory_search_hybrid', arguments)
+        references = result.get('temporal_evidence_references') if isinstance(result, dict) else None
+        if (not isinstance(references, dict) or references.get('bodies') is not False
+                or references.get('policy') != 'already-recalled-revision-v1'
+                or type(references.get('truncated')) is not bool
+                or not isinstance(references.get('edges'), list)
+                or any(not isinstance(edge, dict)
+                       or set(edge) != {'record', 'evidence'}
+                       or not isinstance(edge['record'], dict) or not isinstance(edge['evidence'], dict)
+                       or not isinstance(edge['evidence'].get('id'), str)
+                       or type(edge['evidence'].get('revision')) is not int
+                       or not isinstance(edge['record'].get('id'), str)
+                       or type(edge['record'].get('revision')) is not int
+                       or not isinstance(edge['record'].get('content_sha256'), str)
+                       for edge in references.get('edges', []))):
+            raise AuthorityClientError('Authority returned invalid temporal evidence references.')
+        return cast(dict, result)
 
     def search_relationships(self, query: str, *, limit: int = 5, prefetch: bool = False,
                              policy: RelationshipRecallPolicy | None = None) -> RelationshipRecallResult:

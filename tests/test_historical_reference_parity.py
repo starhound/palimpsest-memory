@@ -50,6 +50,43 @@ class HistoricalReferenceParity(unittest.TestCase):
         return (self.evidence._discover_revision_evidence(local['id'], content_sha256=digest),
                 self.provenance._recall_temporal_graph(self.native, [native], as_of=as_of))
 
+    def test_public_flag_exposes_matching_reference_ids_without_bodies(self):
+        from palimpsest.service import Service
+
+        service = Service(self.local)
+        arguments = {'query': 'Synthetic copper orchid', 'as_of': self.first,
+                     'include_evidence_references': True}
+        response = service.dispatch('search_hybrid', arguments)
+        self.assertEqual([row['id'] for row in response['results']], [self.old['id']])
+        references = response['temporal_evidence_references']
+        self.assertEqual(references['version'], 'sqlite-temporal-evidence-references-v1')
+        self.assertEqual(references['policy'], 'already-recalled-revision-v1')
+        self.assertIs(references['bodies'], False)
+        self.assertFalse(references['truncated'])
+        self.assertEqual([(edge['evidence']['id'], edge['evidence']['relation'])
+                          for edge in references['edges']], [(self.local_ref, 'supports')])
+        self.assertEqual({edge['record']['id'] for edge in references['edges']}, {self.old['id']})
+        self.assertEqual({edge['record']['content_sha256'] for edge in references['edges']},
+                         {self.digest})
+        for private in (self.evidence_body, 'provenance_json', 'fixture'):
+            self.assertNotIn(private, repr(references))
+
+        self.assertNotIn('temporal_evidence_references', service.dispatch(
+            'search_hybrid', {'query': 'Synthetic copper orchid', 'as_of': self.first}))
+        for refused in ({'include_evidence_references': True},
+                        {'include_evidence_references': True, 'as_of': self.first,
+                         'typo_policy': {'version': 'typo-fallback-v1', 'terms': ['orchid']}}):
+            with self.subTest(refused=refused), self.assertRaises(ValueError):
+                service.dispatch('search_hybrid', {'query': 'Synthetic copper orchid', **refused})
+
+        ResearchLayer(self.local).set_retention(self.old['id'], self.expiry)
+        with patch.object(self.local, '_now', return_value='2098-12-31T23:59:59Z'):
+            self.assertEqual(len(service.dispatch('search_hybrid', arguments)
+                                 ['temporal_evidence_references']['edges']), 1)
+        with patch.object(self.local, '_now', return_value=self.expiry):
+            self.assertEqual(service.dispatch('search_hybrid', arguments)
+                             ['temporal_evidence_references']['edges'], [])
+
     def test_same_digest_is_not_a_substitute_for_revision_identity(self):
         for row, version, source in ((self.native_old, 1, 'fixture'), (self.native_new, 2, 'corrected')):
             with self.subTest(version=version):

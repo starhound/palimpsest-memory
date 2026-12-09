@@ -405,7 +405,7 @@ not an OpenSearch `DELETE`.
 | Tool | Role | Important bounds and behavior |
 | --- | --- | --- |
 | `memory_health` | read | Verifies mapping, model, scope and cluster/index identity |
-| `memory_search_hybrid` | read | `limit` 1–20; `prefetch` caps at 8. Current recall excludes exact `source=canary` during candidate collection and readback. Point and interval recall check the source of the exact selected revision, not the current tip. Prefetch restricts eligible categories in both modes. These recall rules do not change direct inspection or retention. Query ≤ 4096 characters; ordinary current queries over 1024 characters use up to five bounded chunks; abstains when nothing is eligible. Point and interval rows state the retained interval that admitted them as `t_valid`/`t_invalid`, and interval rows add `temporal_filter` (`overlap_start`, `overlap_end`, `bounds: "[start,end)"`, `evidence_policy: "independent_fact"`). SQLite also echoes its retention-evaluation instant there; the authority omits that clock so an identical read stays byte-identical |
+| `memory_search_hybrid` | read | `limit` 1–20; `prefetch` caps at 8. Current recall excludes exact `source=canary` during candidate collection and readback. Point and interval recall check the source of the exact selected revision, not the current tip. Prefetch restricts eligible categories in both modes. These recall rules do not change direct inspection or retention. Query ≤ 4096 characters; ordinary current queries over 1024 characters use up to five bounded chunks; abstains when nothing is eligible. Point and interval rows state the retained interval that admitted them as `t_valid`/`t_invalid`, and interval rows add `temporal_filter` (`overlap_start`, `overlap_end`, `bounds: "[start,end)"`, `evidence_policy: "independent_fact"`). SQLite also echoes its retention-evaluation instant there; the authority omits that clock so an identical read stays byte-identical. `include_evidence_references: true` with a temporal selector adds a reference-only `temporal_evidence_references` block (policy `already-recalled-revision-v1`, `bodies: false`); bodies never leave the exact-current `memory_evidence_read` surface |
 | `memory_usage` | read | Content-free counters for recall, searches, reads and writes; rolling hour/day and since restart. |
 | `memory_browse` | read | `limit` 1–25; `offset` 0–1000; newest-first active records only |
 | `memory_inspect` | read | Returns the current active revision; a forgotten record refuses |
@@ -890,15 +890,41 @@ the withheld claim with its `conflict_status`. Both claims are written with
 their own conditional update: this is not a cross-document transaction, and a
 concurrent correction refuses the resolution instead of guessing.
 
-Point and interval selectors choose memory revisions; they do not authorize
-returning evidence IDs for those revisions. Native MCP deliberately attaches
-`source_provenance` only for current recall in `adapters/opensearch_authority_mcp.py`.
-The internal `OpenSearchProvenance._recall_temporal_graph`
-checks exact revision and content digest against retained memory and checks
-present-day evidence status. It does not establish which callers may learn
-that an evidence reference exists. The MCP regression
-`test_mcp_withholds_exact_retained_evidence_without_visibility_policy` covers
-both point and interval recall, even when the internal join finds an exact match.
+Point and interval selectors choose memory revisions. Passing
+`include_evidence_references: true` alongside `as_of`, `overlap_start` or
+`overlap_end` additionally returns reference-only evidence IDs for those exact
+revisions; omitting the flag keeps temporal recall without any evidence
+references, and current recall keeps `source_provenance`. The MCP regression
+`test_mcp_withholds_exact_retained_evidence_without_visibility_policy` still
+pins the default-off shape for both point and interval recall.
+
+The visibility policy is `already-recalled-revision-v1`: a caller may learn that
+a reference exists only for a revision it already recalled at that selector,
+under its own scope and read credential. It is not a new credential role and it
+is not a body-read grant. Each edge carries the bound
+`record.id`/`record.revision`/`record.content_sha256` and the
+`evidence.id`/`evidence.revision`. Bodies, sources, provenance payloads, review
+verdict text and body digests never appear; bodies stay behind the exact-current
+`memory_evidence_read`. The join behind it
+(`OpenSearchProvenance._recall_temporal_graph`) validates retained revision
+identity, present-day evidence status, review rejection, staleness and the exact
+source binding. Rejected, closed, stale, expired or revision-mismatched evidence
+yields no edge. Candidate overflow fails closed: no edges for that page plus
+`truncated: true`, so an empty list never proves there is no evidence. The
+response is not a cross-record snapshot, and the flag is refused with
+`relationship_policy`, `typo_policy`, `expansion_policy`, `normalization_policy`,
+`diversity_policy` or `subject_id`.
+
+SQLite accepts the same default-off `include_evidence_references` flag on
+`search_hybrid` and returns `evidence.id` plus `evidence.relation` for rows the
+caller already recalled, reusing the attested exact-revision lookup. SQLite
+stores ID-only evidence links; only links attested at write time to an exact
+revision can be surfaced, and a legacy ID-only link is never attributed to a past
+revision by inference. Because SQLite's discovery budget returns no references
+instead of a partial set, an over-budget lookup is indistinguishable from "no
+evidence" there; the native path reports that case as `truncated`. SQLite also has
+no evidence review status, so `review_status` is a declared native-only field
+rather than a faked parity value.
 
 SQLite's public evidence append still stores ID-only links.
 `contracts/operations.py` accepts temporal selectors for recall but only

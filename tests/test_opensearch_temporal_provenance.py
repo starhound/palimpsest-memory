@@ -124,12 +124,69 @@ class TemporalJoinChecks(RetrievalContract):
                     with self.subTest(mode=mode), self.assertRaisesRegex(RuntimeError, 'invalid evidence readback'):
                         project()
 
+    def check_flagged_temporal_recall_returns_reference_only_edges(self):
+        old = self.authority.remember('Copper Orchid is a synthetic project.', 'fixture',
+                                      t_valid=self.first)
+        self.append('old-ref', row=old)
+        self.correct(old)
+        response = self.search(as_of=self.first, include_evidence_references=True)
+        self.assertEqual([(row['id'], row['revision']) for row in response['results']],
+                         [(old['id'], 1)])
+        references = response['temporal_evidence_references']
+        self.assertEqual(references['version'], 'opensearch-temporal-evidence-references-v1')
+        self.assertEqual(references['policy'], 'already-recalled-revision-v1')
+        self.assertIs(references['bodies'], False)
+        self.assertFalse(references['truncated'])
+        self.assertEqual(references['edges'], [{'record': {'id': old['id'], 'revision': 1,
+                                                           'content_sha256': self.source_hash(old)},
+                                                'evidence': {'id': 'old-ref', 'revision': 1}}])
+        for private in ('private evidence body', 'private://locator', 'approved'):
+            self.assertNotIn(private, repr(response))
+
+        interval = self.search(overlap_end=self.boundary, include_evidence_references=True)
+        self.assertEqual(interval['temporal_evidence_references']['edges'], references['edges'])
+
+        self.provenance.review('old-ref', decision='rejected', request_id='reject-temporal',
+                               actor='reviewer-1')
+        self.assertEqual(self.search(as_of=self.first, include_evidence_references=True)
+                         ['temporal_evidence_references']['edges'], [])
+        self.assertNotIn('temporal_evidence_references', self.search(as_of=self.first))
+
+    def check_flagged_references_refuse_untemporal_and_policy_combinations(self):
+        from starlette.testclient import TestClient
+
+        from adapters.opensearch_authority_mcp import AuthorityCredentials, create_authority_app
+
+        app = create_authority_app(self.authority, AuthorityCredentials(self.reader, self.writer, 'workspace'),
+                                   provenance_service=self.provenance, enable_relationship_recall=True,
+                                   enable_native_typo_recall=True)
+        with TestClient(app, base_url='http://127.0.0.1:15302', client=('127.0.0.1', 12345)) as client:
+            def refused(arguments):
+                response = client.post('/mcp', headers={
+                    'Accept': 'application/json, text/event-stream',
+                    'Authorization': 'Bearer ' + self.reader},
+                    json={'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call',
+                          'params': {'name': 'memory_search_hybrid',
+                                     'arguments': {'query': 'Copper Orchid', **arguments}}}).json()['result']
+                self.assertTrue(response['isError'], response)
+                self.assertNotIn('temporal_evidence_references', repr(response))
+                return repr(response)
+
+            self.assertIn('include_evidence_references', refused({'include_evidence_references': True}))
+            refused({'as_of': self.first, 'include_evidence_references': True, 'relationship_policy': {}})
+            refused({'as_of': self.first, 'include_evidence_references': True,
+                     'typo_policy': {'version': 'typo-fallback-v1', 'terms': ['orchid']}})
+
 
 class SyntheticTemporalJoinTests(TemporalJoinChecks):
+
     test_missing_evidence_with_body = TemporalJoinChecks.check_evidence_absence_cannot_carry_a_document_body
     test_same_content_revisions_and_body_reads = TemporalJoinChecks.check_same_content_revisions_and_body_reads
     test_rechecks_validity = TemporalJoinChecks.check_rechecks_validity_after_realtime_evidence_read
     test_retention_and_forget = TemporalJoinChecks.check_parent_retention_and_forget_override_historical_validity
+    test_flagged_references = TemporalJoinChecks.check_flagged_temporal_recall_returns_reference_only_edges
+    test_flagged_reference_refusals = TemporalJoinChecks.check_flagged_references_refuse_untemporal_and_policy_combinations
+
     def setUp(self):
         self.initialize(OpenSearchFixture(), RetrievalEvidenceFixture())
 
@@ -380,3 +437,5 @@ class LiveTemporalJoinTests(TemporalJoinChecks, LiveRetrievalContract):
     test_same_content_revisions_and_body_reads = TemporalJoinChecks.check_same_content_revisions_and_body_reads
     test_rechecks_validity = TemporalJoinChecks.check_rechecks_validity_after_realtime_evidence_read
     test_retention_and_forget = TemporalJoinChecks.check_parent_retention_and_forget_override_historical_validity
+    test_flagged_references = TemporalJoinChecks.check_flagged_temporal_recall_returns_reference_only_edges
+    test_flagged_reference_refusals = TemporalJoinChecks.check_flagged_references_refuse_untemporal_and_policy_combinations

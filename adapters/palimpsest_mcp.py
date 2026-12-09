@@ -298,10 +298,12 @@ def memory_search_hybrid(
     diversity_policy: dict | None = None,
     expansion_policy: dict | None = None,
     subject_id: str | None = None,
+    include_evidence_references: bool = False,
 ) -> dict:
     """Scoped, time-bounded deterministic retrieval with optional HMS/vector reranking."""
     return get_service().dispatch("search_hybrid", {
         "query": query, "limit": limit, "prefetch": prefetch, "as_of": as_of,
+        **({'include_evidence_references': True} if include_evidence_references else {}),
         **({'expansion_policy': expansion_policy} if expansion_policy is not None else {}),
         **({'typo_policy': typo_policy} if typo_policy is not None else {}),
         **({'normalization_policy': normalization_policy} if normalization_policy is not None else {}),

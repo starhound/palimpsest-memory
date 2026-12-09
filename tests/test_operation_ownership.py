@@ -272,7 +272,15 @@ class OperationOwnershipTests(unittest.TestCase):
             'args': ['limit', 'source_id'],
             'required': ['source_id'], 'mutating': False,
             'principal_required': True, 'idempotent': False, 'permission': 'read'})
-        self.assertEqual(hashlib.sha256(json.dumps(now,sort_keys=True).encode()).hexdigest(),'103b6adaa3efb3b69dadf40b655bd0f77e7b48ea25bb586b2de65b0f9f1dbbd4')
+        # Reviewed change: temporal evidence references are a default-off,
+        # temporal-only reference projection, not a body read or a new role.
+        self.assertEqual(now.pop('search_hybrid'), {
+            'args': ['as_of', 'diversity_policy', 'expansion_policy', 'include_evidence_references',
+                     'limit', 'normalization_policy', 'overlap_end', 'overlap_start', 'prefetch',
+                     'query', 'relationship_policy', 'resolve', 'typo_policy'],
+            'required': ['query'], 'mutating': False,
+            'principal_required': True, 'idempotent': False, 'permission': 'read'})
+        self.assertEqual(hashlib.sha256(json.dumps(now,sort_keys=True).encode()).hexdigest(),'a010eacbcb3db1bad77332592a0c94920525f0381e87d61b7494b771c83200d9')
 
     def test_new_operation_without_reviewed_execution_policy_is_refused(self):
         from contracts.operations import Operation

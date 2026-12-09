@@ -47,6 +47,9 @@ class MCPGenerationTests(unittest.TestCase):
             before['inputSchema']['properties']['subject_id'] = {
                 'anyOf': [{'type': 'string'}, {'type': 'null'}],
                 'default': None, 'title': 'Subject Id'}
+            if name == 'memory_search_hybrid':
+                before['inputSchema']['properties']['include_evidence_references'] = {
+                    'default': False, 'title': 'Include Evidence References', 'type': 'boolean'}
             self.assertEqual(actual, before)
         self.assertEqual([t for t in tools if t['name'] not in additions | changed_existing],
                          [t for t in expected if t['name'] not in changed_existing])
