@@ -844,6 +844,11 @@ class PalimpsestProvider(MemoryProvider):
         same replay id is refused.
         """
         try:
+            if not isinstance(envelope, dict):
+                as_dict = getattr(envelope, "as_dict", None)
+                if not callable(as_dict):
+                    return None
+                envelope = as_dict()
             if not isinstance(envelope, dict) or envelope.get("schema") != "hermes.committed_turn.v1":
                 return None
             replay_id = envelope.get("replay_id")

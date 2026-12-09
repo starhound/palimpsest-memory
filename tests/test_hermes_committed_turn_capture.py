@@ -80,6 +80,18 @@ class CommittedTurnCaptureTests(unittest.TestCase):
         self.assertIsNone(self.provider.on_committed_turn(envelope))
         self.assertEqual(len(self.writes()), 1)
 
+    def test_contract_object_surface_is_accepted(self):
+        class ContractEnvelope:
+            def __init__(self, payload):
+                self._payload = payload
+
+            def as_dict(self):
+                return self._payload
+
+        self.assertEqual(self.provider.on_committed_turn(ContractEnvelope(self.envelope())),
+                         {"accepted": True, "replay_id": "replay-1"})
+        self.assertEqual(len(self.writes()), 1)
+
     def test_invalid_envelopes_refuse_without_any_write(self):
         for change in ({"schema": "other"}, {"input_b64": "%%%"},
                        {"input_sha256": "0" * 64}, {"assistant_sha256": "0" * 64},
