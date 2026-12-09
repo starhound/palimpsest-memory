@@ -157,13 +157,60 @@ by exact readback. A lost fence or failed stage returns
 repeated. If any prerequisite or reconciliation step is unavailable, writable
 recovery is refused before the first target write.
 
+## Coordinated recovery inventory
+
+`palimpsest.opensearch_sidecar_inventory` is the read-only inventory and
+classification step that must precede any cutover. It takes the real backends,
+not only a manifest, and verifies every sidecar descriptor by authentic backend
+readback: the concrete cluster UUID (from the cluster root), the concrete index
+UUID (from the index settings), the exact scope and schema generation from the
+exact index mapping, and the full row count and row-set SHA-256. Pins are never
+inferred from `_meta` and are never repaired or rebound: a declared pin the
+backend did not observe is a refusal, not a `ready` plan.
+
+```python
+report = plan(fence=fence, scope=scope, descriptors=descriptors,
+              backends=backends, handle_key=handle_key, recovery=adapters)
+receipt = apply(report, fence=fence, scope=scope, descriptors=descriptors,
+                backends=backends, recovery=adapters)
+```
+
+Each sidecar gets exactly one classification, with explicit `proven` and
+`unproven` evidence: `same_cluster_replacement`,
+`same_cluster_snapshot_restore`, `cross_cluster_snapshot_restore`,
+`copied_rows`, `handle_replay` or `writable_recovery`. A claimed mechanism that
+the readback contradicts is refused (for example a cross-cluster snapshot claim
+on one cluster, or a snapshot that does not list the source index). No
+descriptor or receipt ever claims cross-index atomicity, and a caller that
+asserts one (`cross_index_atomicity`, `atomic`, `transaction`, ...) is refused.
+
+Additional invariants:
+
+- A copied-row target must be empty or exactly equal to the source row-set
+  digest; any extra or divergent row is a `copied-row divergence` refusal.
+- Sealed handles bind the exact issuing pin. Replay on another authority is
+  refused until an explicit migration decision rebinds that handle; the
+  decision is bound to one handle, one source pin and one target pin.
+- A writer fence is required for any sidecar the inventory writes. An
+  `observed_no_writes` window is reported as the weaker evidence it is and is
+  refused for a writable sidecar.
+- Writable sidecars keep their existing contracts and types: receipts through
+  `opensearch_attribution_recovery`, credentials through registry reissue
+  (never copying a live token hash), audit through append-preserving genesis,
+  BSC through `OpenSearchBSC.write`, documents through
+  `OpenSearchDocumentSync.sync`. Authority has no safe writable contract and is
+  refused for `writable_recovery`.
+- Partial recovery returns per-sidecar source/target/written counts and a
+  before/after source row-set digest proving the source was untouched.
+
 ## Verification
 
 ```bash
 PYTHONPATH=. python -m unittest \
   tests.test_opensearch_revision_retention \
   tests.test_opensearch_document_recall \
-  tests.test_opensearch_sidecar_recovery -v
+  tests.test_opensearch_sidecar_recovery \
+  tests.test_opensearch_sidecar_inventory -v
 ```
 
 Live tests require an explicit disposable loopback OpenSearch node:
@@ -174,5 +221,17 @@ PALIMPSEST_TEST_OPENSEARCH_PORT=19273 PYTHONPATH=. python -m unittest \
   tests.test_opensearch_sidecar_recovery_live -v
 ```
 
-The live sidecar test is a same-cluster, distinct-index writable cutover. It is
-not a cross-cluster restore and does not prove cross-index atomicity.
+The inventory live test requires two owned clusters with distinct cluster UUIDs,
+a private shared `path.repo`, and a distinct restore host:
+
+```bash
+PALIMPSEST_TEST_OPENSEARCH_PORT=19273 \
+PALIMPSEST_TEST_OPENSEARCH_RESTORE_HOST=127.0.0.2 \
+PALIMPSEST_TEST_OPENSEARCH_REPOSITORY=/absolute/private/path.repo \
+PYTHONPATH=. python -m unittest tests.test_opensearch_sidecar_inventory_live -v
+```
+
+The live sidecar test is a same-cluster, distinct-index writable cutover. The
+live inventory test exercises a real cross-cluster snapshot restore, a
+same-cluster replacement, copied rows, credential reissue and audit genesis
+between two clusters. Neither proves cross-index atomicity.
