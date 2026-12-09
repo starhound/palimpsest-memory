@@ -281,7 +281,9 @@ class OpenSearchAttributionCliTransportTests(CliFixture):
         self.native_registry.provision('reader', 'one', WORKSPACE, 'agent', token=reader)
         with self.app() as client:
             self.assertEqual(self.inventory(client, writer), {})
-            self.assertNotIn('attribution_point_in_time', self.tool(client, writer, 'memory_health'))
+            health = self.tool(client, writer, 'memory_health')
+            self.assertNotIn('attribution_point_in_time', health)
+            self.assertNotIn('attribution_interval', health)
         self.rejected('attribution index or authority verification failed', *self.attribution())
         self.assert_missing(self.receipt_backend)
         self.initialize(*self.attribution())
@@ -294,17 +296,21 @@ class OpenSearchAttributionCliTransportTests(CliFixture):
         with self.app(*self.attribution()) as client:
             tools = self.inventory(client, writer)
             self.assertEqual(set(tools), TOOLS)
-            self.assertIs(self.tool(client, writer, 'memory_health')['attribution_point_in_time'], True)
-            for name, arguments in ((RETRIEVE, {'query', 'limit', 'negative', 'event', 'as_of'}),
+            health = self.tool(client, writer, 'memory_health')
+            self.assertIs(health['attribution_point_in_time'], True)
+            self.assertIs(health['attribution_interval'], True)
+            for name, arguments in ((RETRIEVE, {'query', 'limit', 'negative', 'event', 'as_of',
+                                               'overlap_start', 'overlap_end'}),
                                     (EVENT, {'attribution_id'}), (CLAIM, {'attribution_id', 'feedback_id'}),
                                     (FEEDBACK, {'attribution_id', 'usefulness', 'factuality', 'note', 'request_id'})):
                 schema = tools[name]['inputSchema']
                 self.assertEqual(set(schema['properties']), arguments)
                 self.assertIs(schema['additionalProperties'], False)
                 self.assertIs(tools[name]['annotations']['readOnlyHint'], name in (EVENT, CLAIM))
-            selector = tools[RETRIEVE]['inputSchema']['properties']['as_of']
-            self.assertEqual({entry['type'] for entry in selector['anyOf']}, {'string', 'null'})
-            self.assertIsNone(selector['default'])
+            for field in ('as_of', 'overlap_start', 'overlap_end'):
+                selector = tools[RETRIEVE]['inputSchema']['properties'][field]
+                self.assertEqual({entry['type'] for entry in selector['anyOf']}, {'string', 'null'})
+                self.assertIsNone(selector['default'])
             for token in (None, 'synthetic-invalid'):
                 self.assertEqual(self.rpc(client, token, 'tools/list', {}).status_code, 401)
             row = self.tool(client, writer, 'memory_remember', content=CONTENT, source=SOURCE, category='fact')

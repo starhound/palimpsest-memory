@@ -87,7 +87,7 @@
         "memory_brain_map"
       ],
       "owner": "service",
-      "reason": "The handler selects local process state, SQLite conflict events, admin settings, tracing or pure computation. The authority surface exposes no equivalent operation and does not fall back to SQLite.",
+      "reason": "The handler selects local process state, SQLite lifecycle, admin settings, tracing or pure computation. The authority surface exposes no equivalent operation and does not fall back to SQLite.",
       "registry_handler": "brain_map",
       "resolution": [
         "direct"
@@ -1350,32 +1350,12 @@
       "tables": []
     },
     {
-      "authority_tools": [],
-      "authority_via": null,
-      "canonical": "conflict_history",
-      "classification": "local_subsystem_non_goal",
-      "handler": "Store.conflict_history",
-      "handler_line": 3011,
-      "handler_module": "palimpsest/store.py",
-      "mcp_tools": [
-        "memory_conflict_history"
+      "authority_tools": [
+        "memory_conflict_resolve"
       ],
-      "owner": "store",
-      "reason": "The handler selects local process state, SQLite conflict events, admin settings, tracing or pure computation. The authority surface exposes no equivalent operation and does not fall back to SQLite.",
-      "registry_handler": "conflict_history",
-      "resolution": [
-        "direct"
-      ],
-      "subsystem": "local Service/admin features",
-      "tables": [
-        "conflict_events"
-      ]
-    },
-    {
-      "authority_tools": [],
-      "authority_via": null,
+      "authority_via": "opt_in",
       "canonical": "conflict_resolve",
-      "classification": "local_subsystem_non_goal",
+      "classification": "authority_equivalent",
       "handler": "Store.conflict_resolve",
       "handler_line": 2951,
       "handler_module": "palimpsest/store.py",
@@ -1383,12 +1363,12 @@
         "memory_conflict_resolve"
       ],
       "owner": "store",
-      "reason": "The handler selects local process state, SQLite conflict events, admin settings, tracing or pure computation. The authority surface exposes no equivalent operation and does not fall back to SQLite.",
+      "reason": "The authority surface registers the same canonical operation under the same MCP name; no SQLite dispatch is selected when the authority server is used.",
       "registry_handler": "conflict_resolve",
       "resolution": [
         "direct"
       ],
-      "subsystem": "local Service/admin features",
+      "subsystem": null,
       "tables": [
         "conflict_events",
         "memories"
@@ -1424,7 +1404,7 @@
       "canonical": "context_packet",
       "classification": "local_subsystem_non_goal",
       "handler": "MemoryImprovements.context_packet",
-      "handler_line": 384,
+      "handler_line": 403,
       "handler_module": "palimpsest/improvements.py",
       "mcp_tools": [
         "memory_context_packet"
@@ -1450,7 +1430,7 @@
         "memory_correction_batch"
       ],
       "owner": "service",
-      "reason": "The handler selects local process state, SQLite conflict events, admin settings, tracing or pure computation. The authority surface exposes no equivalent operation and does not fall back to SQLite.",
+      "reason": "The handler selects local process state, SQLite lifecycle, admin settings, tracing or pure computation. The authority surface exposes no equivalent operation and does not fall back to SQLite.",
       "registry_handler": "correction_batch",
       "resolution": [
         "direct"
@@ -1474,7 +1454,7 @@
         "memory_correction_request"
       ],
       "owner": "service",
-      "reason": "The handler selects local process state, SQLite conflict events, admin settings, tracing or pure computation. The authority surface exposes no equivalent operation and does not fall back to SQLite.",
+      "reason": "The handler selects local process state, SQLite lifecycle, admin settings, tracing or pure computation. The authority surface exposes no equivalent operation and does not fall back to SQLite.",
       "registry_handler": "correction_request",
       "resolution": [
         "direct"
@@ -1561,7 +1541,7 @@
         "memory_embed_current_memories"
       ],
       "owner": "service",
-      "reason": "The handler selects local process state, SQLite conflict events, admin settings, tracing or pure computation. The authority surface exposes no equivalent operation and does not fall back to SQLite.",
+      "reason": "The handler selects local process state, SQLite lifecycle, admin settings, tracing or pure computation. The authority surface exposes no equivalent operation and does not fall back to SQLite.",
       "registry_handler": "embed_current_memories",
       "resolution": [
         "direct"
@@ -1607,7 +1587,7 @@
         "memory_engine_settings_read"
       ],
       "owner": "service",
-      "reason": "The handler selects local process state, SQLite conflict events, admin settings, tracing or pure computation. The authority surface exposes no equivalent operation and does not fall back to SQLite.",
+      "reason": "The handler selects local process state, SQLite lifecycle, admin settings, tracing or pure computation. The authority surface exposes no equivalent operation and does not fall back to SQLite.",
       "registry_handler": "engine_settings_read",
       "resolution": [
         "direct"
@@ -1627,7 +1607,7 @@
         "memory_engine_settings_update"
       ],
       "owner": "service",
-      "reason": "The handler selects local process state, SQLite conflict events, admin settings, tracing or pure computation. The authority surface exposes no equivalent operation and does not fall back to SQLite.",
+      "reason": "The handler selects local process state, SQLite lifecycle, admin settings, tracing or pure computation. The authority surface exposes no equivalent operation and does not fall back to SQLite.",
       "registry_handler": "engine_settings_update",
       "resolution": [
         "direct"
@@ -1972,7 +1952,7 @@
         "memory_knowledge_status"
       ],
       "owner": "service",
-      "reason": "The handler selects local process state, SQLite conflict events, admin settings, tracing or pure computation. The authority surface exposes no equivalent operation and does not fall back to SQLite.",
+      "reason": "The handler selects local process state, SQLite lifecycle, admin settings, tracing or pure computation. The authority surface exposes no equivalent operation and does not fall back to SQLite.",
       "registry_handler": "knowledge_status",
       "resolution": [
         "direct"
@@ -2102,7 +2082,7 @@
         "memory_localize_conflict"
       ],
       "owner": "service",
-      "reason": "The handler selects local process state, SQLite conflict events, admin settings, tracing or pure computation. The authority surface exposes no equivalent operation and does not fall back to SQLite.",
+      "reason": "The handler selects local process state, SQLite lifecycle, admin settings, tracing or pure computation. The authority surface exposes no equivalent operation and does not fall back to SQLite.",
       "registry_handler": "localize_conflict",
       "resolution": [
         "direct"
@@ -2142,7 +2122,7 @@
         "memory_representations"
       ],
       "owner": "service",
-      "reason": "The handler selects local process state, SQLite conflict events, admin settings, tracing or pure computation. The authority surface exposes no equivalent operation and does not fall back to SQLite.",
+      "reason": "The handler selects local process state, SQLite lifecycle, admin settings, tracing or pure computation. The authority surface exposes no equivalent operation and does not fall back to SQLite.",
       "registry_handler": "memory_representations",
       "resolution": [
         "direct"
@@ -2164,7 +2144,7 @@
         "memory_native_tls_inspect"
       ],
       "owner": "service",
-      "reason": "The handler selects local process state, SQLite conflict events, admin settings, tracing or pure computation. The authority surface exposes no equivalent operation and does not fall back to SQLite.",
+      "reason": "The handler selects local process state, SQLite lifecycle, admin settings, tracing or pure computation. The authority surface exposes no equivalent operation and does not fall back to SQLite.",
       "registry_handler": "native_tls_inspect",
       "resolution": [
         "direct"
@@ -2530,7 +2510,7 @@
         "memory_retrieval_diagnostics"
       ],
       "owner": "service",
-      "reason": "The handler selects local process state, SQLite conflict events, admin settings, tracing or pure computation. The authority surface exposes no equivalent operation and does not fall back to SQLite.",
+      "reason": "The handler selects local process state, SQLite lifecycle, admin settings, tracing or pure computation. The authority surface exposes no equivalent operation and does not fall back to SQLite.",
       "registry_handler": "retrieval_diagnostics",
       "resolution": [
         "direct"
@@ -2572,7 +2552,7 @@
         "memory_search_capabilities"
       ],
       "owner": "service",
-      "reason": "The handler selects local process state, SQLite conflict events, admin settings, tracing or pure computation. The authority surface exposes no equivalent operation and does not fall back to SQLite.",
+      "reason": "The handler selects local process state, SQLite lifecycle, admin settings, tracing or pure computation. The authority surface exposes no equivalent operation and does not fall back to SQLite.",
       "registry_handler": "search_capabilities",
       "resolution": [
         "direct"
@@ -3335,28 +3315,6 @@
     {
       "authority_tools": [],
       "authority_via": null,
-      "canonical": "temporal_normalize",
-      "classification": "local_subsystem_non_goal",
-      "handler": "palimpsest.temporal.normalize",
-      "handler_line": 65,
-      "handler_module": "palimpsest/temporal.py",
-      "mcp_tools": [
-        "memory_temporal_normalize"
-      ],
-      "owner": "service",
-      "reason": "The handler selects local process state, SQLite conflict events, admin settings, tracing or pure computation. The authority surface exposes no equivalent operation and does not fall back to SQLite.",
-      "registry_handler": "temporal_normalize",
-      "resolution": [
-        "direct"
-      ],
-      "subsystem": "local Service/admin features",
-      "tables": [
-        "exc"
-      ]
-    },
-    {
-      "authority_tools": [],
-      "authority_via": null,
       "canonical": "trace_status",
       "classification": "local_subsystem_non_goal",
       "handler": "palimpsest.service.Service._dispatch",
@@ -3366,7 +3324,7 @@
         "trace_status"
       ],
       "owner": "service",
-      "reason": "The handler selects local process state, SQLite conflict events, admin settings, tracing or pure computation. The authority surface exposes no equivalent operation and does not fall back to SQLite.",
+      "reason": "The handler selects local process state, SQLite lifecycle, admin settings, tracing or pure computation. The authority surface exposes no equivalent operation and does not fall back to SQLite.",
       "registry_handler": "trace_status",
       "resolution": [
         "direct"
@@ -3405,7 +3363,7 @@
       "canonical": "usefulness_feedback",
       "classification": "local_subsystem_non_goal",
       "handler": "MemoryImprovements.usefulness_feedback",
-      "handler_line": 324,
+      "handler_line": 343,
       "handler_module": "palimpsest/improvements.py",
       "mcp_tools": [
         "memory_usefulness_feedback"
@@ -3496,13 +3454,13 @@
   "schema_version": 1,
   "surface": {
     "basis": "public MCP registrations absent from both default and opt-in authority registrations",
-    "canonical_operations": 156,
+    "canonical_operations": 154,
     "counts_by_classification": {
       "authority_conditional": 2,
-      "authority_equivalent": 16,
+      "authority_equivalent": 17,
       "authority_substitute": 5,
-      "local_subsystem_non_goal": 133
+      "local_subsystem_non_goal": 130
     },
-    "public_only_registrations": 157
+    "public_only_registrations": 155
   }
 }

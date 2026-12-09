@@ -77,7 +77,7 @@ _TOOL_PRESENTATION = [
      'arguments': ('value', 'now', 'timezone')},
     {'name': 'memory_retrieval_attribution',
      'description': 'Explicitly attribute eligible memories supplied for a task; returns per-fact IDs for later feedback. The query is stored. Retrieval alone is not use or usefulness; use event used/cited/contradicted only when that event is actually supported. Opt-in expansion_policy selects a reviewed, versioned lexical pack: postgres/postgresql with database context (v1), next_action/next action with ticket context (v2), or lowercase worktree/working tree with git context (git-working-tree-v1).',
-     'arguments': ('query', 'limit', 'negative', 'event', 'as_of', 'prefetch', 'expansion_policy')},
+     'arguments': ('query', 'limit', 'negative', 'event', 'as_of', 'prefetch', 'expansion_policy', 'overlap_start', 'overlap_end')},
     {'name': 'memory_usefulness_feedback',
      'description': 'Record explicit usefulness/factuality feedback for one attributed memory. Feedback is not inferred from retrieval; use a unique request_id for each report.',
      'arguments': ('attribution_id', 'usefulness', 'factuality', 'note', 'request_id')},

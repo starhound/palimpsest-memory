@@ -53,10 +53,10 @@ class SurfaceClassificationTests(unittest.TestCase):
     def test_every_public_only_registration_is_classified_exactly_once(self):
         live = set(self.report["inventory"]["public_only_tools"])
         declared = [tool for row in self.contract["operations"] for tool in row["mcp_tools"]]
-        self.assertEqual(len(live), 157)
+        self.assertEqual(len(live), 155)
         self.assertEqual(len(declared), len(set(declared)))
         self.assertEqual(set(declared), live)
-        self.assertEqual(self.contract["surface"]["public_only_registrations"], 157)
+        self.assertEqual(self.contract["surface"]["public_only_registrations"], 155)
 
     def test_no_registration_is_left_unclassified(self):
         for row in self.contract["operations"]:

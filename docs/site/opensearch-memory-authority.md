@@ -19,7 +19,7 @@ explicit `--db`, and rejects a separate vector selector.
 !!! warning "Evaluate before you depend on it"
     This is a bounded core, not SQLite feature parity. Current-evidence
     attribution, operator-managed Git document sync, and the candidate queue
-    have narrow opt-in paths. Interval attribution, generic source sync, and
+    have narrow opt-in paths. Generic source sync and
     automatic capture from the pinned Hermes CLI, gateway, and TUI are not
     supported as equivalent workflows. Do not
     cut over a live Hermes profile or remove an existing SQLite store until the
@@ -627,7 +627,7 @@ a bug and rotate the exposed credential.
 | Revision history | Yes | New corrections record lineage, actor and optional request ID in the same conditional write. Exact per-record replay works while the corrected revision remains current. Exact audit metadata lookup is opt-in. History is withheld after expiry or forget; older snapshots are not reconstructed as ledger events. |
 | Temporal recall | SQLite eligibility and ranking policies | Bounded vector-candidate recall via `as_of`, `overlap_start`, or `overlap_end` for revisions with stored validity and embeddings |
 | Literal BSC associations and sequences | Yes | Opt in with `--authority-literal-bsc-index`. Linked projections require a current source. Strict mode adds admin-attested support and visibility checks for linked projections only. Literal associations and sequences default to 8,192 dimensions. Both MCP surfaces advertise 256–65,536 dimensions, matching the shared encoder’s minimum; direct SQLite backend calls can accept larger widths. Pagination is not a snapshot. |
-| Retrieval attribution | Yes | Opt in with `--authority-attribution-index`, `--authority-attribution-key-file` (a private file with 32 raw bytes), and native credentials. Receipts and feedback are owner-scoped. Current and point-in-time retrieval are available; interval attribution is not. |
+| Retrieval attribution | Yes | Opt in with `--authority-attribution-index`, `--authority-attribution-key-file` (a private file with 32 raw bytes), and native credentials. Receipts and feedback are owner-scoped. Current, point-in-time, and half-open interval retrieval receipts are available; every receipt binds the canonical selector and exact retained revision. |
 | Retention preview/execute and expiry | Yes | Bounded preview and per-record conditional writes; partial batches are reported, not rolled back |
 | Hermes durable memory documents | Partial | Optional `--authority-memory-documents-index` exposes authenticated `memory_document` and `memory_doc_sync` for `MEMORY.md` / `USER.md` in a dedicated OpenSearch index. Reads/writes are owner-scoped; writes verify strict base64 UTF-8 bytes, SHA-256, expected revision and conditional OpenSearch revision before readback. The owner-keyed snapshot is replaced with one conditional write. On authenticated readback, OpenSearch derives `entries` and `entry_count` from the verified snapshot using the same splitter as SQLite; no mapping change or reindex is required. Index creation is explicit via `--initialize-authority`. These entries are not yet wired into ordinary hybrid recall; the consumer is the authenticated `memory_document` read. There is no SQLite fallback or automatic turn capture. |
 | Scoped audit chain and checkpoints | Yes | Opt in with `--authority-audit-index`. For signing and anchored verification, configure matching Ed25519 PEM files with `PALIMPSEST_AUDIT_SIGNING_KEY` and `PALIMPSEST_AUDIT_VERIFY_KEY`. The signing file must be owned by the server user and not accessible to group or others. Signing requires a native registry admin; audit appends are not atomic with memory writes. |
@@ -782,17 +782,29 @@ eligibility is rechecked before committing a receipt
 and again before returning content. A concurrent change can leave a committed
 receipt without a delivered result.
 
+Pass `overlap_start` and/or `overlap_end` instead of `as_of` for a half-open
+`[overlap_start, overlap_end)` attribution. Bounds require explicit UTC offsets,
+cannot be combined with `as_of`, and must name a non-empty interval. The receipt
+binds both canonical bounds and the exact retained revision that overlapped the
+interval, and the response confirms the canonical bounds even when no evidence
+qualifies. Interval eligibility is rechecked before committing a receipt and
+again before returning content, so a concurrent correction can leave a committed
+receipt without a delivered result. SQLite `retrieval_attribution` accepts the
+same two optional bounds and applies the same rules.
+
 A shared SQLite and disposable OpenSearch test checks both sides of a
-microsecond correction boundary and stable receipt replay for offset-equivalent
-selectors. SQLite names the selected fact ID, while OpenSearch names the record
-ID and exact retained revision. This verifies that correction case, not receipt
-interchange or full attribution parity.
+microsecond correction boundary, interval selection on either side of the
+boundary, empty-interval abstention, and stable receipt replay for
+offset-equivalent selectors. SQLite names the selected fact ID, while OpenSearch
+names the record ID and exact retained revision. This verifies those cases, not
+receipt interchange or full attribution parity.
 
 The Python client exposes `AuthorityClient.retrieve_attribution_at(query,
-as_of=...)`. It requires the dedicated write credential and verifies the
-configured scope and server capability before requesting a receipt. It refuses
-missing or contradictory selector confirmation and does not retry or fall back
-to current retrieval.
+as_of=...)` and `retrieve_attribution_interval(query, overlap_start=...,
+overlap_end=...)`. Both require the dedicated write credential and verify the
+configured scope and server capability before requesting a receipt. They refuse
+missing or contradictory selector confirmation and do not retry or fall back to
+current retrieval.
 
 When both native retrieval attribution and exact-revision metadata are enabled,
 `memory_attribution_revision(attribution_id)` resolves an owned receipt to the

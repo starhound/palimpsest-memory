@@ -1,4 +1,4 @@
-"""Opt-in current and point-in-time retrieval attribution for OpenSearch authority.
+"""Opt-in current, point-in-time and interval retrieval attribution for OpenSearch authority.
 
 Hook contract: construct with the app's initialized OpenSearchAuthority, a
 separate NativeOpenSearchVectorStore targeting a dedicated concrete index,
@@ -54,7 +54,7 @@ from .native_search_backends import _index_name
 from .opensearch_aggregate import AggregateConflict, OpenSearchAggregate, _digest
 from .opensearch_authority import _ID, _MAX_QUERY_SIZE, OpenSearchAuthority, _string
 from .retrieval import RequestQuerySupport, negative_match
-from .temporal import aware_timestamp, iso
+from .temporal import aware_timestamp, iso, overlap_bounds
 
 POLICY_VERSION = 'opensearch-retrieval-attribution-v1'
 _EVENTS = ('supplied', 'used', 'cited', 'contradicted')
@@ -62,6 +62,7 @@ _BINDING_FIELDS = ('revision', 'updated_at', 'content', 'source', 'category')
 _RECEIPT_ID = re.compile(r'[0-9a-f]{64}\Z')
 _EVENT_FIELDS = {'policy_version', 'memory_id', 'memory_revision', 'event'}
 _POINT_EVENT_FIELDS = _EVENT_FIELDS | {'as_of'}
+_INTERVAL_EVENT_FIELDS = _EVENT_FIELDS | {'overlap_start', 'overlap_end'}
 _FEEDBACK_FIELDS = {'attribution_key', 'usefulness', 'factuality', 'note_commitment'}
 
 
@@ -298,7 +299,7 @@ class OpenSearchRetrievalAttribution:
         return fields
 
     def _read_event(self, storage_key, attribution_id):
-        fields = self._read_receipt(storage_key, _EVENT_FIELDS, _POINT_EVENT_FIELDS)
+        fields = self._read_receipt(storage_key, _EVENT_FIELDS, _POINT_EVENT_FIELDS, _INTERVAL_EVENT_FIELDS)
         memory_id, revision = fields['memory_id'], fields['memory_revision']
         if (fields['policy_version'] != POLICY_VERSION or fields['event'] not in _EVENTS
                 or not isinstance(memory_id, str) or not _ID.fullmatch(memory_id)
@@ -310,7 +311,20 @@ class OpenSearchRetrievalAttribution:
             if iso(aware_timestamp(fields['as_of'], 'as_of')) != fields['as_of']:
                 raise RuntimeError('invalid attribution selector')
             result['as_of'] = fields['as_of']
+        if 'overlap_start' in fields:
+            bounds = self._canonical_bounds(fields['overlap_start'], fields['overlap_end'])
+            result['overlap_start'], result['overlap_end'] = bounds
         return result
+
+    @staticmethod
+    def _canonical_bounds(start, end):
+        if start is None and end is None:
+            raise ValueError('overlap_start or overlap_end is required')
+        left = iso(aware_timestamp(start, 'overlap_start')) if start is not None else None
+        right = iso(aware_timestamp(end, 'overlap_end')) if end is not None else None
+        if left is not None and right is not None and left >= right:
+            raise ValueError('overlap_start must precede overlap_end')
+        return left, right
 
     def attribution_receipt(self, attribution_id: str, *, principal: Identity) -> dict:
         """Read the owner's event metadata, not the historical memory or query."""
@@ -380,8 +394,9 @@ class OpenSearchRetrievalAttribution:
             return self._public_feedback(event, feedback_id, fields)
 
     def retrieve(self, query: str, limit: int = 5, *, principal: Identity,
-                 negative: list[str] | None = None, event: str = 'supplied', as_of: str | None = None) -> dict:
-        """Attribute at most 20 current or point-in-time results; event labels are caller claims.
+                 negative: list[str] | None = None, event: str = 'supplied', as_of: str | None = None,
+                 overlap_start: str | None = None, overlap_end: str | None = None) -> dict:
+        """Attribute at most 20 current, point-in-time or interval results; event labels are caller claims.
 
         No query, negative terms, candidate diagnostics, or content is stored
         in receipts. IDs are keyed per scope, actor, exact query, memory
@@ -399,15 +414,26 @@ class OpenSearchRetrievalAttribution:
             raise ValueError('invalid attribution negative constraints')
         excluded = tuple(_string(term, 'negative constraint', 256) for term in (negative or ()))
         selector = iso(aware_timestamp(as_of, 'as_of')) if as_of is not None else None
+        try:
+            bounds = overlap_bounds(overlap_start, overlap_end, as_of=as_of)
+        except (ValueError, OverflowError):
+            raise ValueError('overlap_start and overlap_end must be valid ISO 8601 timestamps '
+                             'with overlap_start before overlap_end') from None
+        bounds = self._canonical_bounds(*bounds) if bounds is not None else None
 
         with _receipt_operation('attribution replay conflict'):
             self.verify()
-            results = (self._retrieve(query, limit, actor, excluded, event) if selector is None else
-                       self._retrieve_point(query, limit, actor, excluded, event, selector))
+            if bounds is not None:
+                results = self._retrieve_interval(query, limit, actor, excluded, event, bounds)
+            elif selector is not None:
+                results = self._retrieve_point(query, limit, actor, excluded, event, selector)
+            else:
+                results = self._retrieve(query, limit, actor, excluded, event)
         return {'attributions': results, 'abstained': not results,
                 'abstention_type': None if results else 'unsupported',
                 'lifecycle_events': list(_EVENTS),
-                **({'as_of': selector} if selector is not None else {})}
+                **({'as_of': selector} if selector is not None else {}),
+                **({'overlap_start': bounds[0], 'overlap_end': bounds[1]} if bounds is not None else {})}
 
     def _current(self, ids):
         if not ids:
@@ -466,6 +492,58 @@ class OpenSearchRetrievalAttribution:
                             **{field: confirmed[field] for field in ('content', 'source', 'category')},
                             'citation': citation, 'attribution': {**citation, 'id': receipt, 'event': event,
                                                                    'as_of': selector}})
+        return results
+
+    def _retrieve_interval(self, query, limit, actor, negative, event, bounds):
+        start, end = bounds
+        candidates = self.authority.search(query, limit=limit, overlap_start=start, overlap_end=end)
+        if not isinstance(candidates, list) or len(candidates) > limit:
+            raise RuntimeError('invalid interval attribution candidate window')
+        support = RequestQuerySupport(query, prepare=True)
+        support_query = support.query
+        pending = []
+        seen = set()
+        for row in candidates:
+            ident, revision = row['id'], row['revision']
+            if ((ident, revision) in seen or row['namespace'] != self.namespace
+                    or row['workspace'] != self.workspace or row['status'] != 'active'):
+                raise RuntimeError('invalid interval attribution candidate identity')
+            seen.add((ident, revision))
+            score, content = row['score'], row['content']
+            if (type(score) not in (float, int) or not math.isfinite(score)
+                    or not support.decision(support_query, [content]).supported
+                    or negative_match(content, negative)):
+                continue
+            digest = hashlib.sha256(content.encode('utf-8')).hexdigest()
+            confirmed = self.authority._read_temporal_revision(
+                ident, revision, digest, overlap_start=start, overlap_end=end)
+            if confirmed is None or any(row.get(key) != value for key, value in confirmed.items()):
+                continue
+            receipt = self._scoped_commit('interval-event', actor, query, ident, revision,
+                                          event, start, end)
+            fields = {'policy_version': POLICY_VERSION, 'memory_id': ident,
+                      'memory_revision': revision, 'event': event,
+                      'overlap_start': start, 'overlap_end': end}
+            self._create_receipt(self._storage_key('event', actor, receipt), fields)
+            pending.append((row, digest, receipt))
+
+        if pending:
+            self._index.verify()
+        results = []
+        for row, digest, receipt in pending:
+            ident, revision = row['id'], row['revision']
+            confirmed = self.authority._read_temporal_revision(
+                ident, revision, digest, overlap_start=start, overlap_end=end)
+            if confirmed is None or any(row.get(key) != value for key, value in confirmed.items()):
+                continue
+            citation = {'namespace': self.namespace, 'workspace': self.workspace,
+                        'memory_id': ident, 'revision': revision}
+            results.append({'id': ident, 'score': row['score'],
+                            **{field: confirmed[field] for field in ('content', 'source', 'category')},
+                            'citation': citation, 'attribution': {**citation, 'id': receipt,
+                                                                   'event': event,
+                                                                   'overlap_start': start,
+                                                                   'overlap_end': end}})
         return results
 
     def _retrieve(self, query, limit, actor, negative, event):

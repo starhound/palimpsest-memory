@@ -321,6 +321,8 @@ def memory_retrieval_attribution(
     expansion_policy: dict | None = None,
     as_of: str | None = None,
     prefetch: bool = False,
+    overlap_start: str | None = None,
+    overlap_end: str | None = None,
 ) -> dict:
     """Attribute eligible memories supplied for a task; returns per-fact IDs for explicit later feedback.
 
@@ -334,6 +336,10 @@ def memory_retrieval_attribution(
         args["expansion_policy"] = expansion_policy
     if as_of is not None:
         args["as_of"] = as_of
+    if overlap_start is not None:
+        args["overlap_start"] = overlap_start
+    if overlap_end is not None:
+        args["overlap_end"] = overlap_end
     return get_service().dispatch("retrieval_attribution", args)
 
 @mcp.tool(annotations=_RW)

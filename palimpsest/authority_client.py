@@ -117,6 +117,32 @@ class PointAttributionResult(TypedDict):
     lifecycle_events: list[AttributionEvent]
 
 
+class IntervalAttributionReceipt(AttributionCitation):
+    id: str
+    event: AttributionEvent
+    overlap_start: str | None
+    overlap_end: str | None
+
+
+class IntervalAttributionRow(TypedDict):
+    id: str
+    content: str
+    source: str
+    category: str
+    score: float
+    citation: AttributionCitation
+    attribution: IntervalAttributionReceipt
+
+
+class IntervalAttributionResult(TypedDict):
+    overlap_start: str | None
+    overlap_end: str | None
+    attributions: list[IntervalAttributionRow]
+    abstained: bool
+    abstention_type: Literal['unsupported'] | None
+    lifecycle_events: list[AttributionEvent]
+
+
 class RelationshipRecallPolicy(TypedDict, total=False):
     version: Literal['relationship-v1']
     max_hops: int
@@ -256,6 +282,20 @@ _ATTRIBUTION_EVENTS = ['supplied', 'used', 'cited', 'contradicted']
 # This module also ships as an isolated Hermes asset. Keep the selector grammar
 # aligned with temporal.STAMP without importing the engine from installed copies.
 _ATTRIBUTION_STAMP = re.compile(r'\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,6})?)?(?:Z|[+-]\d{2}:?\d{2})')
+
+
+def _attribution_interval(start, end):
+    invalid = 'Interval attribution requires explicit-offset bounds with overlap_start before overlap_end.'
+    if start is None and end is None:
+        raise AuthorityClientError(invalid)
+    try:
+        left = _attribution_point(start) if start is not None else None
+        right = _attribution_point(end) if end is not None else None
+    except AuthorityClientError:
+        raise AuthorityClientError(invalid) from None
+    if left is not None and right is not None and left >= right:
+        raise AuthorityClientError(invalid)
+    return left, right
 
 
 def _attribution_point(value: str) -> str:
@@ -1042,6 +1082,64 @@ class AuthorityClient:
             seen.add(ident)
             receipts.add(receipt['id'])
         return cast(PointAttributionResult, result)
+
+    def retrieve_attribution_interval(self, query: str, *, overlap_start: str | None = None,
+                                      overlap_end: str | None = None, limit: int = 5,
+                                      negative: list[str] | None = None,
+                                      event: AttributionEvent = 'supplied') -> IntervalAttributionResult:
+        """Retrieve interval evidence and write scoped receipts, without retries or fallback."""
+        start, end = _attribution_interval(overlap_start, overlap_end)
+        if (not isinstance(query, str) or not query.strip() or len(query) > 4096 or '\x00' in query
+                or type(limit) is not int or not 1 <= limit <= 20 or event not in _ATTRIBUTION_EVENTS
+                or (negative is not None and (type(negative) is not list or len(negative) > 16
+                    or any(not isinstance(term, str) or not term.strip() or len(term) > 256
+                           or '\x00' in term for term in negative)))):
+            raise AuthorityClientError('Invalid interval attribution arguments.')
+        try:
+            query.encode('utf-8')
+            for term in negative or ():
+                term.encode('utf-8')
+        except UnicodeEncodeError:
+            raise AuthorityClientError('Invalid interval attribution arguments.') from None
+        token = self._write_token
+        if token is None:
+            raise AuthorityClientError('This client has no authority write credential.')
+        if self.health(write=True).get('attribution_interval') is not True:
+            raise AuthorityClientError('Authority did not advertise interval attribution support.')
+        result = self._rpc('memory_retrieve_with_attribution', {
+            'query': query, 'overlap_start': start, 'overlap_end': end,
+            'limit': limit, 'negative': negative, 'event': event}, token)
+        invalid = 'Authority did not confirm a valid interval attribution result.'
+        rows = result.get('attributions')
+        if (result.keys() != IntervalAttributionResult.__required_keys__
+                or result['overlap_start'] != start or result['overlap_end'] != end
+                or not isinstance(rows, list) or len(rows) > limit or result['abstained'] is not (not rows)
+                or result['abstention_type'] != (None if rows else 'unsupported')
+                or result['lifecycle_events'] != _ATTRIBUTION_EVENTS):
+            raise AuthorityClientError(invalid)
+        seen = set()
+        receipts = set()
+        for row in rows:
+            if not isinstance(row, dict) or row.keys() != IntervalAttributionRow.__required_keys__:
+                raise AuthorityClientError(invalid)
+            citation, receipt, ident, score = row['citation'], row['attribution'], row['id'], row['score']
+            if (not _matches(_MEMORY_ID, ident) or not isinstance(citation, dict)
+                    or citation.keys() != AttributionCitation.__required_keys__
+                    or citation['namespace'] != self.namespace or citation['workspace'] != self.workspace
+                    or citation['memory_id'] != ident or type(citation['revision']) is not int
+                    or citation['revision'] < 1 or ident in seen or not isinstance(receipt, dict)
+                    or receipt.keys() != IntervalAttributionReceipt.__required_keys__
+                    or any(type(receipt[key]) is not type(value) or receipt[key] != value
+                           for key, value in citation.items())
+                    or not isinstance(receipt['id'], str) or not re.fullmatch(r'[0-9a-f]{64}', receipt['id'])
+                    or receipt['id'] in receipts or receipt['event'] != event
+                    or receipt['overlap_start'] != start or receipt['overlap_end'] != end
+                    or not all(isinstance(row[key], str) for key in ('content', 'source', 'category'))
+                    or type(score) not in (float, int) or not -1. <= score <= 1.):
+                raise AuthorityClientError(invalid)
+            seen.add(ident)
+            receipts.add(receipt['id'])
+        return cast(IntervalAttributionResult, result)
 
     def select_retained_revision(self, ident: str, *, revision: int) -> dict:
         """Read body-free metadata for one exact revision when enabled by the authority."""

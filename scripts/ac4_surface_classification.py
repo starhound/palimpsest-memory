@@ -224,8 +224,7 @@ NON_GOALS = {
     },
     "local_service": {
         "tools": (
-            "brain_map", "conflict_history", "conflict_resolve",
-            "correction_batch", "correction_request", "embed_current_memories",
+            "brain_map", "correction_batch", "correction_request", "embed_current_memories",
             "engine_settings_read", "engine_settings_update", "knowledge_status",
             "localize_conflict", "memory_representations", "native_tls_inspect",
             "search_capabilities", "temporal_normalize", "trace_status",
@@ -233,7 +232,7 @@ NON_GOALS = {
         ),
         "subsystem": "local Service/admin features",
         "reason": (
-            "The handler selects local process state, SQLite conflict events, "
+            "The handler selects local process state, SQLite lifecycle, "
             "admin settings, tracing or pure computation. The authority surface "
             "exposes no equivalent operation and does not fall back to SQLite."
         ),

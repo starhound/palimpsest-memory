@@ -156,14 +156,20 @@ class AuthorityToolServer(FastMCP):
         known = next((tool for tool in await self.list_tools() if tool.name == name), None)
         if known is None or not isinstance(arguments, dict) or set(arguments) - set(known.inputSchema.get('properties', {})):
             raise ToolError('unsupported memory operation or arguments in OpenSearch authority mode')
-        if name == 'memory_retrieve_with_attribution' and arguments.get('as_of') is not None:
-            from palimpsest.temporal import aware_timestamp
+        if name == 'memory_retrieve_with_attribution' and any(
+                arguments.get(key) is not None for key in ('as_of', 'overlap_start', 'overlap_end')):
+            from palimpsest.temporal import overlap_bounds
 
             # FastMCP can decode the string "null" into an omitted selector.
-            # Refuse malformed raw input before it can trigger a current write.
+            # Refuse malformed raw input before it can trigger a write.
             try:
-                aware_timestamp(arguments['as_of'], 'as_of')
-            except ValueError as exc:
+                if arguments.get('as_of') is not None:
+                    from palimpsest.temporal import aware_timestamp
+
+                    aware_timestamp(arguments['as_of'], 'as_of')
+                overlap_bounds(arguments.get('overlap_start'), arguments.get('overlap_end'),
+                               as_of=arguments.get('as_of'))
+            except (ValueError, OverflowError) as exc:
                 raise ToolError(str(exc)) from None
         if name == 'memory_search_hybrid' and arguments.get('relationship_policy') is not None:
             # FastMCP can decode JSON-looking strings before the tool sees them.
@@ -362,6 +368,7 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
             status['search_hybrid_page_prefetch'] = True
         if attribution_service is not None:
             status['attribution_point_in_time'] = True
+            status['attribution_interval'] = True
         return status
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
@@ -795,11 +802,14 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
         @server.tool(annotations=ToolAnnotations.model_validate({'readOnlyHint': False}))
         async def memory_retrieve_with_attribution(query: str, limit: StrictInt = 5,
                                                    negative: list[str] | None = None,
-                                                   event: str = 'supplied', as_of: str | None = None) -> dict[str, Any]:
-            """Retrieve current or point-in-time evidence and record scoped attribution receipts."""
+                                                   event: str = 'supplied', as_of: str | None = None,
+                                                   overlap_start: str | None = None,
+                                                   overlap_end: str | None = None) -> dict[str, Any]:
+            """Retrieve current, point-in-time or interval evidence and record scoped attribution receipts."""
             principal = attribution_principal(write=True)
             return await run(partial(attribution_service.retrieve, principal=principal,
-                                     negative=negative, event=event, as_of=as_of), query, limit,
+                                     negative=negative, event=event, as_of=as_of,
+                                     overlap_start=overlap_start, overlap_end=overlap_end), query, limit,
                              write=True, operation='retrieve_attribution')
 
         @server.tool(annotations=ToolAnnotations.model_validate({'readOnlyHint': True}))

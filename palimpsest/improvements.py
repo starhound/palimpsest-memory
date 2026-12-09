@@ -235,9 +235,14 @@ class MemoryImprovements:
             if re.search(rx,q): return {'intent':intent,'confidence':1.0,'deterministic':True}
         return {'intent':'abstain','confidence':0.0,'deterministic':True}
     def retrieval_attribution(self,query,limit=5,negative=None,event='supplied',attribution_id=None,feedback=None,principal=None,
-                              expansion_policy=None,as_of=None,prefetch=False):
+                              expansion_policy=None,as_of=None,prefetch=False,overlap_start=None,overlap_end=None):
         if not isinstance(event,str) or event not in {'supplied','used','cited','contradicted'}:
             raise ValueError('event must be one of supplied, used, cited, contradicted')
+        from .temporal import overlap_bounds
+        try:
+            bounds = overlap_bounds(overlap_start, overlap_end, as_of=as_of)
+        except (ValueError, OverflowError):
+            raise ValueError('overlap_start and overlap_end must be valid ISO 8601 timestamps with overlap_start before overlap_end') from None
         selector = None
         if as_of is not None:
             from .freshness import FreshnessPolicy
@@ -256,7 +261,8 @@ class MemoryImprovements:
         # and events in one snapshot, including when joining a caller transaction.
         with self.store.transaction() as db:
             results=self.store.search(query,limit=limit,resolve=True,principal=principal,
-                                      expansion_policy=expansion_policy,as_of=as_of,prefetch=prefetch)
+                                      expansion_policy=expansion_policy,as_of=as_of,prefetch=prefetch,
+                                      overlap_start=overlap_start,overlap_end=overlap_end)
             from .attribution_key import query_commitment
             query_hash=query_commitment(self.store,query,principal) if results else None
             metadata_fields = {'policy_version':'retrieval-attribution-v2',
@@ -264,6 +270,10 @@ class MemoryImprovements:
                                'retention_policy':'explicit-scoped-purge-v1',
                                'threshold_version':str(self.store.threshold_version)[:64]}
             selector_fields = {'as_of': selector} if selector is not None else {}
+            selector_identity = ('point', selector) if selector is not None else None
+            if bounds is not None:
+                selector_fields = {'overlap_start': bounds[0], 'overlap_end': bounds[1]}
+                selector_identity = ('interval', bounds)
             metadata=json.dumps({**metadata_fields, **selector_fields}, sort_keys=True,separators=(',',':'))
             for r in results:
                 current = self.store._get(db, r['id'], owning=False, principal=principal)
@@ -274,13 +284,15 @@ class MemoryImprovements:
                 # make its evidence stale at the requested point in time.
                 decision=support_decision(r, threshold=self.store.support_threshold,
                                           threshold_version=self.store.threshold_version,
-                                          applicable_revision=selector is not None)
+                                          applicable_revision=selector_identity is not None)
                 if not decision.supported: continue
                 if negative_match(r.get('content',''), negative): continue
                 # New IDs must not become an unkeyed query-guessing oracle.
                 identity = query_hash+'/'+r['id']+'/'+event
                 if selector is not None:
                     identity += '/as_of/'+selector
+                elif bounds is not None:
+                    identity += '/overlap/'+str(bounds[0])+'/'+str(bounds[1])
                 aid=attribution_id or str(uuid.uuid5(uuid.NAMESPACE_URL,identity)); key=aid+':'+event
                 # Raw legacy rows have no trustworthy caller or selector binding.
                 # Only the current, principal-less operator path can replay them.
@@ -297,12 +309,19 @@ class MemoryImprovements:
                     if not isinstance(old_fields, dict):
                         old_fields = {}
                     same_query = old_fields.get('query_hash') == query_hash or (
-                        selector is None and principal is None and old['query'] == query)
-                    old_selector = (old_fields.get('as_of')
-                                    if old_fields.get('policy_version') == metadata_fields['policy_version']
-                                    else None)
+                        selector_identity is None and principal is None and old['query'] == query)
+                    if old_fields.get('policy_version') == metadata_fields['policy_version']:
+                        if 'as_of' in old_fields:
+                            old_selector = ('point', old_fields.get('as_of'))
+                        elif 'overlap_start' in old_fields or 'overlap_end' in old_fields:
+                            old_selector = ('interval', (old_fields.get('overlap_start'),
+                                                         old_fields.get('overlap_end')))
+                        else:
+                            old_selector = None
+                    else:
+                        old_selector = None
                     if (tuple(old[:3]) != (*self._scope(),r['id']) or old['event'] != event
-                            or not same_query or old_selector != selector):
+                            or not same_query or old_selector != selector_identity):
                         raise ValueError('attribution replay conflict')
                 # Keep the legacy column/layout for retention joins and existing
                 # databases. Its new value is finite versioned metadata only.
@@ -320,7 +339,7 @@ class MemoryImprovements:
                             'max_evidence_chars','evidence_policy','candidate_window')
                     at[-1]['expansion_retrieval']={k:expansion_metadata[k] for k in fields if k in expansion_metadata}
                     at[-1]['retrieval_method']=r['retrieval_method']
-        return {'query':query,'attributions':at,'abstained':not bool(at),'abstention_type':'unsupported' if not at else None,'rejection_reasons':sorted({reason for r in results for reason in r.get('rejection_reasons',[])}) if not at else [],'negative_constraints':sorted(negative),'lifecycle_events':['supplied','used','cited','contradicted']}
+        return {'query':query,'attributions':at,'abstained':not bool(at),'abstention_type':'unsupported' if not at else None,'rejection_reasons':sorted({reason for r in results for reason in r.get('rejection_reasons',[])}) if not at else [],'negative_constraints':sorted(negative),'lifecycle_events':['supplied','used','cited','contradicted'], **selector_fields}
     def usefulness_feedback(self, attribution_id, usefulness=None, factuality=None, note='', request_id=None):
         if usefulness is not None and not 0 <= float(usefulness) <= 1: raise ValueError('usefulness must be 0..1')
         if factuality is not None and not 0 <= float(factuality) <= 1: raise ValueError('factuality must be 0..1')

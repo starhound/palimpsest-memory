@@ -763,6 +763,181 @@ class SQLiteAttributionOverlapTests(unittest.TestCase):
         self.assertEqual(len(backend.documents), 3)
 
 
+class SharedIntervalAttributionTests(unittest.TestCase):
+    """Half-open interval attribution must match the SQLite reference exactly."""
+
+    def test_interval_attribution_matches_sqlite_reference_across_correction(self):
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {
+                'PALIMPSEST_EMBEDDING_ENABLED': '0', 'PALIMPSEST_MEMORY_BACKEND': 'deterministic'}):
+            reference = Store(Path(directory) / 'reference.sqlite3', namespace='n', workspace='w',
+                              freshness_policy={'version': 'disabled-test', 'rules': []})
+            sql = Service(reference, require_principal=True)
+            authority = OpenSearchAuthority(OpenSearchFixture(), Embeddings(), 'n', 'w')
+            authority.initialize()
+            native = OpenSearchRetrievalAttribution(authority, AttributionFixture(), key=KEY)
+            native.initialize()
+            actor = Identity('fixture-agent', 'fixture-deployment', 'w')
+            query = 'Cedar Observatory'
+            before = '2024-01-01T00:00:00.000100Z'
+            boundary = '2024-01-15T00:00:00.000200Z'
+            copper, maple = query + ' has copper doors', query + ' has maple doors'
+            old = remember_verified(reference, copper, SOURCE, category='fact', t_valid=before)
+            new = reference.correct(old['id'], maple, SOURCE, principal=actor, t_valid=boundary)
+            original = authority.remember(copper, SOURCE, 'fact', t_valid=before)
+            authority.correct(original['id'], maple, SOURCE, 1, t_valid=boundary)
+
+            def compare(start, end, expected=None):
+                sqlite = sql.dispatch('retrieval_attribution', {
+                    'query': query, 'overlap_start': start, 'overlap_end': end}, principal=actor)
+                with patch('sqlite3.connect', side_effect=AssertionError('SQLite fallback forbidden')):
+                    opensearch = native.retrieve(query, principal=actor,
+                                                 overlap_start=start, overlap_end=end)
+                for field in ('abstained', 'lifecycle_events', 'overlap_start', 'overlap_end'):
+                    self.assertEqual(opensearch[field], sqlite[field])
+                if expected is None:
+                    self.assertIs(sqlite['abstained'], True)
+                    self.assertEqual((sqlite['attributions'], opensearch['attributions']), ([], []))
+                    return None
+                content, fact_id, revision = expected
+                self.assertIs(sqlite['abstained'], False)
+                left, = sqlite['attributions']
+                right, = opensearch['attributions']
+                for item in (left, right):
+                    self.assertEqual((item['content'], item['source'], item['category']),
+                                     (content, SOURCE, 'fact'))
+                    self.assertEqual((item['attribution']['overlap_start'],
+                                      item['attribution']['overlap_end']),
+                                     (sqlite['overlap_start'], sqlite['overlap_end']))
+                self.assertEqual((left['id'], left['attribution']['memory_id']), (fact_id, fact_id))
+                self.assertEqual((right['id'], right['citation']['revision']),
+                                 (original['id'], revision))
+                self.assertEqual((right['attribution']['memory_id'],
+                                  right['attribution']['revision']),
+                                 (original['id'], revision))
+                return left['attribution'], right['attribution']
+
+            compare(before, boundary, (copper, old['id'], 1))
+            compare(boundary, '2024-02-01T00:00:00Z', (maple, new['id'], 2))
+            compare('2023-01-01T00:00:00Z', '2023-02-01T00:00:00Z')
+            # Offsets naming the same instants replay the same sealed receipts.
+            first = compare(before, boundary, (copper, old['id'], 1))
+            again = compare('2023-12-31T19:00:00.000100-05:00',
+                            '2024-01-14T19:00:00.000200-05:00', (copper, old['id'], 1))
+            self.assertEqual(again, first)
+            assert first is not None
+            self.assertEqual(native.attribution_receipt(first[1]['id'], principal=actor), first[1])
+            self.assertEqual(sql.dispatch('retrieval_attribution', {
+                'query': query, 'overlap_start': before, 'overlap_end': boundary},
+                principal=actor)['attributions'][0]['attribution'], first[0])
+
+            for start, end in ((boundary, boundary), ('2024-02-01T00:00:00Z', before)):
+                with self.subTest(start=start, end=end):
+                    with self.assertRaises(ValueError):
+                        sql.dispatch('retrieval_attribution', {
+                            'query': query, 'overlap_start': start, 'overlap_end': end},
+                            principal=actor)
+                    with self.assertRaises(ValueError):
+                        native.retrieve(query, principal=actor,
+                                        overlap_start=start, overlap_end=end)
+            for args in ({'as_of': before, 'overlap_start': before},
+                         {'overlap_end': boundary, 'as_of': before}):
+                with self.subTest(args=args):
+                    with self.assertRaises(ValueError):
+                        sql.dispatch('retrieval_attribution', {'query': query, **args},
+                                     principal=actor)
+                    with self.assertRaises(ValueError):
+                        native.retrieve(query, principal=actor, **args)
+            with self.assertRaises(ValueError):
+                sql.dispatch('retrieval_attribution', {
+                    'query': query, 'overlap_start': '2024-01-01T00:00:00',
+                    'overlap_end': boundary}, principal=actor)
+            with self.assertRaises(ValueError):
+                native.retrieve(query, principal=actor, overlap_start='2024-01-01T00:00:00',
+                                overlap_end=boundary)
+
+    def test_interval_attribution_over_authenticated_mcp_is_scoped_and_replayable(self):
+        from starlette.testclient import TestClient
+
+        from adapters.opensearch_authority_mcp import create_authority_app
+        from adapters.opensearch_credential_integration import (
+            OpenSearchAuthorityCredentialAdapter,
+        )
+        from palimpsest.security import AuthenticationError, Principal
+
+        with tempfile.TemporaryDirectory() as directory, patch.dict(os.environ, {
+                'PALIMPSEST_EMBEDDING_ENABLED': '0', 'PALIMPSEST_MEMORY_BACKEND': 'deterministic'}):
+            reference = Store(Path(directory) / 'reference.sqlite3', namespace='n', workspace='w',
+                              freshness_policy={'version': 'disabled-test', 'rules': []})
+            sql = Service(reference, require_principal=True)
+            authority = OpenSearchAuthority(OpenSearchFixture(), Embeddings(), 'n', 'w')
+            authority.initialize()
+            service = OpenSearchRetrievalAttribution(authority, AttributionFixture(), key=KEY)
+            service.initialize()
+            actor = Identity('fixture-agent', 'fixture-deployment', 'w')
+            query, source = 'Cedar Observatory', 'synthetic:interval'
+            before, boundary = '2024-01-01T00:00:00.000100Z', '2024-01-15T00:00:00.000200Z'
+            copper, maple = query + ' has copper doors', query + ' has maple doors'
+            old = remember_verified(reference, copper, source, category='fact', t_valid=before)
+            reference.correct(old['id'], maple, source, principal=actor, t_valid=boundary)
+            original = authority.remember(copper, source, 'fact', t_valid=before)
+            authority.correct(original['id'], maple, source, 1, t_valid=boundary)
+
+            class Registry:
+                namespace, workspace = 'n', 'w'
+
+                def authenticate(self, token, workspace=None):
+                    if workspace != 'w' or token not in ('writer', 'reader'):
+                        raise AuthenticationError('unauthorized')
+                    return Principal(token, token, 'deployment', workspace,
+                                     'agent' if token == 'reader' else 'read-write', token)
+
+            app = create_authority_app(authority, OpenSearchAuthorityCredentialAdapter(Registry()),
+                                       attribution_service=service)
+            with TestClient(app, base_url='http://127.0.0.1:15399',
+                            client=('127.0.0.1', 45199)) as client:
+                def call(token, **args):
+                    body = {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call',
+                            'params': {'name': 'memory_retrieve_with_attribution', 'arguments': args}}
+                    result = client.post('/mcp', headers={
+                        'Accept': 'application/json, text/event-stream',
+                        'Authorization': 'Bearer ' + token}, json=body).json()['result']
+                    if not result.get('isError') and 'structuredContent' not in result:
+                        result['structuredContent'] = json.loads(result['content'][0]['text'])
+                    return result
+
+                self.assertTrue(call('reader', query=query, overlap_start=before,
+                                     overlap_end=boundary)['isError'])
+                self.assertTrue(call('writer', query=query, as_of=before,
+                                     overlap_start=before)['isError'])
+                self.assertTrue(call('writer', query=query, overlap_start=boundary,
+                                     overlap_end=boundary)['isError'])
+                self.assertTrue(call('writer', query=query, overlap_start='2024-01-01T00:00:00',
+                                     overlap_end=boundary)['isError'])
+                first = call('writer', query=query, overlap_start=before, overlap_end=boundary)
+                self.assertFalse(first['isError'], first)
+                packet = first['structuredContent']
+                self.assertEqual((packet['overlap_start'], packet['overlap_end']), (before, boundary))
+                receipt = packet['attributions'][0]['attribution']
+                replay = call('writer', query=query,
+                              overlap_start='2023-12-31T19:00:00.000100-05:00',
+                              overlap_end='2024-01-14T19:00:00.000200-05:00')
+                self.assertEqual(replay['structuredContent'], packet)
+                sql_packet = sql.dispatch('retrieval_attribution', {
+                    'query': query, 'overlap_start': before, 'overlap_end': boundary},
+                    principal=Identity('fixture-agent', 'fixture-deployment', 'w'))
+                self.assertEqual(sql_packet['overlap_start'], packet['overlap_start'])
+                self.assertEqual(sql_packet['overlap_end'], packet['overlap_end'])
+                self.assertEqual(sql_packet['attributions'][0]['content'],
+                                 packet['attributions'][0]['content'])
+                readback = client.post('/mcp', headers={
+                    'Accept': 'application/json, text/event-stream',
+                    'Authorization': 'Bearer writer'}, json={'jsonrpc': '2.0', 'id': 1,
+                    'method': 'tools/call', 'params': {'name': 'memory_attribution_receipt',
+                    'arguments': {'attribution_id': receipt['id']}}}).json()['result']
+                self.assertFalse(readback['isError'], readback)
+                self.assertEqual(readback['structuredContent'], receipt)
+
+
 _PORT = os.environ.get('PALIMPSEST_TEST_OPENSEARCH_PORT')
 
 
@@ -865,6 +1040,53 @@ class LiveOpenSearchAttributionTests(unittest.TestCase):
         with reference._connection() as db:
             self.assertEqual({row[0] for row in db.execute('SELECT id FROM attribution_events')},
                              {first[0]['id'], second[0]['id']})
+
+    def test_live_interval_attribution_matches_sqlite_across_correction(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'reference.sqlite3'
+            with patch.dict(os.environ, {'PALIMPSEST_EMBEDDING_ENABLED': '0',
+                                         'PALIMPSEST_MEMORY_BACKEND': 'deterministic'}):
+                self._check_live_interval_attribution(path)
+
+    def _check_live_interval_attribution(self, path):
+        reference = Store(path, namespace=self.authority.namespace,
+                          workspace=self.authority.workspace,
+                          freshness_policy={'version': 'disabled-test', 'rules': []})
+        sql = Service(reference, require_principal=True)
+        query = 'Juniper ledger'
+        before, boundary = '2025-03-01T00:00:00.000100Z', '2025-03-10T00:00:00.000200Z'
+        copper = query + ' records copper entries'
+        maple = query + ' records maple entries'
+        old = remember_verified(reference, copper, SOURCE, category='fact', t_valid=before)
+        reference.correct(old['id'], maple, SOURCE, principal=self.actor, t_valid=boundary)
+        original = self.authority.remember(copper, SOURCE, 'fact', t_valid=before)
+        self.authority.correct(original['id'], maple, SOURCE, 1, t_valid=boundary)
+
+        def compare(start, end, expected):
+            sqlite = sql.dispatch('retrieval_attribution', {
+                'query': query, 'overlap_start': start, 'overlap_end': end}, principal=self.actor)
+            opensearch = self.service.retrieve(query, principal=self.actor,
+                                               overlap_start=start, overlap_end=end)
+            self.assertEqual((sqlite['overlap_start'], sqlite['overlap_end']),
+                             (opensearch['overlap_start'], opensearch['overlap_end']))
+            if expected is None:
+                self.assertIs(sqlite['abstained'], True)
+                self.assertEqual(opensearch['attributions'], [])
+                return
+            content, revision = expected
+            left, = sqlite['attributions']
+            right, = opensearch['attributions']
+            self.assertEqual((left['content'], right['content']), (content, content))
+            self.assertEqual(right['citation']['revision'], revision)
+            self.assertEqual(right['attribution']['overlap_start'], opensearch['overlap_start'])
+            self.assertEqual(right['attribution']['overlap_end'], opensearch['overlap_end'])
+            return right['attribution']
+
+        compare(before, boundary, (copper, 1))
+        second = compare(boundary, '2025-04-01T00:00:00Z', (maple, 2))
+        compare('2024-01-01T00:00:00Z', '2024-02-01T00:00:00Z', None)
+        assert second is not None
+        self.assertEqual(self.service.attribution_receipt(second['id'], principal=self.actor), second)
 
     def test_live_validity_cutoff_before_and_after_receipt_commit(self):
         check_validity_cutoff(self, self.service, self.actor)

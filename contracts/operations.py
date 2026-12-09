@@ -136,7 +136,7 @@ _RAW['forget_cleanup_process'] = ({'limit'}, set(), True, True)
 _RAW['lifecycle_integrity'] = (set(), set(), False, True)
 _RAW['retrieval_attribution'] = (
     {'query','limit','negative','event','attribution_id','feedback',
-     'expansion_policy','as_of','prefetch'}, {'query'}, True, True)
+     'expansion_policy','as_of','prefetch','overlap_start','overlap_end'}, {'query'}, True, True)
 _RAW['context_packet'] = (
     {'query','budget','negative','expansion_policy','as_of','prefetch'},
     {'query'}, True, True)
@@ -571,7 +571,7 @@ ARGUMENT_METADATA = MappingProxyType({name: MappingProxyType(fields) for name, f
         'request_id': Argument('string', (('minLength', 16), ('maxLength', 128)))},
     'temporal_normalize': _strings('value', 'now', 'timezone'),
     'retrieval_attribution': {
-        **_strings('query', 'as_of'), 'limit': _LIMIT_20, 'negative': _STRINGS,
+        **_strings('query', 'as_of', 'overlap_start', 'overlap_end'), 'limit': _LIMIT_20, 'negative': _STRINGS,
         'event': Argument('string', (('enum', ('supplied', 'used', 'cited', 'contradicted')),)),
         'prefetch': _PREFETCH, 'expansion_policy': _EXPANSION_POLICY},
     'usefulness_feedback': {**_strings('attribution_id', 'note', 'request_id'),
