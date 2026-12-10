@@ -485,6 +485,68 @@ class ProviderLoadTests(HermesAuthorityTests):
             for forbidden in ("15302", "15300", "/home/", "Path.home()", "os.environ.get('PALIMPSEST"):
                 self.assertNotIn(forbidden, text, f"{source.name} carries private topology")
 
+    def test_environment_settings_load_and_file_settings_take_precedence(self):
+        settings_path = self.home / "plugins" / "palimpsest" / "authority.json"
+        settings_path.unlink()
+        environment = {
+            "PALIMPSEST_AUTHORITY_ENDPOINT": self.endpoint,
+            "PALIMPSEST_AUTHORITY_NAMESPACE": "env-namespace",
+            "PALIMPSEST_AUTHORITY_WORKSPACE": "env-workspace",
+            "PALIMPSEST_READ_TOKEN": "e" * 40,
+            "PALIMPSEST_WRITE_TOKEN": "f" * 40,
+        }
+        with mock.patch.dict(os.environ, environment, clear=False):
+            settings = load_authority_settings(self.home)
+        self.assertEqual((settings.endpoint, settings.namespace, settings.workspace),
+                         (self.endpoint, "env-namespace", "env-workspace"))
+        self.assertEqual((settings.read_token, settings.write_token), ("e" * 40, "f" * 40))
+        self.assertTrue(settings.writable)
+
+        self.write_config()
+        with mock.patch.dict(os.environ, environment, clear=False):
+            settings = load_authority_settings(self.home)
+        self.assertEqual((settings.namespace, settings.workspace), (NAMESPACE, WORKSPACE))
+        self.assertIsNone(settings.read_token)
+        self.assertIsNone(settings.write_token)
+
+    def test_partial_environment_configuration_names_missing_variable_without_token(self):
+        env = {"PALIMPSEST_AUTHORITY_ENDPOINT": self.endpoint,
+               "PALIMPSEST_AUTHORITY_NAMESPACE": "env-namespace",
+               "PALIMPSEST_READ_TOKEN": "SENSITIVE_ENV_TOKEN_VALUE"}
+        with mock.patch.dict(os.environ, env, clear=True):
+            with self.assertRaises(AuthorityConfigError) as caught:
+                load_authority_settings(self.home)
+        self.assertIn("PALIMPSEST_AUTHORITY_WORKSPACE", str(caught.exception))
+        self.assertNotIn("SENSITIVE_ENV_TOKEN_VALUE", str(caught.exception))
+
+    def test_environment_authority_rejects_non_loopback_and_never_echoes_token(self):
+        env = {"PALIMPSEST_AUTHORITY_ENDPOINT": "https://example.com/mcp",
+               "PALIMPSEST_AUTHORITY_NAMESPACE": "env-namespace",
+               "PALIMPSEST_AUTHORITY_WORKSPACE": "env-workspace",
+               "PALIMPSEST_READ_TOKEN": "SENSITIVE_ENV_TOKEN_VALUE"}
+        with mock.patch.dict(os.environ, env, clear=True):
+            with self.assertRaises(AuthorityConfigError) as caught:
+                load_authority_settings(self.home)
+        self.assertIn("PALIMPSEST_AUTHORITY_ENDPOINT", str(caught.exception))
+        self.assertNotIn("SENSITIVE_ENV_TOKEN_VALUE", str(caught.exception))
+
+    def test_environment_configuration_drives_provider_and_store(self):
+        (self.home / "plugins" / "palimpsest" / "authority.json").unlink()
+        env = {"PALIMPSEST_AUTHORITY_ENDPOINT": self.endpoint,
+               "PALIMPSEST_AUTHORITY_NAMESPACE": NAMESPACE,
+               "PALIMPSEST_AUTHORITY_WORKSPACE": WORKSPACE,
+               "PALIMPSEST_READ_TOKEN": READ_TOKEN,
+               "PALIMPSEST_WRITE_TOKEN": WRITE_TOKEN}
+        with mock.patch.dict(os.environ, env, clear=True):
+            provider = self.provider()
+            self.assertTrue(provider.is_available())
+            provider.initialize("session-env", hermes_home=str(self.home), platform="test")
+            store = provider.create_memory_store(
+                hermes_home=str(self.home), memory_char_limit=2200, user_char_limit=1375,
+                memory_enabled=True, user_profile_enabled=True)
+            store.load_from_disk()
+            self.assertEqual((store.memory_entries, store.user_entries), ([], []))
+
     def test_settings_and_credentials_are_validated_against_the_profile(self):
         settings = load_authority_settings(self.home)
         self.assertEqual((settings.namespace, settings.workspace), (NAMESPACE, WORKSPACE))

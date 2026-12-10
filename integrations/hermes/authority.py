@@ -10,14 +10,14 @@ things:
 * it recalls relevant authority memories for a turn (``prefetch``) and exposes one
   read-only ``palimpsest_recall`` tool.
 
-Everything profile-specific is bound from ``initialize()``'s ``hermes_home``; nothing is
-hardcoded, read from an environment variable or taken from an ambient credential. The
-provider never writes MEMORY.md / USER.md and never falls back to the file store once the
+Everything profile-specific is bound from ``initialize()``'s ``hermes_home``; catalog installs
+read authority settings from Hermes' secret scope (or process environment outside Hermes).
+The provider never writes MEMORY.md / USER.md and never falls back to the file store once the
 authority store is selected: a missing credential or an unreachable authority fails closed
 and is reported, not routed to disk.
 
-Setup is written by the Palimpsest installer (``authority.json`` plus owner-only token
-files); this module only reads and validates it.
+Traditional installs use ``authority.json`` plus owner-only token files; this module validates
+both that configuration and the catalog environment configuration.
 """
 
 from __future__ import annotations
@@ -570,7 +570,7 @@ class PalimpsestProvider(MemoryProvider):
         except AuthorityConfigError as exc:
             settings, settings_error = None, str(exc)
         if (hook is None and home and client is not None
-                and settings is not None and settings.write_token_file is not None
+                and settings is not None and settings.writable
                 and kwargs.get("platform") == "cli" and kwargs.get("agent_context") == "primary"
                 and not kwargs.get("parent_session_id") and session_id):
             try:

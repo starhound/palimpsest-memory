@@ -107,6 +107,13 @@ def native_authority_listener(app, uvicorn):
 
 
 class AuthorityClientTests(unittest.TestCase):
+    def test_loopback_https_endpoint_requires_environment_opt_in(self):
+        with self.assertRaises(AuthorityClientError):
+            AuthorityClient('https://127.0.0.1:15302/mcp', 'agent/default', 'profile', 'r' * 32)
+        client = AuthorityClient('https://127.0.0.1:15302/mcp', 'agent/default', 'profile',
+                                 'r' * 32, allow_https=True)
+        self.assertEqual(client.endpoint, 'https://127.0.0.1:15302/mcp')
+
     def test_bsc_project_source_dispatches_scoped_identifier_as_read(self):
         result = {'id': 'bsc-source-1', 'status': 'current'}
         with authority_fixture(tool_result={'structuredContent': result}) as (url, calls):

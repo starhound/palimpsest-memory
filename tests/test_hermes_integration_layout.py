@@ -141,6 +141,119 @@ print(json.dumps({
 
 
 class DeployedPluginLayoutTests(unittest.TestCase):
+    def test_committed_catalog_plugin_matches_deterministic_builder_output(self):
+        import tempfile
+
+        from scripts.build_hermes_plugin import GENERATED, PLUGIN, build
+
+        with tempfile.TemporaryDirectory(prefix="palimpsest-plugin-build-") as temporary:
+            generated = Path(temporary) / "plugin"
+            build(generated)
+            first_build = {name: (generated / name).read_bytes() for name in GENERATED}
+            build(generated)
+            self.assertEqual(first_build,
+                             {name: (generated / name).read_bytes() for name in GENERATED})
+            build(PLUGIN)
+            self.assertEqual({path.name for path in PLUGIN.iterdir()}, GENERATED)
+            self.assertEqual({path.name for path in generated.iterdir()}, GENERATED)
+            for name in sorted(GENERATED):
+                with self.subTest(name=name):
+                    self.assertEqual((PLUGIN / name).read_bytes(), (generated / name).read_bytes())
+
+    def test_plugin_builder_refuses_missing_source_before_creating_output(self):
+        import tempfile
+        from unittest.mock import patch
+
+        from scripts import build_hermes_plugin
+
+        with tempfile.TemporaryDirectory(prefix="palimpsest-plugin-missing-") as temporary:
+            output = Path(temporary) / "plugin"
+            source = build_hermes_plugin.SOURCES["retrieval.py"]
+            with patch.dict(build_hermes_plugin.SOURCES, {"retrieval.py": output / "missing.py"}):
+                with self.assertRaises(FileNotFoundError):
+                    build_hermes_plugin.build(output)
+            self.assertFalse(output.exists())
+            self.assertTrue(source.is_file())
+
+    def test_environment_authority_configuration_validates_without_host_package(self):
+        result = _run(_STUB_HOST + r"""
+import json, os, tempfile
+from pathlib import Path
+from integrations.hermes.authority_store import AuthorityConfigError, load_authority_settings
+with tempfile.TemporaryDirectory(prefix='env-authority-') as tmp:
+    home = Path(tmp)
+    env = {
+        'PALIMPSEST_AUTHORITY_ENDPOINT': 'http://127.0.0.1:15302/mcp',
+        'PALIMPSEST_AUTHORITY_NAMESPACE': 'env-space',
+        'PALIMPSEST_AUTHORITY_WORKSPACE': 'env-profile',
+        'PALIMPSEST_READ_TOKEN': 'r' * 40,
+        'PALIMPSEST_WRITE_TOKEN': 'w' * 40,
+    }
+    os.environ.update(env)
+    settings = load_authority_settings(home)
+    assert settings.namespace == 'env-space' and settings.workspace == 'env-profile'
+    assert settings.read_token == 'r' * 40 and settings.write_token == 'w' * 40
+    config = home / 'plugins/palimpsest/authority.json'
+    config.parent.mkdir(parents=True)
+    config.write_text(json.dumps({'endpoint': 'http://127.0.0.1:15303/mcp',
+        'namespace': 'file-space', 'workspace': 'file-profile',
+        'read_token_file': str(home / 'read')}))
+    config.chmod(0o600)
+    assert load_authority_settings(home).namespace == 'file-space'
+    config.unlink()
+    os.environ['PALIMPSEST_AUTHORITY_ENDPOINT'] = 'https://example.com/mcp'
+    try:
+        load_authority_settings(home)
+    except AuthorityConfigError as exc:
+        assert 'PALIMPSEST_AUTHORITY_ENDPOINT' in str(exc) and ('r' * 40) not in str(exc)
+    else:
+        raise AssertionError('non-loopback environment endpoint was accepted')
+    del os.environ['PALIMPSEST_READ_TOKEN']
+    os.environ['PALIMPSEST_AUTHORITY_ENDPOINT'] = 'http://127.0.0.1:15302/mcp'
+    try:
+        load_authority_settings(home)
+    except AuthorityConfigError as exc:
+        assert 'PALIMPSEST_READ_TOKEN' in str(exc)
+        assert ('r' * 40) not in str(exc)
+    else:
+        raise AssertionError('partial environment configuration was accepted')
+    secret_scope = __import__('types').ModuleType('agent.secret_scope')
+    secret_scope.get_secret = lambda name: {
+        'PALIMPSEST_AUTHORITY_ENDPOINT': 'http://127.0.0.1:15304/mcp',
+        'PALIMPSEST_AUTHORITY_NAMESPACE': 'secret-space',
+        'PALIMPSEST_AUTHORITY_WORKSPACE': 'secret-profile',
+        'PALIMPSEST_READ_TOKEN': 's' * 40,
+        'PALIMPSEST_WRITE_TOKEN': None,
+    }.get(name)
+    sys.modules['agent.secret_scope'] = secret_scope
+    os.environ.update({'PALIMPSEST_AUTHORITY_ENDPOINT': 'https://example.com/mcp',
+                       'PALIMPSEST_AUTHORITY_NAMESPACE': 'wrong',
+                       'PALIMPSEST_AUTHORITY_WORKSPACE': 'wrong',
+                       'PALIMPSEST_READ_TOKEN': 'x' * 40})
+    secret_settings = load_authority_settings(home)
+    assert secret_settings.namespace == 'secret-space'
+    assert secret_settings.read_token == 's' * 40 and secret_settings.write_token is None
+    del sys.modules['agent.secret_scope']
+    os.environ.update(dict(env, PALIMPSEST_AUTHORITY_ENDPOINT='https://127.0.0.1:15302/mcp'))
+    class FakeAuthorityClient:
+        def __init__(self, endpoint, namespace, workspace, read_token, write_token=None,
+                     allow_https=False):
+            self.endpoint, self.namespace, self.workspace = endpoint, namespace, workspace
+            self.read_token, self.write_token = read_token, write_token
+    import palimpsest.authority_client as client_module
+    from unittest.mock import patch
+    from integrations.hermes.authority import PalimpsestProvider
+    with patch.object(client_module, 'AuthorityClient', FakeAuthorityClient):
+        provider = PalimpsestProvider()
+        provider.initialize('env-session', hermes_home=str(home), platform='test')
+        assert provider.is_available() and provider.unavailable_reason() == ''
+        assert provider._client.namespace == 'env-space'
+print(json.dumps({'env_only': True, 'file_precedence': True,
+                  'non_loopback_refused': True, 'partial_refused': True}))
+""")
+        self.assertEqual(result, {"env_only": True, "file_precedence": True,
+                                  "non_loopback_refused": True, "partial_refused": True})
+
     def test_staged_plugin_builds_its_own_client_without_sqlite_or_engine_imports(self):
         from integrations.hermes.setup import (
             _ownership_receipt,

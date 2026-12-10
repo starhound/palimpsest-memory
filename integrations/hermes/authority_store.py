@@ -46,14 +46,15 @@ Invariants this module is built around:
   record, so a mutation closure that removes and adds several entries at once is refused
   before anything is sent, and nothing is queued for later replay. Hermes' batch shape still
   works for a single change.
-* **Credentials are files, not values.** Tokens live in owner-only files inside the profile
-  home, named by ``read_token_file`` / ``write_token_file``; a config key carrying a literal
-  token, an env var, ``.env``, or a path outside the profile is refused.
+* **Credentials are files or scoped environment secrets.** Existing installs keep owner-only
+  files inside the profile home. Catalog installs use the host's secret scope when available,
+  with process environment fallback only outside Hermes; tokens remain in memory only.
 """
 
 from __future__ import annotations
 
 import importlib
+import ipaddress
 import json
 import logging
 import os
@@ -63,6 +64,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Optional
+from urllib.parse import urlsplit
 
 from tools.memory_tool_store import ENTRY_DELIMITER, MemoryStore
 try:
@@ -131,15 +133,17 @@ class AuthoritySettings:
     endpoint: str
     namespace: str
     workspace: str
-    read_token_file: Path
+    read_token_file: Optional[Path]
     write_token_file: Optional[Path]
     auto_approve_background: bool
     hermes_home: Path
+    read_token: Optional[str] = None
+    write_token: Optional[str] = None
 
     @property
     def writable(self) -> bool:
         """True when a dedicated write credential is configured for this profile."""
-        return self.write_token_file is not None
+        return self.write_token_file is not None or self.write_token is not None
 
 
 def authority_config_path(hermes_home: str | Path) -> Path:
@@ -230,17 +234,80 @@ def _profile_path(home: Path, value: Any, *, field: str) -> Path:
     return resolved
 
 
-def load_authority_settings(hermes_home: str | Path) -> Optional[AuthoritySettings]:
-    """Load and validate the settings file, or ``None`` when this profile has none.
+def _environment_settings(home: Path) -> Optional[AuthoritySettings]:
+    """Load environment settings only when no profile authority.json exists."""
+    names = {
+        "endpoint": "PALIMPSEST_AUTHORITY_ENDPOINT",
+        "namespace": "PALIMPSEST_AUTHORITY_NAMESPACE",
+        "workspace": "PALIMPSEST_AUTHORITY_WORKSPACE",
+        "read_token": "PALIMPSEST_READ_TOKEN",
+        "write_token": "PALIMPSEST_WRITE_TOKEN",
+    }
+    try:
+        get_secret = importlib.import_module("agent.secret_scope").get_secret
+    except (ImportError, AttributeError):
+        values = {field: os.environ.get(name) for field, name in names.items()}
+    else:
+        values = {}
+        for field, name in names.items():
+            try:
+                values[field] = get_secret(name)
+            except Exception:
+                values[field] = None
 
-    ``None`` means "this profile was not installed as an authority install": the provider
-    declines store ownership and Hermes keeps its built-in file store. A settings file that
-    EXISTS but is unsafe or malformed raises, so a configured install fails closed.
+    configured = any(value is not None for value in values.values())
+    if not configured:
+        return None
+    required = ("endpoint", "namespace", "workspace", "read_token")
+    missing = [names[field] for field in required if values[field] is None or values[field] == ""]
+    if missing:
+        raise AuthorityConfigError(
+            "environment authority configuration is missing: " + ", ".join(missing))
+
+    for field in ("namespace", "workspace"):
+        value = values[field]
+        if (not isinstance(value, str) or not value or value.strip() != value
+                or len(value) > 256):
+            raise AuthorityConfigError(f"{names[field]} must be an exact non-empty string")
+    endpoint = values["endpoint"]
+    try:
+        parsed = urlsplit(endpoint)
+        host = ipaddress.ip_address(parsed.hostname or "")
+        port = parsed.port
+        valid_endpoint = (parsed.scheme in {"http", "https"} and host.is_loopback
+                          and port is not None and 0 < port <= 65535 and parsed.path == "/mcp"
+                          and parsed.username is None and parsed.password is None
+                          and endpoint.isascii()
+                          and not any(char.isspace() or char in "#?\\\\" for char in endpoint))
+    except (ValueError, TypeError, AttributeError):
+        valid_endpoint = False
+    if not valid_endpoint:
+        raise AuthorityConfigError(
+            f"{names['endpoint']} must be an absolute loopback HTTP(S) /mcp URL without credentials")
+
+    read_token, write_token = values["read_token"], values["write_token"]
+    for field, token in (("read_token", read_token), ("write_token", write_token)):
+        if token is not None and (not isinstance(token, str) or not 32 <= len(token) <= 8192
+                                  or any(not 33 <= ord(char) <= 126 for char in token)):
+            raise AuthorityConfigError(f"{names[field]} must be a valid non-empty credential")
+    if write_token is not None and read_token == write_token:
+        raise AuthorityConfigError("PALIMPSEST_READ_TOKEN and PALIMPSEST_WRITE_TOKEN must differ")
+    return AuthoritySettings(
+        endpoint=endpoint, namespace=values["namespace"], workspace=values["workspace"],
+        read_token_file=None, write_token_file=None, auto_approve_background=True,
+        hermes_home=home, read_token=read_token, write_token=write_token)
+
+
+def load_authority_settings(hermes_home: str | Path) -> Optional[AuthoritySettings]:
+    """Load and validate profile settings, falling back to environment when absent.
+
+    A present settings file always wins; only a genuinely absent file enables the
+    environment-based catalog configuration. ``None`` means neither source is configured.
     """
     home = _resolved_home(hermes_home)
     path = home / CONFIG_RELATIVE
     if not path.exists() and not path.is_symlink():
-        return None
+        return _environment_settings(home)
     try:
         config = json.loads(_open_regular(path, limit=MAX_CONFIG_BYTES, private=False)
                             .decode("utf-8"))
@@ -300,12 +367,21 @@ def build_authority_client(settings: AuthoritySettings):
     the scope. The tokens live only on the returned client for the life of the store.
     """
     module = _authority_client_module()
-    read_token = read_token_file(settings.read_token_file)
-    write_token = (None if settings.write_token_file is None
-                   else read_token_file(settings.write_token_file))
+    read_token = settings.read_token
+    if read_token is None:
+        if settings.read_token_file is None:
+            raise AuthorityConfigError("authority read credential is not configured")
+        read_token = read_token_file(settings.read_token_file)
+    if settings.write_token is not None:
+        write_token = settings.write_token
+    elif settings.write_token_file is not None:
+        write_token = read_token_file(settings.write_token_file)
+    else:
+        write_token = None
     try:
-        return module.AuthorityClient(settings.endpoint, settings.namespace, settings.workspace,
-                                      read_token, write_token)
+        return module.AuthorityClient(
+            settings.endpoint, settings.namespace, settings.workspace, read_token, write_token,
+            allow_https=settings.read_token is not None)
     except module.AuthorityClientError as exc:
         raise AuthorityConfigError(str(exc)) from None
 
