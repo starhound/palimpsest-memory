@@ -224,7 +224,8 @@ def read_state(state):
     if schema != LAUNCHER_SCHEMA:
         raise ValueError(f'unsupported launcher state schema {schema}; '
                          f'this tool writes schema {LAUNCHER_SCHEMA}')
-    return raw.decode('utf-8', 'replace')
+    validate_shim(raw)
+    return raw.decode('utf-8')
 
 
 def _lock(state, timeout=30.0):
@@ -323,21 +324,64 @@ def write_launcher(state=None, argv=None, expect=None, probe=False, timeout=15,
             'rollback_available': state.with_name(state.name + '.previous').exists()}
 
 
-def rollback_launcher(state=None):
-    """Atomically restore the previous launcher state, if one was recorded."""
+_SHIM_TEMPLATE_ARGV = ['/nonexistent/placeholder/python']
+
+
+def validate_shim(raw):
+    """Validate a generated launcher script in full and return its target.
+
+    A header check is not enough: anything appended after the generated lines is
+    still executable, and a previous state is reactivated verbatim on rollback.
+    """
+    if not isinstance(raw, bytes):
+        raise ValueError('launcher state must be bytes')
+    try:
+        text = raw.decode('utf-8')
+    except UnicodeDecodeError:
+        raise ValueError('launcher state is not valid UTF-8') from None
+    lines = text.split('\n')
+    if lines and lines[-1] == '':
+        lines.pop()
+    expected = launcher_text(_SHIM_TEMPLATE_ARGV, generation=0).split('\n')
+    if expected and expected[-1] == '':
+        expected.pop()
+    if len(lines) != len(expected):
+        raise ValueError('launcher state is not exactly one generated shim')
+    target = None
+    for index, (found, want) in enumerate(zip(lines, expected)):
+        if want.startswith("target='"):
+            if not (found.startswith("target='") and found.endswith("'")) or len(found) < len("target=''"):
+                raise ValueError('launcher state has no single quoted target line')
+            target = found[len("target='"):-1]
+            _check_target([target])
+            continue
+        if want.startswith('# generation: '):
+            if not found.startswith('# generation: '):
+                raise ValueError('launcher state has no generation line')
+            continue
+        if found != want:
+            raise ValueError(f'launcher state line {index + 1} is not what this installer generates')
+    if target is None:
+        raise ValueError('launcher state has no target')
+    return target
+
+
+def rollback_launcher(state=None, verify=None):
+    """Revalidate the previous shim, then write it forward as a fresh generation."""
     state = Path(state or launcher_state())
     if not state.is_absolute(): raise ValueError('launcher state path must be absolute')
     previous = state.with_name(state.name + '.previous')
-    with _lock(state):
-        if not previous.is_file() or previous.is_symlink():
-            raise ValueError('no previous launcher state to roll back to')
-        text = read_state(previous)
-        if state.exists():
-            current = read_state(state)
-            _replace(previous, current, 0o600)
-        _replace(state, text)
-    return {'state': str(state), 'rolled_back': True,
-            'target': _target_of(text)}
+    if not previous.is_file() or previous.is_symlink():
+        raise ValueError('no previous launcher state to roll back to')
+    target = validate_shim(previous.read_bytes())
+    argv = [target]
+    if verify is not None:
+        verify(argv)
+    expect = snapshot_state(state)
+    result = write_launcher(state, argv=argv, expect=expect)
+    return {'state': str(state), 'rolled_back': True, 'target': argv[0],
+            'generation': state_generation(state.read_bytes()),
+            'rewritten': result['rewritten']}
 
 
 def _target_of(text):

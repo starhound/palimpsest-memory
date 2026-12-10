@@ -173,6 +173,7 @@ def main(argv=None) -> int:
     p=sub.add_parser('repair',help='Verify the running venv and re-point the launcher target')
     p.add_argument('--state',type=Path,help='Absolute launcher state path (default: user launcher state)')
     p.add_argument('--timeout',type=float,default=5.0)
+    p.add_argument('--rollback',action='store_true',help='Reactivate the previous shim after revalidating and reprobing it')
     p=sub.add_parser('prepare-hermes',help='Prepare an explicitly selected compatible Hermes source checkout')
     p.add_argument('--source',type=Path,required=True)
     p.add_argument('--check',action='store_true',help='Check whether the packaged patch can be applied without changing files')
@@ -191,9 +192,9 @@ def main(argv=None) -> int:
         print(json.dumps(out,indent=2))
         return 0 if out['ok'] else 1
     if args.command=='repair':
-        from .launcher import LauncherError, repair
+        from .launcher import LauncherError, repair, rollback
         try:
-            out=repair(args.state,args.timeout)
+            out=rollback(args.state,args.timeout) if args.rollback else repair(args.state,args.timeout)
         except LauncherError as exc:
             out={'ok':False,'error':str(exc)}
         print(json.dumps(out,indent=2))

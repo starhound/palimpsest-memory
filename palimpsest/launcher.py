@@ -69,14 +69,11 @@ def read_state(path=None) -> dict:
     if schema != common.LAUNCHER_SCHEMA:
         raise LauncherError(f'launcher state {path} has unsupported schema {schema}; '
                             f'this Palimpsest writes schema {common.LAUNCHER_SCHEMA}')
-    return {'generation': common.state_generation(raw), 'target': _script_target(raw)}
-
-
-def _script_target(raw: bytes):
-    for line in raw[:512].decode('utf-8', 'replace').splitlines():
-        if line.startswith("target='") and line.endswith("'"):
-            return line[len("target='"):-1]
-    return None
+    try:
+        target = common.validate_shim(raw)
+    except ValueError as exc:
+        raise LauncherError(str(exc)) from None
+    return {'generation': common.state_generation(raw), 'target': target}
 
 
 def write_state(path, target: dict, *, expected_generation) -> dict:
@@ -382,6 +379,36 @@ def handshake(entry, db, timeout: float = DEFAULT_TIMEOUT) -> dict:
         for stream in (stdin, stdout, stderr):
             with contextlib.suppress(Exception):
                 stream.close()
+
+
+def verify_target(argv, timeout: float = DEFAULT_TIMEOUT) -> dict:
+    """Static preflight, viability and handshake for one candidate argv."""
+    prefix = Path(argv[0]).parent.parent
+    target = preflight(prefix)
+    viability(target['entry'], prefix, timeout)
+    scratch = Path(tempfile.mkdtemp(prefix='palimpsest-repair-'))
+    try:
+        outcome = handshake(target['entry'], scratch / 'probe.sqlite3', timeout)
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+    if outcome['class'] != 'handshake':
+        detail = f"exit {outcome['exit']}" if outcome.get('exit') is not None else outcome['class']
+        raise LauncherError(f'candidate failed the MCP handshake ({outcome["class"]}, {detail})')
+    return target
+
+
+def rollback(state=None, timeout: float = DEFAULT_TIMEOUT) -> dict:
+    """Reactivate the previous shim only after revalidating and reprobing it."""
+    path = state_path(state)
+    current = read_state(path)
+    try:
+        result = common.rollback_launcher(
+            path, verify=lambda argv: verify_target(argv, timeout))
+    except ValueError as exc:
+        raise LauncherError(str(exc)) from None
+    return {'ok': True, 'state': str(path), 'rolled_back': True,
+            'generation': result['generation'], 'target': result['target'],
+            'previous_generation': current['generation']}
 
 
 def repair(state=None, timeout: float = DEFAULT_TIMEOUT) -> dict:

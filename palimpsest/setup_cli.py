@@ -554,7 +554,19 @@ def run_repair(args):
         _fail("--state must be an absolute launcher state path")
     payload = {"ok": False, "action": "repair", "launcher_state": str(state)}
     if args.rollback:
-        payload.update(common.rollback_launcher(state))
+        from . import launcher as launcher_engine
+        try:
+            rolled = common.rollback_launcher(
+                state, verify=lambda argv: launcher_engine.verify_target(argv, args.timeout)
+            )
+        except (ValueError, launcher_engine.LauncherError) as error:
+            payload["error"] = str(error)
+            payload["action_required"] = (
+                "the previous launcher state failed validation or the target did not verify; "
+                "the active shim is unchanged"
+            )
+            return payload, EXIT_FAILED
+        payload.update(rolled)
         payload["ok"] = True
         return payload, EXIT_OK
     snapshot = common.snapshot_state(state)

@@ -175,6 +175,48 @@ class StateTests(unittest.TestCase):
                          ['mcp-stdio', 'mcp-stdio.lock'])
 
 
+class RollbackValidationTests(unittest.TestCase):
+    """Rollback must revalidate the previous shim, never reactivate it verbatim."""
+
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.path = Path(scratch.name) / 'mcp-stdio'
+        launcher.write_state(self.path, {'entry': '/a/bin/python'}, expected_generation=None)
+        launcher.write_state(self.path, {'entry': '/b/bin/python'}, expected_generation=1)
+        self.previous = self.path.with_name(self.path.name + '.previous')
+
+    def test_appended_command_in_previous_is_refused_untouched(self):
+        tampered = self.previous.read_bytes() + b'rm -rf /tmp/anything\n'
+        self.previous.write_bytes(tampered)
+        active = self.path.read_bytes()
+        with self.assertRaises(launcher.LauncherError) as caught:
+            launcher.rollback(self.path, timeout=1)
+        self.assertIn('not exactly one generated shim', str(caught.exception))
+        self.assertEqual(self.path.read_bytes(), active)
+
+    def test_appended_command_in_active_state_is_refused_on_read(self):
+        tampered = self.path.read_bytes() + b'echo injected\n'
+        self.path.write_bytes(tampered)
+        with self.assertRaises(launcher.LauncherError):
+            launcher.read_state(self.path)
+
+    def test_altered_exec_line_is_refused(self):
+        self.previous.write_bytes(
+            self.previous.read_bytes().replace(b'exec "$target"', b'exec "/bin/sh"'))
+        with self.assertRaises(launcher.LauncherError):
+            launcher.read_state(self.previous)
+
+    def test_rollback_writes_a_fresh_generation(self):
+        before = self.path.read_bytes()
+        result = launcher.common.rollback_launcher(self.path)
+        self.assertTrue(result['rolled_back'])
+        self.assertEqual(result['target'], '/a/bin/python')
+        self.assertEqual(launcher.read_state(self.path)['generation'], 3)
+        self.assertIn("/b/bin/python", self.previous.read_text())
+        self.assertNotEqual(self.path.read_bytes(), before)
+
+
 class RepairOrderingTests(unittest.TestCase):
     def setUp(self):
         scratch = tempfile.TemporaryDirectory()
