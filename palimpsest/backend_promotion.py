@@ -1,8 +1,7 @@
 """Internal managed SQLite promotion with a persistent client-admission fence.
 
-This restricted in-process transport is not a public listener or scheduler.
-Only a freshly enrolled, drained authority can prepare generations. No backup
-or source directory is ever mounted into a released process.
+The launcher owns client admission and holds the journal across drain and
+cutover. No backup or original authority is mounted into a released process.
 """
 from __future__ import annotations
 
@@ -19,10 +18,11 @@ from contextlib import ExitStack, closing, contextmanager
 from pathlib import Path
 from threading import Lock
 
-from palimpsest import recovery_drill
+from palimpsest import operator_mode, recovery_drill
 from palimpsest.backend_generation_journal import GenerationJournal
 from palimpsest.backend_managed_service import (
     _DRIVER,
+    _ReapedTrialRefusal,
     _inventory,
     _launch,
     _stop_broken_child,
@@ -92,7 +92,7 @@ def _write_seal(path, raw):
         os.fsync(stream.fileno())
 
 
-def _seal_generation(generations, backup, evidence, *, database_id, binding, digest, version):
+def _seal_generation(generations, backup, evidence, *, database_id, binding, digest, version, parent=None):
     folder = Path(tempfile.mkdtemp(prefix=".pending-", dir=generations))
     data = folder / "data"
     data.mkdir(mode=0o700)
@@ -106,9 +106,12 @@ def _seal_generation(generations, backup, evidence, *, database_id, binding, dig
     finally:
         os.close(fd)
     before = _inventory(data)
-    seal = _json(dict(binding=binding, database_id=database_id, data_inode=_inode(data),
-                      database_inode=_inode(database), initial=before, version=version,
-                      wheel=digest, nonce=secrets.token_hex(16)))
+    state = dict(binding=binding, database_id=database_id, data_inode=_inode(data),
+                 database_inode=_inode(database), initial=before, version=version,
+                 wheel=digest, nonce=secrets.token_hex(16))
+    if parent is not None:
+        state["parent"] = parent
+    seal = _json(state)
     generation = _sha(seal)
     _write_seal(folder / _SEAL, seal)
     _sync_dir(data)
@@ -207,7 +210,7 @@ def prepare_generation_pair(owner, root, *, versions, database_id, deployment_di
     """Prepare two distinct untouched generations from one verified backup."""
     if (not isinstance(owner, ManagedAuthority) or not _token(deployment_digest)
             or not isinstance(record_id, str) or not 0 < len(record_id) <= 128 or not _token(content_sha256)
-            or not isinstance(versions, tuple) or len(versions) != 2 or not _epoch(not_before)):
+            or not isinstance(versions, tuple) or not 1 <= len(versions) <= 2 or not _epoch(not_before)):
         raise SupervisorError("promotion requires owned SQLite, two explicit versions and a configuration digest")
     root = Path(root).absolute()
     if root != root.resolve():
@@ -217,7 +220,6 @@ def prepare_generation_pair(owner, root, *, versions, database_id, deployment_di
     _validate_parent(root.parent)
     with verified_backend_runtimes(versions) as runtimes, owner.backup_source() as source:
         # The staged mapping preserves the explicit requested version order.
-        old, new = runtimes
         root.mkdir(mode=0o700)
         generations = root / "generations"
         generations.mkdir(mode=0o700)
@@ -234,25 +236,64 @@ def prepare_generation_pair(owner, root, *, versions, database_id, deployment_di
         if trial_credential is not None:
             packet = _verified_payload(trial_credential, record_id, content_sha256, writable_trial=True)
             for tree in runtimes.values():
-                with tempfile.TemporaryDirectory(prefix=".trial-", dir=root) as scratch:
-                    data = Path(scratch)
-                    database = data / _DB
-                    recovery_drill.restore_drill(backup, database, evidence, expected_database_id=database_id)
-                    _write_seal(data / (_DB + ".service-mode.json.lock"), b"")
-                    before = _inventory(data)
-                    status = _launch(tree, data, packet, expected_startup=before)
-                    after = _inventory(data)
-                    if (status != 0 or set(before) != set(after) or before[_DB] == after[_DB]
-                            or any(before[k] != after[k] for k in before if k != _DB)):
-                        raise SupervisorError("persistent release refused disposable writable qualification")
-        initial, candidate = (_seal_generation(generations, backup, evidence, database_id=database_id,
-                                               binding=binding, digest=digest, version=version)
-                               for digest, version in zip((old, new), versions, strict=True))
+                _qualify(root, tree, backup, evidence, database_id, packet)
+        initial, *remaining = (_seal_generation(generations, backup, evidence, database_id=database_id,
+                                                binding=binding, digest=digest, version=version)
+                               for digest, version in zip(runtimes, versions, strict=True))
+        candidate = remaining[0] if remaining else None
         with GenerationJournal.create(root / "control", binding=binding, active=initial) as journal:
-            journal.prepare(candidate)
+            if candidate is not None:
+                journal.prepare(candidate)
         _sync_dir(root)
         _sync_dir(root.parent)
     return {"binding": binding, "previous": initial, "candidate": candidate}
+
+
+def _qualify(root, tree, backup, evidence, database_id, packet):
+    with tempfile.TemporaryDirectory(prefix=".trial-", dir=root) as scratch:
+        data = Path(scratch)
+        recovery_drill.restore_drill(backup, data / _DB, evidence, expected_database_id=database_id)
+        _write_seal(data / (_DB + ".service-mode.json.lock"), b"")
+        before = _inventory(data)
+        status = _launch(tree, data, packet, expected_startup=before)
+        after = _inventory(data)
+        if (status != 0 or set(before) != set(after) or before[_DB] == after[_DB]
+                or any(before[k] != after[k] for k in before if k != _DB)):
+            raise _ReapedProbeRefusal("persistent release refused disposable writable qualification")
+
+
+def prepare_serving_update(root, journal, schedule, runtimes, *, binding, credential, record_id, content_sha256):
+    """Seal an untouched candidate from the just-reaped active generation."""
+    active, target, _ = schedule
+    if journal.schedule() != schedule or journal.launch() is not None:
+        raise OwnershipError("scheduled backup requires clean exit under the active owner lease")
+    data, seal, before = _read_generation(root, active, binding, pristine=False)
+    old_digest, new_digest = runtimes
+    if old_digest != seal["wheel"]:
+        raise SupervisorError("running release does not match verified rollback artifact")
+    database_id = seal["database_id"]
+    journal.begin_update(schedule)  # A restart must not retry an interrupted cutover automatically.
+    backup_dir = Path(tempfile.mkdtemp(prefix="backup-update-", dir=root))
+    _sync_dir(root)
+    backup, evidence = backup_dir / "source.sqlite3", backup_dir / "evidence.json"
+    # The supervisor has already closed host admission and reaped PID 1.
+    # Hold the adjacent cooperative fence through the snapshot as well.
+    with operator_mode._lock(operator_mode.default_path(data / _DB), deadline=_deadline(5), require_existing=True):
+        if _inventory(data) != before:
+            raise SupervisorError("active generation changed after clean shutdown")
+        recovery_drill.backup(data / _DB, backup, evidence, expected_database_id=database_id)
+        if _inventory(data) != before:
+            raise SupervisorError("active generation changed during verified backup")
+    packet = _verified_payload(credential, record_id, content_sha256, writable_trial=True)
+    try:
+        _qualify(root, runtimes[new_digest], backup, evidence, database_id, packet)
+    except (_ReapedProbeRefusal, _ReapedTrialRefusal):
+        journal.discard_schedule(schedule)
+        return False
+    candidate = _seal_generation(root / "generations", backup, evidence, database_id=database_id,
+                                 binding=binding, digest=new_digest, version=target, parent=active)
+    journal.prepare(candidate, schedule=schedule)
+    return True
 
 
 @contextmanager
@@ -330,13 +371,7 @@ def _listener(tree, data, before, packet, *, on_namespace, on_verified, timeout)
                 os.close(pidfd)
 
 
-@contextmanager
-def open_generation_service(root, *, binding, deployment_digest, credential, record_id, content_sha256, timeout=15, now=None):
-    """Verify the selected generation, then expose its restricted local service.
-
-    Restart only the durable active generation after proven namespace exit.
-    Pending or contradictory ownership/admission evidence refuses startup.
-    """
+def _bound_enrollment(root, binding, deployment_digest, record_id, content_sha256):
     root = _private_directory(root)
     if not _token(binding):
         raise SupervisorError("invalid persistent service enrollment binding")
@@ -347,6 +382,17 @@ def open_generation_service(root, *, binding, deployment_digest, credential, rec
         raise SupervisorError("persistent service deployment configuration changed")
     if enrollment.get("readback") != [record_id, content_sha256]:
         raise SupervisorError("persistent service retained-record binding changed")
+    return root, enrollment
+
+
+@contextmanager
+def open_generation_service(root, *, binding, deployment_digest, credential, record_id, content_sha256, timeout=15, now=None, _owner=None, _runtimes=None):
+    """Verify the selected generation, then expose its restricted local service.
+
+    Restart only the durable active generation after proven namespace exit.
+    Pending or contradictory ownership/admission evidence refuses startup.
+    """
+    root, enrollment = _bound_enrollment(root, binding, deployment_digest, record_id, content_sha256)
     now = int(time.time()) if now is None else now
     if not _epoch(now):
         raise SupervisorError("invalid persistent service startup clock")
@@ -354,19 +400,30 @@ def open_generation_service(root, *, binding, deployment_digest, credential, rec
     boot = _host_boot()
     # Hold the owner flock through journal recovery, all protocol dispatch,
     # and listener teardown. Namespace exit and owner exclusion are distinct.
-    with GenerationJournal.open(root / "control", binding=binding) as journal:
+    with ExitStack() as resources:
+        journal = _owner if _owner is not None else resources.enter_context(
+            GenerationJournal.open(root / "control", binding=binding))
         plan = journal.state()
+        if journal.update_started():
+            raise OwnershipError("interrupted serving update requires recovery; no released process started")
         _recover_launch(journal, plan, boot)
         pending = plan["phase"] in ("prepared", "selected")
         if pending and now < enrollment["not_before"]:
             raise PromotionNotDue("persistent service promotion is not due; both generations remain offline")
         active = plan["candidate"] if pending else plan["active"]
         ids = (active, plan["previous"]) if pending else (active,)
-        entries = {key: _read_generation(root, key, binding, pristine=pending) for key in ids}
+        entries = {active: _read_generation(root, active, binding, pristine=pending)}
+        if pending:
+            prior = plan["previous"]
+            parent = entries[active][1].get("parent")
+            if parent is not None and parent != prior:
+                raise SupervisorError("scheduled candidate does not match its drained source generation")
+            entries[prior] = _read_generation(root, prior, binding, pristine=parent is None)
         if any(entry[1]["database_id"] != enrollment["database_id"] for entry in entries.values()):
             raise SupervisorError("persistent generation does not match enrolled database identity")
         versions = tuple(dict.fromkeys(entry[1]["version"] for entry in entries.values()))
-        with verified_backend_runtimes(versions) as runtimes:
+        with ExitStack() as verified:
+            runtimes = _runtimes if _runtimes is not None else verified.enter_context(verified_backend_runtimes(versions))
             if any(entry[1]["wheel"] not in runtimes for entry in entries.values()):
                 raise SupervisorError("both selected and rollback generation release digests must verify")
             for key in ids:

@@ -12,25 +12,31 @@ import subprocess
 import sys
 import time
 from collections.abc import Callable
-from contextlib import closing
+from contextlib import ExitStack, closing
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 from threading import Timer
 from typing import cast
 
+from palimpsest.backend_generation_journal import GenerationJournal
 from palimpsest.backend_managed_service import _verified_payload
 from palimpsest.backend_owner_ledger import OwnershipError
 from palimpsest.backend_promotion import (
     PromotionNotDue,
+    _bound_enrollment,
     _host_boot,
     _inode,
     _json,
     _private_directory,
+    _read_generation,
+    _read_seal,
     _sha,
     _write_seal,
     open_generation_service,
     prepare_generation_pair,
+    prepare_serving_update,
 )
+from palimpsest.backend_release_runtime import verified_backend_runtimes
 from palimpsest.backend_supervisor import (
     _PROBE_RECORD,
     ManagedAuthority,
@@ -57,8 +63,12 @@ def _require_profile():
 
 
 def _enroll(path, port, current, target, not_before):
-    if not 1024 <= port <= 65535 or not _epoch(not_before) or _parse_version(current) >= _parse_version(target):
-        raise SupervisorError("enrollment requires a nonprivileged port, newer release and valid schedule")
+    current_version = _parse_version(current)
+    if (not 1024 <= port <= 65535 or (target is None) != (not_before is None)
+            or (target is not None and (not _epoch(not_before) or current_version >= _parse_version(target)))):
+        raise SupervisorError("enrollment requires a nonprivileged port and either a single release or a newer scheduled target")
+    versions = (current,) if target is None else (current, target)
+    not_before = 1 if not_before is None else not_before
     _require_profile()
     path = Path(path).absolute()
     if path != path.resolve():
@@ -77,7 +87,7 @@ def _enroll(path, port, current, target, not_before):
         descriptor = _json(_PROFILE | {"port": port, "root_inode": _inode(path), "schedule": not_before,
                                       "record_id": record_id, "content_sha256": content_sha,
                                       "credential_sha256": _sha(raw_credential)})
-        prepare_generation_pair(owner, path / "runtime", versions=(current, target), database_id=database_id,
+        prepare_generation_pair(owner, path / "runtime", versions=versions, database_id=database_id,
                                 deployment_digest=_sha(descriptor), record_id=record_id,
                                 content_sha256=content_sha, not_before=not_before, trial_credential=credential)
     _write_seal(path / "credential", raw_credential)
@@ -260,6 +270,30 @@ class _Stop:
         self.requested = True
 
 
+def _schedule(path, target, deadline):
+    _require_profile()
+    target_version = _parse_version(target)
+    if not _epoch(deadline) or len(target) > 64:
+        raise SupervisorError("invalid managed update schedule")
+    runtime, _, options = _deployment(path)
+    binding = options["binding"]
+    _bound_enrollment(runtime, binding, options["deployment_digest"], options["record_id"], options["content_sha256"])
+    with GenerationJournal.open(runtime / "control", binding=binding) as owner:
+        state = owner.state()
+        if state["phase"] != "idle" or owner.launch() is not None or owner.update_started():
+            raise JournalError("scheduling requires a cleanly stopped, committed generation")
+        _, seal, _ = _read_generation(runtime, state["active"], binding, pristine=False)
+        current = _parse_version(seal["version"])
+        if target_version < current:
+            raise SupervisorError("managed scheduling does not permit downgrades")
+        if target_version != current:
+            owner.schedule_update(target, deadline)
+
+
+def _utc_now():
+    return int(time.time())
+
+
 def _serve(path):
     _require_profile()
     runtime, port, options = _deployment(path)
@@ -268,44 +302,81 @@ def _serve(path):
     try:
         for sig in (signal.SIGINT, signal.SIGTERM):
             previous[sig] = signal.signal(sig, stop.request)
-        with _LoopbackServer(port, options["credential"], stop) as server:
-            # Reserve the port before selecting a runtime, but don't listen
-            # until journal admission and the released protocol probe succeed.
-            server.server_bind()
-            while not stop.requested:
-                try:
-                    with open_generation_service(runtime, **options) as server.dispatch:
-                        if not stop.requested:
-                            server.server_activate()
-                            try:
-                                while not stop.requested:
-                                    server.handle_request()
-                            finally:
-                                server.server_close()
-                    if server.failed:
-                        raise SupervisorError("managed client service stopped after an uncertain request")
-                    return
-                except PromotionNotDue:
-                    time.sleep(.5)
+        with GenerationJournal.open(runtime / "control", binding=options["binding"]) as owner:
+            _serve_owned(runtime, port, options, owner, stop)
     finally:
         for sig, handler in previous.items():
             signal.signal(sig, handler)
 
 
+def _serve_owned(runtime, port, options, owner, stop):
+    staged = None
+    with ExitStack() as releases:
+        while not stop.requested:
+            schedule = owner.schedule()
+            cutover = None
+            with _LoopbackServer(port, options["credential"], stop) as server:
+                # Reserve the port before selecting, but no listen until admission.
+                server.server_bind()
+                try:
+                    with open_generation_service(runtime, _owner=owner, _runtimes=staged, **options) as server.dispatch:
+                        if not stop.requested:
+                            server.server_activate()
+                            try:
+                                while not stop.requested:
+                                    if schedule is not None and _utc_now() >= schedule[2]:
+                                        active, target, _ = schedule
+                                        # Verify rollback and candidate while the old runtime is
+                                        # still owned. A fetch refusal doesn't require a restart.
+                                        seal = _read_seal(runtime / "generations" / active / "generation.json", active)
+                                        try:
+                                            staged = releases.enter_context(verified_backend_runtimes((seal["version"], target)))
+                                            if next(iter(staged)) != seal["wheel"]:
+                                                raise UpdateError("running release digest no longer verifies")
+                                        except UpdateError:
+                                            owner.discard_schedule(schedule)
+                                            schedule = None
+                                            print("scheduled update verification refused; keeping the current service", file=sys.stderr)
+                                        else:
+                                            cutover = schedule
+                                            break
+                                    server.handle_request()
+                            finally:
+                                server.server_close()
+                    if server.failed:
+                        raise SupervisorError("managed client service stopped after an uncertain request")
+                except PromotionNotDue:
+                    time.sleep(.5)
+                    continue
+            if cutover is None or stop.requested:
+                return
+            # No client can be dispatched now. The context has reaped the
+            # old namespace and the same owner lease still excludes peers.
+            prepared = prepare_serving_update(runtime, owner, cutover, staged, binding=options["binding"],
+                                              credential=options["credential"], record_id=options["record_id"],
+                                              content_sha256=options["content_sha256"])
+            if not prepared:
+                print("scheduled update trial refused; resuming the current service", file=sys.stderr)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="mode", required=True)
-    enroll = sub.add_parser("enroll", help="create a new private SQLite deployment with one scheduled activation")
-    for cmd in (enroll, sub.add_parser("serve", help="own an enrolled deployment in the foreground")):
+    enroll = sub.add_parser("enroll", help="create a new private SQLite deployment")
+    schedule = sub.add_parser("schedule", help="schedule an explicit release for a cleanly stopped deployment")
+    for cmd in (enroll, schedule, sub.add_parser("serve", help="own an enrolled deployment in the foreground")):
         cmd.add_argument("--state", type=Path, required=True)
     enroll.add_argument("--port", type=int, required=True)
     enroll.add_argument("--current", required=True)
-    enroll.add_argument("--target", required=True)
-    enroll.add_argument("--not-before", type=int, required=True, help="UTC Unix timestamp in seconds")
+    for cmd in (enroll, schedule):
+        cmd.add_argument("--target", required=cmd is schedule)
+        cmd.add_argument("--not-before", type=int, required=cmd is schedule, help="UTC Unix timestamp in seconds")
     args = parser.parse_args(argv)
     try:
         if args.mode == "enroll":
             _enroll(args.state, args.port, args.current, args.target, args.not_before)
+        elif args.mode == "schedule":
+            _schedule(args.state, args.target, args.not_before)
         else:
             _serve(args.state)
     except (JournalError, OwnershipError, SupervisorError, UpdateError, OSError, ValueError, TypeError,

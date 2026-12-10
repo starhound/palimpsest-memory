@@ -176,6 +176,10 @@ def _launch_read_only(tree, snapshot, packet, *, timeout=15):
     return _launch(tree, snapshot, packet, timeout=timeout)
 
 
+class _ReapedTrialRefusal(SupervisorError):
+    """A disposable trial refused before HTTP and its exact exit was proved."""
+
+
 def _launch(tree, snapshot, packet, *, timeout=15, expected_startup=None):
     deadline = _deadline(timeout)
     command = [
@@ -195,9 +199,15 @@ def _launch(tree, snapshot, packet, *, timeout=15, expected_startup=None):
             control.sendall(packet)
             if expected_startup is not None:
                 if control.recv(1) != b"R":
-                    raise SupervisorError("writable trial did not reach pre-request readiness")
+                    child.wait(timeout=_remaining(deadline))
+                    if _wait_pidfd(pidfd, _remaining(deadline)):
+                        raise _ReapedTrialRefusal("writable trial did not reach pre-request readiness")
+                    raise SupervisorError("writable trial namespace exit is unresolved")
                 if _inventory(snapshot) != expected_startup:
-                    raise SupervisorError("writable startup changed the copy before protocol verification")
+                    control.shutdown(socket.SHUT_WR)
+                    if child.wait(timeout=_remaining(deadline)) == 21 and _wait_pidfd(pidfd, _remaining(deadline)):
+                        raise _ReapedTrialRefusal("writable startup changed the copy before protocol verification")
+                    raise SupervisorError("unsafe exit after writable startup mutation")
                 control.settimeout(_remaining(deadline))
                 control.sendall(b"V")
             status = child.wait(timeout=_remaining(deadline))
