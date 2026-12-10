@@ -23,6 +23,18 @@ class BackendProbeTests(unittest.TestCase):
         self.assertIn("HTTP 200", result["protocol"])
         self.assertIn("retained record readback", result["protocol"])
 
+    @unittest.skipUnless(os.environ.get("PALIMPSEST_RUN_CANONICAL_PROBE"),
+                         "set PALIMPSEST_RUN_CANONICAL_PROBE=1 for live public release check")
+    def test_older_published_release_has_authenticated_health_and_record_readback(self):
+        result = backend_probe.check_backend_release("0.16.1")
+        self.assertTrue(result["ok"])
+        self.assertTrue(result["check_only"])
+        self.assertEqual(result["version"], "0.16.1")
+        self.assertEqual(result["sha256"],
+                         "13effc8f0ad61f550ff7602ff367a82742652e01a4257ac90e22c42bd61b33bf")
+        self.assertIn("HTTP 200", result["protocol"])
+        self.assertIn("retained record readback", result["protocol"])
+
     def test_verification_refusal_precedes_candidate_process(self):
         with (
             patch.object(backend_probe.updater, "_fetch_repository"),
