@@ -180,10 +180,11 @@ virtual environment retargets the same file, so every client that references it
 picks up the new runtime without a config edit.
 
 The stale-target line names the missing interpreter and prints the exact repair
-command for this state file, single-quoted so `$`, a backtick and a backslash
-survive as literals. A state path containing an apostrophe cannot be quoted that
-way, so in that case the line names the state file instead of printing a command
-that could not be pasted.
+command for this state file. The state argument is rendered with `shlex.quote`
+inside the generated script's double-quoted line, so `$`, a backtick, a
+backslash or an apostrophe survive as literals and the printed command parses
+back to exactly that path; for `…/od'd/mcp-stdio` it prints
+`--state '/…/od'"'"'d/mcp-stdio'`.
 
 ## `doctor`
 
