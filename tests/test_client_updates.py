@@ -235,6 +235,7 @@ class ClaudeCodeHostTests(Scratch):
             "PATH": path or os.environ["PATH"],
             "HOME": str(self.tmp),
             "CLAUDE_CONFIG_DIR": str(self.config),
+            "XDG_STATE_HOME": str(self.tmp / "state"),
             "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
         }
         return subprocess.run([shutil.which("claude"), *arguments], env=environment,
@@ -262,7 +263,8 @@ class ClaudeCodeHostTests(Scratch):
                         require_reachable_from="main", clone_url=url)
         fx.git(repo, "add", "-A")
         fx.git(repo, "commit", "-q", "-m", "marketplace 0.17.0")
-        config.install(self.config / ".claude.json", db=self.tmp / "memory.sqlite3")
+        config.install(self.config / ".claude.json", db=self.tmp / "memory.sqlite3",
+                       state=self.tmp / "state" / "palimpsest" / "mcp-stdio")
         owned_before = self.setup_state()
         self.assertTrue(Path(owned_before[0]["command"]).is_absolute())
 

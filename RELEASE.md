@@ -201,6 +201,8 @@ separate from the wheel, source distribution, and Docker image.
 
 ## Propose client updates (after the release exists)
 
+Before the release commit lands on `main`, regenerate the committed Claude Code plugin with `.venv/bin/python scripts/build_claude_code_plugin.py` and commit the result; `scripts/build_claude_code_plugin.py --check` (also run by `tests/test_client_updates.py`) fails on drift, and `propose` refuses a tag whose plugin differs from its sources.
+
 Publishing a release does not update any Hermes or Claude Code client. After the stable tag `vX.Y.Z` is on `main`, generate the reviewable proposals from that exact tag:
 
 ```sh
