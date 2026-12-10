@@ -698,9 +698,15 @@ def _launcher_check():
 
 
 def _authority_environment_check():
+    # An empty variable is not configuration. Shells and test fixtures export
+    # keys such as REMOTE_GPU_EMBEDDING_URL='' to *disable* a feature; treating
+    # those as configured authority settings would turn a fresh-machine doctor
+    # into an error. The shipped contract also reads empty values as absent, so
+    # pass it the configured subset only.
+    environment = {key: value for key, value in os.environ.items() if value.strip()}
     keys = sorted(
         key
-        for key in os.environ
+        for key in environment
         if key.startswith(("PALIMPSEST_OPENSEARCH_AUTHORITY_", "REMOTE_GPU_EMBEDDING_"))
     )
     check = {"id": "authority:environment"}
@@ -715,7 +721,9 @@ def _authority_environment_check():
     from .opensearch_authority import OpenSearchAuthority
 
     try:
-        OpenSearchAuthority.from_environment(os.environ, "doctor-probe", "doctor-probe")
+        OpenSearchAuthority.from_environment(
+            environment, "doctor-probe", "doctor-probe"
+        )
     except ValueError as error:
         check.update(state="error", detail=str(error))
         check["action"] = "correct the listed settings; nothing falls back to SQLite"

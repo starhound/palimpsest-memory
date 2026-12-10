@@ -1,8 +1,11 @@
 """Launcher state and ``repair`` for a managed Palimpsest MCP runtime.
 
-Clients keep a fixed entry (``<venv>/bin/python -I -X utf8 -m adapters.palimpsest_mcp``).
-The launcher records which interpreter that entry must resolve to, so an upgraded
-runtime can be adopted without rewriting any client configuration.
+Clients keep one fixed entry: the generated launcher script at a stable absolute
+state path. That script validates its recorded interpreter
+(``<venv>/bin/python -I -X utf8 -m adapters.palimpsest_mcp``) and execs it with
+the client's arguments, so an upgraded runtime can be adopted by retargeting the
+single state file without rewriting any client configuration. Client entries
+never name the interpreter themselves.
 
 ``repair`` re-points the recorded target atomically, and only after three ordered
 tiers:

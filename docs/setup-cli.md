@@ -193,19 +193,36 @@ row per check (`client:<name>`, `sqlite:database`, `launcher:state`,
 authority endpoint; `--endpoint` with credentials verifies the exact scope and
 both credential roles.
 
-## Two spellings, one implementation
+## Two spellings, one state and one writer
 
-`palimpsest repair` and `palimpsest-setup repair` are two spellings of one
-implementation: `palimpsest/launcher.py` verifies the running venv and
+`palimpsest repair` and `palimpsest-setup repair` drive the same launcher.
 `client_setup_common.write_launcher` is the only writer of the single generated
-script. There is no second state file, no JSON repair state and no second
-writer. Both accept `--state` (absolute) and `--rollback`; both produce the same
-JSON shape and the same refusal messages.
+script; there is no second state file, no JSON repair state and no second
+writer. Both accept `--state` (pass an absolute path) and `--rollback`, share
+the state-file validation and refusal text in `client_setup_common`, and run the
+same static preflight and viability checks through `palimpsest/launcher.py`
+before executing a bounded stdio `initialize` against throwaway storage.
+Neither surfaces candidate stderr, and neither probes the configured database.
 
-Both verifiers keep their existing storage discipline instead of sharing one
-handshake call: client-config diagnostics probe the client's own database,
-while repair probes throwaway storage and reports the recorded target. Neither
-surfaces candidate stderr.
+They are different front ends, so their output envelopes differ. Scripts should
+read the documented keys rather than assume one shape:
+
+* `palimpsest repair` prints the launcher engine result —
+  `{"ok": true, "state": …, "generation": …, "target": {"entry", "prefix",
+  "module", "installed_version", "mcp_version"}}`; with `--rollback`,
+  `{"ok": true, "state": …, "rolled_back": true, "generation": …,
+  "target": <interpreter>, "previous_generation": …}`.
+* `palimpsest-setup repair` prints the setup report —
+  `{"ok": true, "action": "repair", "launcher_state": …, "candidate": […],
+  "probe": {…}, "launcher": {"state", "target", "rewritten", "probe",
+  "rollback_available"}}`; with `--rollback`, it adds `rolled_back`, `state`,
+  `target`, `generation` and `rewritten`.
+
+A refusal adds `error` and exits nonzero from both. `palimpsest-setup repair`
+additionally reports its machine-readable `action_required`; `palimpsest repair`
+does not, and only wraps the launcher error text. Both stay on throwaway
+storage: `doctor --probe` is the only path that launches a configured server
+against its own database, and it is opt-in.
 
 ## Interactive and noninteractive use
 

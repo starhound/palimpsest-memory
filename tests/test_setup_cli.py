@@ -123,6 +123,26 @@ def runtime(
     return {"python": python, "module": module, "site_packages": site_packages}
 
 
+@contextlib.contextmanager
+def authority_environment(**values):
+    """Run with exactly these authority-related variables in the environment.
+
+    Ambient ``PALIMPSEST_OPENSEARCH_AUTHORITY_*``/``REMOTE_GPU_EMBEDDING_*``
+    keys are removed first, then ``values`` are applied, so a test states the
+    whole authority configuration instead of inheriting it from the runner.
+    """
+    scrubbed = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith(
+            ("PALIMPSEST_OPENSEARCH_AUTHORITY_", "REMOTE_GPU_EMBEDDING_")
+        )
+    }
+    scrubbed.update(values)
+    with patch.dict(os.environ, scrubbed, clear=True):
+        yield
+
+
 class SetupCase(unittest.TestCase):
     def pinned_mcp(self):
         """Simulate a candidate runtime whose own environment pins mcp 1.x.
@@ -143,12 +163,14 @@ class SetupCase(unittest.TestCase):
         self.state = self.root / "state" / "palimpsest" / "mcp-stdio"
         self.config = self.home / ".claude.json"
         self.db = self.root / "data" / "memory.sqlite3"
-        # Doctor reports an error for any ambient authority settings, so these
-        # tests must not inherit a CI environment that exports them.
+        # Doctor treats any non-empty ambient authority setting as configured, so
+        # these tests must not inherit a CI environment that exports them.
         ambient = {
             key: os.environ.pop(key)
             for key in list(os.environ)
-            if key.startswith(("PALIMPSEST_OPENSEARCH_AUTHORITY_", "REMOTE_GPU_EMBEDDING_"))
+            if key.startswith(
+                ("PALIMPSEST_OPENSEARCH_AUTHORITY_", "REMOTE_GPU_EMBEDDING_")
+            )
         }
         self.addCleanup(os.environ.update, ambient)
         environment = patch.dict(
@@ -771,6 +793,40 @@ class DoctorTests(SetupCase):
         self.assertEqual(code, 1)
         launcher = next(c for c in payload["checks"] if c["id"] == "launcher:state")
         self.assertEqual(launcher["state"], "error")
+
+    def test_doctor_ignores_empty_valued_authority_environment(self):
+        """An exported-but-empty variable is not configuration.
+
+        Discovery imports every test module up front, and
+        ``tests/test_context_packet_injection_gate`` exports
+        ``REMOTE_GPU_EMBEDDING_URL=''`` at import time. That ambient key used to
+        make a fresh-machine doctor exit 1 with an authority error.
+        """
+        with authority_environment(
+            REMOTE_GPU_EMBEDDING_URL="",
+            PALIMPSEST_OPENSEARCH_AUTHORITY_OPERATIONAL="",
+            PALIMPSEST_OPENSEARCH_AUTHORITY_URL="   ",
+        ):
+            code, payload = self.cli("doctor")
+        self.assertEqual(code, 0, payload)
+        check = next(
+            item for item in payload["checks"] if item["id"] == "authority:environment"
+        )
+        self.assertEqual(check["state"], "missing")
+        self.assertNotIn("settings", check)
+
+    def test_doctor_keeps_actionable_errors_for_partial_configuration(self):
+        """A non-empty partial configuration is still an error with an action."""
+        with authority_environment(REMOTE_GPU_EMBEDDING_MODEL="embedding-model"):
+            code, payload = self.cli("doctor")
+        self.assertEqual(code, 1)
+        check = next(
+            item for item in payload["checks"] if item["id"] == "authority:environment"
+        )
+        self.assertEqual(check["state"], "error")
+        self.assertEqual(check["settings"], ["REMOTE_GPU_EMBEDDING_MODEL"])
+        self.assertIn("embedding endpoint and model", check["detail"])
+        self.assertIn("nothing falls back to SQLite", check["action"])
 
 
 def authority_fixture():
