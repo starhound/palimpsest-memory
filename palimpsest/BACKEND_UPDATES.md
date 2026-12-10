@@ -19,7 +19,7 @@ An explicitly versioned, diagnostic-only command is available for Linux hosts wi
 palimpsest-backend-check --version 0.17.0
 ```
 
-It verifies the named immutable public wheel through the canonical updater, stages and extracts it only in one owner-private temporary workspace, and runs an authenticated health check against a fresh disposable SQLite database inside Bubblewrap. It never mounts an existing authority, accepts an arbitrary wheel, or applies/restarts an update. This check does not establish retained-record compatibility, writer fencing, migration safety, or rollback and is not an update admission gate.
+It verifies the named immutable public wheel through the canonical updater, stages and extracts it only in one owner-private temporary workspace, and runs authenticated health plus disposable remember/inspect readback against a fresh SQLite database inside Bubblewrap. It never mounts an existing authority, accepts an arbitrary wheel, or applies/restarts an update. This check's record is created inside the disposable candidate service; it does not establish retained-record compatibility against an existing authority, writer fencing, migration safety, or rollback and is not an update admission gate.
 
 There is currently no supported unattended self-update path for a running self-hosted backend. Do not schedule `palimpsest update` as a service updater and do not restart an unowned service or container to apply a wheel. Use the deployment's normal operator-controlled maintenance process until a managed backend updater is available.
 

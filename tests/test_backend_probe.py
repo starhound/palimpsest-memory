@@ -21,6 +21,7 @@ class BackendProbeTests(unittest.TestCase):
         self.assertEqual(result["sha256"],
                          "713b278a0232763550f5266e8b3be4dc1a8f2e19e149bd9ff95f092a602510c9")
         self.assertIn("HTTP 200", result["protocol"])
+        self.assertIn("retained record readback", result["protocol"])
 
     def test_verification_refusal_precedes_candidate_process(self):
         with (

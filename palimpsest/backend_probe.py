@@ -43,6 +43,30 @@ try:
             conn.close()
     else:
         raise SystemExit('Candidate did not become healthy')
+    def dispatch(operation, args):
+        conn = http.client.HTTPConnection('127.0.0.1',15400,timeout=2)
+        try:
+            body = json.dumps({'operation':operation,'args':args})
+            conn.request('POST','/v1/dispatch',body=body,headers={
+                'Authorization':'Bearer disposable-probe-token',
+                'Content-Type':'application/json',
+            })
+            response = conn.getresponse()
+            payload = json.loads(response.read(1000000))
+            if response.status != 200:
+                raise SystemExit('Disposable protocol fixture request failed')
+            return payload['result']
+        finally:
+            conn.close()
+    retained = dispatch('remember', {
+        'content':'palimpsest backend probe retained sentinel',
+        'source':'disposable-backend-probe',
+        'visibility':'private',
+    })
+    inspected = dispatch('inspect', {'id':retained['id']})
+    if 'palimpsest backend probe retained sentinel' not in json.dumps(inspected):
+        raise SystemExit('Authenticated retained-record readback failed')
+    print('authenticated retained record readback succeeded')
 finally:
     if server.poll() is None:
         server.terminate()
