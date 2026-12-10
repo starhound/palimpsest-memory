@@ -25,6 +25,27 @@ supports both host contracts:
 A runtime exposing neither capability is refused by name; stock Hermes is never
 silently patched.
 
+### Catalog install
+
+The provider is also published as a catalog plugin (`palimpsest`, category
+`memory`), which needs no installer step. A catalog install reads the authority
+settings from Hermes' secret scope when the profile has no
+`.palimpsest/authority.json`:
+
+| Variable | Meaning |
+| --- | --- |
+| `PALIMPSEST_AUTHORITY_ENDPOINT` | `http://<loopback>:<port>/mcp` — loopback HTTP only |
+| `PALIMPSEST_AUTHORITY_NAMESPACE` | Authority namespace, e.g. `hermes-vm/default` |
+| `PALIMPSEST_AUTHORITY_WORKSPACE` | Authority workspace, e.g. `vm-local` |
+| `PALIMPSEST_READ_TOKEN` | Scoped read credential |
+| `PALIMPSEST_WRITE_TOKEN` | Scoped write credential (optional) |
+
+A profile that carries `authority.json` always uses it, so the installer path
+and a catalog install can coexist; a partial or malformed environment
+configuration fails closed and names the variable, never its value. The
+committed plugin directory is generated (`scripts/build_hermes_plugin.py`) and a
+test fails the build if it drifts from source.
+
 ### Pinned compatibility patch
 
 The adapter supports one upstream revision,
