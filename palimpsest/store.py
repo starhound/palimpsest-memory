@@ -8,7 +8,7 @@ import sqlite3
 import time
 import threading
 import uuid
-from contextlib import contextmanager, nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext
 from pathlib import Path
 
 from contracts.operations import IdempotencyConflict
@@ -511,6 +511,24 @@ class Store:
             self._transaction_state.principal = previous
 
     @contextmanager
+    def _writer_leases(self, deadline):
+        from .operator_mode import default_path, writer_lease
+
+        # A deployment-specific mode can restrict writes further, but cannot
+        # opt out of the authority's adjacent fence. Resolve the database path
+        # and normalize the override's parent (not the mode file, whose symlink
+        # rejection is enforced by operator_mode) before deduplicating locks.
+        canonical = default_path(Path(self._path).resolve())
+        configured = self._service_mode_path
+        configured = configured.parent.resolve() / configured.name
+        with ExitStack() as leases:
+            for target in sorted({canonical, configured}):
+                lease = (writer_lease(target) if deadline is None
+                         else writer_lease(target, deadline=deadline))
+                leases.enter_context(lease)
+            yield
+
+    @contextmanager
     def _connection(self, write=False, deadline=None):
         if write and self.read_only:
             raise PermissionError('read-only Store')
@@ -566,13 +584,7 @@ class Store:
             finally:
                 session.depth -= 1
             return
-        if write:
-            from .operator_mode import writer_lease
-
-            lease = (writer_lease(self._service_mode_path) if deadline is None
-                     else writer_lease(self._service_mode_path, deadline=deadline))
-        else:
-            lease = nullcontext()
+        lease = self._writer_leases(deadline) if write else nullcontext()
         with lease:
             db = self._open_connection()
             try:
