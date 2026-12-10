@@ -64,8 +64,20 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Optional
 
-from tools.memory_tool_store import ENTRY_DELIMITER, FAILURE_CLASS, MemoryStore
-from tools.threat_patterns import scan_for_threats
+from tools.memory_tool_store import ENTRY_DELIMITER, MemoryStore
+try:
+    from tools.memory_tool_store import FAILURE_CLASS
+except ImportError:  # Hermes releases without the optional failure metric context
+    from contextvars import ContextVar
+
+    FAILURE_CLASS = ContextVar("memory_failure_class", default="other")
+try:
+    from tools.threat_patterns import scan_for_threats
+except ImportError:  # Hermes v1.0.0 keeps the equivalent policy under approval
+    try:
+        from approval.threat_patterns import scan_for_threats
+    except ImportError:
+        raise ImportError("Hermes threat-scanning policy is unavailable") from None
 
 LOG = logging.getLogger(__name__)
 
