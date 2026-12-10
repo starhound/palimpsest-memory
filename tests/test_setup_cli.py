@@ -143,6 +143,14 @@ class SetupCase(unittest.TestCase):
         self.state = self.root / "state" / "palimpsest" / "mcp-stdio"
         self.config = self.home / ".claude.json"
         self.db = self.root / "data" / "memory.sqlite3"
+        # Doctor reports an error for any ambient authority settings, so these
+        # tests must not inherit a CI environment that exports them.
+        ambient = {
+            key: os.environ.pop(key)
+            for key in list(os.environ)
+            if key.startswith(("PALIMPSEST_OPENSEARCH_AUTHORITY_", "REMOTE_GPU_EMBEDDING_"))
+        }
+        self.addCleanup(os.environ.update, ambient)
         environment = patch.dict(
             os.environ,
             {

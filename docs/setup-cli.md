@@ -121,10 +121,12 @@ exec "$target" -I -X utf8 -m adapters.palimpsest_mcp "$@"
 ```
 
 The target is the venv entry (`<prefix>/bin/python`), never its resolved
-symlink, and never a wrapper script. `-I` keeps `PYTHONPATH` in the client's
-shell from changing what the server imports; `-X utf8` keeps stdout UTF-8 even
-when the client's locale and `PYTHONIOENCODING` are not, which matters because
-MCP responses carry stored prose verbatim.
+symlink, and never a wrapper script. `-I` is import isolation: it keeps
+`PYTHONPATH` and an inherited environment from changing which packages the
+server resolves, and a stray `PYTHONPATH` can otherwise make a broken venv look
+healthy. `-X utf8` is defense in depth: current MCP SDKs already re-wrap stdout
+as UTF-8, so it is not what makes a response encodable — it covers non-protocol
+stdout writes, the default encoding for file IO, and future SDK changes.
 
 Per launch it validates only the declared state and execs — no probing, no
 second server, no health call. If the target is missing or not executable it
