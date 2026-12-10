@@ -137,10 +137,18 @@ palimpsest-setup repair --state /home/me/.local/state/palimpsest/mcp-stdio --rol
 
 `repair` is runtime recovery only, never client-config migration:
 
-1. Reads and validates the existing state (ownership marker, `schema: 1`, and
-   the recorded `generation`) without executing or sourcing it; an
-   unrecognised, foreign, or experimental JSON state is refused, and no force
-   flag exists.
+1. Reads and validates the existing state without executing or sourcing it.
+   The generated script is re-rendered from its parsed schema, generation and
+   target and must match byte for byte, so appended, truncated or otherwise
+   edited files are refused — a header check alone would accept a script with
+   extra commands after the generated lines. A foreign file, a symlink, or an
+   unsupported schema is refused, and no force flag exists. The state directory
+   must be owner-private: this tool creates it as `0700` when absent, and an
+   existing one must be owned by the current user and not group- or
+   world-writable. An existing directory is never re-moded, so `--state` cannot
+   be used to change permissions of a directory this tool does not own. The lock
+   file is opened with `O_NOFOLLOW` and `fstat`-checked, so a symlink or a file
+   owned by another user is refused rather than followed.
 2. Runs a static preflight first, executing nothing: the venv layout must be
    unambiguous (one `pyvenv.cfg`, no `include-system-site-packages = true`,
    exactly one `palimpsest-memory` dist-info, an existing `bin/python`), no
@@ -154,13 +162,24 @@ palimpsest-setup repair --state /home/me/.local/state/palimpsest/mcp-stdio --rol
    `handshake_timeout`, `invalid_handshake`, `runtime_unavailable`); the
    candidate's stderr is discarded, never surfaced.
 3. Atomically retargets the launcher state under a lock, comparing the bytes
-   read before the probe so a slow probe cannot overwrite a newer target.
-   Client configuration, database path and scope are untouched.
+   read before the probe so a slow probe cannot overwrite a newer target. A
+   re-run that would record the same target is treated as a verification: it
+   reports `rewritten: false` and leaves the file, its generation and
+   `<state>.previous` untouched. Client configuration, database path and scope
+   are untouched.
 
-`--rollback` atomically restores the previously recorded state
-(`<state>.previous`). Installing from a different virtual environment retargets
-the same state file, so every client that references it picks up the new
-runtime without a config edit.
+`--rollback` revalidates `<state>.previous` before activating it: the previous
+script must parse strictly, its target must pass the same static preflight,
+viability check and bounded handshake, and both the active and the previous
+snapshots are compared again under the lock before a new, monotonically
+incremented generation is written. An altered or now-broken previous target is
+refused with the active script byte-identical. Installing from a different
+virtual environment retargets the same file, so every client that references it
+picks up the new runtime without a config edit.
+
+The stale-target line names the missing interpreter and prints the exact repair
+command for this state file, quoted so that a path containing a quote, `$`, a
+backtick or a backslash still yields one pasteable command.
 
 ## `doctor`
 
@@ -172,32 +191,19 @@ row per check (`client:<name>`, `sqlite:database`, `launcher:state`,
 authority endpoint; `--endpoint` with credentials verifies the exact scope and
 both credential roles.
 
-## Relationship to `palimpsest repair` (venv recording)
+## Two spellings, one implementation
 
-The `palimpsest` command (the installer entry point, owned by the CLI-wiring
-lane) also exposes a `repair` subcommand backed by `palimpsest/launcher.py`.
-The two are deliberately different surfaces and must not be pointed at the same
-file:
+`palimpsest repair` and `palimpsest-setup repair` are two spellings of one
+implementation: `palimpsest/launcher.py` verifies the running venv and
+`client_setup_common.write_launcher` is the only writer of the single generated
+script. There is no second state file, no JSON repair state and no second
+writer. Both accept `--state` (absolute) and `--rollback`; both produce the same
+JSON shape and the same refusal messages.
 
-| Surface | State | What it answers |
-| --- | --- | --- |
-| `palimpsest repair --state <path>` | JSON launcher state (`palimpsest.launcher`, schema + generation) | "is this replacement virtual environment a valid Palimpsest runtime, and which venv should the recorded entry resolve to?" |
-| `palimpsest-setup repair --state <path>` | Launcher state script (this document, `# schema: 1`) | "retarget the stable entry every managed client references, without editing any client configuration" |
-
-`palimpsest repair` runs from inside the replacement venv, performs a static
-preflight (layout, single distribution, top-level collisions, declared MCP
-range), a viability check and a bounded MCP handshake, then records the venv
-entry under a generation CAS. `palimpsest-setup repair` verifies the runtime it
-is running from the same way at the level it needs (its own installed
-`mcp>=1.12,<2`, bounded stdio initialize) and rewrites the single executable
-file that client entries point at.
-
-They share the same acceptance discipline (probe before write, bounded
-handshake, atomic locked write, no client-config or database change), but not
-the same file. A follow-up should consolidate them onto one state: the venv
-recorder is the natural verifier, and the stable entry can be rendered from the
-recorded target. Until that decision, both refuse to touch a file they do not
-own, so they cannot corrupt each other.
+Both verifiers keep their existing storage discipline instead of sharing one
+handshake call: client-config diagnostics probe the client's own database,
+while repair probes throwaway storage and reports the recorded target. Neither
+surfaces candidate stderr.
 
 ## Interactive and noninteractive use
 
