@@ -24,6 +24,7 @@ from palimpsest.backend_generation_journal import GenerationJournal
 from palimpsest.backend_managed_service import (
     _DRIVER,
     _inventory,
+    _launch,
     _stop_broken_child,
     _verified_payload,
 )
@@ -47,6 +48,10 @@ _SEAL = "generation.json"
 
 class _ReapedProbeRefusal(SupervisorError):
     """The selected service failed verification and exact exit was observed."""
+
+
+class PromotionNotDue(SupervisorError):
+    """A prepared generation is not yet eligible to start."""
 
 
 def _json(value):
@@ -197,7 +202,8 @@ def _recover_launch(journal, plan, boot):
     journal.clear_launch(generation)
 
 
-def prepare_generation_pair(owner, root, *, versions, database_id, deployment_digest, record_id, content_sha256, not_before):
+def prepare_generation_pair(owner, root, *, versions, database_id, deployment_digest, record_id, content_sha256,
+                            not_before, trial_credential=None):
     """Prepare two distinct untouched generations from one verified backup."""
     if (not isinstance(owner, ManagedAuthority) or not _token(deployment_digest)
             or not isinstance(record_id, str) or not 0 < len(record_id) <= 128 or not _token(content_sha256)
@@ -225,6 +231,20 @@ def prepare_generation_pair(owner, root, *, versions, database_id, deployment_di
         backup_dir.mkdir(mode=0o700)
         backup, evidence = backup_dir / "source.sqlite3", backup_dir / "evidence.json"
         recovery_drill.backup(source, backup, evidence, expected_database_id=database_id)
+        if trial_credential is not None:
+            packet = _verified_payload(trial_credential, record_id, content_sha256, writable_trial=True)
+            for tree in runtimes.values():
+                with tempfile.TemporaryDirectory(prefix=".trial-", dir=root) as scratch:
+                    data = Path(scratch)
+                    database = data / _DB
+                    recovery_drill.restore_drill(backup, database, evidence, expected_database_id=database_id)
+                    _write_seal(data / (_DB + ".service-mode.json.lock"), b"")
+                    before = _inventory(data)
+                    status = _launch(tree, data, packet, expected_startup=before)
+                    after = _inventory(data)
+                    if (status != 0 or set(before) != set(after) or before[_DB] == after[_DB]
+                            or any(before[k] != after[k] for k in before if k != _DB)):
+                        raise SupervisorError("persistent release refused disposable writable qualification")
         initial, candidate = (_seal_generation(generations, backup, evidence, database_id=database_id,
                                                binding=binding, digest=digest, version=version)
                                for digest, version in zip((old, new), versions, strict=True))
@@ -339,7 +359,7 @@ def open_generation_service(root, *, binding, deployment_digest, credential, rec
         _recover_launch(journal, plan, boot)
         pending = plan["phase"] in ("prepared", "selected")
         if pending and now < enrollment["not_before"]:
-            raise SupervisorError("persistent service promotion is not due; both generations remain offline")
+            raise PromotionNotDue("persistent service promotion is not due; both generations remain offline")
         active = plan["candidate"] if pending else plan["active"]
         ids = (active, plan["previous"]) if pending else (active,)
         entries = {key: _read_generation(root, key, binding, pristine=pending) for key in ids}

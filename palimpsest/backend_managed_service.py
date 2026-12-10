@@ -105,8 +105,11 @@ with serve('/restore/authority.sqlite3', '127.0.0.1', 0, None, shutdown_flag=shu
                 op, args = json.loads(frame)
                 if op not in ('health', 'inspect', 'remember') or not isinstance(args, dict):
                     raise SystemExit(21)
-                status, reply = request(port, '/v1/dispatch', token=credential,
-                                        args={'operation': op, 'args': args})
+                if op == 'health':
+                    status, reply = request(port, '/v1/health', token=credential)
+                else:
+                    status, reply = request(port, '/v1/dispatch', token=credential,
+                                            args={'operation': op, 'args': args})
                 payload = json.dumps([status, reply]).encode()
                 if len(payload) > 65_536:
                     raise SystemExit(21)

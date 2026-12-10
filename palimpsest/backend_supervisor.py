@@ -34,6 +34,8 @@ _READY = b"authenticated-health-ok\n"
 _STOPPED = b"listener-drained\n"
 _IDENTITY = b"I"
 _START = b"S"
+_BOOTSTRAP = b"E"
+_PROBE_RECORD = "Palimpsest managed SQLite startup verification record"
 _SERVICE_ENTRY = (
     "import sys; sys.path.insert(0, '/runtime'); "
     "from palimpsest.backend_supervisor import _serve_owned; _serve_owned()"
@@ -146,12 +148,16 @@ def _serve_owned() -> None:
             socket.send_fds(control, [_IDENTITY], [pidfd])
         finally:
             os.close(pidfd)
-        if control.recv(1) != _START:
+        start = control.recv(1)
+        if start not in (_START, _BOOTSTRAP):
             raise SupervisorError("supervisor did not authorize private service startup")
-        _run_listener(control)
+        if start == _BOOTSTRAP:
+            _run_listener(control, bootstrap=True)
+        else:
+            _run_listener(control)
 
 
-def _run_listener(control: socket.socket) -> None:
+def _run_listener(control: socket.socket, *, bootstrap=False) -> None:
     from adapters.global_http import _ShutdownFlag, serve
 
     os.umask(0o077)
@@ -169,6 +175,12 @@ def _run_listener(control: socket.socket) -> None:
             status, body = _health(port, {"Authorization": "Bearer " + credential})
             if denied != 401 or status != 200 or len(body) > 65_536 or json.loads(body).get("engine") != "Palimpsest":
                 raise SupervisorError("owned service failed authenticated health")
+            if bootstrap:
+                service = server.RequestHandlerClass.service
+                principal = service.security.authenticate(credential)
+                row = service.dispatch("remember", {"content": _PROBE_RECORD, "source": "managed-backend"},
+                                       principal=principal)
+                control.sendall(json.dumps([credential, row["id"]]).encode())
             _publish(_READY)
             if control.recv(1) != b"":
                 raise SupervisorError("unexpected supervisor control message")
@@ -303,10 +315,10 @@ class ManagedAuthority:
         assert self._pidfd is not None
         return _wait_pidfd(self._pidfd, timeout)
 
-    def _authorize_child(self, deadline: float) -> None:
+    def _authorize_child(self, deadline: float, *, bootstrap=False) -> None:
         assert self._control is not None
         self._pidfd = _receive_pidfd(self._control, deadline)
-        self._control.sendall(_START)
+        self._control.sendall(_BOOTSTRAP if bootstrap else _START)
 
     def _cleanup_failed_transition(self, failure: BaseException) -> None:
         try:
@@ -314,7 +326,7 @@ class ManagedAuthority:
         except SupervisorError as cleanup:
             raise cleanup from failure
 
-    def start(self, *, timeout: float = 10) -> dict:
+    def start(self, *, timeout: float = 10, bootstrap=False) -> dict:
         with self._guard:
             deadline = _deadline(timeout)
             if self._phase != "enrolled":
@@ -331,8 +343,16 @@ class ManagedAuthority:
                         stdin=peer.fileno(), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                         cwd="/", env={}, bufsize=0,
                     )
-                self._authorize_child(deadline)
+                if bootstrap:
+                    self._authorize_child(deadline, bootstrap=True)
+                else:
+                    self._authorize_child(deadline)
                 _expect(child, _READY, deadline)
+                result = {"health_status": 200, "engine": "Palimpsest"}
+                if bootstrap:
+                    self._control.settimeout(_remaining(deadline))
+                    credential, record_id = json.loads(self._control.recv(1024))
+                    result.update(credential=credential, record_id=record_id)
                 if not self.child_alive:
                     raise SupervisorError("owned service exited before startup finished")
                 self._check_directory()
@@ -343,7 +363,7 @@ class ManagedAuthority:
                     raise SupervisorError("cannot start the private SQLite service") from exc
                 raise
             self._phase = "running"
-            return {"health_status": 200, "engine": "Palimpsest"}
+            return result
 
     def quiesce(self, *, timeout: float = 10) -> None:
         with self._guard:
