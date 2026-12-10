@@ -226,9 +226,11 @@ def read(path: str | Path, *, allow_missing_parent: bool = False) -> dict:
 
 
 @contextmanager
-def _lock(path: Path, *, exclusive=True, deadline=None):
+def _lock(path: Path, *, exclusive=True, deadline=None, require_existing=False):
     lock_path = Path(str(path) + ".lock")
-    flags = os.O_CREAT | os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+    flags = os.O_RDWR | getattr(os, "O_NOFOLLOW", 0)
+    if not require_existing:
+        flags |= os.O_CREAT
     try:
         fd = os.open(lock_path, flags, 0o600)
     except OSError:
@@ -328,6 +330,7 @@ def configure(
     reason: str,
     expected_revision: int,
     principal,
+    deadline=None,
 ) -> dict:
     if desired_mode not in MODES:
         raise ContractError("invalid service mode", code="invalid_request")
@@ -342,7 +345,7 @@ def configure(
     target = Path(path).absolute()
     target = target.parent.resolve(strict=True) / target.name
     _validate_directory(target)
-    with _lock(target):
+    with _lock(target, deadline=deadline):
         raw = _read_file(target)
         if raw is not None:
             current = _parse(raw)
@@ -379,3 +382,15 @@ def configure(
         }
         _write_atomic(target, updated)
     return updated
+
+
+@contextmanager
+def hold_read_only(path: str | Path, *, expected_revision: int, deadline: float):
+    """Pin an already configured read-only revision against a mode change."""
+    target = Path(path).absolute()
+    _validate_directory(target)
+    with _lock(target, deadline=deadline, require_existing=True):
+        state = read(target)
+        if state["revision"] != expected_revision or state["desired_mode"] != DEGRADED_READ_ONLY:
+            raise ModeConflict("expected read-only service mode revision changed")
+        yield

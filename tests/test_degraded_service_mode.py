@@ -558,10 +558,10 @@ class DegradedServiceModeTests(unittest.TestCase):
         stable_lock_inode = lock_path.stat().st_ino
         original_lock = operator_mode._lock
 
-        def observe_exclusive_attempt(path, *, exclusive=True):
+        def observe_exclusive_attempt(path, *, exclusive=True, **kwargs):
             if exclusive:
                 exclusive_lock_attempted.set()
-            return original_lock(path, exclusive=exclusive)
+            return original_lock(path, exclusive=exclusive, **kwargs)
 
         with service.store.transaction() as db:
             db.execute(
