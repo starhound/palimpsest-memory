@@ -11,7 +11,15 @@ palimpsest update --stage-only
 
 Do not treat a successful wheel install as a successful backend service update. The updater's current rollback is an in-process recovery path; a forced process termination during installation can leave the installed package changed. Verify the installed version after any interrupted update and follow the reported recovery guidance.
 
-## Backend services
+## Disposable backend protocol check
+
+An explicitly versioned, diagnostic-only command is available for Linux hosts with unprivileged Bubblewrap and `/usr/bin/python3`:
+
+```sh
+palimpsest-backend-check --version 0.17.0
+```
+
+It verifies the named immutable public wheel through the canonical updater, stages and extracts it only in one owner-private temporary workspace, and runs an authenticated health check against a fresh disposable SQLite database inside Bubblewrap. It never mounts an existing authority, accepts an arbitrary wheel, or applies/restarts an update. This check does not establish retained-record compatibility, writer fencing, migration safety, or rollback and is not an update admission gate.
 
 There is currently no supported unattended self-update path for a running self-hosted backend. Do not schedule `palimpsest update` as a service updater and do not restart an unowned service or container to apply a wheel. Use the deployment's normal operator-controlled maintenance process until a managed backend updater is available.
 

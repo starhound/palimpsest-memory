@@ -63,7 +63,7 @@ def _require_supported_runtime() -> None:
         )
 
 
-def check_backend_release(cache_dir: Path, version: str = "0.17.0") -> dict:
+def check_backend_release(version: str) -> dict:
     """Check a named immutable canonical release; diagnostic only, never apply."""
     _require_supported_runtime()
     updater._fetch_repository()
@@ -74,15 +74,18 @@ def check_backend_release(cache_dir: Path, version: str = "0.17.0") -> dict:
             f"?per_page={updater.MAX_ASSETS}"
         ), release
     )
-    # No candidate process is launched until canonical staging has fully verified.
-    staged = updater._stage_release(release, assets, Path(cache_dir), rollback=False)
     with tempfile.TemporaryDirectory(prefix="palimpsest-backend-check-") as temporary:
-        wheel_tree = Path(temporary) / "candidate"
+        private_root = Path(temporary)
+        private_cache = private_root / "verified-cache"
+        private_cache.mkdir(mode=0o700)
+        # Verification and extraction share this owner-private, ephemeral workspace.
+        staged = updater._stage_release(release, assets, private_cache, rollback=False)
+        wheel_tree = private_root / "candidate"
         wheel_tree.mkdir(mode=0o700)
         with zipfile.ZipFile(staged.path) as archive:
             archive.extractall(wheel_tree)
         command = [
-            shutil.which("bwrap"), "--unshare-all", "--die-with-parent", "--new-session",
+            "/usr/bin/bwrap",  "--unshare-all", "--die-with-parent", "--new-session",
             "--clearenv", "--ro-bind", "/usr", "/usr", "--ro-bind-try", "/lib", "/lib",
             "--ro-bind-try", "/lib64", "/lib64", "--dev", "/dev", "--proc", "/proc",
             "--tmpfs", "/tmp", "--ro-bind", str(wheel_tree), "/candidate",
@@ -99,3 +102,20 @@ def check_backend_release(cache_dir: Path, version: str = "0.17.0") -> dict:
             "sha256": staged.sha256,
             "protocol": result.stdout.strip(),
         }
+
+
+def main(argv: list[str] | None = None) -> int:
+    import argparse
+    import json
+
+    parser = argparse.ArgumentParser(
+        prog="palimpsest-backend-check",
+        description="Check one explicit canonical release in a disposable isolated SQLite service (never applies).",
+    )
+    parser.add_argument("--version", required=True, help="Exact published release version, e.g. 0.17.0")
+    args = parser.parse_args(argv)
+    try:
+        print(json.dumps(check_backend_release(args.version), sort_keys=True))
+    except updater.UpdateError as exc:
+        parser.exit(1, f"palimpsest-backend-check: {exc}\\n")
+    return 0

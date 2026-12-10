@@ -28,6 +28,7 @@ palimpsest-ui = "adapters.local_ui:main"
 palimpsest-source-connect = "palimpsest.source_connect_cli:main"
 palimpsest-audit = "palimpsest.audit_cli:main"
 palimpsest-deployment-plan = "palimpsest.deployment_plan:main"
+palimpsest-backend-check = "palimpsest.backend_probe:main"
 palimpsest-loop = "palimpsest.autonomous_loop:main"
 
 [project.urls]
