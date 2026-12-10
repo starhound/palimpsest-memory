@@ -10,6 +10,7 @@ from unittest.mock import patch
 from palimpsest import backend_managed_service as integration
 from palimpsest import backend_supervisor as supervisor
 from palimpsest import updater
+from palimpsest.backend_owner_ledger import OwnershipError
 from palimpsest.backend_update_journal import CutoverJournal
 
 OLD = "13effc8f0ad61f550ff7602ff367a82742652e01a4257ac90e22c42bd61b33bf"
@@ -102,6 +103,37 @@ class ManagedServiceIntegrationTests(unittest.TestCase):
             self.assertEqual(outcomes, [(f"runtime-{NEW}", 0), (f"runtime-{NEW}", 20), (f"runtime-{OLD}", 0)])
             with CutoverJournal.open(rollback) as journal:
                 self.assertEqual((journal.state()["active"], journal.state()["phase"]), (OLD, "idle"))
+            self.assertEqual(integration._inventory(self.source), before)
+
+            writable = self.root / "writable"
+            with CutoverJournal.create(writable, OLD) as journal:
+                journal.schedule(NEW, not_before=10)
+            self.assertEqual(integration.rehearse_managed_cold_start(owner, writable, now=9, writable_trial=True, **kwargs),
+                             {"status": "started", "active": OLD})
+            self.assertEqual(integration.rehearse_managed_cold_start(owner, writable, now=10, writable_trial=True, **kwargs),
+                             {"status": "updated", "active": NEW})
+            self.assertEqual(integration._inventory(self.source), before)
+
+            changed = self.root / "startup-changed"
+            with CutoverJournal.create(changed, OLD) as journal:
+                journal.schedule(NEW, not_before=10)
+            mutated = integration._DRIVER.replace(
+                "control.sendall(b'R')",
+                "import sqlite3\n"
+                "            with sqlite3.connect('/restore/authority.sqlite3') as con:\n"
+                "                con.execute('CREATE TABLE unexpected_startup_change(x)')\n"
+                "            control.sendall(b'R')",
+            )
+            self.assertNotEqual(mutated, integration._DRIVER)
+            with patch.object(integration, "_DRIVER", mutated):
+                with self.assertRaisesRegex(supervisor.SupervisorError, "changed the copy before protocol"):
+                    integration.rehearse_managed_cold_start(owner, changed, now=10, writable_trial=True, **kwargs)
+            with CutoverJournal.open(changed) as journal:
+                self.assertEqual((journal.state()["active"], journal.state()["phase"]), (OLD, "scheduled"))
+            with patch.object(integration, "_launch") as start:
+                with self.assertRaisesRegex(OwnershipError, "unresolved"):
+                    integration.rehearse_managed_cold_start(owner, changed, now=10, writable_trial=True, **kwargs)
+                start.assert_not_called()
             self.assertEqual(integration._inventory(self.source), before)
 
 

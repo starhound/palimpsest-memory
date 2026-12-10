@@ -1,8 +1,8 @@
 """Connect verified release probes to an owned SQLite maintenance lifecycle.
 
-This internal path never serves the live database with a candidate. It stages
-explicit releases, holds an already quiesced supervisor's fence, and uses only
-verified, separately restored, read-only mounts. It is not a public launcher.
+This internal path stages explicit releases, holds an already quiesced
+supervisor's fence, and mounts only identity-verified disposable restores.
+It never serves the live authority, and it is not a public launcher.
 """
 from __future__ import annotations
 
@@ -15,10 +15,12 @@ import socket
 import stat
 import subprocess
 import tempfile
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from types import SimpleNamespace
 
 from palimpsest import operator_mode, recovery_drill
+from palimpsest.backend_owner_ledger import reserve_writable_trial
 from palimpsest.backend_release_runtime import verified_backend_runtimes
 from palimpsest.backend_supervisor import (
     ManagedAuthority,
@@ -45,10 +47,9 @@ try:
 finally:
     os.close(pidfd)
 message = control.recv(4096)
-control.close()
 if not message.startswith(b'S'):
     raise SystemExit(21)
-credential, record_id, content_digest = json.loads(message[1:])
+credential, record_id, content_digest, writable_trial = json.loads(message[1:])
 sys.path.insert(0, '/release')
 from adapters.global_http import _ShutdownFlag, serve
 
@@ -72,12 +73,18 @@ def request(port, path, *, token=None, args=None):
 
 shutdown = _ShutdownFlag()
 with serve('/restore/authority.sqlite3', '127.0.0.1', 0, None, shutdown_flag=shutdown) as server:
-    if not server.RequestHandlerClass.service.store.read_only:
+    if server.RequestHandlerClass.service.store.read_only == writable_trial:
         raise SystemExit(21)
     thread = Thread(target=server.serve_forever, kwargs={'poll_interval': 0.05}, daemon=True)
     thread.start()
     verified = False
     try:
+        if writable_trial:
+            # Do not issue even an authenticated read (it can append audit)
+            # until the parent has checked the pre-request file inventory.
+            control.sendall(b'R')
+            if control.recv(1) != b'V':
+                raise SystemExit(21)
         port = server.server_address[1]
         denied, _ = request(port, '/v1/health')
         health, state = request(port, '/v1/health', token=credential)
@@ -88,7 +95,20 @@ with serve('/restore/authority.sqlite3', '127.0.0.1', 0, None, shutdown_flag=shu
         verified = (denied == 401 and health == 200 and state.get('engine') == 'Palimpsest'
                     and inspected == 200 and record.get('id') == record_id and isinstance(text, str)
                     and hashlib.sha256(text.encode()).hexdigest() == content_digest)
+        if verified and writable_trial:
+            sentinel = {'content': 'Disposable managed backend write verification', 'source': 'managed-rehearsal'}
+            status, created = request(port, '/v1/dispatch', token=credential,
+                                      args={'operation': 'remember', 'args': sentinel})
+            new_id = (created.get('result') or {}).get('id')
+            if status != 200 or not isinstance(new_id, str) or new_id == record_id:
+                verified = False
+            else:
+                status, reply = request(port, '/v1/dispatch', token=credential,
+                                        args={'operation': 'inspect', 'args': {'id': new_id}})
+                new = reply.get('result') or {}
+                verified = (status == 200 and new.get('id') == new_id and new.get('content') == sentinel['content'])
     finally:
+        control.close()
         shutdown.set()
         server.shutdown()
         thread.join()
@@ -102,14 +122,14 @@ _SHA = re.compile(r"[0-9a-f]{64}\Z")
 _ACTOR = SimpleNamespace(agent="managed-release-check", deployment="local", workspace="global")
 
 
-def _verified_payload(credential, record_id, content_sha256):
+def _verified_payload(credential, record_id, content_sha256, *, writable_trial=False):
     if not isinstance(credential, str) or not _TOKEN.fullmatch(credential):
         raise SupervisorError("release verification requires an existing supported bearer credential")
     if not isinstance(record_id, str) or not 0 < len(record_id) <= 128:
         raise SupervisorError("release verification requires the retained record ID")
     if not isinstance(content_sha256, str) or not _SHA.fullmatch(content_sha256):
         raise SupervisorError("release verification requires the expected record content digest")
-    packet = b"S" + json.dumps([credential, record_id, content_sha256]).encode()
+    packet = b"S" + json.dumps([credential, record_id, content_sha256, writable_trial]).encode()
     if len(packet) >= 4096:
         raise SupervisorError("release verification evidence is too large")
     return packet
@@ -134,9 +154,14 @@ def _stop_broken_child(child, pidfd):
 
 
 def _launch_read_only(tree, snapshot, packet, *, timeout=15):
+    return _launch(tree, snapshot, packet, timeout=timeout)
+
+
+def _launch(tree, snapshot, packet, *, timeout=15, expected_startup=None):
     deadline = _deadline(timeout)
     command = [
-        *_sandbox_base(), "--ro-bind", str(tree), "/release", "--ro-bind", str(snapshot), "/restore",
+        *_sandbox_base(), "--ro-bind", str(tree), "/release",
+        "--ro-bind" if expected_startup is None else "--bind", str(snapshot), "/restore",
         "/usr/bin/python3", "-I", "-S", "-B", "-c", _DRIVER,
     ]
     child = pidfd = None
@@ -149,6 +174,13 @@ def _launch_read_only(tree, snapshot, packet, *, timeout=15):
             pidfd = _receive_pidfd(control, deadline)
             control.settimeout(_remaining(deadline))
             control.sendall(packet)
+            if expected_startup is not None:
+                if control.recv(1) != b"R":
+                    raise SupervisorError("writable trial did not reach pre-request readiness")
+                if _inventory(snapshot) != expected_startup:
+                    raise SupervisorError("writable startup changed the copy before protocol verification")
+                control.settimeout(_remaining(deadline))
+                control.sendall(b"V")
             status = child.wait(timeout=_remaining(deadline))
             if not _wait_pidfd(pidfd, _remaining(deadline)):
                 raise SupervisorError("release probe namespace did not exit")
@@ -178,23 +210,46 @@ def _inventory(directory):
     return files
 
 
-def rehearse_managed_cold_start(owner, control_root, *, now, versions, database_id, credential, record_id, content_sha256):
+def rehearse_managed_cold_start(owner, control_root, *, now, versions, database_id, credential, record_id,
+                                content_sha256, writable_trial=False):
     """Run the scheduled state machine through the real managed backup/probe path.
 
     The supervisor must already have established quiescence and remains fenced.
     The callback is fixed; no caller-supplied commands, wheel paths, cache, or
     source database paths are accepted. The durable journal is for rehearsal
     selection only; its active digest is never installed or served on live data.
+    A writable trial uses a separately reserved disposable copy, with HTTP
+    withheld until the parent has checked for startup-time filesystem changes.
     """
     if not isinstance(owner, ManagedAuthority):
         raise SupervisorError("managed rehearsal requires an owned, quiesced SQLite supervisor")
     if Path(control_root).resolve().is_relative_to(owner.database.parent):
         raise SupervisorError("managed rehearsal control state must be outside authority data")
-    packet = _verified_payload(credential, record_id, content_sha256)
-    with verified_backend_runtimes(versions) as runtimes, tempfile.TemporaryDirectory(prefix="palimpsest-managed-restore-") as work:
+    if type(writable_trial) is not bool:
+        raise SupervisorError("writable trial must be explicitly selected")
+    packet = _verified_payload(credential, record_id, content_sha256, writable_trial=writable_trial)
+    ownership = Path(control_root) / "writable-trial-owner"
+    with ExitStack() as resources, verified_backend_runtimes(versions) as runtimes, \
+            tempfile.TemporaryDirectory(prefix="palimpsest-managed-restore-") as work:
         work = Path(work)
         backup = work / "backup.sqlite3"
         evidence = work / "evidence.json"
+        reaped = None
+
+        @contextmanager
+        def fence():
+            nonlocal reaped
+            with owner.backup_source() as source:
+                if writable_trial:
+                    directory = source.parent.stat()
+                    file = source.lstat()
+                    facts = [database_id, directory.st_dev, directory.st_ino, file.st_dev, file.st_ino,
+                             record_id, content_sha256, sorted(runtimes)]
+                    binding = hashlib.sha256(json.dumps(facts, separators=(",", ":")).encode()).hexdigest()
+                    reaped = resources.enter_context(reserve_writable_trial(ownership, binding=binding))
+                elif os.path.lexists(ownership):
+                    raise SupervisorError("read-only rehearsal cannot modify a writable-trial journal")
+                yield source
 
         def verify(digest, _checkpoint, fenced_source):
             tree = runtimes.get(digest)
@@ -206,18 +261,38 @@ def rehearse_managed_cold_start(owner, control_root, *, now, versions, database_
                 snapshot = Path(temp)
                 database = snapshot / "authority.sqlite3"
                 recovery_drill.restore_drill(backup, database, evidence, expected_database_id=database_id)
-                operator_mode.configure(operator_mode.default_path(database), expected_revision=0,
-                                        desired_mode=operator_mode.DEGRADED_READ_ONLY,
-                                        reason="Read-only verified release rehearsal", principal=_ACTOR)
+                mode = operator_mode.default_path(database)
+                if writable_trial:
+                    # Provision only the ordinary cooperative lock sidecar;
+                    # initialize no data, schema, key, credential or journal.
+                    fd = os.open(str(mode) + ".lock", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+                    os.close(fd)
+                else:
+                    operator_mode.configure(mode, expected_revision=0,
+                                            desired_mode=operator_mode.DEGRADED_READ_ONLY,
+                                            reason="Read-only verified release rehearsal", principal=_ACTOR)
                 before = _inventory(snapshot)
-                status = _launch_read_only(tree, snapshot, packet)
-                if _inventory(snapshot) != before:
-                    raise SupervisorError("read-only release probe changed its verified restore")
+                if writable_trial:
+                    status = _launch(tree, snapshot, packet, expected_startup=before)
+                    after = _inventory(snapshot)
+                    if set(after) != set(before) or any(after[name] != before[name] for name in before if name != database.name):
+                        raise SupervisorError("writable trial changed the restored sidecar inventory")
+                    if status == 0 and after[database.name] == before[database.name]:
+                        raise SupervisorError("writable trial protocol did not persist a change")
+                else:
+                    status = _launch_read_only(tree, snapshot, packet)
+                    if _inventory(snapshot) != before:
+                        raise SupervisorError("read-only release probe changed its verified restore")
                 if status == 20:
-                    raise ProbeRejected("read-only release protocol did not verify")
+                    raise ProbeRejected("released service protocol did not verify")
                 if status != 0:
-                    raise SupervisorError("verified release refused read-only service startup or clean shutdown")
+                    raise SupervisorError("verified release refused service startup or clean shutdown")
                 return True
 
-        return rehearse_cold_start(control_root, now=now, quiesced_source=owner.backup_source(), probe=verify,
-                                   verified_digests=runtimes.keys())
+        result = rehearse_cold_start(control_root, now=now, quiesced_source=fence(), probe=verify,
+                                    verified_digests=runtimes.keys())
+        if reaped is not None:
+            # Successful verification or rollback returned only after every
+            # launched copy's namespace and wrapper were known to be gone.
+            reaped()
+        return result
