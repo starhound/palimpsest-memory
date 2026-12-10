@@ -668,7 +668,10 @@ class PalimpsestProvider(MemoryProvider):
         rows = response.get("results") if isinstance(response, dict) else None
         if not isinstance(rows, list):
             return "", 0
-        from tools.threat_patterns import scan_for_threats
+        try:
+            from tools.threat_patterns import scan_for_threats
+        except ImportError:
+            from approval.threat_patterns import scan_for_threats
 
         lines: list[str] = []
         seen: set[str] = set()
@@ -748,7 +751,41 @@ class PalimpsestProvider(MemoryProvider):
     # -- tools --------------------------------------------------------------
 
     def get_tool_schemas(self) -> list[dict[str, Any]]:
-        return [{
+        """Expose the authority's read-only health, inspection and recall surfaces."""
+        schemas = [
+            {
+                "name": "memory_health",
+                "description": "Check the scoped Palimpsest authority health.",
+                "parameters": {"type": "object", "properties": {}, "required": [],
+                               "additionalProperties": False},
+            },
+            {
+                "name": "memory_inspect",
+                "description": "Inspect one Palimpsest memory by id.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"id": {"type": "string", "description": "Memory id.", "minLength": 1}},
+                    "required": ["id"],
+                    "additionalProperties": False,
+                },
+            },
+            {
+                "name": "memory_search_hybrid",
+                "description": ("Search scoped Palimpsest memory (vector, lexical, BSC and entity "
+                                "channels). Read-only."),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "query": {"type": "string", "description": "What to recall.", "minLength": 1},
+                        "limit": {"type": "integer", "minimum": 1, "maximum": MAX_RECALL_ROWS,
+                                  "default": RECALL_LIMIT},
+                    },
+                    "required": ["query"],
+                    "additionalProperties": False,
+                },
+            },
+        ]
+        schemas.append({
             "name": RECALL_TOOL,
             "description": (
                 "Search this profile's Palimpsest memory authority for durable memories "
@@ -764,9 +801,23 @@ class PalimpsestProvider(MemoryProvider):
                 "required": ["query"],
                 "additionalProperties": False,
             },
-        }]
+        })
+        return schemas
 
     def handle_tool_call(self, tool_name: str, args: dict[str, Any], **kwargs) -> str:
+        authority_tools = {"memory_health", "memory_inspect", "memory_search_hybrid"}
+        if tool_name in authority_tools:
+            with self._capture_lock:
+                generation = self._capture_generation
+            client = self._authority(generation)
+            if client is None:
+                return json.dumps({"error": "Palimpsest authority is unavailable for this profile"})
+            try:
+                return json.dumps(client.call(tool_name, args if isinstance(args, dict) else {}),
+                                  ensure_ascii=False)
+            except TRANSPORT_ERRORS as exc:
+                log.debug("Palimpsest authority tool unavailable (%s)", type(exc).__name__)
+                return json.dumps({"error": "Palimpsest authority operation could not be confirmed"})
         if tool_name != RECALL_TOOL:
             raise NotImplementedError(f"Provider {self.name} does not handle tool {tool_name}")
         query = args.get("query") if isinstance(args, dict) else None

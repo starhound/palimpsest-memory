@@ -9,9 +9,21 @@ does not implement the adapter's SQLite capture, document or session flows.
 ## Native OpenSearch setup
 
 The native provider lets Hermes use the selected Palimpsest authority for
-both retrieval and its built-in memory store. It needs a Hermes runtime that
-implements `MemoryProvider.create_memory_store`. Stock Hermes without that
-hook is not silently patched by the installer.
+both retrieval and its built-in memory store. The installer probes the host and
+supports both host contracts:
+
+- **native store hook** — the runtime implements
+  `MemoryProvider.create_memory_store`; setup selects
+  `memory.provider_store: true` and routes the built-in store through the
+  authority.
+- **plugin provider** — the runtime discovers memory providers from
+  `$HERMES_HOME/plugins/<name>/` through `plugins.memory` (Hermes v1.0.0 and
+  later). Setup installs the same plugin package, sets `memory.provider:
+  palimpsest`, and leaves `memory.provider_store` unset because that host does
+  not define it.
+
+A runtime exposing neither capability is refused by name; stock Hermes is never
+silently patched.
 
 ### Pinned compatibility patch
 
@@ -49,7 +61,9 @@ palimpsest install hermes \
 Setup verifies both authenticated roles before touching the profile, then
 installs `plugins/palimpsest` with an ownership receipt
 (`.palimpsest-ownership.json`: installer schema, owner, adapter, version and a
-SHA-256 for every installed file). It selects the native store and enables
+SHA-256 for every installed file). On a native-store host it selects the native
+store; on a plugin-provider host it selects the provider plugin and verifies
+the provider's hooks and tool schemas after activation. Either way it enables
 unattended maintenance for ordinary supported operations. It does not change
 other approval settings, migrate local notes, replay old review proposals, or
 restart Hermes. Use a fresh Hermes session after the supported host reload.

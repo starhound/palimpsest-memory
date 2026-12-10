@@ -43,14 +43,17 @@ store.ENTRY_DELIMITER = "\n§\n"
 class _FailureClass:
     @classmethod
     def set(cls, value): return cls()
-store.FAILURE_CLASS = _FailureClass()
 tools.memory_tool_store = store
 threats = types.ModuleType("tools.threat_patterns")
 threats.scan_for_threats = lambda text: []
-tools.threat_patterns = threats
+approval = types.ModuleType("approval")
+policy = types.ModuleType("approval.threat_patterns")
+policy.scan_for_threats = lambda text, scope="strict": []
+approval.threat_patterns = policy
+sys.modules["approval"] = approval
+sys.modules["approval.threat_patterns"] = policy
 sys.modules["tools"] = tools
 sys.modules["tools.memory_tool_store"] = store
-sys.modules["tools.threat_patterns"] = threats
 """
 
 
@@ -215,6 +218,19 @@ with patch('sqlite3.connect', side_effect=AssertionError('SQLite forbidden')), \
                         cwd=home, env={}, text=True, capture_output=True, timeout=20,
                     )
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_plugin_provider_exposes_authority_tools_without_native_store_import(self):
+        result = _run(_STUB_HOST + r"""
+import json, sys
+from integrations.hermes.authority import PalimpsestProvider
+provider = PalimpsestProvider()
+names = {item['name'] for item in provider.get_tool_schemas()}
+assert {'memory_health', 'memory_inspect', 'memory_search_hybrid'} <= names
+assert not ({'memory_remember', 'memory_correct', 'memory_forget'} & names)
+assert 'tools.palimpsest_native_store' not in sys.modules
+print(json.dumps({'tools': sorted(names)}))
+""", os.fspath(HERMES))
+        self.assertIn('memory_health', result['tools'])
 
     def test_deployed_file_names_load_without_the_integrations_package(self):
         with tempfile.TemporaryDirectory(prefix="palimpsest-hermes-plugin-") as temporary:

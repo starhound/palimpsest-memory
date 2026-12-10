@@ -1,6 +1,7 @@
 """Hermes setup ownership and rollback tests, with no live profile access."""
 import json
 import os
+import sys
 import tempfile
 import unittest
 from contextlib import ExitStack
@@ -36,6 +37,11 @@ class HermesSetupTests(unittest.TestCase):
         """Install with stubbed host commands; pass *activation_error* to fail verification."""
         with ExitStack() as stack:
             stack.enter_context(patch('palimpsest.hermes_setup._verify_host'))
+            if not real_activation:
+                stack.enter_context(patch('palimpsest.hermes_setup._probe', return_value={
+                    'native_store_api': False, 'plugin_provider_api': True,
+                    'provider': None, 'manual_approval': None, 'memory': {},
+                }))
             stack.enter_context(patch('palimpsest.hermes_setup._select_provider',
                                       select or self.select))
             stack.enter_context(patch('palimpsest.hermes_setup.version',
@@ -52,7 +58,7 @@ class HermesSetupTests(unittest.TestCase):
                                   executable='hermes-fixture')
 
     @staticmethod
-    def select(_, home):
+    def select(_, home, capabilities=None):
         (home / 'config.yaml').write_text('memory:\n  provider: palimpsest\n  provider_store: true\n')
 
     def receipt(self):
@@ -102,7 +108,7 @@ class HermesSetupTests(unittest.TestCase):
         cfg = self.home / 'config.yaml'
         cfg.write_text('display: {}\n')
 
-        def select(_, home):
+        def select(_, home, capabilities=None):
             (home / 'config.yaml').write_text('bad activation\n')
 
         with authority_fixture() as (url, _):
@@ -125,6 +131,50 @@ class HermesSetupTests(unittest.TestCase):
         self.assertEqual(cfg.read_text(), 'display: {}\n')
         self.assertFalse(self.target.exists())
         self.assertFalse((self.home / '.palimpsest-install.lock').exists())
+
+    def test_plugin_only_provider_selection_does_not_set_provider_store(self):
+        from palimpsest.hermes_setup import _select_provider
+        calls = []
+        with patch('palimpsest.hermes_setup._host', side_effect=lambda *args: calls.append(args) or ''):
+            _select_provider('hermes-fixture', self.home, {'native_store_api': False, 'memory': {'provider_store': True}})
+        self.assertIn(('hermes-fixture', self.home, 'config', 'set', 'memory.provider', 'palimpsest'), calls)
+        self.assertIn(('hermes-fixture', self.home, 'config', 'unset', 'memory.provider_store'), calls)
+
+    def test_native_provider_selection_sets_provider_store(self):
+        from palimpsest.hermes_setup import _select_provider
+        calls = []
+        with patch('palimpsest.hermes_setup._host', side_effect=lambda *args: calls.append(args) or ''):
+            _select_provider('hermes-fixture', self.home, {'native_store_api': True})
+        self.assertIn(('hermes-fixture', self.home, 'config', 'set', 'memory.provider_store', 'true'), calls)
+
+    def test_probe_refuses_when_neither_capability_exists(self):
+        runtime = self.root / 'runtime'
+        runtime.mkdir()
+        (runtime / 'hermes_bootstrap.py').touch()
+        launcher = json.dumps([sys.executable, '-I', '-c',
+                               f"import sys; sys.path.insert(0, {str(runtime)!r})"])
+        response = json.dumps({'native_store_api': False, 'plugin_provider_api': False,
+                               'provider': None, 'manual_approval': None, 'memory': {}})
+        with patch('palimpsest.hermes_setup._host', return_value=launcher), patch(
+                'palimpsest.hermes_setup._run', return_value=response):
+            with self.assertRaisesRegex(HermesSetupError, 'native_store_api.*plugin_provider_api'):
+                _probe('hermes-fixture', self.home, 'preflight')
+
+    def test_probe_accepts_plugin_provider_only_capability(self):
+        runtime = self.root / 'runtime'
+        runtime.mkdir()
+        (runtime / 'hermes_bootstrap.py').touch()
+        launcher = json.dumps([sys.executable, '-I', '-c',
+                               f"import sys; sys.path.insert(0, {str(runtime)!r})"])
+        response = json.dumps({'native_store_api': False, 'plugin_provider_api': True,
+                               'provider': None, 'manual_approval': None,
+                               'memory': {'provider_store': True}})
+        with patch('palimpsest.hermes_setup._host', return_value=launcher), patch(
+                'palimpsest.hermes_setup._run', return_value=response):
+            result = _probe('hermes-fixture', self.home, 'preflight')
+        self.assertFalse(result['native_store_api'])
+        self.assertTrue(result['plugin_provider_api'])
+        self.assertIn('provider_store', result['memory'])
 
     def test_probe_rejects_non_vector_launcher_shapes(self):
         for payload in ('{}', '[]', '["only-one"]', '[1, 2, 3, 4]', '"/usr/bin/hermes"'):
@@ -155,13 +205,13 @@ class HermesSetupTests(unittest.TestCase):
         self.assertEqual(cfg.read_text(), 'display: {}\n')
         self.assertFalse(self.target.exists())
 
-    def test_legacy_native_marker_is_never_replaced(self):
+    def test_legacy_native_marker_is_preserved_without_blocking_plugin_install(self):
         (self.home / 'palimpsest-native.enabled').write_text('')
         with authority_fixture() as (url, calls):
-            with self.assertRaisesRegex(HermesSetupError, 'native'):
-                self.install(url)
-            self.assertFalse(calls)
-        self.assertFalse(self.target.exists())
+            self.install(url)
+            self.assertEqual([row[2] for row in calls], ['memory_health'] * 2)
+        self.assertTrue((self.home / 'palimpsest-native.enabled').exists())
+        self.assertTrue(self.target.exists())
 
     def test_managed_upgrade_replaces_the_previous_version(self):
         with authority_fixture() as (url, _):
@@ -170,6 +220,9 @@ class HermesSetupTests(unittest.TestCase):
             self.assertEqual(self.install(url, version='2.0.0'), self.target)
         self.assertEqual((self.target / '__init__.py').read_text(), '# upgraded authority\n')
         self.assertEqual(self.receipt()['version'], '2.0.0')
+        retained = self.home / '.palimpsest-plugin-backup-1.0.0'
+        self.assertTrue((retained / RECEIPT).is_file())
+        self.assertEqual(json.loads((retained / RECEIPT).read_text())['version'], '1.0.0')
 
     def test_unowned_versioned_plugin_is_never_replaced(self):
         self.target.mkdir(parents=True)

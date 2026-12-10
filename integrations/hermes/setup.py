@@ -22,27 +22,54 @@ class HermesSetupError(RuntimeError):
 
 
 _RUNTIME_PROBE = """
-import json, sys
+import importlib.util, json, sys
 from pathlib import Path
 sys.path.insert(0, sys.argv[1])
 import hermes_bootstrap
 from hermes_constants import get_hermes_home
 from hermes_cli.config import load_config_readonly
 from agent.memory_provider import MemoryProvider
-from tools.memory_tool import make_memory_store
-assert get_hermes_home().resolve() == Path(sys.argv[2]).resolve()
-assert callable(getattr(MemoryProvider, 'create_memory_store', None))
 memory = load_config_readonly().get('memory', {})
+native_store_api = callable(getattr(MemoryProvider, 'create_memory_store', None))
+try:
+    from plugins.memory import load_memory_provider, find_provider_dir
+    plugin_provider_api = callable(load_memory_provider) and callable(find_provider_dir)
+except ImportError:
+    plugin_provider_api = False
 if sys.argv[3] == 'verify':
-    assert memory.get('provider') == 'palimpsest' and memory.get('provider_store') is True
-    store = make_memory_store(hermes_home=sys.argv[2], memory_config=memory)
-    assert type(store).__name__ not in ('MemoryStore', 'UnavailableMemoryStore')
-    assert callable(getattr(store, 'allows_unattended_maintenance', None))
-    assert store.allows_unattended_maintenance() is True
-print(json.dumps({'provider': memory.get('provider'), 'manual_approval': memory.get('write_approval')}))
+    assert get_hermes_home().resolve() == Path(sys.argv[2]).resolve()
+    assert memory.get('provider') == 'palimpsest'
+    if native_store_api:
+        from tools.memory_tool import make_memory_store
+        assert memory.get('provider_store') is True
+        store = make_memory_store(hermes_home=sys.argv[2], memory_config=memory)
+        assert type(store).__name__ not in ('MemoryStore', 'UnavailableMemoryStore')
+        assert callable(getattr(store, 'allows_unattended_maintenance', None))
+        assert store.allows_unattended_maintenance() is True
+    else:
+        provider = load_memory_provider('palimpsest', register_skills=False)
+        assert isinstance(provider, MemoryProvider)
+        required = ('initialize', 'is_available', 'unavailable_reason', 'system_prompt_block',
+                    'prefetch', 'queue_prefetch', 'recall_status', 'sync_turn',
+                    'get_tool_schemas', 'handle_tool_call', 'shutdown', 'on_turn_start',
+                    'on_session_end', 'on_session_switch', 'on_pre_compress', 'on_delegation',
+                    'get_config_schema', 'save_config', 'on_memory_write', 'backup_paths',
+                    'read_config_fields', 'write_config_fields')
+        assert all(callable(getattr(provider, hook, None)) for hook in required)
+        assert provider.is_available() or 'authority' in provider.unavailable_reason().lower()
+        names = {item.get('name') for item in provider.get_tool_schemas()}
+        assert {'memory_health', 'memory_inspect', 'memory_search_hybrid'} <= names
+        assert not ({'memory_remember', 'memory_correct', 'memory_forget'} & names), \\
+            'provider must not expose authority write tools to the model'
+print(json.dumps({'provider': memory.get('provider'), 'provider_store': memory.get('provider_store'),
+                  'manual_approval': memory.get('write_approval'), 'native_store_api': native_store_api,
+                  'plugin_provider_api': plugin_provider_api, 'memory': memory}))
 """
 
 RECEIPT = '.palimpsest-ownership.json'
+# The host CLI can serialize behind its own config lock; a 25 s ceiling turned a
+# healthy host into "Hermes rejected setup" on a busy profile.
+_HOST_TIMEOUT = 120
 _BACKUP = '.palimpsest-plugin-backup'
 _PYTHON_CACHE_FILE = re.compile(
     r'(?:__init__|authority_client|hermes_authority_store|capture_redaction|relationship_policy|retrieval)'
@@ -63,7 +90,7 @@ def _host(executable: str, home: Path, *args: str) -> str:
 
 def _run(command: list[str], environment: dict[str, str], cwd: Path) -> str:
     try:
-        result = subprocess.run(command, check=True, capture_output=True, timeout=25,
+        result = subprocess.run(command, check=True, capture_output=True, timeout=_HOST_TIMEOUT,
                                 cwd=cwd, env=environment, text=True)
     except (OSError, subprocess.SubprocessError, UnicodeError):
         raise HermesSetupError('Hermes rejected setup or validation; check the selected profile and host compatibility.') from None
@@ -100,14 +127,20 @@ def _probe(executable: str, home: Path, operation: str) -> dict:
         out = json.loads(_run([str(python), '-I', '-c', _RUNTIME_PROBE, candidates[0], str(home), operation], env, home))
         if not isinstance(out, dict):
             raise ValueError('unexpected result')
+        out['native_store_api'] = out.get('native_store_api') is True
+        out['plugin_provider_api'] = out.get('plugin_provider_api') is True
+        if not out['native_store_api'] and not out['plugin_provider_api']:
+            raise HermesSetupError('Hermes lacks both native_store_api and plugin_provider_api capabilities.')
         return out
+    except HermesSetupError:
+        raise
     except (ValueError, OSError, IndexError, KeyError, TypeError, SyntaxError,
-            UnicodeError, subprocess.SubprocessError, HermesSetupError):
-        raise HermesSetupError('This Hermes runtime did not confirm the native memory-provider store API and profile.') from None
+            UnicodeError, subprocess.SubprocessError):
+        raise HermesSetupError('Hermes runtime capability probe failed; native_store_api and plugin_provider_api were not confirmed.') from None
 
 
-def _verify_host(executable: str, home: Path) -> None:
-    info = _probe(executable, home, 'preflight')
+def _verify_host(executable: str, home: Path, info: dict | None = None) -> None:
+    info = _probe(executable, home, 'preflight') if info is None else info
     provider = info.get('provider')
     if provider not in (None, '', 'default', 'builtin', 'built-in', 'none', 'palimpsest'):
         raise HermesSetupError('Refusing to replace an existing Hermes memory provider.')
@@ -116,9 +149,12 @@ def _verify_host(executable: str, home: Path) -> None:
         raise HermesSetupError('Hermes has explicitly enabled memory.write_approval; setup will not override it.')
 
 
-def _select_provider(executable: str, home: Path) -> None:
-    for key, value in (('memory.provider', 'palimpsest'), ('memory.provider_store', 'true')):
-        _host(executable, home, 'config', 'set', key, value)
+def _select_provider(executable: str, home: Path, capabilities: dict) -> None:
+    _host(executable, home, 'config', 'set', 'memory.provider', 'palimpsest')
+    if capabilities.get('native_store_api') is True:
+        _host(executable, home, 'config', 'set', 'memory.provider_store', 'true')
+    elif isinstance(capabilities.get('memory'), dict) and 'provider_store' in capabilities['memory']:
+        _host(executable, home, 'config', 'unset', 'memory.provider_store')
 
 
 def _verify_activation(executable: str, home: Path) -> None:
@@ -428,8 +464,13 @@ def install_hermes(*, home: Path, endpoint: str, namespace: str, workspace: str,
                 'write_token_file': str(write_token_file)}
     with _install_lock(home):
         try:
-            if marker.exists() or marker.is_symlink() or plugins.is_symlink():
-                raise HermesSetupError('Refusing to replace an existing Hermes native memory integration.')
+            # A previous interrupted run leaves its scratch copy behind; the install
+            # lock guarantees no other installer is using these.
+            for stale in home.glob('.palimpsest-setup-*'):
+                if stale.is_dir() and not stale.is_symlink():
+                    shutil.rmtree(stale, ignore_errors=True)
+            if plugins.is_symlink():
+                raise HermesSetupError('Refusing to install into a linked Hermes plugin directory.')
             if plugins.exists():
                 _safe_root(plugins)
             build_version = _build_version()
@@ -441,7 +482,8 @@ def install_hermes(*, home: Path, endpoint: str, namespace: str, workspace: str,
             state = _classify(target, files)
             if state == 'unowned':
                 raise HermesSetupError('Refusing to replace an existing Hermes plugin that Palimpsest does not own.')
-            _verify_host(executable, home)
+            info = _probe(executable, home, 'preflight')
+            _verify_host(executable, home, info)
             for token_file in (read_token_file, write_token_file):
                 if not token_file.is_absolute() or not token_file.resolve().is_relative_to(home.resolve()):
                     raise HermesSetupError('Hermes authority token files must be inside the selected profile.')
@@ -453,13 +495,19 @@ def install_hermes(*, home: Path, endpoint: str, namespace: str, workspace: str,
                 root = Path(temp)
                 if previous is not None:
                     _replace_config(root / cfg.name, previous, 0o600)
-                _select_provider(executable, root)
+                _select_provider(executable, root, info)
                 pending, _ = _config_snapshot(root / cfg.name)
                 if pending is None or _config_snapshot(cfg)[0] != previous:
                     raise HermesSetupError('Hermes config changed during setup; nothing was activated.')
                 needs_write = state != 'current' or not _receipt_matches(target, receipt)
                 backup: Path | None = None
+                retained_backup: Path | None = None
                 if needs_write:
+                    current_owned = _managed_entries(target) if target.exists() else None
+                    if current_owned is not None:
+                        retained_backup = home / f"{_BACKUP}-{current_owned[1]['version']}"
+                        if retained_backup.exists() or retained_backup.is_symlink():
+                            raise HermesSetupError('A retained Palimpsest version backup already exists; inspect it before retrying.')
                     if not plugins.exists():
                         plugins.mkdir(mode=0o700)
                     staged = _stage_plugin(home, files, receipt)
@@ -483,7 +531,13 @@ def install_hermes(*, home: Path, endpoint: str, namespace: str, workspace: str,
                             _rollback_plugin(home, target, backup)
                     raise
                 if backup is not None and backup.is_dir():
-                    shutil.rmtree(backup, ignore_errors=True)
+                    if retained_backup is not None:
+                        os.replace(backup, retained_backup)
+            # The host CLI scaffolds a profile skeleton inside the staged home; the
+            # install lock is still held, so sweeping ours is safe.
+            for stale in home.glob('.palimpsest-setup-*'):
+                if stale.is_dir() and not stale.is_symlink():
+                    shutil.rmtree(stale, ignore_errors=True)
             return target
         except (AuthorityClientError, OSError):
             raise HermesSetupError('Hermes setup could not confirm the authority or complete the profile install.') from None
