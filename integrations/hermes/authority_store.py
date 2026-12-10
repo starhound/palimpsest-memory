@@ -274,7 +274,7 @@ def _environment_settings(home: Path) -> Optional[AuthoritySettings]:
         parsed = urlsplit(endpoint)
         host = ipaddress.ip_address(parsed.hostname or "")
         port = parsed.port
-        valid_endpoint = (parsed.scheme in {"http", "https"} and host.is_loopback
+        valid_endpoint = (parsed.scheme == "http" and host.is_loopback
                           and port is not None and 0 < port <= 65535 and parsed.path == "/mcp"
                           and parsed.username is None and parsed.password is None
                           and endpoint.isascii()
@@ -283,7 +283,7 @@ def _environment_settings(home: Path) -> Optional[AuthoritySettings]:
         valid_endpoint = False
     if not valid_endpoint:
         raise AuthorityConfigError(
-            f"{names['endpoint']} must be an absolute loopback HTTP(S) /mcp URL without credentials")
+            f"{names['endpoint']} must be an absolute loopback HTTP /mcp URL without credentials")
 
     read_token, write_token = values["read_token"], values["write_token"]
     for field, token in (("read_token", read_token), ("write_token", write_token)):
@@ -379,9 +379,8 @@ def build_authority_client(settings: AuthoritySettings):
     else:
         write_token = None
     try:
-        return module.AuthorityClient(
-            settings.endpoint, settings.namespace, settings.workspace, read_token, write_token,
-            allow_https=settings.read_token is not None)
+        return module.AuthorityClient(settings.endpoint, settings.namespace, settings.workspace,
+                                      read_token, write_token)
     except module.AuthorityClientError as exc:
         raise AuthorityConfigError(str(exc)) from None
 

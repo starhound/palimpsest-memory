@@ -446,20 +446,19 @@ class _NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def _endpoint(value: str, *, allow_https: bool = False) -> str:
+def _endpoint(value: str) -> str:
     try:
         parsed = urlsplit(value)
         host = ipaddress.ip_address(parsed.hostname or '')
         port = parsed.port
-        valid = ((parsed.scheme == 'http' or allow_https and parsed.scheme == 'https')
-                 and host.is_loopback and port is not None
+        valid = (parsed.scheme == 'http' and host.is_loopback and port is not None
                  and 0 < port <= 65535 and parsed.path == '/mcp' and value.isascii()
                  and parsed.username is None and parsed.password is None
                  and not any(c.isspace() or c in '#?\\' for c in value))
     except (ValueError, TypeError, AttributeError):
         valid = False
     if not valid:
-        raise AuthorityClientError('Authority endpoint must be an explicit loopback HTTP(S) /mcp URL.')
+        raise AuthorityClientError('Authority endpoint must be an explicit loopback HTTP /mcp URL.')
     return value
 
 
@@ -471,9 +470,8 @@ def _credential(value: str) -> str:
 
 class AuthorityClient:
     def __init__(self, endpoint: str, namespace: str, workspace: str, read_token: str,
-                 write_token: str | None = None, *, timeout: float = 4.,
-                 allow_https: bool = False):
-        self.endpoint = _endpoint(endpoint, allow_https=allow_https)
+                 write_token: str | None = None, *, timeout: float = 4.):
+        self.endpoint = _endpoint(endpoint)
         if any(not isinstance(part, str) or not part or len(part) > 256
                or part.strip() != part for part in (namespace, workspace)):
             raise AuthorityClientError('An exact authority namespace and workspace are required.')

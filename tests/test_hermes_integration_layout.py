@@ -234,10 +234,9 @@ with tempfile.TemporaryDirectory(prefix='env-authority-') as tmp:
     assert secret_settings.namespace == 'secret-space'
     assert secret_settings.read_token == 's' * 40 and secret_settings.write_token is None
     del sys.modules['agent.secret_scope']
-    os.environ.update(dict(env, PALIMPSEST_AUTHORITY_ENDPOINT='https://127.0.0.1:15302/mcp'))
+    os.environ.update(dict(env, PALIMPSEST_AUTHORITY_ENDPOINT='http://127.0.0.1:15302/mcp'))
     class FakeAuthorityClient:
-        def __init__(self, endpoint, namespace, workspace, read_token, write_token=None,
-                     allow_https=False):
+        def __init__(self, endpoint, namespace, workspace, read_token, write_token=None):
             self.endpoint, self.namespace, self.workspace = endpoint, namespace, workspace
             self.read_token, self.write_token = read_token, write_token
     import palimpsest.authority_client as client_module
