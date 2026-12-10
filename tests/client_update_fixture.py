@@ -21,6 +21,11 @@ SHARED = (
     "palimpsest/relationship_policy.py",
     "palimpsest/retrieval.py",
     "palimpsest/redaction.py",
+    "integrations/hermes/ui/dashboard/manifest.json",
+    "integrations/hermes/ui/dashboard/plugin_api.py",
+    "integrations/hermes/ui/dashboard/dist/library-v4.js",
+    "integrations/hermes/ui/dashboard/dist/library-v3.css",
+    "integrations/hermes/ui/desktop/plugin.js",
 )
 
 
@@ -54,6 +59,7 @@ def rebuild_plugins(repo: Path) -> None:
     shutil.rmtree(hermes_dir, ignore_errors=True)
     hermes_dir.mkdir(parents=True)
     for name, data in publish._hermes_expected(repo).items():
+        (hermes_dir / name).parent.mkdir(parents=True, exist_ok=True)
         (hermes_dir / name).write_bytes(data)
     claude.build(repo / claude.PLUGIN_RELATIVE, repo)
 

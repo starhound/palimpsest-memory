@@ -119,11 +119,13 @@ def extract_commit(repo: Path, sha: str, destination: Path) -> None:
 def _hermes_expected(root: Path) -> dict[str, bytes]:
     version = claude_plugin.project_version(root)
     payload = {}
-    for name, source in hermes_plugin.SOURCES.items():
+    for name, source in {**hermes_plugin.SOURCES, **hermes_plugin.UI_SOURCES}.items():
         path = root / source.relative_to(hermes_plugin.ROOT)
         if not path.is_file():
             raise ReleaseError(f"tagged tree is missing plugin source {path.relative_to(root)}")
         payload[name] = path.read_bytes()
+    # Mirror build_hermes_plugin.build(): the panel manifest is stamped, not copied.
+    payload["dashboard/manifest.json"] = hermes_plugin._panel_manifest(payload["dashboard/manifest.json"], version)
     payload["plugin.yaml"] = hermes_plugin._manifest(version)
     payload["README.md"] = hermes_plugin._readme()
     return payload
@@ -135,11 +137,19 @@ def verify_tree(root: Path, version: str) -> None:
     if declared != version:
         raise ReleaseError(f"tag is {version} but pyproject.toml declares {declared}")
     plugin = root / HERMES_SUBDIR
-    for name, data in _hermes_expected(root).items():
+    expected = _hermes_expected(root)
+    for name, data in expected.items():
         target = plugin / name
         if target.is_symlink() or not target.is_file() or target.read_bytes() != data:
             raise ReleaseError(f"Hermes plugin {name} does not match its release build")
-    extra = {p.name for p in plugin.iterdir()} - hermes_plugin.GENERATED - {"__pycache__"}
+    # Compare full relative paths: the plugin has nested directories
+    # (dashboard/, desktop/), so top-level names would flag every release.
+    found = {
+        entry.relative_to(plugin).as_posix()
+        for entry in plugin.rglob("*")
+        if not entry.is_dir() and "__pycache__" not in entry.parts
+    }
+    extra = found - set(expected)
     if extra:
         raise ReleaseError("Hermes plugin has unexpected files: " + ", ".join(sorted(extra)))
     problems = claude_plugin.check(root / CLAUDE_SUBDIR, root)

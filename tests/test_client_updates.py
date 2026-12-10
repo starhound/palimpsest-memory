@@ -370,6 +370,29 @@ class LocalCandidateTests(Scratch):
         self.assertEqual(publish.main([*base, "--local-candidate", "--output", str(self.tmp / "b")]), 0)
 
 
+class RealTreeTests(Scratch):
+    """The fixture plugin is flat; the real one has nested dashboard/ and desktop/."""
+
+    def _extract_head(self):
+        try:
+            sha = publish._git(ROOT, "rev-parse", "--verify", "HEAD^{commit}")
+        except publish.ReleaseError:
+            self.skipTest("not a git checkout")
+        tree = self.tmp / "tree"
+        publish.extract_commit(ROOT, sha, tree)
+        return tree
+
+    def test_real_nested_plugin_layout_verifies(self):
+        tree = self._extract_head()
+        publish.verify_tree(tree, claude_plugin.project_version(tree))
+
+    def test_stray_file_in_a_nested_plugin_directory_is_refused(self):
+        tree = self._extract_head()
+        (tree / publish.HERMES_SUBDIR / "dashboard" / "stray.js").write_text("x")
+        with self.assertRaisesRegex(publish.ReleaseError, r"unexpected files: dashboard/stray\.js"):
+            publish.verify_tree(tree, claude_plugin.project_version(tree))
+
+
 class StatusTests(Scratch):
     def test_status_separates_listing_from_user_receipt(self):
         repo = fx.init_repo(self.tmp)
