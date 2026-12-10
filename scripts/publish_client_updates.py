@@ -381,7 +381,11 @@ def propose(
     catalog = render_catalog_yaml(hermes_entry(version, sha)).encode()
     marketplace = (json.dumps(proposed, indent=2) + "\n").encode()
     _write_new(output / "hermes-catalog" / "palimpsest.yaml", catalog)
-    _write_new(output / "claude-code" / "marketplace.json", marketplace)
+    if not local_candidate:
+        # A candidate must leave no marketplace file that could be copied into
+        # .claude-plugin/ by accident; its manifest says production: false, but a
+        # file on disk would not.
+        _write_new(output / "claude-code" / "marketplace.json", marketplace)
     if marketplace_file is not None:
         _write_new(marketplace_file, marketplace)
     manifest = {
@@ -404,16 +408,24 @@ def propose(
                 "`hermes plugins auto-update on`)"
             ),
         },
-        "claude_code": {
-            "state": "proposal_not_merged",
-            "marketplace": "claude-code/marketplace.json",
-            "marketplace_sha256": _digest(marketplace),
-            "reaches_users_when": (
-                "this marketplace file is merged to the repository's main branch AND the "
-                "user's Claude Code refreshes the marketplace and updates the plugin "
-                "(`claude plugin update palimpsest@palimpsest`, or marketplace autoUpdate)"
-            ),
-        },
+        "claude_code": (
+            {
+                "state": "not_proposed_local_candidate",
+                "marketplace": None,
+                "reaches_users_when": "never: a local candidate is not a proposal",
+            }
+            if local_candidate
+            else {
+                "state": "proposal_not_merged",
+                "marketplace": "claude-code/marketplace.json",
+                "marketplace_sha256": _digest(marketplace),
+                "reaches_users_when": (
+                    "this marketplace file is merged to the repository's main branch AND the "
+                    "user's Claude Code refreshes the marketplace and updates the plugin "
+                    "(`claude plugin update palimpsest@palimpsest`, or marketplace autoUpdate)"
+                ),
+            }
+        ),
         "published": not local_candidate,
         "mode": "local_candidate" if local_candidate else "canonical",
         "production": not local_candidate,
@@ -434,7 +446,7 @@ def render_proposal(manifest: dict) -> str:
             "> **LOCAL CANDIDATE - NOT FOR PUBLICATION.** The canonical repository did not "
             "confirm this tag. Do not submit these files to any catalog or marketplace.\n\n"
         )
-    return (
+    text = (
         f"# Palimpsest {version} client updates (proposal)\n\n" + banner +
 
         f"Release `{tag}` resolves to `{sha}`. Nothing below has been submitted, merged or "
@@ -463,6 +475,18 @@ def render_proposal(manifest: dict) -> str:
         "Installs made any other way (`palimpsest install claude|hermes`, "
         "a hand-copied directory, a Git URL install) are not updated by either path.\n"
     )
+    if not manifest.get("production"):
+        # A candidate writes no marketplace file, so it must not instruct anyone to submit one.
+        heading = "## Claude Code (`claude plugin`)\n\n"
+        head, _, rest = text.partition(heading)
+        _, _, tail = rest.partition("Installs made any other way")
+        text = (
+            head + heading
+            + "A local candidate writes no marketplace file, so there is nothing to submit "
+            "for Claude Code from this output.\n\n"
+            + "Installs made any other way" + tail
+        )
+    return text
 
 
 def _fetch_json(url: str, timeout: float = 10.0) -> dict | None:
