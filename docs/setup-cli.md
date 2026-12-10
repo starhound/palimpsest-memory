@@ -159,6 +159,33 @@ row per check (`client:<name>`, `sqlite:database`, `launcher:state`,
 authority endpoint; `--endpoint` with credentials verifies the exact scope and
 both credential roles.
 
+## Relationship to `palimpsest repair` (venv recording)
+
+The `palimpsest` command (the installer entry point, owned by the CLI-wiring
+lane) also exposes a `repair` subcommand backed by `palimpsest/launcher.py`.
+The two are deliberately different surfaces and must not be pointed at the same
+file:
+
+| Surface | State | What it answers |
+| --- | --- | --- |
+| `palimpsest repair --state <path>` | JSON launcher state (`palimpsest.launcher`, schema + generation) | "is this replacement virtual environment a valid Palimpsest runtime, and which venv should the recorded entry resolve to?" |
+| `palimpsest-setup repair --state <path>` | Launcher state script (this document, `# schema: 1`) | "retarget the stable entry every managed client references, without editing any client configuration" |
+
+`palimpsest repair` runs from inside the replacement venv, performs a static
+preflight (layout, single distribution, top-level collisions, declared MCP
+range), a viability check and a bounded MCP handshake, then records the venv
+entry under a generation CAS. `palimpsest-setup repair` verifies the runtime it
+is running from the same way at the level it needs (its own installed
+`mcp>=1.12,<2`, bounded stdio initialize) and rewrites the single executable
+file that client entries point at.
+
+They share the same acceptance discipline (probe before write, bounded
+handshake, atomic locked write, no client-config or database change), but not
+the same file. A follow-up should consolidate them onto one state: the venv
+recorder is the natural verifier, and the stable entry can be rendered from the
+recorded target. Until that decision, both refuse to touch a file they do not
+own, so they cannot corrupt each other.
+
 ## Interactive and noninteractive use
 
 With a terminal and no subcommand, the CLI prints the discovered state and asks
