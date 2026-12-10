@@ -63,6 +63,8 @@ covers the checksummed wheel, source distribution and offline Linux `amd64`
 Docker archive, plus the matching GHCR image. Palimpsest itself is not
 published to PyPI for this release. This route does not need those downloads
 or the separate [CI browser runtime](ci-browser-runtime.md).
+Use [Update an installation](updating.md) to choose the maintenance path for
+the installation method you picked.
 
 | Extra | Purpose |
 | --- | --- |

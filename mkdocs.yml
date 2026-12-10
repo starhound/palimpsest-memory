@@ -84,6 +84,7 @@ nav:
       - Global HTTP shutdown: global-http-shutdown.md
       - MCP HTTP shutdown: mcp-http-shutdown.md
       - Deploy a service: deployment.md
+      - Update an installation: updating.md
       - Degraded read-only mode: degraded-read-only-mode.md
       - Read overload handling: read-overload.md
       - Security and privacy: security.md
