@@ -121,36 +121,58 @@ class StateTests(unittest.TestCase):
     def setUp(self):
         scratch = tempfile.TemporaryDirectory()
         self.addCleanup(scratch.cleanup)
-        self.path = Path(scratch.name) / 'launcher.json'
+        self.path = Path(scratch.name) / 'mcp-stdio'
 
-    def test_write_increments_generation_and_leaves_no_residue(self):
-        first = launcher.write_state(self.path, {'entry': 'x'}, expected_generation=0)
-        second = launcher.write_state(self.path, {'entry': 'y'}, expected_generation=1)
-        self.assertEqual((first['generation'], second['generation']), (1, 2))
-        self.assertEqual(launcher.read_state(self.path)['target'], {'entry': 'y'})
-        self.assertEqual(sorted(p.name for p in self.path.parent.iterdir()), ['launcher.json', 'launcher.json.lock'])
-        self.assertFalse(launcher.lock_is_held(self.path))
-        self.assertEqual(launcher.read_state(self.path)['version'], launcher.STATE_VERSION)
+    def test_shim_execs_the_agreed_argv(self):
+        launcher.write_state(self.path, {'entry': '/opt/venv/bin/python'}, expected_generation=None)
+        text = self.path.read_text()
+        self.assertTrue(text.startswith('#!/bin/sh\n'))
+        self.assertIn('exec "$target" -I -X utf8 -m adapters.palimpsest_mcp "$@"', text)
+        self.assertIn('# generation: 1', text)
+        self.assertTrue(os.access(self.path, os.X_OK))
+        self.assertEqual(launcher.read_state(self.path)['target'], '/opt/venv/bin/python')
+
+    def test_second_write_bumps_generation_and_records_previous(self):
+        launcher.write_state(self.path, {'entry': '/a/bin/python'}, expected_generation=None)
+        launcher.write_state(self.path, {'entry': '/b/bin/python'}, expected_generation=1)
+        self.assertEqual(launcher.read_state(self.path)['generation'], 2)
+        self.assertIn("/a/bin/python", self.path.with_name(self.path.name + '.previous').read_text())
 
     def test_stale_generation_is_refused(self):
-        launcher.write_state(self.path, {'entry': 'x'}, expected_generation=0)
+        launcher.write_state(self.path, {'entry': '/a/bin/python'}, expected_generation=None)
         before = self.path.read_bytes()
         with self.assertRaises(launcher.LauncherError):
-            launcher.write_state(self.path, {'entry': 'z'}, expected_generation=0)
+            launcher.write_state(self.path, {'entry': '/b/bin/python'}, expected_generation=0)
         self.assertEqual(self.path.read_bytes(), before)
 
-    def test_unknown_major_version_is_refused_not_guessed(self):
-        _write(self.path, json.dumps({'version': 99, 'generation': 4, 'target': {}}) + '\n')
+    def test_foreign_json_state_is_refused_untouched(self):
+        foreign = json.dumps({'version': 1, 'generation': 4, 'target': {'entry': '/x/bin/python'}}) + '\n'
+        _write(self.path, foreign)
         with self.assertRaises(launcher.LauncherError) as caught:
             launcher.read_state(self.path)
-        self.assertIn('unsupported version 99', str(caught.exception))
+        self.assertIn('did not generate', str(caught.exception))
+        with self.assertRaises(launcher.LauncherError):
+            launcher.write_state(self.path, {'entry': '/b/bin/python'}, expected_generation=4)
+        self.assertEqual(self.path.read_text(), foreign)
+
+    def test_unsupported_schema_is_refused(self):
+        _write(self.path, '#!/bin/sh\n# schema: 99\nexec /bin/true\n')
+        with self.assertRaises(launcher.LauncherError) as caught:
+            launcher.read_state(self.path)
+        self.assertIn('unsupported schema 99', str(caught.exception))
 
     def test_symlinked_state_is_refused(self):
-        real = self.path.with_name('real.json')
-        _write(real, json.dumps({'version': launcher.STATE_VERSION, 'generation': 0, 'target': None}))
+        real = self.path.with_name('real-shim')
+        _write(real, '#!/bin/sh\n')
         self.path.symlink_to(real)
         with self.assertRaises(launcher.LauncherError):
             launcher.read_state(self.path)
+
+    def test_lock_is_released_after_write(self):
+        launcher.write_state(self.path, {'entry': '/a/bin/python'}, expected_generation=None)
+        self.assertFalse(launcher.lock_is_held(self.path))
+        self.assertEqual(sorted(p.name for p in self.path.parent.iterdir()),
+                         ['mcp-stdio', 'mcp-stdio.lock'])
 
 
 class RepairOrderingTests(unittest.TestCase):
@@ -168,7 +190,7 @@ class RepairOrderingTests(unittest.TestCase):
         self.assertFalse(self.state.exists())
 
     def test_rejection_leaves_state_byte_identical_and_lock_released(self):
-        launcher.write_state(self.state, {'entry': '/old/bin/python', 'prefix': '/old'}, expected_generation=0)
+        launcher.write_state(self.state, {'entry': '/old/bin/python', 'prefix': '/old'}, expected_generation=None)
         before = self.state.read_bytes()
         # The running interpreter is a real venv whose SDK range is checked statically;
         # whatever the verdict, repair must not touch state when it refuses.

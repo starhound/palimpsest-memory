@@ -117,6 +117,9 @@ def atomic(path, text):
 LAUNCHER_STATE_ENV = 'PALIMPSEST_MCP_LAUNCHER_STATE'
 LAUNCHER_MARKER = 'Palimpsest managed MCP launcher state'
 LAUNCHER_SCHEMA = 1
+LAUNCH_MODULE = 'adapters.palimpsest_mcp'
+LAUNCH_FLAGS = ('-I', '-X', 'utf8')
+LAUNCH_EXEC = 'exec "$target" ' + ' '.join(LAUNCH_FLAGS) + f' -m {LAUNCH_MODULE} "$@"'
 DEFAULT_NAMESPACE = 'cloud-hermes/default'
 DEFAULT_WORKSPACE = 'global'
 DEFAULT_DB = Path.home() / '.local/share/palimpsest/memory.sqlite3'
@@ -152,11 +155,7 @@ def target():
     only usable through its own ``bin`` path.
     """
     executable = Path(os.path.abspath(sys.executable))
-    script = executable.parent / 'palimpsest-mcp'
-    if script.is_file() and not script.is_symlink() and os.access(script, os.X_OK):
-        return [str(script)]
-    adapter = Path(__file__).resolve().parents[1] / 'adapters' / 'palimpsest_mcp.py'
-    return [str(executable), str(adapter)]
+    return [str(executable)]
 
 
 def runtime_environment():
@@ -168,34 +167,37 @@ def runtime_environment():
 def _check_target(argv):
     if os.name != 'posix':
         raise ValueError('managed launcher state requires a POSIX host')
-    if not isinstance(argv, list) or not 1 <= len(argv) <= 2:
-        raise ValueError('launcher target must be one executable or interpreter plus module')
+    if not isinstance(argv, list) or len(argv) != 1:
+        raise ValueError('launcher target must be one absolute interpreter path')
     for part in argv:
         if (not isinstance(part, str) or not os.path.isabs(part)
-                or any(c in part for c in '\'"\n\r\\') or ' ' in part):
-            raise ValueError('launcher target must be simple absolute paths')
+                or any(c in part for c in "'\n\r\x00")):
+            raise ValueError('launcher target must be a simple absolute path')
     return argv
 
 
-def launcher_text(argv):
+def launcher_text(argv, generation=1):
     """Render the launcher state. Per launch it validates its own state only."""
     _check_target(argv)
-    header = f'#!/bin/sh\n# {LAUNCHER_MARKER} v{LAUNCHER_SCHEMA}\n# schema: {LAUNCHER_SCHEMA}\n'
+    header = (f'#!/bin/sh\n# {LAUNCHER_MARKER} v{LAUNCHER_SCHEMA}\n'
+              f'# schema: {LAUNCHER_SCHEMA}\n# generation: {int(generation)}\n')
     check = (f'target=\'{argv[0]}\'\n'
              f'if [ ! -x "$target" ]; then\n'
              f'  printf \'%s\\n\' "palimpsest MCP launcher: target is missing or not '
              f'executable; re-run \'palimpsest-setup repair\'" >&2\n'
              f'  exit {LAUNCHER_FAILURE_STATUS}\n'
              f'fi\n')
-    if len(argv) == 2:
-        check += (f'module=\'{argv[1]}\'\n'
-                  f'if [ ! -f "$module" ]; then\n'
-                  f'  printf \'%s\\n\' "palimpsest MCP launcher: target module is missing; '
-                  f're-run \'palimpsest-setup repair\'" >&2\n'
-                  f'  exit {LAUNCHER_FAILURE_STATUS}\n'
-                  f'fi\n')
-        return header + check + 'exec "$target" "$module" "$@"\n'
-    return header + check + 'exec "$target" "$@"\n'
+    return header + check + LAUNCH_EXEC + '\n'
+
+
+def state_generation(raw):
+    """Declared generation of a launcher state, or ``None`` if absent."""
+    if not isinstance(raw, bytes): return None
+    for line in raw[:512].decode('utf-8', 'replace').splitlines()[:6]:
+        if line.startswith('# generation: '):
+            try: return int(line.split(':', 1)[1].strip())
+            except ValueError: return None
+    return None
 
 
 def state_schema(raw):
@@ -273,7 +275,8 @@ def snapshot_state(state):
     except FileNotFoundError: return None
 
 
-def write_launcher(state=None, argv=None, expect=None, probe=False, timeout=15):
+def write_launcher(state=None, argv=None, expect=None, probe=False, timeout=15,
+                   expect_generation=None):
     """Create or retarget the launcher state atomically; never touches clients.
 
     With ``probe`` the candidate runtime must complete a bounded MCP handshake
@@ -285,11 +288,15 @@ def write_launcher(state=None, argv=None, expect=None, probe=False, timeout=15):
     if not state.is_absolute(): raise ValueError('launcher state path must be absolute')
     if state.is_symlink(): raise ValueError('refuse symlink launcher state')
     argv = _check_target(argv or target())
-    text = launcher_text(argv)
     if state.exists() and not state.is_file():
         raise ValueError('refuse non-regular launcher state')
     snapshot = snapshot_state(state)
     current = read_state(state) if snapshot is not None else None
+    previous_generation = state_generation(snapshot) if snapshot is not None else None
+    if expect_generation is not None and previous_generation != expect_generation:
+        raise ValueError('launcher state generation changed during verification; '
+                         'inspect it and retry the repair')
+    text = launcher_text(argv, generation=(previous_generation or 0) + 1)
     if expect is not None and snapshot != expect:
         raise ValueError('launcher state changed during verification; '
                          'inspect it and retry the repair')
@@ -356,7 +363,8 @@ def _interpreter(argv):
     except OSError:
         return None
     if not first.startswith(b'#!'):
-        return None
+        # The launcher records the venv interpreter itself, not a wrapper script.
+        return argv[0]
     parts = first[2:].decode('utf-8', 'replace').split()
     if not parts:
         return None
@@ -497,7 +505,8 @@ def probe_runtime(argv=None, timeout=15):
         return report
     with tempfile.TemporaryDirectory(prefix='palimpsest-runtime-probe-') as temporary:
         db = Path(temporary) / 'probe.sqlite3'
-        command = [*argv, '--db', str(db), '--namespace', PROBE_NAMESPACE,
+        command = [argv[0], *LAUNCH_FLAGS, '-m', LAUNCH_MODULE,
+                   '--db', str(db), '--namespace', PROBE_NAMESPACE,
                    '--workspace', PROBE_WORKSPACE]
         reason, initialized = _handshake(command, timeout)
         report['database_created'] = db.exists()

@@ -35,8 +35,9 @@ import tempfile
 import time
 from pathlib import Path
 
-STATE_VERSION = 1
-DEFAULT_STATE = Path.home() / '.local/share/palimpsest/launcher.json'
+from . import client_setup_common as common
+
+DEFAULT_STATE = None  # resolved from client_setup_common.launcher_state()
 MODULE = 'adapters.palimpsest_mcp'
 ENTRY_DIST = 'palimpsest-memory'
 INTERPRETER_FLAGS = ('-I', '-X', 'utf8')
@@ -51,72 +52,44 @@ class LauncherError(RuntimeError):
 # --------------------------------------------------------------------------- state
 
 def state_path(path=None) -> Path:
-    return Path(path or os.environ.get('PALIMPSEST_LAUNCHER_STATE') or DEFAULT_STATE)
-
-
-def _reject_symlink(path: Path) -> None:
-    if path.is_symlink():
-        raise LauncherError(f'refusing symlinked launcher state: {path}')
+    return Path(path or os.environ.get('PALIMPSEST_MCP_LAUNCHER_STATE') or common.launcher_state())
 
 
 def read_state(path=None) -> dict:
+    """Read the managed shim without executing or sourcing it."""
     path = state_path(path)
-    _reject_symlink(path)
+    if path.is_symlink():
+        raise LauncherError(f'refusing symlinked launcher state: {path}')
     if not path.exists():
-        return {'version': STATE_VERSION, 'generation': 0, 'target': None}
-    try:
-        state = json.loads(path.read_text())
-    except (OSError, json.JSONDecodeError) as exc:
-        raise LauncherError(f'cannot read launcher state {path}: {exc}') from None
-    if not isinstance(state, dict):
-        raise LauncherError(f'launcher state {path} is not an object')
-    version = state.get('version')
-    if version != STATE_VERSION:
-        raise LauncherError(f'launcher state {path} has unsupported version {version!r}; '
-                            f'this Palimpsest understands version {STATE_VERSION} only')
-    state.setdefault('generation', 0)
-    state.setdefault('target', None)
-    return state
+        return {'generation': None, 'target': None}
+    raw = path.read_bytes()
+    schema = common.state_schema(raw)
+    if schema is None:
+        raise LauncherError(f'refusing launcher state this installer did not generate: {path}')
+    if schema != common.LAUNCHER_SCHEMA:
+        raise LauncherError(f'launcher state {path} has unsupported schema {schema}; '
+                            f'this Palimpsest writes schema {common.LAUNCHER_SCHEMA}')
+    return {'generation': common.state_generation(raw), 'target': _script_target(raw)}
 
 
-@contextlib.contextmanager
-def _write_lock(path: Path):
-    """Exclusive lock beside the state file; the file itself persists by design."""
-    path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
-    lock = path.with_name(path.name + '.lock')
-    fd = os.open(lock, os.O_CREAT | os.O_RDWR, 0o600)
-    try:
-        fcntl.flock(fd, fcntl.LOCK_EX)
-        yield
-    finally:
-        with contextlib.suppress(OSError):
-            fcntl.flock(fd, fcntl.LOCK_UN)
-        os.close(fd)
+def _script_target(raw: bytes):
+    for line in raw[:512].decode('utf-8', 'replace').splitlines():
+        if line.startswith("target='") and line.endswith("'"):
+            return line[len("target='"):-1]
+    return None
 
 
-def write_state(path, target: dict, *, expected_generation: int) -> dict:
-    """Write atomically, refusing to clobber a newer state written meanwhile."""
+def write_state(path, target: dict, *, expected_generation) -> dict:
+    """Write the shim atomically, refusing to clobber a newer generation."""
     path = state_path(path)
-    _reject_symlink(path)
-    with _write_lock(path):
-        current = read_state(path)
-        if current['generation'] != expected_generation:
-            raise LauncherError(f'launcher state {path} changed during repair '
-                                f'(expected generation {expected_generation}, found {current["generation"]})')
-        state = {'version': STATE_VERSION, 'generation': expected_generation + 1, 'target': target}
-        payload = json.dumps(state, indent=2, sort_keys=True, ensure_ascii=False) + '\n'
-        fd, staged = tempfile.mkstemp(prefix='.palimpsest-state-', dir=path.parent)
-        try:
-            with os.fdopen(fd, 'w') as f:
-                f.write(payload)
-                f.flush()
-                os.fsync(f.fileno())
-            os.chmod(staged, 0o600)
-            os.replace(staged, path)
-        finally:
-            if os.path.exists(staged):
-                os.unlink(staged)
-        return state
+    try:
+        result = common.write_launcher(state=path, argv=[target['entry']],
+                                       expect_generation=expected_generation)
+    except ValueError as exc:
+        raise LauncherError(str(exc)) from None
+    state = read_state(path)
+    return {'generation': state['generation'], 'target': target,
+            'rewritten': result.get('rewritten', True), 'previous': str(path) + '.previous'}
 
 
 def lock_is_held(path=None) -> bool:

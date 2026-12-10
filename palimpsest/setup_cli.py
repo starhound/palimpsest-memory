@@ -570,6 +570,18 @@ def run_repair(args):
             return payload, EXIT_FAILED
     candidate = common.target()
     payload["candidate"] = candidate
+    from . import launcher as launcher_engine
+    candidate_prefix = Path(candidate[0]).parent.parent
+    try:
+        launcher_engine.preflight(candidate_prefix)
+        launcher_engine.viability(candidate[0], candidate_prefix, args.timeout)
+    except launcher_engine.LauncherError as error:
+        payload["error"] = str(error)
+        payload["action_required"] = (
+            "the replacement venv failed the static preflight or the viability probe; "
+            "launcher state left unchanged"
+        )
+        return payload, EXIT_FAILED
     if args.no_probe:
         payload["probe"] = {"ok": False, "reason": "probe_skipped"}
         _fail("repair requires the candidate MCP handshake; remove --no-probe")

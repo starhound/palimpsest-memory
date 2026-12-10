@@ -77,19 +77,46 @@ REAL_ADAPTER = (
 )
 
 
-def runtime(directory, *, body=None, real=False):
-    """Create a disposable launch directory with a ``palimpsest-mcp`` script."""
-    bin_dir = Path(directory) / "bin"
+def runtime(directory, *, body=None, real=False, mcp_version="1.13.0", distribution=True):
+    """Create a disposable runtime venv answering ``-m adapters.palimpsest_mcp``.
+
+    The launcher execs ``<prefix>/bin/python -I -X utf8 -m adapters.palimpsest_mcp``,
+    so a fixture runtime is a venv-shaped directory whose site-packages carries the
+    stand-in module rather than a wrapper script.
+    """
+    prefix = Path(directory)
+    bin_dir = prefix / "bin"
     bin_dir.mkdir(parents=True, exist_ok=True)
     python = bin_dir / "python"
-    python.write_text("")
-    python.chmod(0o755)
-    script = bin_dir / "palimpsest-mcp"
-    if body is None:
-        body = REAL_ADAPTER if real else FIXTURE_SERVER
-    script.write_text(f"#!{REAL_PYTHON}\n{body}")
-    script.chmod(0o755)
-    return {"python": python, "script": script}
+    if not python.exists():
+        python.symlink_to(REAL_PYTHON)
+    version = f"python{sys.version_info.major}.{sys.version_info.minor}"
+    (prefix / "pyvenv.cfg").write_text(
+        "include-system-site-packages = false\n"
+        f"executable = {REAL_PYTHON}\n"
+        f"version = {sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}\n"
+    )
+    site_packages = prefix / "lib" / version / "site-packages"
+    module = site_packages / "adapters" / "palimpsest_mcp.py"
+    module.parent.mkdir(parents=True, exist_ok=True)
+    (module.parent / "__init__.py").write_text("")
+    module.write_text(body if body is not None else (REAL_ADAPTER if real else FIXTURE_SERVER))
+    if distribution:
+        info = site_packages / "palimpsest_memory-0.17.0.dist-info"
+        info.mkdir(parents=True, exist_ok=True)
+        (info / "METADATA").write_text(
+            "Metadata-Version: 2.1\nName: palimpsest-memory\nVersion: 0.17.0\n"
+            'Requires-Dist: mcp>=1.12,<2; extra == "mcp"\n\nfixture\n'
+        )
+        (info / "top_level.txt").write_text("adapters\n")
+    if mcp_version:
+        sdk = site_packages / f"mcp-{mcp_version}.dist-info"
+        sdk.mkdir(parents=True, exist_ok=True)
+        (sdk / "METADATA").write_text(
+            f"Metadata-Version: 2.1\nName: mcp\nVersion: {mcp_version}\n"
+        )
+        (sdk / "top_level.txt").write_text("mcp\n")
+    return {"python": python, "module": module, "site_packages": site_packages}
 
 
 class SetupCase(unittest.TestCase):
@@ -321,8 +348,7 @@ class RepairTests(SetupCase):
         self.pinned_mcp()
         self.legacy_install()
         broken = runtime(self.root / "broken")
-        broken["script"].write_text("#!/bin/sh\nexit 3\n")
-        broken["script"].chmod(0o755)
+        broken["module"].write_text("raise SystemExit(3)\n")
         self.use_runtime(self.root / "broken")
         before = self.config.read_bytes()
         code, payload = self.cli(*self.install_args(None, "--probe"))
@@ -357,12 +383,12 @@ class RepairTests(SetupCase):
         code, payload = self.cli(*self.install_args(None))
         self.assertEqual(code, 0, payload)
         installed = self.config.read_bytes()
-        self.assertIn(str(first["script"]), self.state.read_text())
+        self.assertIn(str(first["python"]), self.state.read_text())
         self.use_runtime(self.root / "runtime-b")
         code, payload = self.cli(*self.install_args(None))
         self.assertEqual(code, 0, payload)
         self.assertEqual(self.config.read_bytes(), installed)
-        self.assertIn(str(second["script"]), self.state.read_text())
+        self.assertIn(str(second["python"]), self.state.read_text())
         self.assertTrue(self.state.with_name(self.state.name + ".previous").exists())
 
     def test_repair_retargets_state_only_after_a_successful_handshake(self):
@@ -376,7 +402,7 @@ class RepairTests(SetupCase):
         code, payload = self.cli("repair", "--state", str(self.state))
         self.assertEqual(code, 0, payload)
         self.assertTrue(payload["launcher"]["rewritten"])
-        self.assertIn(str(runtime_b["script"]), self.state.read_text())
+        self.assertIn(str(runtime_b["python"]), self.state.read_text())
         self.assertEqual(self.config.read_bytes(), config)
         self.assertFalse(self.db.exists())  # probe used disposable storage only
 
@@ -420,8 +446,8 @@ class RepairTests(SetupCase):
         for reason, body in cases.items():
             with self.subTest(reason=reason):
                 target = self.root / ("bad-" + reason)
-                script = runtime(target, body=body)["script"]
-                probe = common.probe_runtime([str(script)], 2)
+                python = runtime(target, body=body)["python"]
+                probe = common.probe_runtime([str(python)], 2)
                 self.assertFalse(probe["ok"])
                 self.assertEqual(probe["reason"], reason)
                 self.assertEqual(self.state.read_bytes(), before)
@@ -470,7 +496,7 @@ class RepairTests(SetupCase):
         runtime_a = runtime(self.root / "runtime-a")
         self.use_runtime(self.root / "runtime-a")
         self.cli(*self.install_args(None))
-        runtime_a["script"].unlink()
+        runtime_a["python"].unlink()
         result = subprocess.run(
             [str(self.state), "--db", str(self.db)],
             capture_output=True,
@@ -488,13 +514,11 @@ class RepairTests(SetupCase):
         runtime_a = runtime(self.root / "runtime-a")
         self.use_runtime(self.root / "runtime-a")
         self.cli(*self.install_args(None))
-        runtime_a["script"].write_text(
-            f"#!{sys.executable}\n"
+        runtime_a["module"].write_text(
             "import sys\n"
             'sys.stderr.write("SECRET-TOKEN-abc123\\n")\n'
             "raise SystemExit(4)\n"
         )
-        runtime_a["script"].chmod(0o755)
         code, payload = self.cli(
             "doctor", "--client", "claude", "--config", str(self.config), "--probe"
         )

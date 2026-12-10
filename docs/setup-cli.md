@@ -114,10 +114,17 @@ target and `exec`s it, passing the client's arguments through unchanged:
 #!/bin/sh
 # Palimpsest managed MCP launcher state v1
 # schema: 1
-target='/path/to/venv/bin/palimpsest-mcp'
+# generation: 2
+target='/path/to/venv/bin/python'
 ...
-exec "$target" "$@"
+exec "$target" -I -X utf8 -m adapters.palimpsest_mcp "$@"
 ```
+
+The target is the venv entry (`<prefix>/bin/python`), never its resolved
+symlink, and never a wrapper script. `-I` keeps `PYTHONPATH` in the client's
+shell from changing what the server imports; `-X utf8` keeps stdout UTF-8 even
+when the client's locale and `PYTHONIOENCODING` are not, which matters because
+MCP responses carry stored prose verbatim.
 
 Per launch it validates only the declared state and execs — no probing, no
 second server, no health call. If the target is missing or not executable it
@@ -130,10 +137,16 @@ palimpsest-setup repair --state /home/me/.local/state/palimpsest/mcp-stdio --rol
 
 `repair` is runtime recovery only, never client-config migration:
 
-1. Reads and validates the existing state (ownership marker and `schema: 1`);
-   an unrecognised or foreign file is refused, and no force flag exists.
-2. Builds the candidate target from the *running* installation, then proves it
-   is a real MCP server: the candidate's own interpreter must satisfy this
+1. Reads and validates the existing state (ownership marker, `schema: 1`, and
+   the recorded `generation`) without executing or sourcing it; an
+   unrecognised, foreign, or experimental JSON state is refused, and no force
+   flag exists.
+2. Runs a static preflight first, executing nothing: the venv layout must be
+   unambiguous (one `pyvenv.cfg`, no `include-system-site-packages = true`,
+   exactly one `palimpsest-memory` dist-info, an existing `bin/python`), no
+   other distribution may claim a top-level package the runtime owns, and the
+   installed `mcp` must satisfy the declared — extra-qualified — requirement.
+   Then it proves the candidate is a real MCP server: the candidate's own interpreter must satisfy this
    source's `mcp>=1.12,<2` requirement, and a bounded stdio
    `initialize` + `notifications/initialized` must complete against a
    temporary database and scope. Failures are reported as fixed reasons
