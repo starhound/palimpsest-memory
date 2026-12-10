@@ -80,6 +80,7 @@ class ClaudePluginBuildTests(unittest.TestCase):
 class ProposalTests(Scratch):
     def propose(self, repo, tag, name="out", **kwargs):
         kwargs.setdefault("require_reachable_from", "main")
+        kwargs.setdefault("published_remote", str(repo))
         return publish.propose(repo, tag, self.tmp / name, **kwargs)
 
     def test_proposal_pins_the_tagged_commit_and_claims_no_delivery(self):
@@ -160,9 +161,79 @@ class ProposalTests(Scratch):
         target = self.tmp / "keep"
         target.mkdir()
         (target / "mine.txt").write_text("keep me")
-        with self.assertRaisesRegex(publish.ReleaseError, "not empty"):
+        with self.assertRaisesRegex(publish.ReleaseError, "not a previous proposal"):
             self.propose(repo, "v0.17.0", "keep")
         self.assertEqual((target / "mine.txt").read_text(), "keep me")
+
+    def test_unpublished_local_tag_is_refused_by_default(self):
+        repo = fx.init_repo(self.tmp)
+        empty = self.tmp / "canonical.git"
+        fx.git(self.tmp, "init", "--bare", "-q", str(empty))
+        with self.assertRaisesRegex(publish.ReleaseError, "not published"):
+            self.propose(repo, "v0.17.0", "unpub", published_remote=str(empty))
+        self.assertFalse((self.tmp / "unpub").exists())
+
+    def test_tag_published_at_a_different_commit_is_refused(self):
+        repo = fx.init_repo(self.tmp)
+        other = self.tmp / "other"
+        other.mkdir()
+        other_repo = fx.init_repo(other)
+        fx.git(other_repo, "commit", "--allow-empty", "-q", "-m", "diverge")
+        fx.git(other_repo, "tag", "-f", "v0.17.0")
+        with self.assertRaisesRegex(publish.ReleaseError, "refusing"):
+            self.propose(repo, "v0.17.0", "moved2", published_remote=str(other_repo))
+        self.assertFalse((self.tmp / "moved2").exists())
+
+    def test_unreachable_remote_refuses_instead_of_assuming(self):
+        repo = fx.init_repo(self.tmp)
+        with self.assertRaisesRegex(publish.ReleaseError, "cannot verify"):
+            self.propose(repo, "v0.17.0", "nr", published_remote=str(self.tmp / "missing.git"))
+
+    def test_local_candidate_is_explicit_unpublished_and_has_no_marketplace(self):
+        repo = fx.init_repo(self.tmp)
+        manifest = self.propose(repo, "v0.17.0", "cand", published_remote="/nonexistent", local_candidate=True)
+        self.assertIs(manifest["published"], False)
+        self.assertIs(manifest["users_received"], False)
+        with self.assertRaisesRegex(publish.ReleaseError, "publication path"):
+            self.propose(repo, "v0.17.0", "cand2", local_candidate=True,
+                         marketplace_file=repo / ".claude-plugin/marketplace.json")
+
+    def test_stray_manifest_name_does_not_make_a_directory_deletable(self):
+        repo = fx.init_repo(self.tmp)
+        for body in ("not json", json.dumps({"schema": "something-else"})):
+            target = self.tmp / "stray"
+            if target.exists():
+                shutil.rmtree(target)
+            target.mkdir()
+            (target / "client-updates.json").write_text(body)
+            (target / "precious.txt").write_text("keep me")
+            with self.assertRaisesRegex(publish.ReleaseError, "not a previous proposal"):
+                self.propose(repo, "v0.17.0", "stray")
+            self.assertEqual((target / "precious.txt").read_text(), "keep me")
+
+    def test_regeneration_replaces_only_owned_files_and_refuses_foreign_ones(self):
+        repo = fx.init_repo(self.tmp)
+        self.propose(repo, "v0.17.0", "regen")
+        out = self.tmp / "regen"
+        self.propose(repo, "v0.17.0", "regen")  # a real previous proposal is replaced
+        self.assertTrue((out / "client-updates.json").is_file())
+        (out / "extra.txt").write_text("mine")
+        with self.assertRaisesRegex(publish.ReleaseError, "unrecognised: extra.txt"):
+            self.propose(repo, "v0.17.0", "regen")
+        self.assertEqual((out / "extra.txt").read_text(), "mine")
+        (out / "extra.txt").unlink()
+        (out / "claude-code" / "notes.md").write_text("mine too")
+        with self.assertRaisesRegex(publish.ReleaseError, "notes.md"):
+            self.propose(repo, "v0.17.0", "regen")
+        self.assertEqual((out / "claude-code" / "notes.md").read_text(), "mine too")
+
+    def test_symlinked_output_is_refused(self):
+        repo = fx.init_repo(self.tmp)
+        real = self.tmp / "real"
+        real.mkdir()
+        (self.tmp / "link").symlink_to(real)
+        with self.assertRaisesRegex(publish.ReleaseError, "plain directory"):
+            self.propose(repo, "v0.17.0", "link")
 
     def test_marketplace_file_ownership_monotonicity_and_immutability(self):
         repo = fx.init_repo(self.tmp)
@@ -206,7 +277,8 @@ class ProposalTests(Scratch):
 class StatusTests(Scratch):
     def test_status_separates_listing_from_user_receipt(self):
         repo = fx.init_repo(self.tmp)
-        manifest = publish.propose(repo, "v0.17.0", self.tmp / "o", require_reachable_from="main")
+        manifest = publish.propose(repo, "v0.17.0", self.tmp / "o", require_reachable_from="main",
+                                   published_remote=str(repo))
         sha = manifest["sha"]
 
         def reader(catalog, market):
@@ -260,7 +332,7 @@ class ClaudeCodeHostTests(Scratch):
         url = "file://" + str(repo)
         market = repo / ".claude-plugin/marketplace.json"
         publish.propose(repo, "v0.17.0", self.tmp / "p1", marketplace_file=market,
-                        require_reachable_from="main", clone_url=url)
+                        require_reachable_from="main", clone_url=url, published_remote=str(repo))
         fx.git(repo, "add", "-A")
         fx.git(repo, "commit", "-q", "-m", "marketplace 0.17.0")
         config.install(self.config / ".claude.json", db=self.tmp / "memory.sqlite3",
@@ -289,7 +361,7 @@ class ClaudeCodeHostTests(Scratch):
 
         sha2 = fx.release(repo, "0.17.1")
         publish.propose(repo, "v0.17.1", self.tmp / "p2", marketplace_file=market,
-                        require_reachable_from="main", clone_url=url)
+                        require_reachable_from="main", clone_url=url, published_remote=str(repo))
         fx.git(repo, "add", "-A")
         fx.git(repo, "commit", "-q", "-m", "marketplace 0.17.1")
         for command in (("plugin", "marketplace", "update", "palimpsest"),
