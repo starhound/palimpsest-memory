@@ -2,6 +2,12 @@
 
 Choose one route. A new local engine, an agent attached to an existing service, and a dashboard are different installations. The dashboard does not create an engine; attaching an agent must not create a second database.
 
+**Fast path:** start with [Route A](#route-a-new-local-engine) if you are new. Use
+[Route B](#route-b-attach-hermes-to-an-existing-service) only when an operator
+has already provisioned the service and your scoped credential. Choose
+[Route C](#route-c-browse-the-dashboard) to inspect an existing HTTP engine;
+the viewer is not an engine installer.
+
 | Your starting point | Route | Success means |
 | --- | --- | --- |
 | No engine yet | [A: new local engine](#route-a-new-local-engine) | Disposable SQLite health, reviewed recall and a negative control |
