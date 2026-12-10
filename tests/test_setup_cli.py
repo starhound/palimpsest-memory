@@ -555,6 +555,7 @@ class SelectionTests(SetupCase):
 
     def test_connect_succeeds_against_a_disposable_authority(self):
         server, token = authority_fixture()
+        self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         token_file = self.root / "read.token"
         token_file.write_text(token)
@@ -582,6 +583,7 @@ class SelectionTests(SetupCase):
 
     def test_connect_refuses_wrong_scope_without_fallback(self):
         server, token = authority_fixture()
+        self.addCleanup(server.server_close)
         self.addCleanup(server.shutdown)
         token_file = self.root / "read.token"
         token_file.write_text(token)

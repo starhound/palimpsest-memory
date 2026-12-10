@@ -13,6 +13,7 @@ include = [
     "tests/test_lint_gate.py",
     "tests/test_lint_invariants.py",
     "tests/test_setup_cli.py",
+    "tests/test_setup_cli_opensearch_live.py",
 ]
 
 [lint]
