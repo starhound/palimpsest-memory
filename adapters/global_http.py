@@ -8,9 +8,11 @@ import json
 import logging
 import os
 import signal
+import stat
 import threading
 import time
 from http.server import BaseHTTPRequestHandler
+from pathlib import Path
 from threading import RLock
 
 from adapters.http_admission import (
@@ -150,6 +152,7 @@ class APIHandler(BaseHTTPRequestHandler):
     service = None
     token = ""
     principal = None
+    validation_only = False
 
     def _json(self, status, payload):
         raw = json.dumps(payload, ensure_ascii=False).encode()
@@ -249,6 +252,9 @@ class APIHandler(BaseHTTPRequestHandler):
         return json.loads(raw)
 
     def do_POST(self):
+        if self.validation_only and self.path != "/v1/dispatch":
+            self._json(404, {"error": {"code": "not_found", "message": "not found"}})
+            return
         from adapters.source_auth_transport import SECRET_PATHS, handle_api_secret
         if self.path in SECRET_PATHS:
             return handle_api_secret(self)
@@ -308,6 +314,8 @@ class APIHandler(BaseHTTPRequestHandler):
                 return
             if not isinstance(body, dict) or "operation" not in body:
                 raise ContractError("operation is required", code="missing_operation")
+            if self.validation_only and body["operation"] not in ("health", "inspect"):
+                raise PermissionError("operation is not available during validation")
             diagnostic = body["operation"] == "retrieval_diagnostics"
             args = body.get("args", {})
             if isinstance(args, dict) and _FORBIDDEN_FIELDS.intersection(args):
@@ -439,9 +447,30 @@ class APIHandler(BaseHTTPRequestHandler):
         return
 
 
+def _check_validation_snapshot(db) -> None:
+    """Refuse WAL and pending journal state before SQLite can open the copy."""
+    path = Path(db).absolute()
+    if path.resolve(strict=True) != path:
+        raise ValueError("validation requires a canonical isolated SQLite snapshot path")
+    fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+    try:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+            raise ValueError("validation requires a regular SQLite snapshot")
+        header = os.read(fd, 20)
+    finally:
+        os.close(fd)
+    # SQLite header bytes 18/19 are write/read format (1=rollback, 2=WAL).
+    if header[:16] != b"SQLite format 3\x00" or header[18:20] != b"\x01\x01":
+        raise ValueError("validation requires a rollback-journal SQLite snapshot")
+    if any(os.path.lexists(str(path) + suffix) for suffix in ("-journal", "-wal", "-shm")):
+        raise ValueError("validation refuses a SQLite snapshot with journal sidecars")
+
+
 def serve(
-    db, host, port, token, agent=None, deployment=None, workspace=None, *, max_workers=32, max_read_workers=16, max_write_workers=4, max_body_bytes=1048576, body_timeout=10.0, shutdown_flag=None
+    db, host, port, token, agent=None, deployment=None, workspace=None, *, max_workers=32, max_read_workers=16, max_write_workers=4, max_body_bytes=1048576, body_timeout=10.0, shutdown_flag=None, validation_only=False,
 ):
+    """Open the HTTP service; validation only accepts quiesced disposable copies."""
     validate_body_timeout(body_timeout)
     validate_body_limit(max_body_bytes)
     validate_worker_limit(max_workers)
@@ -451,9 +480,15 @@ def serve(
     configured_namespace = os.environ.get(
         "PALIMPSEST_NAMESPACE", "cloud-hermes/default"
     )
+    open_options = {}
+    if validation_only:
+        if host != "127.0.0.1":
+            raise ValueError("validation requires the isolated IPv4 loopback listener")
+        _check_validation_snapshot(db)
+        open_options = {"initialize": False, "force_read_only": True}
     service = Service.open_database(
         db, namespace=configured_namespace, workspace=configured_workspace,
-        require_principal=True,
+        require_principal=True, **open_options,
     )
     store = service.store
     # Safe compatibility migration: the existing deployment token is imported once
@@ -476,7 +511,7 @@ def serve(
     handler = type(
         "BoundAPIHandler",
         (APIHandler,),
-        {"service": service, "security": service.security},
+        {"service": service, "security": service.security, "validation_only": validation_only},
     )
     srv = _GracefulGlobalHTTPServer(
         (host, port), handler, max_workers=max_workers,
