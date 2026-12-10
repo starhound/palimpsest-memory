@@ -555,9 +555,11 @@ def run_repair(args):
     payload = {"ok": False, "action": "repair", "launcher_state": str(state)}
     if args.rollback:
         from . import launcher as launcher_engine
+
         try:
             rolled = common.rollback_launcher(
-                state, verify=lambda argv: launcher_engine.verify_target(argv, args.timeout)
+                state,
+                verify=lambda argv: launcher_engine.verify_target(argv, args.timeout),
             )
         except (ValueError, launcher_engine.LauncherError) as error:
             payload["error"] = str(error)
@@ -583,6 +585,7 @@ def run_repair(args):
     candidate = common.target()
     payload["candidate"] = candidate
     from . import launcher as launcher_engine
+
     candidate_prefix = Path(candidate[0]).parent.parent
     try:
         launcher_engine.preflight(candidate_prefix)

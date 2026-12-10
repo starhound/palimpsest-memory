@@ -20,7 +20,7 @@ from pathlib import Path
 from threading import Thread
 from unittest.mock import patch
 
-from palimpsest import client_setup, setup_cli
+from palimpsest import client_setup, launcher, setup_cli
 from palimpsest import client_setup_common as common
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -77,7 +77,9 @@ REAL_ADAPTER = (
 )
 
 
-def runtime(directory, *, body=None, real=False, mcp_version="1.13.0", distribution=True):
+def runtime(
+    directory, *, body=None, real=False, mcp_version="1.13.0", distribution=True
+):
     """Create a disposable runtime venv answering ``-m adapters.palimpsest_mcp``.
 
     The launcher execs ``<prefix>/bin/python -I -X utf8 -m adapters.palimpsest_mcp``,
@@ -100,7 +102,9 @@ def runtime(directory, *, body=None, real=False, mcp_version="1.13.0", distribut
     module = site_packages / "adapters" / "palimpsest_mcp.py"
     module.parent.mkdir(parents=True, exist_ok=True)
     (module.parent / "__init__.py").write_text("")
-    module.write_text(body if body is not None else (REAL_ADAPTER if real else FIXTURE_SERVER))
+    module.write_text(
+        body if body is not None else (REAL_ADAPTER if real else FIXTURE_SERVER)
+    )
     if distribution:
         info = site_packages / "palimpsest_memory-0.17.0.dist-info"
         info.mkdir(parents=True, exist_ok=True)
@@ -279,9 +283,17 @@ class LocalSetupTests(SetupCase):
         PINNED_MCP, "the pinned mcp>=1.12,<2 SDK is not installed here"
     )
     def test_probe_initializes_the_real_mcp_adapter_over_stdio(self):
-        self.use_runtime(runtime(self.root / "runtime", real=True))
+        """The installed interpreter is the candidate: real adapter, real SDK."""
+        try:
+            launcher.preflight(Path(sys.prefix))
+        except launcher.LauncherError:
+            self.skipTest("the test interpreter is not an installed palimpsest venv")
         code, payload = self.cli(*self.install_args(None, "--probe"))
         self.assertEqual(code, 0, payload)
+        self.assertEqual(
+            launcher.read_state(self.state)["target"],
+            str(Path(sys.prefix) / "bin" / "python"),
+        )
         self.assertTrue(payload["readiness"]["initialize_ok"])
         self.assertTrue(payload["readiness"]["health_ok"])
         self.assertGreater(payload["readiness"]["tool_count"], 0)

@@ -331,6 +331,14 @@ def write_launcher(state=None, argv=None, expect=None, probe=False, timeout=15,
     if expect is not None and snapshot != expect:
         raise ValueError('launcher state changed during verification; '
                          'inspect it and retry the repair')
+    if current is not None:
+        # A re-run that would record the same target is a verification, not a
+        # change: do not churn the generation or the rollback copy.
+        recorded = state_generation(snapshot) if snapshot is not None else None
+        if recorded is not None and launcher_text(argv, generation=recorded) == current:
+            return {'state': str(state), 'target': argv, 'rewritten': False, 'probe': None,
+                    'rollback_available':
+                        state.with_name(state.name + '.previous').exists()}
     if current == text:
         return {'state': str(state), 'target': argv, 'rewritten': False, 'probe': None,
                 'rollback_available': state.with_name(state.name + '.previous').exists()}

@@ -170,6 +170,40 @@ class StateTests(unittest.TestCase):
         with self.assertRaises(launcher.LauncherError):
             launcher.read_state(self.path)
 
+    def test_same_target_is_a_verification_not_a_generation_change(self):
+        launcher.write_state(self.path, {'entry': '/a/bin/python'}, expected_generation=None)
+        first = self.path.read_bytes()
+        again = launcher.write_state(self.path, {'entry': '/a/bin/python'},
+                                     expected_generation=1)
+        self.assertFalse(again['rewritten'])
+        self.assertEqual(launcher.read_state(self.path)['generation'], 1)
+        self.assertEqual(self.path.read_bytes(), first)
+        self.assertFalse(self.path.with_name(self.path.name + '.previous').exists())
+
+    def test_hostile_utf8_entry_roundtrips_through_the_shell(self):
+        entry = str(self.path.parent / 'vé nv' / 'bin' / 'python')
+        (self.path.parent / 'vé nv' / 'bin').mkdir(parents=True)
+        stub = self.path.parent / 'vé nv' / 'bin' / 'python'
+        stub.write_text(f'#!{sys.executable}\nimport sys\nprint("started")\n')
+        stub.chmod(0o755)
+        launcher.write_state(self.path, {'entry': entry}, expected_generation=None)
+        text = self.path.read_text()
+        self.assertIn(entry, text)
+        result = subprocess.run([str(self.path)], capture_output=True, text=True, timeout=20,
+                                env={'PATH': '/nonexistent', 'HOME': str(self.path.parent)})
+        self.assertEqual(result.stdout.strip(), 'started')
+
+    def test_state_directory_must_be_owner_private_and_is_never_chmodded(self):
+        shared = self.path.parent / 'shared'
+        shared.mkdir()
+        os.chmod(shared, 0o777)
+        with self.assertRaises(ValueError) as caught:
+            launcher.common.write_launcher(shared / 'mcp-stdio',
+                                           argv=['/a/bin/python'], probe=False)
+        self.assertIn('writable by group or others', str(caught.exception))
+        self.assertEqual(shared.stat().st_mode & 0o777, 0o777)
+        self.assertFalse((shared / 'mcp-stdio').exists())
+
     def test_lock_is_released_after_write(self):
         launcher.write_state(self.path, {'entry': '/a/bin/python'}, expected_generation=None)
         self.assertFalse(launcher.lock_is_held(self.path))
@@ -275,14 +309,15 @@ class RepairOrderingTests(unittest.TestCase):
         self.assertFalse(self.state.exists())
 
     def test_rejection_leaves_state_byte_identical_and_lock_released(self):
-        launcher.write_state(self.state, {'entry': '/old/bin/python', 'prefix': '/old'}, expected_generation=None)
+        launcher.write_state(self.state, {'entry': '/old/bin/python', 'prefix': '/old'},
+                             expected_generation=None)
         before = self.state.read_bytes()
-        # The running interpreter is a real venv whose SDK range is checked statically;
-        # whatever the verdict, repair must not touch state when it refuses.
-        try:
-            launcher.repair(self.state, timeout=2)
-        except launcher.LauncherError:
-            pass
+        # A refused candidate must not touch the shim, whatever the verdict was.
+        with patch.object(launcher, 'venv_prefix', return_value=Path('/replacement')), \
+                patch.object(launcher, 'preflight',
+                             side_effect=launcher.LauncherError('rejected candidate')):
+            with self.assertRaises(launcher.LauncherError):
+                launcher.repair(self.state, timeout=2)
         self.assertEqual(self.state.read_bytes(), before)
         self.assertFalse(launcher.lock_is_held(self.state))
 
