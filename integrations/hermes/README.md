@@ -18,6 +18,8 @@ The consumer then reads the profile writer's own consent through the authenticat
 
 Tests: `python -m unittest tests.test_hermes_gateway_capture`.
 
+The directory also ships `integrations/hermes/plugin/`, a generated, self-contained plugin directory for the Hermes plugin catalog; it reads the same authority settings from Hermes' secret scope (`PALIMPSEST_AUTHORITY_ENDPOINT`, `..._NAMESPACE`, `..._WORKSPACE`, `PALIMPSEST_READ_TOKEN`, `PALIMPSEST_WRITE_TOKEN`) when the profile has no `authority.json`. Regenerate it with `python scripts/build_hermes_plugin.py`; a test fails if it drifts.
+
 **Host producer:** the additive host contract now exists — `hermes.committed_turn.v1` with `MemoryProvider.on_committed_turn`, implemented in the Hermes tree at `9903903a6c903ec9bdf55aa035513e714d2e9b5e`. This provider declares `committed_turn_capture_api_version = 1` and consumes it, so automatic capture is reachable on the surfaces that contract covers (gateway final delivery for Telegram, the Webapp `local` adapter and `api_server`, plus CLI stdout). It is not reachable where the host cannot prove delivery: TUI has no display-ack receipt, restart replay of a settled admission emits no capture, and decorated/footer deliveries are refused rather than guessed. A host without the callback is unaffected because it never invokes it.
 
 Run `python -m unittest tests.test_hermes_gateway_receipt_boundary` from the repository root. Set `PALIMPSEST_HERMES_RECEIPT_FIXTURE` to the isolated host checkout to also inspect the fixture's field contract. That check reads source without executing it or contacting an authority; the CLI callback compatibility check runs without the host fixture.

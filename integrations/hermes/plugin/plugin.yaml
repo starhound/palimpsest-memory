@@ -1,0 +1,17 @@
+name: palimpsest
+version: "0.17.0"
+description: "Palimpsest memory provider for a scoped loopback authority"
+requires_hermes: ">=1.0.0"
+requires_env:
+  - name: PALIMPSEST_AUTHORITY_ENDPOINT
+    required: true
+  - name: PALIMPSEST_AUTHORITY_NAMESPACE
+    required: true
+  - name: PALIMPSEST_AUTHORITY_WORKSPACE
+    required: true
+  - name: PALIMPSEST_READ_TOKEN
+    required: true
+    secret: true
+  - name: PALIMPSEST_WRITE_TOKEN
+    required: false
+    secret: true
