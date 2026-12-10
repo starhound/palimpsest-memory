@@ -37,8 +37,10 @@ class CodingInstallerTests(unittest.TestCase):
 
     @unittest.skipUnless(__import__("importlib.util",fromlist=["util"]).find_spec("mcp"),"optional MCP extra not installed")
     def test_doctor_real_mcp_transport(self):
-        from palimpsest.client_setup import command
-        result=installer.probe_mcp(command(db=self.home/'probe.sqlite3'),timeout=15)
+        from palimpsest import client_setup_common as common
+        state=self.home/'launcher'
+        common.write_launcher(state=state)
+        result=installer.probe_mcp(common.command(db=self.home/'probe.sqlite3',state=state),timeout=15)
         self.assertTrue(result['ok'],result)
         self.assertIn('code_task_context',result['tool_names'])
         self.assertTrue(result['health_ok'])

@@ -114,9 +114,440 @@ def atomic(path, text):
         if os.path.exists(name): os.unlink(name)
 
 
-def command(db=None, namespace='cloud-hermes/default', workspace='global'):
+LAUNCHER_STATE_ENV = 'PALIMPSEST_MCP_LAUNCHER_STATE'
+LAUNCHER_MARKER = 'Palimpsest managed MCP launcher state'
+LAUNCHER_SCHEMA = 1
+DEFAULT_NAMESPACE = 'cloud-hermes/default'
+DEFAULT_WORKSPACE = 'global'
+DEFAULT_DB = Path.home() / '.local/share/palimpsest/memory.sqlite3'
+LAUNCHER_FAILURE_STATUS = 78
+PROBE_NAMESPACE = 'palimpsest-setup-probe'
+PROBE_WORKSPACE = 'probe'
+
+
+def launcher_state():
+    """Absolute path of the owner-managed launcher state for this user.
+
+    Pinned default: ``$XDG_STATE_HOME/palimpsest/mcp-stdio`` (falling back to
+    ``~/.local/state/palimpsest/mcp-stdio``), overridable only with an
+    absolute ``PALIMPSEST_MCP_LAUNCHER_STATE``.
+    """
+    override = os.environ.get(LAUNCHER_STATE_ENV)
+    if override:
+        path = Path(override)
+        if not path.is_absolute():
+            raise ValueError(LAUNCHER_STATE_ENV + ' must be an absolute path')
+        return path
+    base = os.environ.get('XDG_STATE_HOME') or str(Path.home() / '.local/state')
+    return Path(base) / 'palimpsest' / 'mcp-stdio'
+
+
+def target():
+    """Absolute runtime argv this installation would start.
+
+    Client configuration never records this. It records only the stable
+    launcher state path, so relocating an interpreter or checkout is a
+    ``repair`` of that one file instead of a rewrite of every client config.
+    ``sys.executable`` is kept unresolved on purpose: a virtual environment is
+    only usable through its own ``bin`` path.
+    """
+    executable = Path(os.path.abspath(sys.executable))
+    script = executable.parent / 'palimpsest-mcp'
+    if script.is_file() and not script.is_symlink() and os.access(script, os.X_OK):
+        return [str(script)]
     adapter = Path(__file__).resolve().parents[1] / 'adapters' / 'palimpsest_mcp.py'
-    return [sys.executable, str(adapter), '--db', str(db or Path.home() / '.local/share/palimpsest/memory.sqlite3'), '--namespace', namespace, '--workspace', workspace]
+    return [str(executable), str(adapter)]
+
+
+def runtime_environment():
+    """Environment a client would launch the runtime with: no PATH lookup games."""
+    keep = ('PATH', 'HOME', 'LANG', 'LC_ALL', 'TMPDIR')
+    return {key: os.environ[key] for key in keep if key in os.environ}
+
+
+def _check_target(argv):
+    if os.name != 'posix':
+        raise ValueError('managed launcher state requires a POSIX host')
+    if not isinstance(argv, list) or not 1 <= len(argv) <= 2:
+        raise ValueError('launcher target must be one executable or interpreter plus module')
+    for part in argv:
+        if (not isinstance(part, str) or not os.path.isabs(part)
+                or any(c in part for c in '\'"\n\r\\') or ' ' in part):
+            raise ValueError('launcher target must be simple absolute paths')
+    return argv
+
+
+def launcher_text(argv):
+    """Render the launcher state. Per launch it validates its own state only."""
+    _check_target(argv)
+    header = f'#!/bin/sh\n# {LAUNCHER_MARKER} v{LAUNCHER_SCHEMA}\n# schema: {LAUNCHER_SCHEMA}\n'
+    check = (f'target=\'{argv[0]}\'\n'
+             f'if [ ! -x "$target" ]; then\n'
+             f'  printf \'%s\\n\' "palimpsest MCP launcher: target is missing or not '
+             f'executable; re-run \'palimpsest-setup repair\'" >&2\n'
+             f'  exit {LAUNCHER_FAILURE_STATUS}\n'
+             f'fi\n')
+    if len(argv) == 2:
+        check += (f'module=\'{argv[1]}\'\n'
+                  f'if [ ! -f "$module" ]; then\n'
+                  f'  printf \'%s\\n\' "palimpsest MCP launcher: target module is missing; '
+                  f're-run \'palimpsest-setup repair\'" >&2\n'
+                  f'  exit {LAUNCHER_FAILURE_STATUS}\n'
+                  f'fi\n')
+        return header + check + 'exec "$target" "$module" "$@"\n'
+    return header + check + 'exec "$target" "$@"\n'
+
+
+def state_schema(raw):
+    """Declared schema version of a launcher state, or ``None`` if not ours."""
+    if not isinstance(raw, bytes): return None
+    for line in raw[:512].decode('utf-8', 'replace').splitlines()[:4]:
+        if line.startswith('# schema: '):
+            try: return int(line.split(':', 1)[1].strip())
+            except ValueError: return None
+    return None
+
+
+def read_state(state):
+    """Bounded read of a launcher state, refusing unsupported schemas."""
+    try:
+        with open(state, 'rb') as stream: raw = stream.read(8192)
+    except FileNotFoundError:
+        return None
+    except OSError:
+        raise ValueError('launcher state is unreadable') from None
+    schema = state_schema(raw)
+    if schema is None:
+        raise ValueError('launcher state is not owned by this tool; refusing to replace it')
+    if schema != LAUNCHER_SCHEMA:
+        raise ValueError(f'unsupported launcher state schema {schema}; '
+                         f'this tool writes schema {LAUNCHER_SCHEMA}')
+    return raw.decode('utf-8', 'replace')
+
+
+def _lock(state, timeout=30.0):
+    """Serialize retarget, rollback and probe-compare on one launcher state."""
+    import contextlib
+    import fcntl
+    import time
+
+    @contextlib.contextmanager
+    def held():
+        state.parent.mkdir(parents=True, exist_ok=True)
+        os.chmod(state.parent, 0o700)
+        handle = os.open(str(state) + '.lock', os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            deadline = time.monotonic() + timeout
+            while True:
+                try:
+                    fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                    break
+                except BlockingIOError:
+                    if time.monotonic() >= deadline:
+                        raise ValueError('another launcher retarget is in progress; retry later') from None
+                    time.sleep(0.05)
+            yield
+        finally:
+            try: fcntl.flock(handle, fcntl.LOCK_UN)
+            except OSError: pass
+            os.close(handle)
+    return held()
+
+
+def _replace(state, text, mode=0o755):
+    fd, name = tempfile.mkstemp(prefix='.palimpsest-launcher-', dir=state.parent)
+    try:
+        with os.fdopen(fd, 'w') as stream:
+            stream.write(text); stream.flush(); os.fsync(stream.fileno())
+        os.chmod(name, mode); os.replace(name, state)
+        directory = os.open(state.parent, os.O_RDONLY)
+        try: os.fsync(directory)
+        finally: os.close(directory)
+    finally:
+        if os.path.exists(name): os.unlink(name)
+
+
+def snapshot_state(state):
+    """Bytes of a launcher state, or ``None`` when it does not exist yet."""
+    try: return Path(state).read_bytes()
+    except FileNotFoundError: return None
+
+
+def write_launcher(state=None, argv=None, expect=None, probe=False, timeout=15):
+    """Create or retarget the launcher state atomically; never touches clients.
+
+    With ``probe`` the candidate runtime must complete a bounded MCP handshake
+    on disposable storage before anything is written. The compare-and-replace
+    happens under a lock against the bytes read before the probe, so a slow
+    probe cannot overwrite a target installed by another process meanwhile.
+    """
+    state = Path(state or launcher_state())
+    if not state.is_absolute(): raise ValueError('launcher state path must be absolute')
+    if state.is_symlink(): raise ValueError('refuse symlink launcher state')
+    argv = _check_target(argv or target())
+    text = launcher_text(argv)
+    if state.exists() and not state.is_file():
+        raise ValueError('refuse non-regular launcher state')
+    snapshot = snapshot_state(state)
+    current = read_state(state) if snapshot is not None else None
+    if expect is not None and snapshot != expect:
+        raise ValueError('launcher state changed during verification; '
+                         'inspect it and retry the repair')
+    if current == text:
+        return {'state': str(state), 'target': argv, 'rewritten': False, 'probe': None,
+                'rollback_available': state.with_name(state.name + '.previous').exists()}
+    probe_report = None
+    if probe:
+        probe_report = probe_runtime(argv, timeout)
+        if not probe_report.get('ok'):
+            raise ValueError(f'candidate MCP runtime failed ({probe_report["reason"]}); '
+                             f'launcher state and configuration left unchanged')
+    with _lock(state):
+        if expect is not None and snapshot_state(state) != expect:
+            raise ValueError('launcher state changed during verification; '
+                             'inspect it and retry the repair')
+        if snapshot_state(state) != snapshot:
+            raise ValueError('launcher state changed during verification; '
+                             'inspect it and retry the repair')
+        if current is not None:
+            _replace(state.with_name(state.name + '.previous'), current, 0o600)
+        _replace(state, text)
+    return {'state': str(state), 'target': argv, 'rewritten': True, 'probe': probe_report,
+            'rollback_available': state.with_name(state.name + '.previous').exists()}
+
+
+def rollback_launcher(state=None):
+    """Atomically restore the previous launcher state, if one was recorded."""
+    state = Path(state or launcher_state())
+    if not state.is_absolute(): raise ValueError('launcher state path must be absolute')
+    previous = state.with_name(state.name + '.previous')
+    with _lock(state):
+        if not previous.is_file() or previous.is_symlink():
+            raise ValueError('no previous launcher state to roll back to')
+        text = read_state(previous)
+        if state.exists():
+            current = read_state(state)
+            _replace(previous, current, 0o600)
+        _replace(state, text)
+    return {'state': str(state), 'rolled_back': True,
+            'target': _target_of(text)}
+
+
+def _target_of(text):
+    values = []
+    for line in text.splitlines():
+        if line.startswith(('target=', 'module=')):
+            values.append(line.split('=', 1)[1].strip("'"))
+    return values
+
+
+def state_target(text):
+    """Absolute target paths declared by a launcher state."""
+    return _target_of(text)
+
+
+def _interpreter(argv):
+    """Absolute interpreter for a candidate target, or ``None`` if unknown."""
+    if len(argv) == 2:
+        return argv[0] if os.path.isabs(argv[0]) else None
+    try:
+        with open(argv[0], 'rb') as stream:
+            first = stream.readline(256)
+    except OSError:
+        return None
+    if not first.startswith(b'#!'):
+        return None
+    parts = first[2:].decode('utf-8', 'replace').split()
+    if not parts:
+        return None
+    executable = parts[1] if parts[0].endswith('env') and len(parts) > 1 else parts[0]
+    return executable if os.path.isabs(executable) else None
+
+
+_MCP_CHECK = (
+    'import importlib.metadata as metadata\n'
+    'try:\n'
+    '    print(metadata.version("mcp"))\n'
+    'except metadata.PackageNotFoundError:\n'
+    '    raise SystemExit(3)\n'
+)
+
+
+def _version_tuple(text):
+    parts = []
+    for piece in str(text).strip().split('.')[:3]:
+        digits = ''
+        for character in piece:
+            if not character.isdigit(): break
+            digits += character
+        parts.append(int(digits) if digits else 0)
+    return tuple(parts) or (0,)
+
+
+def _mcp_dependency(argv, timeout):
+    """The candidate interpreter's own installed MCP SDK, checked against our pin."""
+    interpreter = _interpreter(argv)
+    if interpreter is None:
+        return 'runtime_unavailable', None
+    import subprocess
+    try:
+        result = subprocess.run([interpreter, '-c', _MCP_CHECK], capture_output=True,
+                                text=True, timeout=min(max(1.0, float(timeout)), 30),
+                                env=runtime_environment(), check=False)
+    except (OSError, subprocess.SubprocessError):
+        return 'runtime_unavailable', None
+    if result.returncode == 3:
+        return 'mcp_dependency_missing', None
+    if result.returncode != 0:
+        return 'runtime_unavailable', None
+    version = result.stdout.strip()
+    if not version or len(version) > 64:
+        return 'runtime_unavailable', None
+    parsed = _version_tuple(version)
+    if not (1, 12) <= parsed < (2,):
+        return 'unsupported_mcp_dependency', version
+    return None, version
+
+
+def _handshake(argv, timeout):
+    """Bounded MCP initialize plus initialized notification; sanitized reasons."""
+    import queue
+    import signal
+    import subprocess
+    import threading
+    import time
+    deadline = time.monotonic() + min(max(1.0, float(timeout)), 60)
+    try:
+        proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, text=True,
+                                start_new_session=True, bufsize=1,
+                                env=runtime_environment())
+    except OSError:
+        return 'runtime_unavailable', False
+    stdin, stdout = proc.stdin, proc.stdout
+    if stdin is None or stdout is None:
+        try: proc.kill()
+        finally: pass
+        return 'runtime_unavailable', False
+    responses = queue.Queue()
+    try:
+        def read():
+            for line in stdout:
+                if len(line) > 2_000_000: continue
+                try: responses.put(json.loads(line))
+                except json.JSONDecodeError: continue
+            responses.put(None)
+        threading.Thread(target=read, daemon=True).start()
+
+        def send(payload):
+            stdin.write(json.dumps(payload) + '\n'); stdin.flush()
+
+        def request(ident, method, params):
+            send({'jsonrpc': '2.0', 'id': ident, 'method': method, 'params': params})
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0: return 'handshake_timeout', {}
+                try: result = responses.get(timeout=remaining)
+                except queue.Empty: return 'handshake_timeout', {}
+                if result is None: return 'runtime_exited', {}
+                if result.get('id') != ident: continue
+                if 'error' in result or not isinstance(result.get('result'), dict):
+                    return 'invalid_handshake', {}
+                return None, result['result']
+        reason, initialized = request(1, 'initialize', {
+            'protocolVersion': '2024-11-05', 'capabilities': {},
+            'clientInfo': {'name': 'palimpsest-setup', 'version': '1'}})
+        if reason: return reason, False
+        if not isinstance(initialized.get('serverInfo'), dict):
+            return 'invalid_handshake', False
+        send({'jsonrpc': '2.0', 'method': 'notifications/initialized'})
+        if proc.poll() is not None: return 'runtime_exited', False
+        return None, True
+    except (OSError, ValueError, BrokenPipeError):
+        return 'invalid_handshake', False
+    finally:
+        try: os.killpg(proc.pid, signal.SIGTERM)
+        except (ProcessLookupError, OSError): pass
+        try: proc.wait(timeout=1)
+        except subprocess.TimeoutExpired:
+            try: os.killpg(proc.pid, signal.SIGKILL)
+            except (ProcessLookupError, OSError): pass
+            proc.wait()
+        for stream in (stdin, stdout):
+            try: stream.close()
+            except (OSError, ValueError): pass
+
+
+def probe_runtime(argv=None, timeout=15):
+    """Prove a candidate runtime speaks MCP, against a disposable database.
+
+    Uses the same executable and entry point the launcher will exec, with a
+    temporary database and probe scope so startup cannot write to the
+    operator's store. A working interpreter or ``--version`` proves nothing:
+    the candidate's own installed ``mcp`` dependency is checked against this
+    source's requirement and then a bounded stdio initialize plus initialized
+    notification must complete. Failures are returned as fixed reasons; the
+    candidate's stderr is never captured or forwarded.
+    """
+    argv = _check_target(argv or target())
+    reason, version = _mcp_dependency(argv, timeout)
+    report = {'ok': False, 'reason': reason or 'ready', 'mcp_version': version,
+              'initialize_ok': False}
+    if reason:
+        return report
+    with tempfile.TemporaryDirectory(prefix='palimpsest-runtime-probe-') as temporary:
+        db = Path(temporary) / 'probe.sqlite3'
+        command = [*argv, '--db', str(db), '--namespace', PROBE_NAMESPACE,
+                   '--workspace', PROBE_WORKSPACE]
+        reason, initialized = _handshake(command, timeout)
+        report['database_created'] = db.exists()
+    if reason:
+        report['reason'] = reason
+        return report
+    report.update(ok=True, reason='ready', initialize_ok=initialized)
+    return report
+
+
+def launcher_command(state=None):
+    return [str(state or launcher_state())]
+
+
+def command(db=None, namespace=DEFAULT_NAMESPACE, workspace=DEFAULT_WORKSPACE,
+            state=None):
+    """Managed client argv: stable launcher state, then the operator's flags."""
+    return [*launcher_command(state), '--db', str(db or DEFAULT_DB),
+            '--namespace', namespace, '--workspace', workspace]
+
+
+# Legacy argv shapes the installer has written. Only the prefix is replaced;
+# the flags after it (database, scope) belong to the operator and are kept.
+_PYTHON_MODULE = ('-m', 'adapters.palimpsest_mcp')
+
+
+def _is_state_argv(value):
+    if not os.path.isabs(value) or not os.path.isfile(value): return False
+    try:
+        if os.path.getsize(value) > 8192: return False
+        with open(value, 'rb') as stream: return LAUNCHER_MARKER.encode() in stream.read(8192)
+    except OSError:
+        return False
+
+
+def split_launcher(argv, state=None):
+    """Return ``(consumed, tail)`` for a managed argv, or ``None`` if unknown."""
+    if not isinstance(argv, list) or not argv or not all(isinstance(v, str) and v for v in argv):
+        return None
+    if state is not None and argv[0] == str(state):
+        return 1, argv[1:]
+    if _is_state_argv(argv[0]):
+        return 1, argv[1:]
+    if len(argv) >= 3 and argv[1:3] == list(_PYTHON_MODULE):
+        return 3, argv[3:]
+    if len(argv) >= 2 and Path(argv[1]).name == 'palimpsest_mcp.py':
+        return 2, argv[2:]
+    if Path(argv[0]).name == 'palimpsest-mcp':
+        return 1, argv[1:]
+    return None
 
 
 def _backup(path):
@@ -130,29 +561,112 @@ def _receipt(path):
     return path.with_name(path.name + '.palimpsest-install.json')
 
 
-def install_json(client, parent, path, make_entry, db=None, namespace='cloud-hermes/default', workspace='global'):
+def install_json(client, parent, path, make_entry, command_from_entry, db=None,
+                 namespace=DEFAULT_NAMESPACE, workspace=DEFAULT_WORKSPACE, probe=False,
+                 timeout=15, state=None):
     """Install a managed stdio entry while preserving JSONC comments and order."""
     path = Path(path)
     if path.is_symlink(): raise ValueError('refuse symlink config')
+    state = Path(state or launcher_state())
     old = path.read_text() if path.exists() else '{}\n'
-    cmd = command(db, namespace, workspace); receipt = _receipt(path)
+    cmd = command(db, namespace, workspace, state); receipt = _receipt(path)
     data, _ = objects(old)
     entry = make_entry(cmd)
     existing = data.get(parent, {}).get('palimpsest') if isinstance(data.get(parent, {}), dict) else None
     if existing is not None:
-        if existing == entry and receipt.exists(): return path
+        # A matching receipt means this tool owns the entry; the launcher may
+        # predate the stable absolute form, so repair instead of refusing.
+        if receipt.exists():
+            _repair_entry(client, parent, path, make_entry, command_from_entry, probe=probe,
+                          timeout=timeout, state=state)
+            return path
         raise ValueError('existing Palimpsest entry differs or is not managed')
     new = edit_json(old, parent, entry); objects(new); owned = entry
+    write_launcher(state, probe=probe, timeout=timeout)
     _backup(path)
     atomic(receipt, json.dumps({'version': 1, 'client': client, 'owned': owned, 'created_map': parent not in data}) + '\n')
     atomic(path, new); return path
 
 
-def uninstall_json(client, parent, path):
+def _owned_entry(client, parent, path, command_from_entry):
+    """Return the receipt-owned argv and config text, refusing anything else."""
+    path = Path(path); receipt = _receipt(path)
+    if not receipt.exists(): raise ValueError('no managed installation receipt')
+    try:
+        record = json.loads(receipt.read_text())
+    except (OSError, json.JSONDecodeError):
+        raise ValueError('managed installation receipt is unreadable') from None
+    if not isinstance(record, dict) or record.get('client') != client:
+        raise ValueError('client mismatch')
+    text = path.read_text()
+    data, _ = objects(text)
+    servers = data.get(parent)
+    entry = servers.get('palimpsest') if isinstance(servers, dict) else None
+    if not isinstance(entry, dict) or entry != record.get('owned'):
+        raise ValueError('managed entry was changed; refusing to repair or remove')
+    argv = command_from_entry(entry)
+    if not isinstance(argv, list) or not argv or not all(isinstance(v, str) and v for v in argv):
+        raise ValueError('managed entry has an invalid command')
+    return record, argv, text
+
+
+def configured_command(client, parent, path, command_from_entry):
+    """Configured argv for this client, or ``None`` when unowned or unreadable."""
+    try:
+        _, argv, _ = _owned_entry(client, parent, path, command_from_entry)
+        return argv
+    except (OSError, ValueError, TypeError):
+        return None
+
+
+def repair_json(client, parent, path, make_entry, command_from_entry, probe=True, timeout=15,
+                state=None):
+    """Re-point a receipt-owned entry at the current stable launcher.
+
+    Only the launcher prefix changes. The caller's database and scope flags,
+    every unrelated setting, and the receipt's ownership record are preserved,
+    and the candidate command is probed before any file is written.
+    """
+    path = Path(path)
+    if path.is_symlink(): raise ValueError('refuse symlink config')
+    return _repair_entry(client, parent, path, make_entry, command_from_entry,
+                         probe=probe, timeout=timeout, state=state)
+
+
+def _repair_entry(client, parent, path, make_entry, command_from_entry, *, probe, timeout,
+                  state=None):
+    record, argv, text = _owned_entry(client, parent, path, command_from_entry)
+    state = Path(state or launcher_state())
+    split = split_launcher(argv, state)
+    if split is None:
+        raise ValueError('unrecognized managed launcher; uninstall and install again')
+    _, tail = split
+    wanted = command_from_entry(make_entry([*launcher_command(state), *tail]))
+    report = {'path': str(path), 'client': client, 'launcher_state': str(state),
+              'command': wanted, 'previous_command': argv, 'repaired': wanted != argv}
+    # The launcher is retargeted (or created) before any client config is
+    # rewritten, and the candidate runtime is probed first when requested.
+    report['launcher'] = write_launcher(state, probe=probe, timeout=timeout)
+    if not report['repaired']:
+        return report
+    new_entry = make_entry(wanted)
+    receipt = _receipt(path)
+    updated = {'version': record.get('version', 1), 'client': client, 'owned': new_entry,
+               'created_map': record.get('created_map', parent in objects(text)[0])}
+    _backup(path)
+    atomic(receipt, json.dumps(updated) + '\n')
+    atomic(path, edit_json(text, parent, new_entry))
+    return report
+
+
+def uninstall_json(client, parent, path, command_from_entry=None):
     """Remove only the receipt-owned entry, including an empty map we created."""
     path = Path(path); receipt = _receipt(path)
     if not receipt.exists(): raise ValueError('no managed installation receipt')
-    record = json.loads(receipt.read_text()); text = path.read_text()
+    try:
+        record = json.loads(receipt.read_text()); text = path.read_text()
+    except (OSError, json.JSONDecodeError):
+        raise ValueError('managed installation receipt is unreadable') from None
     if record['client'] != client: raise ValueError('client mismatch')
     data, _ = objects(text)
     if data.get(parent, {}).get('palimpsest') != record['owned']:

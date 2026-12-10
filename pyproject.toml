@@ -20,6 +20,7 @@ all = ["pypdf>=6.21.4,<7", "PyJWT[crypto]>=2.10,<3", "mcp>=1.12,<2", "tree-sitte
 
 [project.scripts]
 palimpsest = "palimpsest.installer:main"
+palimpsest-setup = "palimpsest.setup_cli:main"
 palimpsest-cli = "palimpsest.cli:main"
 palimpsest-mcp = "adapters.palimpsest_mcp:main"
 palimpsest-mcp-http = "adapters.palimpsest_mcp_http:main"
