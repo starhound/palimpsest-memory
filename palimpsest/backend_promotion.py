@@ -15,7 +15,7 @@ import sqlite3
 import subprocess
 import tempfile
 import time
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from pathlib import Path
 from threading import Lock
 
@@ -27,7 +27,7 @@ from palimpsest.backend_managed_service import (
     _stop_broken_child,
     _verified_payload,
 )
-from palimpsest.backend_owner_ledger import reserve_writable_trial
+from palimpsest.backend_owner_ledger import OwnershipError
 from palimpsest.backend_release_runtime import verified_backend_runtimes
 from palimpsest.backend_supervisor import (
     ManagedAuthority,
@@ -143,9 +143,64 @@ def _read_generation(root, generation, binding, *, pristine):
     return data, state, before
 
 
-def prepare_generation_pair(owner, root, *, versions, database_id, deployment_digest, not_before):
+def _host_boot():
+    # Linux reserves inode 0xeffffffc for the initial PID namespace. Use only
+    # that namespace and a matching procfs view. A nested namespace inode can
+    # be recycled within a boot and is not suitable as a recovery identity.
+    try:
+        status = Path("/proc/self/status").read_text()
+        scope = [line.split()[1:] for line in status.splitlines() if line.startswith("NSpid:")]
+        if os.readlink("/proc/self/ns/pid") != "pid:[4026531836]" or scope != [[str(os.getpid())]]:
+            raise ValueError("not the host PID scope")
+        boot = Path("/proc/sys/kernel/random/boot_id").read_text().strip()
+        if len(boot) != 36 or len(bytes.fromhex(boot.replace("-", ""))) != 16:
+            raise ValueError("invalid boot identity")
+        return _sha(boot.encode("ascii"))
+    except (OSError, ValueError) as exc:
+        raise OwnershipError("persistent service requires the initial Linux PID namespace and its procfs") from exc
+
+
+def _namespace_pid(pidfd):
+    try:
+        fields = Path(f"/proc/self/fdinfo/{pidfd}").read_text().splitlines()
+        pids = [line.split()[1:] for line in fields if line.startswith("Pid:")]
+        scopes = [line.split()[1:] for line in fields if line.startswith("NSpid:")]
+        if len(pids) != 1 or len(pids[0]) != 1 or scopes != [[pids[0][0], "1"]]:
+            raise ValueError("not a directly nested namespace init")
+        return int(pids[0][0])
+    except (OSError, ValueError) as exc:
+        raise OwnershipError("cannot establish namespace init identity for restart") from exc
+
+
+def _recover_launch(journal, plan, boot):
+    launch = journal.launch()
+    if launch is None:
+        return
+    generation, old_boot, pid = launch
+    if plan["phase"] not in ("idle", "admitted") or generation != plan["active"] or old_boot != boot:
+        raise OwnershipError("unresolved namespace ownership or admission evidence")
+    try:
+        prior = os.pidfd_open(pid)
+    except ProcessLookupError:
+        pass  # The PID no longer exists in the initial namespace on this boot.
+    except OSError as exc:
+        raise OwnershipError("unresolved namespace exit evidence") from exc
+    else:
+        try:
+            # Never signal a numeric PID. Reuse by a live process can only
+            # cause a conservative refusal; an exited PID cannot hide the old
+            # still-running process in this PID scope.
+            if not _wait_pidfd(prior, 0):
+                raise OwnershipError("unresolved namespace is still running")
+        finally:
+            os.close(prior)
+    journal.clear_launch(generation)
+
+
+def prepare_generation_pair(owner, root, *, versions, database_id, deployment_digest, record_id, content_sha256, not_before):
     """Prepare two distinct untouched generations from one verified backup."""
     if (not isinstance(owner, ManagedAuthority) or not _token(deployment_digest)
+            or not isinstance(record_id, str) or not 0 < len(record_id) <= 128 or not _token(content_sha256)
             or not isinstance(versions, tuple) or len(versions) != 2 or not _epoch(not_before)):
         raise SupervisorError("promotion requires owned SQLite, two explicit versions and a configuration digest")
     root = Path(root).absolute()
@@ -162,7 +217,8 @@ def prepare_generation_pair(owner, root, *, versions, database_id, deployment_di
         generations.mkdir(mode=0o700)
         enrolled = _json(dict(database_id=database_id, source_inode=_inode(source),
                               source_directory_inode=_inode(source.parent), root_inode=_inode(root),
-                              deployment_sha256=deployment_digest, not_before=not_before))
+                              deployment_sha256=deployment_digest, not_before=not_before,
+                              readback=[record_id, content_sha256]))
         binding = _sha(enrolled)
         _write_seal(root / "enrollment.json", enrolled)
         backup_dir = root / "backup"
@@ -180,7 +236,7 @@ def prepare_generation_pair(owner, root, *, versions, database_id, deployment_di
 
 
 @contextmanager
-def _listener(tree, data, before, packet, *, on_verified, timeout):
+def _listener(tree, data, before, packet, *, on_namespace, on_verified, timeout):
     deadline = _deadline(timeout)
     argv = [*_sandbox_base(), "--ro-bind", str(tree), "/release", "--bind", str(data), "/restore",
             "/usr/bin/python3", "-I", "-S", "-B", "-c", _DRIVER]
@@ -192,6 +248,7 @@ def _listener(tree, data, before, packet, *, on_verified, timeout):
                 child = subprocess.Popen(argv, stdin=peer.fileno(), stdout=subprocess.DEVNULL,
                                          stderr=subprocess.DEVNULL, env={}, cwd="/")
             pidfd = _receive_pidfd(control, deadline)
+            on_namespace(pidfd)  # Persist identity before released code or SQLite can run.
             control.settimeout(_remaining(deadline))
             control.sendall(packet)
             if control.recv(1) != b"R":
@@ -254,11 +311,11 @@ def _listener(tree, data, before, packet, *, on_verified, timeout):
 
 
 @contextmanager
-def open_generation_service(root, *, binding, credential, record_id, content_sha256, timeout=15, now=None):
+def open_generation_service(root, *, binding, deployment_digest, credential, record_id, content_sha256, timeout=15, now=None):
     """Verify the selected generation, then expose its restricted local service.
 
-    A clean restart uses only the durable active generation. Any unconfirmed
-    exit leaves a pending reservation; do not retry or fall back around it.
+    Restart only the durable active generation after proven namespace exit.
+    Pending or contradictory ownership/admission evidence refuses startup.
     """
     root = _private_directory(root)
     if not _token(binding):
@@ -266,48 +323,57 @@ def open_generation_service(root, *, binding, credential, record_id, content_sha
     enrollment = _read_seal(root / "enrollment.json", binding)
     if enrollment["root_inode"] != _inode(root) or not _epoch(enrollment["not_before"]):
         raise SupervisorError("persistent service enrollment changed")
+    if not _token(deployment_digest) or enrollment["deployment_sha256"] != deployment_digest:
+        raise SupervisorError("persistent service deployment configuration changed")
+    if enrollment.get("readback") != [record_id, content_sha256]:
+        raise SupervisorError("persistent service retained-record binding changed")
     now = int(time.time()) if now is None else now
     if not _epoch(now):
         raise SupervisorError("invalid persistent service startup clock")
     packet = _verified_payload(credential, record_id, content_sha256, writable_trial=True, persistent=True)
-    with GenerationJournal.open(root / "control", binding=binding) as journal, \
-            reserve_writable_trial(root / "service-owner", binding=binding) as reaped:
-        may_have_child = False
-        try:
-            plan = journal.state()
-            pending = plan["phase"] in ("prepared", "selected")
-            if pending and now < enrollment["not_before"]:
-                raise SupervisorError("persistent service promotion is not due; both generations remain offline")
-            active = plan["candidate"] if pending else plan["active"]
-            ids = (active, plan["previous"]) if pending else (active,)
-            entries = {key: _read_generation(root, key, binding, pristine=pending) for key in ids}
-            versions = tuple(dict.fromkeys(entry[1]["version"] for entry in entries.values()))
-            with verified_backend_runtimes(versions) as runtimes:
-                if any(entry[1]["wheel"] not in runtimes for entry in entries.values()):
-                    raise SupervisorError("both selected and rollback generation release digests must verify")
-                for key in ids:
-                    data, seal, before = entries[key]
-                    if journal.state()["phase"] == "prepared":
-                        journal.select()
+    boot = _host_boot()
+    # Hold the owner flock through journal recovery, all protocol dispatch,
+    # and listener teardown. Namespace exit and owner exclusion are distinct.
+    with GenerationJournal.open(root / "control", binding=binding) as journal:
+        plan = journal.state()
+        _recover_launch(journal, plan, boot)
+        pending = plan["phase"] in ("prepared", "selected")
+        if pending and now < enrollment["not_before"]:
+            raise SupervisorError("persistent service promotion is not due; both generations remain offline")
+        active = plan["candidate"] if pending else plan["active"]
+        ids = (active, plan["previous"]) if pending else (active,)
+        entries = {key: _read_generation(root, key, binding, pristine=pending) for key in ids}
+        if any(entry[1]["database_id"] != enrollment["database_id"] for entry in entries.values()):
+            raise SupervisorError("persistent generation does not match enrolled database identity")
+        versions = tuple(dict.fromkeys(entry[1]["version"] for entry in entries.values()))
+        with verified_backend_runtimes(versions) as runtimes:
+            if any(entry[1]["wheel"] not in runtimes for entry in entries.values()):
+                raise SupervisorError("both selected and rollback generation release digests must verify")
+            for key in ids:
+                data, seal, before = entries[key]
+                if journal.state()["phase"] == "prepared":
+                    journal.select()
 
-                    def admit():
-                        if journal.state()["phase"] == "selected":
-                            journal.admit()
+                def admit():
+                    if journal.state()["phase"] == "selected":
+                        journal.admit()
 
+                journal.begin_launch(key)
+                with ExitStack() as listener:
                     try:
-                        may_have_child = True
-                        with _listener(runtimes[seal["wheel"]], data, before, packet,
-                                       on_verified=admit, timeout=timeout) as dispatch:
-                            yield dispatch
-                        may_have_child = False
-                        break
+                        dispatch = listener.enter_context(_listener(
+                            runtimes[seal["wheel"]], data, before, packet,
+                            on_namespace=lambda fd: journal.identify_launch(key, boot, _namespace_pid(fd)),
+                            on_verified=admit, timeout=timeout,
+                        ))
                     except _ReapedProbeRefusal:
-                        may_have_child = False
+                        journal.clear_launch(key)
                         if journal.state()["phase"] != "selected":
                             raise
                         journal.rollback()
-            if journal.state()["phase"] == "admitted":
-                journal.finish()
-        finally:
-            if not may_have_child:
-                reaped()
+                        continue
+                    yield dispatch
+                journal.clear_launch(key)
+                break
+        if journal.state()["phase"] == "admitted":
+            journal.finish()

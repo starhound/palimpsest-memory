@@ -17,6 +17,8 @@ from palimpsest.backend_update_journal import (
 
 _SCHEMA = ("CREATE TABLE generation (singleton INTEGER PRIMARY KEY CHECK(singleton=1), "
            "binding TEXT NOT NULL, active TEXT NOT NULL, previous TEXT, candidate TEXT, phase TEXT NOT NULL)")
+_LAUNCH_SCHEMA = ("CREATE TABLE launch (singleton INTEGER PRIMARY KEY CHECK(singleton=1), "
+                  "generation TEXT NOT NULL, boot TEXT, pid INTEGER)")
 _KEYS = ("active", "previous", "candidate", "phase")
 
 
@@ -66,12 +68,15 @@ def _journal(root, binding, initial):
             if initial is not None:
                 db.execute("BEGIN IMMEDIATE")
                 db.execute(_SCHEMA)
+                db.execute(_LAUNCH_SCHEMA)
                 db.execute("INSERT INTO generation VALUES (1, ?, ?, NULL, NULL, 'idle')", (binding, initial))
                 db.commit()
                 os.fsync(lock)
                 _sync_dir(root)
                 _sync_dir(root.parent)
-            if db.execute("SELECT type,name,sql FROM sqlite_schema").fetchall() != [("table", "generation", _SCHEMA)]:
+            if db.execute("SELECT type,name,sql FROM sqlite_schema ORDER BY name").fetchall() != [
+                ("table", "generation", _SCHEMA), ("table", "launch", _LAUNCH_SCHEMA),
+            ]:
                 raise JournalError("invalid generation journal schema")
             journal = GenerationJournal(db, binding)
             journal.state()
@@ -114,20 +119,65 @@ class GenerationJournal:
             raise JournalError("invalid generation journal state")
         return dict(zip(_KEYS, rows[0][2:], strict=True))
 
-    def _write(self, state):
+    def launch(self):
+        if self._uncertain:
+            raise JournalError("generation transition uncertain; reopen before recovery")
+        rows = self._db.execute("SELECT singleton,generation,boot,pid FROM launch LIMIT 2").fetchall()
+        if not rows:
+            return None
+        key, generation, boot, pid = rows[0]
+        if (len(rows) != 1 or key != 1 or not _token(generation)
+                or (boot is None and pid is not None)
+                or (boot is not None and (not _token(boot) or type(pid) is not int or not 1 < pid < 2**31))):
+            raise JournalError("invalid generation launch evidence")
+        return generation, boot, pid
+
+    def begin_launch(self, generation):
+        if self.launch() is not None or self.state()["active"] != generation:
+            raise JournalError("cannot reserve generation launch")
+        self._commit("INSERT INTO launch VALUES (1, ?, NULL, NULL)", (generation,))
+        self._confirm_launch((generation, None, None))
+
+    def identify_launch(self, generation, boot, pid):
+        if self.launch() != (generation, None, None) or not _token(boot) or type(pid) is not int or not 1 < pid < 2**31:
+            raise JournalError("namespace does not match pending generation launch")
+        self._commit("UPDATE launch SET boot=?,pid=? WHERE singleton=1", (boot, pid))
+        self._confirm_launch((generation, boot, pid))
+
+    def clear_launch(self, generation):
+        current = self.launch()
+        if current is None or current[0] != generation or current[1] is None:
+            raise JournalError("namespace exit does not match pending generation launch")
+        self._commit("DELETE FROM launch WHERE singleton=1", ())
+        self._confirm_launch(None)
+
+    def _confirm_launch(self, expected):
+        try:
+            if self.launch() != expected:
+                raise JournalError("generation launch readback mismatch")
+        except BaseException:
+            self._uncertain = True
+            raise
+
+    def _commit(self, sql, args):
         self._uncertain = True
         try:
             self._db.execute("BEGIN IMMEDIATE")
-            self._db.execute("UPDATE generation SET active=?,previous=?,candidate=?,phase=? WHERE singleton=1",
-                             tuple(state[k] for k in _KEYS))
+            if self._db.execute(sql, args).rowcount != 1:
+                raise JournalError("generation transition did not affect the bound row")
             self._db.commit()
             self._uncertain = False
+        except sqlite3.Error as exc:
+            raise JournalError("generation transition outcome uncertain") from exc
+
+    def _write(self, state):
+        self._commit("UPDATE generation SET active=?,previous=?,candidate=?,phase=? WHERE singleton=1",
+                     tuple(state[k] for k in _KEYS))
+        try:
             if self.state() != state:
                 raise JournalError("generation transition readback mismatch")
-        except BaseException as exc:
+        except BaseException:
             self._uncertain = True
-            if isinstance(exc, sqlite3.Error):
-                raise JournalError("generation transition outcome uncertain") from exc
             raise
 
     def prepare(self, candidate):
