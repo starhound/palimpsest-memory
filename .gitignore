@@ -58,3 +58,4 @@ dist/
 /evaluation/negative_query_baseline_v1.json
 /evaluation/support_calibration_evidence_v1.json
 /evaluation.json
+.worktrees/
