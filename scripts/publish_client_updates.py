@@ -5,7 +5,11 @@ Hermes and Claude Code both take plugin updates from a *pinned, reviewed*
 catalog entry. This tool is the release-side half of that path. It never
 publishes, pushes, opens a pull request or writes outside the paths it is given.
 
-``propose``  resolves an immutable stable tag to its commit, verifies that the
+``propose``  resolves a stable tag to its commit, requires the canonical GitHub
+             repository to confirm a published, immutable release whose tag
+             points at that same commit (``--local-candidate`` is a labelled,
+             non-production rehearsal; there is no way to point verification at
+             another remote), verifies that the
              tagged tree is self-consistent (versions agree and both generated
              plugins equal their canonical sources), and emits:
                * a Hermes catalog entry for a pull request to NousResearch/hermes-agent;
@@ -32,6 +36,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from palimpsest import updater as release_updater  # noqa: E402
 from scripts import build_claude_code_plugin as claude_plugin  # noqa: E402
 from scripts import build_hermes_plugin as hermes_plugin  # noqa: E402
 
@@ -256,68 +261,63 @@ def reconcile_marketplace(existing_text: str | None, proposed: dict) -> dict:
     return proposed
 
 
-OWNED_OUTPUT_FILES = (
-    "client-updates.json",
-    "PROPOSAL.md",
-    "hermes-catalog/palimpsest.yaml",
-    "claude-code/marketplace.json",
-)
-OWNED_OUTPUT_DIRS = ("hermes-catalog", "claude-code")
+def _check_repository(payload) -> None:
+    if (
+        not isinstance(payload, dict)
+        or payload.get("id") != release_updater.REPOSITORY_ID
+        or payload.get("full_name") != release_updater.REPOSITORY
+        or payload.get("private") is not False
+    ):
+        raise ReleaseError("canonical repository identity did not match")
 
 
-def verify_published(repo: Path, tag: str, sha: str, remote: str) -> None:
-    """Refuse a tag the canonical remote does not publish at exactly *sha*."""
-    result = subprocess.run(
-        ["git", "-C", str(repo), "ls-remote", "--tags", remote, f"refs/tags/{tag}", f"refs/tags/{tag}^{{}}"],
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    if result.returncode:
-        raise ReleaseError(f"cannot verify {tag} against {remote}: {result.stderr.strip() or 'ls-remote failed'}")
-    refs = {}
-    for line in result.stdout.splitlines():
-        value, _, name = line.partition("\t")
-        refs[name] = value
-    published = refs.get(f"refs/tags/{tag}^{{}}") or refs.get(f"refs/tags/{tag}")
-    if not published:
-        raise ReleaseError(f"tag {tag} is not published at {remote}; use --local-candidate for an unpublished tag")
-    if published != sha:
-        raise ReleaseError(f"tag {tag} is {sha[:12]} locally but {published[:12]} at {remote}; refusing")
+def verify_canonical_release(tag: str, local_sha: str) -> dict:
+    """Confirm with the canonical public repository that *tag* is a published,
+    immutable, stable release whose tag points at *local_sha*.
+
+    Reuses the updater's release validation (repository identity, draft,
+    prerelease, immutable, canonical URLs) and requires the tag ref (peeled
+    through annotated tag objects) to equal *local_sha*. Read-only. The remote is
+    fixed to the canonical repository; a git remote that merely has the ref is
+    never accepted. Tags are mutable in git: the proposal pins the commit SHA, and
+    immutability rests on the GitHub release being immutable.
+    """
+    get = release_updater._http_json  # allow-listed HTTPS client; no injectable remote
+    api = f"{release_updater.API_ROOT}/repos/{release_updater.REPOSITORY}"
+    try:
+        _check_repository(get(api))
+        release = release_updater._select_release(get(f"{api}/releases/tags/{tag}"))
+        if release.tag != tag:
+            raise ReleaseError(f"canonical release tag {release.tag} is not {tag}")
+        ref = get(f"{api}/git/ref/tags/{tag}")
+        obj = ref.get("object") if isinstance(ref, dict) else None
+        for _ in range(4):  # lightweight tag -> commit; annotated tag -> tag object -> commit
+            if not isinstance(obj, dict) or not SHA_RE.match(str(obj.get("sha", ""))):
+                raise ReleaseError(f"canonical tag {tag} has no valid target")
+            if obj.get("type") == "commit":
+                break
+            if obj.get("type") != "tag":
+                raise ReleaseError(f"canonical tag {tag} does not point at a commit")
+            nested = get(f"{api}/git/tags/{obj['sha']}")
+            obj = nested.get("object") if isinstance(nested, dict) else None
+        else:
+            raise ReleaseError(f"canonical tag {tag} is nested too deeply")
+    except release_updater.UpdateError as exc:
+        raise ReleaseError(f"canonical release verification failed: {exc}") from exc
+    if obj.get("type") != "commit" or obj["sha"] != local_sha:
+        raise ReleaseError(
+            f"local {tag} is {local_sha[:12]} but the canonical repository's {tag} is "
+            f"{str(obj.get('sha'))[:12]}; refusing to propose it"
+        )
+    return {"release_id": release.id, "tag": release.tag}
 
 
 def check_output(output: Path) -> None:
-    """Accept only a missing, empty or previously generated output directory."""
+    """Accept only a missing or empty directory; existing contents are never touched."""
     if not output.exists() and not output.is_symlink():
         return
-    if output.is_symlink() or not output.is_dir():
-        raise ReleaseError(f"{output} is not a plain directory; refusing to write")
-    entries = list(output.rglob("*"))
-    if not entries:
-        return
-    if any(entry.is_symlink() for entry in entries):
-        raise ReleaseError(f"{output} contains a symlink; refusing to write")
-    try:
-        previous = json.loads((output / "client-updates.json").read_text(encoding="utf-8"))
-        generated = isinstance(previous, dict) and previous.get("schema") == SCHEMA
-    except (OSError, ValueError):
-        generated = False
-    owned = set(OWNED_OUTPUT_FILES) | set(OWNED_OUTPUT_DIRS)
-    foreign = sorted(e.relative_to(output).as_posix() for e in entries if e.relative_to(output).as_posix() not in owned)
-    if not generated or foreign:
-        extra = f" (unrecognised: {', '.join(foreign[:3])})" if foreign else ""
-        raise ReleaseError(f"{output} is not a previous proposal generated by this tool{extra}; refusing to write")
-
-
-def clear_owned_output(output: Path) -> None:
-    """Remove only the files this tool writes; never a recursive delete."""
-    for name in OWNED_OUTPUT_FILES:
-        (output / name).unlink(missing_ok=True)
-    for name in OWNED_OUTPUT_DIRS:
-        try:
-            (output / name).rmdir()
-        except OSError:
-            pass
+    if output.is_symlink() or not output.is_dir() or any(output.iterdir()):
+        raise ReleaseError(f"{output} exists and is not an empty directory; refusing to write")
 
 
 def _digest(data: bytes) -> str:
@@ -337,16 +337,23 @@ def propose(
     marketplace_file: Path | None = None,
     require_reachable_from: str | None = "origin/main",
     clone_url: str = CLONE_URL,
-    published_remote: str = CLONE_URL,
     local_candidate: bool = False,
 ) -> dict:
-    """Verify *tag* and write proposals under *output*. Returns the manifest."""
+    """Verify *tag* and write proposals under *output*. Returns the manifest.
+
+    Production mode requires the canonical GitHub repository to confirm a stable,
+    immutable, published release for *tag* whose tag ref resolves to the same
+    commit. There is no remote parameter. ``local_candidate=True`` skips that,
+    marks the output ``production: false`` and cannot write a marketplace file.
+    *output* must be absent or an empty directory; nothing in it is ever deleted.
+    """
     sha = resolve_release(repo, tag, require_reachable_from)
+    canonical = None
     if local_candidate:
         if marketplace_file is not None:
             raise ReleaseError("--local-candidate cannot write a marketplace file; it is outside the publication path")
     else:
-        verify_published(repo, tag, sha, published_remote)
+        canonical = verify_canonical_release(tag, sha)
     version = tag[1:]
     marker = output / "client-updates.json"
     check_output(output)
@@ -363,7 +370,6 @@ def propose(
     reconcile_marketplace(existing, proposed)
     catalog = render_catalog_yaml(hermes_entry(version, sha)).encode()
     marketplace = (json.dumps(proposed, indent=2) + "\n").encode()
-    clear_owned_output(output)
     _write_new(output / "hermes-catalog" / "palimpsest.yaml", catalog)
     _write_new(output / "claude-code" / "marketplace.json", marketplace)
     if marketplace_file is not None:
@@ -399,8 +405,12 @@ def propose(
             ),
         },
         "published": not local_candidate,
+        "mode": "local_candidate" if local_candidate else "canonical",
+        "production": not local_candidate,
         "users_received": False,
     }
+    if canonical:
+        manifest["canonical_release_id"] = canonical["release_id"]
     _write_new(marker, (json.dumps(manifest, indent=2, sort_keys=True) + "\n").encode())
     _write_new(output / "PROPOSAL.md", render_proposal(manifest).encode())
     return manifest
@@ -408,8 +418,15 @@ def propose(
 
 def render_proposal(manifest: dict) -> str:
     version, sha, tag = manifest["version"], manifest["sha"], manifest["tag"]
+    banner = ""
+    if not manifest.get("production"):
+        banner = (
+            "> **LOCAL CANDIDATE - NOT FOR PUBLICATION.** The canonical repository did not "
+            "confirm this tag. Do not submit these files to any catalog or marketplace.\n\n"
+        )
     return (
-        f"# Palimpsest {version} client updates (proposal)\n\n"
+        f"# Palimpsest {version} client updates (proposal)\n\n" + banner +
+
         f"Release `{tag}` resolves to `{sha}`. Nothing below has been submitted, merged or "
         "published by this tool. **No user receives an update until the later gate for that "
         "host is passed.**\n\n"
@@ -504,11 +521,11 @@ def main(argv: list[str] | None = None) -> int:
         help="also write this marketplace file (for a reviewed pull request)",
     )
     one.add_argument("--reachable-from", default="origin/main")
-    one.add_argument("--remote", default=CLONE_URL, help="canonical remote that must publish the tag")
     one.add_argument(
         "--local-candidate",
         action="store_true",
-        help="allow an unpublished tag; the output is marked unpublished and no marketplace file is written",
+        help="rehearsal only: skip canonical release verification; output is non-production "
+        "and no marketplace file is written",
     )
     two = sub.add_parser("status", help="report public progress of a proposal")
     two.add_argument("--proposal", type=Path, required=True)
@@ -521,13 +538,14 @@ def main(argv: list[str] | None = None) -> int:
                 args.output,
                 marketplace_file=args.marketplace_file,
                 require_reachable_from=args.reachable_from,
-                published_remote=args.remote,
                 local_candidate=args.local_candidate,
             )
             print(json.dumps({k: manifest[k] for k in ("version", "tag", "sha", "users_received")}))
             print(f"wrote proposals under {args.output} (nothing submitted or published)")
             return 0
         manifest = json.loads((args.proposal / "client-updates.json").read_text())
+        if manifest.get("production") is not True:
+            raise ReleaseError("this proposal is a local candidate, not a verified release")
         print(json.dumps(status(manifest), indent=2))
         return 0
     except ReleaseError as exc:

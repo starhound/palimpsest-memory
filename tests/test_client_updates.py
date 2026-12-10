@@ -28,11 +28,54 @@ from tests import client_update_fixture as fx  # noqa: E402
 HOSTS = os.environ.get("PALIMPSEST_CLIENT_UPDATE_HOSTS") == "1"
 
 
+def canonical_fake(repo, *, shas=None, immutable=True, draft=False, prerelease=False, missing=()):
+    """Stand-in for the canonical public API, answering from a fixture repo.
+
+    Lives only in tests; production code reaches the real API through the
+    updater's allow-listed HTTPS client.
+    """
+    from palimpsest import updater
+
+    api = f"{updater.API_ROOT}/repos/{updater.REPOSITORY}"
+
+    def tag_sha(tag):
+        return (shas or {}).get(tag) or fx.git(repo, "rev-parse", f"{tag}^{{commit}}")
+
+    def get(url):
+        if url == api:
+            return {"id": updater.REPOSITORY_ID, "full_name": updater.REPOSITORY, "private": False}
+        for prefix, kind in ((f"{api}/releases/tags/", "release"), (f"{api}/git/ref/tags/", "ref")):
+            if url.startswith(prefix):
+                tag = url[len(prefix):]
+                if tag in missing:
+                    raise updater.UpdateError("The public release was not found.")
+                if kind == "ref":
+                    return {"object": {"type": "commit", "sha": tag_sha(tag)}}
+                return {
+                    "id": 7, "tag_name": tag, "draft": draft, "prerelease": prerelease,
+                    "immutable": immutable, "published_at": "2026-01-01T00:00:00Z",
+                    "url": f"{api}/releases/7",
+                    "html_url": f"{updater.WEB_ROOT}/{updater.REPOSITORY}/releases/tag/{tag}",
+                }
+        raise AssertionError(f"unexpected canonical request {url}")
+
+    return get
+
+
 class Scratch(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory(prefix="palimpsest-client-updates-")
         self.addCleanup(self._tmp.cleanup)
         self.tmp = Path(self._tmp.name)
+
+    def canonical(self, repo, **fake):
+        """Serve the canonical GitHub API from *repo* by replacing only the updater's
+        HTTPS transport; the production verifier logic itself still runs."""
+        from palimpsest import updater
+
+        original = updater._http_json
+        updater._http_json = canonical_fake(repo, **fake)
+        self.addCleanup(setattr, updater, "_http_json", original)
 
 
 class ClaudePluginBuildTests(unittest.TestCase):
@@ -80,7 +123,8 @@ class ClaudePluginBuildTests(unittest.TestCase):
 class ProposalTests(Scratch):
     def propose(self, repo, tag, name="out", **kwargs):
         kwargs.setdefault("require_reachable_from", "main")
-        kwargs.setdefault("published_remote", str(repo))
+        if not kwargs.get("local_candidate"):
+            self.canonical(repo)
         return publish.propose(repo, tag, self.tmp / name, **kwargs)
 
     def test_proposal_pins_the_tagged_commit_and_claims_no_delivery(self):
@@ -161,79 +205,9 @@ class ProposalTests(Scratch):
         target = self.tmp / "keep"
         target.mkdir()
         (target / "mine.txt").write_text("keep me")
-        with self.assertRaisesRegex(publish.ReleaseError, "not a previous proposal"):
+        with self.assertRaisesRegex(publish.ReleaseError, "empty directory"):
             self.propose(repo, "v0.17.0", "keep")
         self.assertEqual((target / "mine.txt").read_text(), "keep me")
-
-    def test_unpublished_local_tag_is_refused_by_default(self):
-        repo = fx.init_repo(self.tmp)
-        empty = self.tmp / "canonical.git"
-        fx.git(self.tmp, "init", "--bare", "-q", str(empty))
-        with self.assertRaisesRegex(publish.ReleaseError, "not published"):
-            self.propose(repo, "v0.17.0", "unpub", published_remote=str(empty))
-        self.assertFalse((self.tmp / "unpub").exists())
-
-    def test_tag_published_at_a_different_commit_is_refused(self):
-        repo = fx.init_repo(self.tmp)
-        other = self.tmp / "other"
-        other.mkdir()
-        other_repo = fx.init_repo(other)
-        fx.git(other_repo, "commit", "--allow-empty", "-q", "-m", "diverge")
-        fx.git(other_repo, "tag", "-f", "v0.17.0")
-        with self.assertRaisesRegex(publish.ReleaseError, "refusing"):
-            self.propose(repo, "v0.17.0", "moved2", published_remote=str(other_repo))
-        self.assertFalse((self.tmp / "moved2").exists())
-
-    def test_unreachable_remote_refuses_instead_of_assuming(self):
-        repo = fx.init_repo(self.tmp)
-        with self.assertRaisesRegex(publish.ReleaseError, "cannot verify"):
-            self.propose(repo, "v0.17.0", "nr", published_remote=str(self.tmp / "missing.git"))
-
-    def test_local_candidate_is_explicit_unpublished_and_has_no_marketplace(self):
-        repo = fx.init_repo(self.tmp)
-        manifest = self.propose(repo, "v0.17.0", "cand", published_remote="/nonexistent", local_candidate=True)
-        self.assertIs(manifest["published"], False)
-        self.assertIs(manifest["users_received"], False)
-        with self.assertRaisesRegex(publish.ReleaseError, "publication path"):
-            self.propose(repo, "v0.17.0", "cand2", local_candidate=True,
-                         marketplace_file=repo / ".claude-plugin/marketplace.json")
-
-    def test_stray_manifest_name_does_not_make_a_directory_deletable(self):
-        repo = fx.init_repo(self.tmp)
-        for body in ("not json", json.dumps({"schema": "something-else"})):
-            target = self.tmp / "stray"
-            if target.exists():
-                shutil.rmtree(target)
-            target.mkdir()
-            (target / "client-updates.json").write_text(body)
-            (target / "precious.txt").write_text("keep me")
-            with self.assertRaisesRegex(publish.ReleaseError, "not a previous proposal"):
-                self.propose(repo, "v0.17.0", "stray")
-            self.assertEqual((target / "precious.txt").read_text(), "keep me")
-
-    def test_regeneration_replaces_only_owned_files_and_refuses_foreign_ones(self):
-        repo = fx.init_repo(self.tmp)
-        self.propose(repo, "v0.17.0", "regen")
-        out = self.tmp / "regen"
-        self.propose(repo, "v0.17.0", "regen")  # a real previous proposal is replaced
-        self.assertTrue((out / "client-updates.json").is_file())
-        (out / "extra.txt").write_text("mine")
-        with self.assertRaisesRegex(publish.ReleaseError, "unrecognised: extra.txt"):
-            self.propose(repo, "v0.17.0", "regen")
-        self.assertEqual((out / "extra.txt").read_text(), "mine")
-        (out / "extra.txt").unlink()
-        (out / "claude-code" / "notes.md").write_text("mine too")
-        with self.assertRaisesRegex(publish.ReleaseError, "notes.md"):
-            self.propose(repo, "v0.17.0", "regen")
-        self.assertEqual((out / "claude-code" / "notes.md").read_text(), "mine too")
-
-    def test_symlinked_output_is_refused(self):
-        repo = fx.init_repo(self.tmp)
-        real = self.tmp / "real"
-        real.mkdir()
-        (self.tmp / "link").symlink_to(real)
-        with self.assertRaisesRegex(publish.ReleaseError, "plain directory"):
-            self.propose(repo, "v0.17.0", "link")
 
     def test_marketplace_file_ownership_monotonicity_and_immutability(self):
         repo = fx.init_repo(self.tmp)
@@ -274,11 +248,133 @@ class ProposalTests(Scratch):
             self.assertEqual(market.read_text(), text)
 
 
+class OutputDirectoryTests(Scratch):
+    def propose(self, repo, target):
+        self.canonical(repo)
+        return publish.propose(repo, "v0.17.0", target, require_reachable_from="main")
+
+    def test_nonempty_output_is_refused_even_with_a_fake_marker(self):
+        repo = fx.init_repo(self.tmp)
+        for index, marker in enumerate(("", "{not json", '{"schema": "palimpsest.client-updates.v1"}')):
+            target = self.tmp / f"reused{index}"
+            target.mkdir()
+            (target / "client-updates.json").write_text(marker)
+            sentinel = target / "unrelated" / "precious.txt"
+            sentinel.parent.mkdir()
+            sentinel.write_bytes(b"do not delete\n")
+            with self.subTest(marker=marker[:12]), self.assertRaisesRegex(publish.ReleaseError, "empty directory"):
+                self.propose(repo, target)
+            self.assertEqual((target / "client-updates.json").read_text(), marker)
+            self.assertEqual(sentinel.read_bytes(), b"do not delete\n")
+
+    def test_a_previous_genuine_proposal_is_not_replaced_either(self):
+        repo = fx.init_repo(self.tmp)
+        self.propose(repo, self.tmp / "o")
+        before = (self.tmp / "o/client-updates.json").read_bytes()
+        with self.assertRaisesRegex(publish.ReleaseError, "empty directory"):
+            self.propose(repo, self.tmp / "o")
+        self.assertEqual((self.tmp / "o/client-updates.json").read_bytes(), before)
+
+    def test_a_file_is_refused_and_an_empty_directory_is_accepted(self):
+        repo = fx.init_repo(self.tmp)
+        (self.tmp / "afile").write_text("x")
+        with self.assertRaisesRegex(publish.ReleaseError, "empty directory"):
+            self.propose(repo, self.tmp / "afile")
+        self.assertEqual((self.tmp / "afile").read_text(), "x")
+        (self.tmp / "empty").mkdir()
+        self.propose(repo, self.tmp / "empty")
+        self.assertTrue((self.tmp / "empty/client-updates.json").is_file())
+
+
+class CanonicalVerificationTests(Scratch):
+    def attempt(self, repo, **fake):
+        self.canonical(repo, **fake)
+        return publish.propose(repo, "v0.17.0", self.tmp / "out", require_reachable_from="main")
+
+    def test_unpublished_local_tag_cannot_produce_a_proposal(self):
+        repo = fx.init_repo(self.tmp)
+        with self.assertRaisesRegex(publish.ReleaseError, "canonical release verification failed"):
+            self.attempt(repo, missing=("v0.17.0",))
+        self.assertFalse((self.tmp / "out").exists())
+
+    def test_tag_that_points_at_another_commit_canonically_is_refused(self):
+        repo = fx.init_repo(self.tmp)
+        with self.assertRaisesRegex(publish.ReleaseError, "canonical repository's v0.17.0"):
+            self.attempt(repo, shas={"v0.17.0": "1" * 40})
+        self.assertFalse((self.tmp / "out").exists())
+
+    def test_mutable_draft_and_prerelease_releases_are_refused(self):
+        repo = fx.init_repo(self.tmp)
+        for fake in ({"immutable": False}, {"draft": True}, {"prerelease": True}):
+            with self.subTest(fake=fake), self.assertRaises(publish.ReleaseError):
+                self.attempt(repo, **fake)
+            self.assertFalse((self.tmp / "out").exists())
+
+    def test_verified_release_records_the_canonical_identity(self):
+        repo = fx.init_repo(self.tmp)
+        manifest = self.attempt(repo)
+        self.assertEqual((manifest["mode"], manifest["production"]), ("canonical", True))
+        self.assertEqual(manifest["canonical_release_id"], 7)
+
+    def test_default_path_uses_the_updater_client_and_fails_closed_offline(self):
+        from palimpsest import updater
+
+        repo = fx.init_repo(self.tmp)
+
+        def offline(url):
+            raise updater.UpdateError("offline")
+
+        original = updater._http_json
+        updater._http_json = offline
+        self.addCleanup(setattr, updater, "_http_json", original)
+        with self.assertRaisesRegex(publish.ReleaseError, "canonical release verification failed"):
+            publish.propose(repo, "v0.17.0", self.tmp / "out", require_reachable_from="main")
+        self.assertFalse((self.tmp / "out").exists())
+
+
+class LocalCandidateTests(Scratch):
+    """Fixture generation without the canonical check, kept clearly non-production."""
+
+    def test_candidate_is_labelled_and_status_refuses_it(self):
+        repo = fx.init_repo(self.tmp)
+        manifest = publish.propose(repo, "v0.17.0", self.tmp / "c", require_reachable_from="main",
+                                   local_candidate=True)
+        self.assertEqual((manifest["mode"], manifest["production"]), ("local_candidate", False))
+        self.assertNotIn("canonical_release_id", manifest)
+        self.assertIn("NOT FOR PUBLICATION", (self.tmp / "c/PROPOSAL.md").read_text())
+        self.assertEqual(publish.main(["status", "--proposal", str(self.tmp / "c")]), 1)
+
+    def test_candidate_never_writes_a_marketplace_file(self):
+        repo = fx.init_repo(self.tmp)
+        market = self.tmp / "marketplace.json"
+        with self.assertRaisesRegex(publish.ReleaseError, "cannot write a marketplace"):
+            publish.propose(repo, "v0.17.0", self.tmp / "c", require_reachable_from="main",
+                            marketplace_file=market, local_candidate=True)
+        self.assertFalse(market.exists())
+        self.assertFalse((self.tmp / "c").exists())
+
+    def test_cli_defaults_to_canonical_and_candidate_needs_the_flag(self):
+        repo = fx.init_repo(self.tmp)
+        base = ["propose", "--tag", "v0.17.0", "--repo", str(repo), "--reachable-from", "main"]
+        # Make the default CLI path hermetic: the canonical API is unreachable.
+        from palimpsest import updater
+
+        def offline(url):
+            raise updater.UpdateError("offline")
+
+        original = updater._http_json
+        updater._http_json = offline
+        self.addCleanup(setattr, updater, "_http_json", original)
+        self.assertEqual(publish.main([*base, "--output", str(self.tmp / "a")]), 1)
+        self.assertFalse((self.tmp / "a").exists())
+        self.assertEqual(publish.main([*base, "--local-candidate", "--output", str(self.tmp / "b")]), 0)
+
+
 class StatusTests(Scratch):
     def test_status_separates_listing_from_user_receipt(self):
         repo = fx.init_repo(self.tmp)
-        manifest = publish.propose(repo, "v0.17.0", self.tmp / "o", require_reachable_from="main",
-                                   published_remote=str(repo))
+        self.canonical(repo)
+        manifest = publish.propose(repo, "v0.17.0", self.tmp / "o", require_reachable_from="main")
         sha = manifest["sha"]
 
         def reader(catalog, market):
@@ -330,9 +426,10 @@ class ClaudeCodeHostTests(Scratch):
         self.config.mkdir()
         repo = fx.init_repo(self.tmp)
         url = "file://" + str(repo)
+        self.canonical(repo)
         market = repo / ".claude-plugin/marketplace.json"
         publish.propose(repo, "v0.17.0", self.tmp / "p1", marketplace_file=market,
-                        require_reachable_from="main", clone_url=url, published_remote=str(repo))
+                        require_reachable_from="main", clone_url=url)
         fx.git(repo, "add", "-A")
         fx.git(repo, "commit", "-q", "-m", "marketplace 0.17.0")
         config.install(self.config / ".claude.json", db=self.tmp / "memory.sqlite3",
@@ -361,7 +458,7 @@ class ClaudeCodeHostTests(Scratch):
 
         sha2 = fx.release(repo, "0.17.1")
         publish.propose(repo, "v0.17.1", self.tmp / "p2", marketplace_file=market,
-                        require_reachable_from="main", clone_url=url, published_remote=str(repo))
+                        require_reachable_from="main", clone_url=url)
         fx.git(repo, "add", "-A")
         fx.git(repo, "commit", "-q", "-m", "marketplace 0.17.1")
         for command in (("plugin", "marketplace", "update", "palimpsest"),
