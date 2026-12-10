@@ -458,6 +458,18 @@ class GatewayTurnCapture:
         return tuple(identifiers)
 
 
+def _writable(settings: Any) -> bool:
+    """True when the profile carries a write credential, whatever the settings shape.
+
+    ``AuthoritySettings`` exposes ``writable``; host fixtures and older tuples only
+    carry the credential fields.
+    """
+    if getattr(settings, "writable", False):
+        return True
+    return (getattr(settings, "write_token_file", None) is not None
+            or getattr(settings, "write_token", None) is not None)
+
+
 class PalimpsestProvider(MemoryProvider):
     """Hermes memory provider backed by the profile's Palimpsest authority."""
 
@@ -570,7 +582,7 @@ class PalimpsestProvider(MemoryProvider):
         except AuthorityConfigError as exc:
             settings, settings_error = None, str(exc)
         if (hook is None and home and client is not None
-                and settings is not None and settings.writable
+                and settings is not None and _writable(settings)
                 and kwargs.get("platform") == "cli" and kwargs.get("agent_context") == "primary"
                 and not kwargs.get("parent_session_id") and session_id):
             try:
