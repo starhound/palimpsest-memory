@@ -154,8 +154,9 @@ class DeployedPluginLayoutTests(unittest.TestCase):
             self.assertEqual(first_build,
                              {name: (generated / name).read_bytes() for name in GENERATED})
             build(PLUGIN)
-            self.assertEqual({path.name for path in PLUGIN.iterdir()}, GENERATED)
-            self.assertEqual({path.name for path in generated.iterdir()}, GENERATED)
+            expected_top = {name.split("/")[0] for name in GENERATED}
+            self.assertEqual({path.name for path in PLUGIN.iterdir()}, expected_top)
+            self.assertEqual({path.name for path in generated.iterdir()}, expected_top)
             for name in sorted(GENERATED):
                 with self.subTest(name=name):
                     self.assertEqual((PLUGIN / name).read_bytes(), (generated / name).read_bytes())
