@@ -17,7 +17,16 @@ SOURCES = {
     "retrieval.py": ROOT / "palimpsest" / "retrieval.py",
     "capture_redaction.py": ROOT / "palimpsest" / "redaction.py",
 }
-GENERATED = set(SOURCES) | {"plugin.yaml", "README.md"}
+UI_SOURCES = {
+    "dashboard/manifest.json": ROOT / "integrations" / "hermes" / "ui" / "dashboard" / "manifest.json",
+    "dashboard/plugin_api.py": ROOT / "integrations" / "hermes" / "ui" / "dashboard" / "plugin_api.py",
+    "dashboard/dist/library-v4.js": (ROOT / "integrations" / "hermes" / "ui" / "dashboard"
+                                     / "dist" / "library-v4.js"),
+    "dashboard/dist/library-v3.css": (ROOT / "integrations" / "hermes" / "ui" / "dashboard"
+                                      / "dist" / "library-v3.css"),
+    "desktop/plugin.js": ROOT / "integrations" / "hermes" / "ui" / "desktop" / "plugin.js",
+}
+GENERATED = set(SOURCES) | set(UI_SOURCES) | {"plugin.yaml", "README.md"}
 ENVIRONMENT = (
     ("PALIMPSEST_AUTHORITY_ENDPOINT", True, False),
     ("PALIMPSEST_AUTHORITY_NAMESPACE", True, False),
@@ -65,13 +74,25 @@ def _readme() -> bytes:
     ).encode("utf-8")
 
 
+def _panel_manifest(source: bytes, version: str) -> bytes:
+    """Stamp the panel manifest with this build's version."""
+    import json
+
+    document = json.loads(source.decode("utf-8"))
+    document["version"] = version
+    return (json.dumps(document, sort_keys=True) + "\n").encode("utf-8")
+
+
 def build(output: Path = PLUGIN) -> None:
-    missing = [path for path in (*SOURCES.values(), ROOT / "pyproject.toml")
+    missing = [path for path in (*SOURCES.values(), *UI_SOURCES.values(), ROOT / "pyproject.toml")
                if not path.is_file()]
     if missing:
         raise FileNotFoundError("Required plugin source is missing: " + ", ".join(map(str, missing)))
     payload = {name: source.read_bytes() for name, source in SOURCES.items()}
     version = _version()
+    payload.update({name: source.read_bytes() for name, source in UI_SOURCES.items()})
+    # The panel carries its own manifest; keep its version honest.
+    payload["dashboard/manifest.json"] = _panel_manifest(payload["dashboard/manifest.json"], version)
     payload["plugin.yaml"] = _manifest(version)
     payload["README.md"] = _readme()
 
@@ -81,12 +102,15 @@ def build(output: Path = PLUGIN) -> None:
             shutil.rmtree(cache)
         elif cache.exists() or cache.is_symlink():
             cache.unlink()
-        unknown = {entry.name for entry in output.iterdir()} - GENERATED
+        expected_top = {name.split("/")[0] for name in GENERATED}
+        unknown = {entry.name for entry in output.iterdir()} - expected_top
         if unknown:
             raise ValueError("Refusing to replace unexpected plugin files: " + ", ".join(sorted(unknown)))
     output.mkdir(parents=True, exist_ok=True)
     for name, data in payload.items():
-        (output / name).write_bytes(data)
+        target = output / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(data)
     for stale in GENERATED - set(payload):
         candidate = output / stale
         if candidate.is_file():

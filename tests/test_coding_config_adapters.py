@@ -41,6 +41,13 @@ class CodingConfigAdapterTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.home = Path(self.tmp.name)
+        # The managed launcher shim is user state; keep it out of the real home.
+        environment = patch.dict(os.environ, {
+            'XDG_STATE_HOME': str(self.home / 'state'),
+            'PALIMPSEST_MCP_LAUNCHER_STATE': '',
+        })
+        environment.start()
+        self.addCleanup(environment.stop)
 
     def module(self, client):
         return importlib.import_module(HOSTS[client])
@@ -51,7 +58,8 @@ class CodingConfigAdapterTests(unittest.TestCase):
             config = importlib.import_module(name + '.config')
             self.assertEqual(package.CLIENT, client)
             self.assertEqual(config.CLIENT, client)
-            for operation in ('config_path', 'install', 'uninstall', 'diagnose'):
+            for operation in ('config_path', 'current', 'install', 'repair', 'uninstall',
+                              'diagnose'):
                 self.assertTrue(callable(getattr(package, operation)), (name, operation))
                 self.assertTrue(callable(getattr(config, operation)), (name, operation))
 
@@ -77,8 +85,20 @@ class CodingConfigAdapterTests(unittest.TestCase):
                                           namespace='team/default', workspace='project'),
                     Path('/tmp/installed'),
                 )
-                install.assert_called_once_with(path=Path('/tmp/config'), db=Path('/tmp/db'),
-                                                namespace='team/default', workspace='project')
+                install.assert_called_once_with(
+                    path=Path('/tmp/config'), db=Path('/tmp/db'),
+                    namespace='team/default', workspace='project',
+                    probe=False, timeout=15, state=None)
+            with patch.object(module, 'repair', return_value={'repaired': True}) as repair:
+                self.assertEqual(client_setup.repair(client, path=Path('/tmp/config'),
+                                                     probe=False, timeout=4, state=Path('/tmp/s')),
+                                 {'repaired': True})
+                repair.assert_called_once_with(path=Path('/tmp/config'), probe=False,
+                                               timeout=4, state=Path('/tmp/s'))
+            with patch.object(module, 'current', return_value=['/tmp/launcher']) as current:
+                self.assertEqual(client_setup.current_command(client, path=Path('/tmp/config')),
+                                 ['/tmp/launcher'])
+                current.assert_called_once_with(path=Path('/tmp/config'))
             with patch.object(module, 'uninstall', return_value=Path('/tmp/removed')) as uninstall:
                 self.assertEqual(client_setup.uninstall(client, path=Path('/tmp/config')), Path('/tmp/removed'))
                 uninstall.assert_called_once_with(path=Path('/tmp/config'))

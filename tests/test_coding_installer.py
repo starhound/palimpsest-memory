@@ -1,10 +1,15 @@
 import json, tempfile, unittest, os
 from pathlib import Path
+from unittest.mock import patch
 from palimpsest import installer
 
 class CodingInstallerTests(unittest.TestCase):
     def setUp(self):
         self.tmp=tempfile.TemporaryDirectory();self.addCleanup(self.tmp.cleanup);self.home=Path(self.tmp.name)
+        # The managed launcher shim is user state; keep it out of the real home.
+        environment=patch.dict(os.environ,{'XDG_STATE_HOME':str(self.home/'state'),
+                                           'PALIMPSEST_MCP_LAUNCHER_STATE':''})
+        environment.start();self.addCleanup(environment.stop)
     def test_all_clients_reversible_and_idempotent(self):
         for client,suffix in [('claude','json'),('codex','toml'),('opencode','json')]:
             path=self.home/(client+'.'+suffix)
@@ -37,8 +42,10 @@ class CodingInstallerTests(unittest.TestCase):
 
     @unittest.skipUnless(__import__("importlib.util",fromlist=["util"]).find_spec("mcp"),"optional MCP extra not installed")
     def test_doctor_real_mcp_transport(self):
-        from palimpsest.client_setup import command
-        result=installer.probe_mcp(command(db=self.home/'probe.sqlite3'),timeout=15)
+        from palimpsest import client_setup_common as common
+        state=self.home/'launcher'
+        common.write_launcher(state=state)
+        result=installer.probe_mcp(common.command(db=self.home/'probe.sqlite3',state=state),timeout=15)
         self.assertTrue(result['ok'],result)
         self.assertIn('code_task_context',result['tool_names'])
         self.assertTrue(result['health_ok'])
