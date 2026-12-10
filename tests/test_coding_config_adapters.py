@@ -41,6 +41,13 @@ class CodingConfigAdapterTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.home = Path(self.tmp.name)
+        # The managed launcher shim is user state; keep it out of the real home.
+        environment = patch.dict(os.environ, {
+            'XDG_STATE_HOME': str(self.home / 'state'),
+            'PALIMPSEST_MCP_LAUNCHER_STATE': '',
+        })
+        environment.start()
+        self.addCleanup(environment.stop)
 
     def module(self, client):
         return importlib.import_module(HOSTS[client])

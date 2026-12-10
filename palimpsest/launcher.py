@@ -70,7 +70,7 @@ def read_state(path=None) -> dict:
         raise LauncherError(f'launcher state {path} has unsupported schema {schema}; '
                             f'this Palimpsest writes schema {common.LAUNCHER_SCHEMA}')
     try:
-        target = common.validate_shim(raw)
+        target = common.validate_shim(raw, state=path)
     except ValueError as exc:
         raise LauncherError(str(exc)) from None
     return {'generation': common.state_generation(raw), 'target': target}

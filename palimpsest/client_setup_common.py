@@ -9,7 +9,7 @@ once.
 Import direction is one-way: this module never imports a host adapter or the
 ``palimpsest.client_setup`` facade, so adapters can be imported on their own.
 """
-import json, os, re, shutil, stat, sys, tempfile
+import json, os, re, shlex, shutil, stat, sys, tempfile
 from pathlib import Path
 
 BEGIN = '# BEGIN PALIMPSEST MANAGED\n'
@@ -176,20 +176,24 @@ def _check_target(argv):
     return argv
 
 
-def launcher_text(argv, generation=1):
+def _double_quoted(value):
+    """Escape a string for use inside a generated double-quoted shell string."""
+    for character in ('\\', '"', '$', '`'):
+        value = value.replace(character, '\\' + character)
+    return value
+
+
+def launcher_text(argv, generation=1, state=None):
     """Render the launcher state. Per launch it validates its own state only."""
     _check_target(argv)
+    repair = _double_quoted('palimpsest repair --state ' + shlex.quote(str(state))
+                            if state is not None else 'palimpsest repair --state <path>')
     header = (f'#!/bin/sh\n# {LAUNCHER_MARKER} v{LAUNCHER_SCHEMA}\n'
               f'# schema: {LAUNCHER_SCHEMA}\n# generation: {int(generation)}\n')
     check = (f'target=\'{argv[0]}\'\n'
              f'if [ ! -x "$target" ]; then\n'
-             f'  case "$0" in\n'
-             f'    *"\'"*) printf \'%s\\n\' "palimpsest MCP launcher: target '
-             f'$target is missing or not executable; re-run \'palimpsest repair\' on state '
-             f'file: $0" >&2 ;;\n'
-             f'    *) printf \'%s\\n\' "palimpsest MCP launcher: target $target is missing '
-             f'or not executable; re-run: palimpsest repair --state \'$0\'" >&2 ;;\n'
-             f'  esac\n'
+             f'  printf \'%s\\n\' "palimpsest MCP launcher: target $target is missing or '
+             f'not executable; re-run: {repair}" >&2\n'
              f'  exit {LAUNCHER_FAILURE_STATUS}\n'
              f'fi\n')
     return header + check + LAUNCH_EXEC + '\n'
@@ -229,7 +233,7 @@ def read_state(state):
     if schema != LAUNCHER_SCHEMA:
         raise ValueError(f'unsupported launcher state schema {schema}; '
                          f'this tool writes schema {LAUNCHER_SCHEMA}')
-    validate_shim(raw)
+    validate_shim(raw, state=state)
     return raw.decode('utf-8')
 
 
@@ -268,8 +272,17 @@ def _lock(state, timeout=30.0):
     @contextlib.contextmanager
     def held():
         _state_directory(state.parent)
-        handle = os.open(str(state) + '.lock', os.O_CREAT | os.O_RDWR, 0o600)
         try:
+            handle = os.open(str(state) + '.lock',
+                             os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        except OSError:
+            raise ValueError(f'launcher lock file {state}.lock is not a regular file '
+                             f'this user may write') from None
+        try:
+            info = os.fstat(handle)
+            if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid():
+                raise ValueError(f'launcher lock file {state}.lock is not a regular file '
+                                 f'owned by this user')
             deadline = time.monotonic() + timeout
             while True:
                 try:
@@ -327,7 +340,7 @@ def write_launcher(state=None, argv=None, expect=None, probe=False, timeout=15,
     if expect_generation is not None and previous_generation != expect_generation:
         raise ValueError('launcher state generation changed during verification; '
                          'inspect it and retry the repair')
-    text = launcher_text(argv, generation=(previous_generation or 0) + 1)
+    text = launcher_text(argv, generation=(previous_generation or 0) + 1, state=state)
     if expect is not None and snapshot != expect:
         raise ValueError('launcher state changed during verification; '
                          'inspect it and retry the repair')
@@ -335,7 +348,8 @@ def write_launcher(state=None, argv=None, expect=None, probe=False, timeout=15,
         # A re-run that would record the same target is a verification, not a
         # change: do not churn the generation or the rollback copy.
         recorded = state_generation(snapshot) if snapshot is not None else None
-        if recorded is not None and launcher_text(argv, generation=recorded) == current:
+        if recorded is not None and launcher_text(argv, generation=recorded,
+                                                   state=state) == current:
             return {'state': str(state), 'target': argv, 'rewritten': False, 'probe': None,
                     'rollback_available':
                         state.with_name(state.name + '.previous').exists()}
@@ -365,7 +379,7 @@ def write_launcher(state=None, argv=None, expect=None, probe=False, timeout=15,
 _SHIM_TEMPLATE_ARGV = ['/nonexistent/placeholder/python']
 
 
-def validate_shim(raw):
+def validate_shim(raw, state=None):
     """Validate a generated launcher script in full and return its target.
 
     A header check is not enough: anything appended after the generated lines is
@@ -380,7 +394,7 @@ def validate_shim(raw):
     lines = text.split('\n')
     if lines and lines[-1] == '':
         lines.pop()
-    expected = launcher_text(_SHIM_TEMPLATE_ARGV, generation=0).split('\n')
+    expected = launcher_text(_SHIM_TEMPLATE_ARGV, generation=0, state=state).split('\n')
     if expected and expected[-1] == '':
         expected.pop()
     if len(lines) != len(expected):
@@ -411,7 +425,7 @@ def rollback_launcher(state=None, verify=None):
     previous = state.with_name(state.name + '.previous')
     if not previous.is_file() or previous.is_symlink():
         raise ValueError('no previous launcher state to roll back to')
-    target = validate_shim(previous.read_bytes())
+    target = validate_shim(previous.read_bytes(), state=state)
     argv = [target]
     if verify is not None:
         verify(argv)

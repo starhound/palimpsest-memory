@@ -200,9 +200,34 @@ class StateTests(unittest.TestCase):
         with self.assertRaises(ValueError) as caught:
             launcher.common.write_launcher(shared / 'mcp-stdio',
                                            argv=['/a/bin/python'], probe=False)
-        self.assertIn('writable by group or others', str(caught.exception))
+        self.assertIn('group- or world-writable', str(caught.exception))
         self.assertEqual(shared.stat().st_mode & 0o777, 0o777)
         self.assertFalse((shared / 'mcp-stdio').exists())
+
+    def test_lock_file_must_be_a_regular_file_owned_by_the_user(self):
+        target = self.path.parent / 'real.lock'
+        target.write_text('')
+        os.symlink('real.lock', str(self.path) + '.lock')
+        with self.assertRaises(ValueError) as caught:
+            launcher.common.write_launcher(self.path, argv=['/a/bin/python'], probe=False)
+        self.assertIn('not a regular file', str(caught.exception))
+        self.assertFalse(self.path.exists())
+
+    def test_apostrophe_in_the_state_path_keeps_the_hint_copy_pasteable(self):
+        awkward = self.path.parent / "od'd" / 'mcp-stdio'
+        launcher.write_state(awkward, {'entry': '/nonexistent/bin/python'},
+                             expected_generation=None)
+        text = awkward.read_text()
+        self.assertEqual(launcher.common.validate_shim(awkward.read_bytes(), state=awkward),
+                         '/nonexistent/bin/python')
+        self.assertIn('palimpsest repair --state', text)
+        result = subprocess.run([str(awkward)], capture_output=True, text=True, timeout=20,
+                                env={'PATH': '/nonexistent', 'HOME': str(self.path.parent)})
+        self.assertEqual(result.returncode, 78)
+        self.assertEqual(len(result.stderr.splitlines()), 1)
+        command = result.stderr.split('re-run: ', 1)[1].strip().strip('"')
+        self.assertEqual(subprocess.run(['/bin/sh', '-c', f'printf %s {command}'],
+                                        capture_output=True).returncode, 0)
 
     def test_lock_is_released_after_write(self):
         launcher.write_state(self.path, {'entry': '/a/bin/python'}, expected_generation=None)
@@ -248,8 +273,14 @@ class StateDirectoryTests(unittest.TestCase):
         self.assertEqual(result.returncode, 78)
         self.assertEqual(result.stdout, '')
         self.assertEqual(len(lines), 1)
-        self.assertIn('on state file:', lines[0])
-        self.assertNotIn("--state '", lines[0])
+        self.assertIn('palimpsest repair --state', lines[0])
+        # Whatever the quoting style, the printed command must be pasteable and
+        # must resolve to exactly this state path.
+        command = lines[0].split('re-run: ', 1)[1].strip().strip('"')
+        parsed = subprocess.run(['/bin/sh', '-c', f'printf %s {command}'],
+                                capture_output=True, text=True)
+        self.assertEqual(parsed.returncode, 0, command)
+        self.assertTrue(parsed.stdout.endswith(str(state)), parsed.stdout)
 
 
 class RollbackValidationTests(unittest.TestCase):
