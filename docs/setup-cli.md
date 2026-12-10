@@ -172,16 +172,18 @@ palimpsest-setup repair --state /home/me/.local/state/palimpsest/mcp-stdio --rol
 
 `--rollback` revalidates `<state>.previous` before activating it: the previous
 script must parse strictly, its target must pass the same static preflight,
-viability check and bounded handshake, and both the active and the previous
-snapshots are compared again under the lock before a new, monotonically
-incremented generation is written. An altered or now-broken previous target is
+viability check and bounded handshake, and the active script's snapshot is
+compared again under the lock before a new, monotonically incremented
+generation is written. An altered or now-broken previous target is
 refused with the active script byte-identical. Installing from a different
 virtual environment retargets the same file, so every client that references it
 picks up the new runtime without a config edit.
 
 The stale-target line names the missing interpreter and prints the exact repair
-command for this state file, quoted so that a path containing a quote, `$`, a
-backtick or a backslash still yields one pasteable command.
+command for this state file, single-quoted so `$`, a backtick and a backslash
+survive as literals. A state path containing an apostrophe cannot be quoted that
+way, so in that case the line names the state file instead of printing a command
+that could not be pasted.
 
 ## `doctor`
 
