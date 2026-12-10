@@ -74,14 +74,20 @@ def _validate_parent(parent: Path) -> None:
         raise SupervisorError("authority parent must be owner-private (0700)")
 
 
-def _command(directory_fd: int) -> list[str]:
-    runtime = Path(__file__).resolve().parent.parent
+def _sandbox_base() -> list[str]:
     return [
         "/usr/bin/bwrap", "--unshare-all", "--unshare-user", "--as-pid-1", "--disable-userns",
         "--new-session", "--die-with-parent", "--clearenv",
         "--ro-bind", "/usr", "/usr", "--ro-bind-try", "/lib", "/lib",
         "--ro-bind-try", "/lib64", "/lib64", "--proc", "/proc", "--dev", "/dev",
         "--tmpfs", "/tmp", "--setenv", "HOME", "/tmp", "--chdir", "/tmp",
+    ]
+
+
+def _command(directory_fd: int) -> list[str]:
+    runtime = Path(__file__).resolve().parent.parent
+    return [
+        *_sandbox_base(),
         "--ro-bind", str(runtime / "adapters"), "/runtime/adapters",
         "--ro-bind", str(runtime / "contracts"), "/runtime/contracts",
         "--ro-bind", str(runtime / "palimpsest"), "/runtime/palimpsest",
@@ -98,6 +104,22 @@ def _expect(process: subprocess.Popen[bytes], expected: bytes, deadline: float) 
         for byte in expected:
             if not selector.select(_remaining(deadline)) or output.read(1) != bytes([byte]):
                 raise SupervisorError("private service did not confirm its lifecycle transition")
+
+
+def _receive_pidfd(control: socket.socket, deadline: float) -> int:
+    control.settimeout(_remaining(deadline))
+    msg, descriptors, flags, _ = socket.recv_fds(control, 1, 1, socket.MSG_CMSG_CLOEXEC)
+    if msg != _IDENTITY or len(descriptors) != 1 or flags & (socket.MSG_CTRUNC | socket.MSG_TRUNC):
+        for descriptor in descriptors:
+            os.close(descriptor)
+        raise SupervisorError("private service did not transfer namespace identity")
+    return descriptors[0]
+
+
+def _wait_pidfd(pidfd: int, timeout: float) -> bool:
+    with selectors.DefaultSelector() as selector:
+        selector.register(pidfd, selectors.EVENT_READ)
+        return bool(selector.select(timeout))
 
 
 def _publish(message: bytes) -> None:
@@ -279,19 +301,11 @@ class ManagedAuthority:
 
     def _namespace_exited(self, timeout: float) -> bool:
         assert self._pidfd is not None
-        with selectors.DefaultSelector() as selector:
-            selector.register(self._pidfd, selectors.EVENT_READ)
-            return bool(selector.select(timeout))
+        return _wait_pidfd(self._pidfd, timeout)
 
     def _authorize_child(self, deadline: float) -> None:
         assert self._control is not None
-        self._control.settimeout(_remaining(deadline))
-        msg, descriptors, flags, _ = socket.recv_fds(self._control, 1, 1, socket.MSG_CMSG_CLOEXEC)
-        if msg != _IDENTITY or len(descriptors) != 1 or flags & (socket.MSG_CTRUNC | socket.MSG_TRUNC):
-            for descriptor in descriptors:
-                os.close(descriptor)
-            raise SupervisorError("private service did not transfer namespace identity")
-        self._pidfd = descriptors[0]
+        self._pidfd = _receive_pidfd(self._control, deadline)
         self._control.sendall(_START)
 
     def _cleanup_failed_transition(self, failure: BaseException) -> None:

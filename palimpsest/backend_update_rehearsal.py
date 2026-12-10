@@ -13,7 +13,7 @@ class ProbeRejected(RuntimeError):
     """Protocol did not verify, and the launched fixture process has been reaped."""
 
 
-def rehearse_cold_start(root, *, now, quiesced_source, probe):
+def rehearse_cold_start(root, *, now, quiesced_source, probe, verified_digests=None):
     """Select, verify and reap a disposable runtime from durable schedule state.
 
     ``quiesced_source`` is the supervisor's held fence context. A probe receives
@@ -40,6 +40,9 @@ def rehearse_cold_start(root, *, now, quiesced_source, probe):
             return {"status": "rolled_back", "active": previous}
 
         state = journal.state()
+        required = {state[key] for key in ("active", "previous", "candidate")} - {None}
+        if verified_digests is not None and not required <= verified_digests:
+            raise JournalError("scheduled and rollback releases must both be canonically verified")
         if state["phase"] in ("switched", "rolling_back"):
             return rollback()
         if state["phase"] == "idle" or now < state["not_before"]:

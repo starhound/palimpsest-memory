@@ -165,6 +165,15 @@ with CutoverJournal.open(sys.argv[2]) as journal:
             self.assertEqual(journal.state()["phase"], "rolling_back")
             self.assertEqual(journal.state()["active"], A)
 
+    def test_missing_verified_rollback_runtime_refuses_before_launch(self):
+        with CutoverJournal.create(self.path, A) as journal:
+            journal.schedule(B, not_before=10)
+        with self.assertRaisesRegex(JournalError, "both be canonically verified"):
+            rehearse_cold_start(self.path, now=10, quiesced_source=nullcontext(), verified_digests={B},
+                                probe=lambda *_: self.fail("probe launched without a verified rollback runtime"))
+        with CutoverJournal.open(self.path) as journal:
+            self.assertEqual((journal.state()["active"], journal.state()["phase"]), (A, "scheduled"))
+
 
 if __name__ == "__main__":
     unittest.main()
