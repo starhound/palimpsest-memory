@@ -20,6 +20,25 @@ PALIMPSEST_TOKEN=local-release-check docker compose config --quiet
 PALIMPSEST_TOKEN=local-release-check docker compose build
 ```
 
+## Bumping the version
+
+A release commit must update every place the version is pinned: `pyproject.toml`,
+`compose.yaml`, `integrations/hermes/plugin/plugin.yaml`,
+`integrations/hermes/plugin/dashboard/manifest.json`, and the version strings in
+this file.
+
+`requirements-ci.lock` carries a fingerprint of its inputs and `pyproject.toml`
+is one of them, so a version-only bump makes the hash-locked CI install fail with
+`CI dependency lock is stale`. Refresh the fingerprint and re-check:
+
+```sh
+python3 scripts/check_ci_dependency_lock.py --refresh-header
+python3 scripts/check_ci_dependency_lock.py
+```
+
+If dependency inputs change rather than just the version, regenerate the lock and
+its hashes instead of refreshing the fingerprint.
+
 An authorized version-tag push starts the tagged workflow; it is not itself
 authorization to publish a GitHub Release or change repository visibility. The
 workflow checks the tagged revision, runs the full venv test suite,
