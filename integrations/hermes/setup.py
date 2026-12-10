@@ -59,14 +59,17 @@ if sys.argv[3] == 'verify':
         assert provider.is_available() or 'authority' in provider.unavailable_reason().lower()
         names = {item.get('name') for item in provider.get_tool_schemas()}
         assert {'memory_health', 'memory_inspect', 'memory_search_hybrid'} <= names
-        optional = {'memory_remember', 'memory_correct', 'memory_forget'} & names
-        assert optional <= names
+        assert not ({'memory_remember', 'memory_correct', 'memory_forget'} & names), \\
+            'provider must not expose authority write tools to the model'
 print(json.dumps({'provider': memory.get('provider'), 'provider_store': memory.get('provider_store'),
                   'manual_approval': memory.get('write_approval'), 'native_store_api': native_store_api,
                   'plugin_provider_api': plugin_provider_api, 'memory': memory}))
 """
 
 RECEIPT = '.palimpsest-ownership.json'
+# The host CLI can serialize behind its own config lock; a 25 s ceiling turned a
+# healthy host into "Hermes rejected setup" on a busy profile.
+_HOST_TIMEOUT = 120
 _BACKUP = '.palimpsest-plugin-backup'
 _PYTHON_CACHE_FILE = re.compile(
     r'(?:__init__|authority_client|hermes_authority_store|capture_redaction|relationship_policy|retrieval)'
@@ -87,7 +90,7 @@ def _host(executable: str, home: Path, *args: str) -> str:
 
 def _run(command: list[str], environment: dict[str, str], cwd: Path) -> str:
     try:
-        result = subprocess.run(command, check=True, capture_output=True, timeout=25,
+        result = subprocess.run(command, check=True, capture_output=True, timeout=_HOST_TIMEOUT,
                                 cwd=cwd, env=environment, text=True)
     except (OSError, subprocess.SubprocessError, UnicodeError):
         raise HermesSetupError('Hermes rejected setup or validation; check the selected profile and host compatibility.') from None
@@ -461,6 +464,11 @@ def install_hermes(*, home: Path, endpoint: str, namespace: str, workspace: str,
                 'write_token_file': str(write_token_file)}
     with _install_lock(home):
         try:
+            # A previous interrupted run leaves its scratch copy behind; the install
+            # lock guarantees no other installer is using these.
+            for stale in home.glob('.palimpsest-setup-*'):
+                if stale.is_dir() and not stale.is_symlink():
+                    shutil.rmtree(stale, ignore_errors=True)
             if plugins.is_symlink():
                 raise HermesSetupError('Refusing to install into a linked Hermes plugin directory.')
             if plugins.exists():
@@ -525,6 +533,11 @@ def install_hermes(*, home: Path, endpoint: str, namespace: str, workspace: str,
                 if backup is not None and backup.is_dir():
                     if retained_backup is not None:
                         os.replace(backup, retained_backup)
+            # The host CLI scaffolds a profile skeleton inside the staged home; the
+            # install lock is still held, so sweeping ours is safe.
+            for stale in home.glob('.palimpsest-setup-*'):
+                if stale.is_dir() and not stale.is_symlink():
+                    shutil.rmtree(stale, ignore_errors=True)
             return target
         except (AuthorityClientError, OSError):
             raise HermesSetupError('Hermes setup could not confirm the authority or complete the profile install.') from None

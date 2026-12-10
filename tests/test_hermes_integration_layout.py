@@ -225,8 +225,8 @@ import json, sys
 from integrations.hermes.authority import PalimpsestProvider
 provider = PalimpsestProvider()
 names = {item['name'] for item in provider.get_tool_schemas()}
-assert {'memory_health', 'memory_inspect', 'memory_search_hybrid',
-        'memory_remember', 'memory_correct', 'memory_forget'} <= names
+assert {'memory_health', 'memory_inspect', 'memory_search_hybrid'} <= names
+assert not ({'memory_remember', 'memory_correct', 'memory_forget'} & names)
 assert 'tools.palimpsest_native_store' not in sys.modules
 print(json.dumps({'tools': sorted(names)}))
 """, os.fspath(HERMES))

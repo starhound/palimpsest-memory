@@ -751,19 +751,40 @@ class PalimpsestProvider(MemoryProvider):
     # -- tools --------------------------------------------------------------
 
     def get_tool_schemas(self) -> list[dict[str, Any]]:
-        """Expose the authority's health, inspection, recall, and write surfaces."""
-        schemas = []
-        for name, description, required in (
-            ("memory_health", "Check the scoped Palimpsest authority health.", []),
-            ("memory_inspect", "Inspect one Palimpsest memory by id.", ["id"]),
-            ("memory_search_hybrid", "Search scoped Palimpsest memory.", ["query"]),
-            ("memory_remember", "Remember a fact in Palimpsest.", ["content"]),
-            ("memory_correct", "Correct a Palimpsest memory by revision.", ["id", "content", "expected_revision"]),
-            ("memory_forget", "Forget a Palimpsest memory by revision.", ["id", "expected_revision"]),
-        ):
-            schemas.append({"name": name, "description": description,
-                            "parameters": {"type": "object", "properties": {},
-                                           "required": required, "additionalProperties": True}})
+        """Expose the authority's read-only health, inspection and recall surfaces."""
+        schemas = [
+            {
+                "name": "memory_health",
+                "description": "Check the scoped Palimpsest authority health.",
+                "parameters": {"type": "object", "properties": {}, "required": [],
+                               "additionalProperties": False},
+            },
+            {
+                "name": "memory_inspect",
+                "description": "Inspect one Palimpsest memory by id.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {"id": {"type": "string", "description": "Memory id.", "minLength": 1}},
+                    "required": ["id"],
+                    "additionalProperties": False,
+                },
+            },
+            {
+                "name": "memory_search_hybrid",
+                "description": ("Search scoped Palimpsest memory (vector, lexical, BSC and entity "
+                                "channels). Read-only."),
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "query": {"type": "string", "description": "What to recall.", "minLength": 1},
+                        "limit": {"type": "integer", "minimum": 1, "maximum": MAX_RECALL_ROWS,
+                                  "default": RECALL_LIMIT},
+                    },
+                    "required": ["query"],
+                    "additionalProperties": False,
+                },
+            },
+        ]
         schemas.append({
             "name": RECALL_TOOL,
             "description": (
@@ -784,8 +805,7 @@ class PalimpsestProvider(MemoryProvider):
         return schemas
 
     def handle_tool_call(self, tool_name: str, args: dict[str, Any], **kwargs) -> str:
-        authority_tools = {"memory_health", "memory_inspect", "memory_search_hybrid",
-                           "memory_remember", "memory_correct", "memory_forget"}
+        authority_tools = {"memory_health", "memory_inspect", "memory_search_hybrid"}
         if tool_name in authority_tools:
             with self._capture_lock:
                 generation = self._capture_generation
