@@ -78,9 +78,13 @@ class ClaudePluginBuildTests(unittest.TestCase):
 
 
 class ProposalTests(Scratch):
+    @staticmethod
+    def published_in(remote):
+        return lambda repo, tag, sha: publish.verify_published(repo, tag, sha, str(remote))
+
     def propose(self, repo, tag, name="out", **kwargs):
         kwargs.setdefault("require_reachable_from", "main")
-        kwargs.setdefault("published_remote", str(repo))
+        kwargs.setdefault("publication_check", self.published_in(repo))
         return publish.propose(repo, tag, self.tmp / name, **kwargs)
 
     def test_proposal_pins_the_tagged_commit_and_claims_no_delivery(self):
@@ -170,7 +174,7 @@ class ProposalTests(Scratch):
         empty = self.tmp / "canonical.git"
         fx.git(self.tmp, "init", "--bare", "-q", str(empty))
         with self.assertRaisesRegex(publish.ReleaseError, "not published"):
-            self.propose(repo, "v0.17.0", "unpub", published_remote=str(empty))
+            self.propose(repo, "v0.17.0", "unpub", publication_check=self.published_in(empty))
         self.assertFalse((self.tmp / "unpub").exists())
 
     def test_tag_published_at_a_different_commit_is_refused(self):
@@ -181,22 +185,46 @@ class ProposalTests(Scratch):
         fx.git(other_repo, "commit", "--allow-empty", "-q", "-m", "diverge")
         fx.git(other_repo, "tag", "-f", "v0.17.0")
         with self.assertRaisesRegex(publish.ReleaseError, "refusing"):
-            self.propose(repo, "v0.17.0", "moved2", published_remote=str(other_repo))
+            self.propose(repo, "v0.17.0", "moved2", publication_check=self.published_in(other_repo))
         self.assertFalse((self.tmp / "moved2").exists())
 
     def test_unreachable_remote_refuses_instead_of_assuming(self):
         repo = fx.init_repo(self.tmp)
         with self.assertRaisesRegex(publish.ReleaseError, "cannot verify"):
-            self.propose(repo, "v0.17.0", "nr", published_remote=str(self.tmp / "missing.git"))
+            self.propose(repo, "v0.17.0", "nr", publication_check=self.published_in(self.tmp / "missing.git"))
 
     def test_local_candidate_is_explicit_unpublished_and_has_no_marketplace(self):
         repo = fx.init_repo(self.tmp)
-        manifest = self.propose(repo, "v0.17.0", "cand", published_remote="/nonexistent", local_candidate=True)
+        manifest = self.propose(repo, "v0.17.0", "cand", local_candidate=True)
         self.assertIs(manifest["published"], False)
         self.assertIs(manifest["users_received"], False)
         with self.assertRaisesRegex(publish.ReleaseError, "publication path"):
             self.propose(repo, "v0.17.0", "cand2", local_candidate=True,
                          marketplace_file=repo / ".claude-plugin/marketplace.json")
+
+
+    def test_production_gate_requires_a_stable_published_github_release(self):
+        repo = fx.init_repo(self.tmp)
+        original = publish.verify_published
+        publish.verify_published = lambda *a: None  # tag-to-commit is covered above; isolate the release lookup
+        self.addCleanup(setattr, publish, "verify_published", original)
+        sha = publish._git(repo, "rev-parse", "v0.17.0^{commit}")
+        ok = {"tag_name": "v0.17.0", "draft": False, "prerelease": False}
+        publish.verify_release(repo, "v0.17.0", sha, fetch_json=lambda url: ok)
+        self.assertTrue(publish.RELEASE_API.startswith("https://api.github.com/repos/starhound/palimpsest-memory/"))
+        for bad, message in (
+            (None, "cannot verify a published GitHub release"),
+            ({"tag_name": "v9.9.9", "draft": False, "prerelease": False}, "reports tag"),
+            ({"tag_name": "v0.17.0", "draft": True, "prerelease": False}, "draft or prerelease"),
+            ({"tag_name": "v0.17.0", "draft": False, "prerelease": True}, "draft or prerelease"),
+        ):
+            with self.assertRaisesRegex(publish.ReleaseError, message):
+                publish.verify_release(repo, "v0.17.0", sha, fetch_json=lambda url, bad=bad: bad)
+
+    def test_cli_cannot_point_production_at_another_remote(self):
+        with self.assertRaises(SystemExit) as raised:
+            publish.main(["propose", "--tag", "v0.17.0", "--output", str(self.tmp / "o"), "--remote", str(self.tmp)])
+        self.assertEqual(raised.exception.code, 2)
 
     def test_stray_manifest_name_does_not_make_a_directory_deletable(self):
         repo = fx.init_repo(self.tmp)
@@ -278,7 +306,7 @@ class StatusTests(Scratch):
     def test_status_separates_listing_from_user_receipt(self):
         repo = fx.init_repo(self.tmp)
         manifest = publish.propose(repo, "v0.17.0", self.tmp / "o", require_reachable_from="main",
-                                   published_remote=str(repo))
+                                   publication_check=ProposalTests.published_in(repo))
         sha = manifest["sha"]
 
         def reader(catalog, market):
@@ -332,7 +360,8 @@ class ClaudeCodeHostTests(Scratch):
         url = "file://" + str(repo)
         market = repo / ".claude-plugin/marketplace.json"
         publish.propose(repo, "v0.17.0", self.tmp / "p1", marketplace_file=market,
-                        require_reachable_from="main", clone_url=url, published_remote=str(repo))
+                        require_reachable_from="main", clone_url=url,
+                        publication_check=ProposalTests.published_in(repo))
         fx.git(repo, "add", "-A")
         fx.git(repo, "commit", "-q", "-m", "marketplace 0.17.0")
         config.install(self.config / ".claude.json", db=self.tmp / "memory.sqlite3",
@@ -361,7 +390,8 @@ class ClaudeCodeHostTests(Scratch):
 
         sha2 = fx.release(repo, "0.17.1")
         publish.propose(repo, "v0.17.1", self.tmp / "p2", marketplace_file=market,
-                        require_reachable_from="main", clone_url=url, published_remote=str(repo))
+                        require_reachable_from="main", clone_url=url,
+                        publication_check=ProposalTests.published_in(repo))
         fx.git(repo, "add", "-A")
         fx.git(repo, "commit", "-q", "-m", "marketplace 0.17.1")
         for command in (("plugin", "marketplace", "update", "palimpsest"),

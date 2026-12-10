@@ -286,6 +286,21 @@ def verify_published(repo: Path, tag: str, sha: str, remote: str) -> None:
         raise ReleaseError(f"tag {tag} is {sha[:12]} locally but {published[:12]} at {remote}; refusing")
 
 
+RELEASE_API = "https://api.github.com/repos/starhound/palimpsest-memory/releases/tags/"
+
+
+def verify_release(repo: Path, tag: str, sha: str, *, fetch_json=None) -> None:
+    """Production gate: the canonical repository publishes *tag* at *sha* as a stable GitHub release."""
+    verify_published(repo, tag, sha, CLONE_URL)
+    release = (fetch_json or _fetch_json)(RELEASE_API + tag)
+    if not isinstance(release, dict):
+        raise ReleaseError(f"cannot verify a published GitHub release for {tag}")
+    if release.get("tag_name") != tag:
+        raise ReleaseError(f"GitHub release for {tag} reports tag {release.get('tag_name')!r}")
+    if release.get("draft") or release.get("prerelease"):
+        raise ReleaseError(f"GitHub release {tag} is a draft or prerelease; only stable published releases are proposed")
+
+
 def check_output(output: Path) -> None:
     """Accept only a missing, empty or previously generated output directory."""
     if not output.exists() and not output.is_symlink():
@@ -337,8 +352,8 @@ def propose(
     marketplace_file: Path | None = None,
     require_reachable_from: str | None = "origin/main",
     clone_url: str = CLONE_URL,
-    published_remote: str = CLONE_URL,
     local_candidate: bool = False,
+    publication_check=None,
 ) -> dict:
     """Verify *tag* and write proposals under *output*. Returns the manifest."""
     sha = resolve_release(repo, tag, require_reachable_from)
@@ -346,7 +361,9 @@ def propose(
         if marketplace_file is not None:
             raise ReleaseError("--local-candidate cannot write a marketplace file; it is outside the publication path")
     else:
-        verify_published(repo, tag, sha, published_remote)
+        # Production proposals are tied to the canonical GitHub release. The
+        # injectable check exists for hermetic tests only; the CLI cannot reach it.
+        (publication_check or verify_release)(repo, tag, sha)
     version = tag[1:]
     marker = output / "client-updates.json"
     check_output(output)
@@ -504,11 +521,10 @@ def main(argv: list[str] | None = None) -> int:
         help="also write this marketplace file (for a reviewed pull request)",
     )
     one.add_argument("--reachable-from", default="origin/main")
-    one.add_argument("--remote", default=CLONE_URL, help="canonical remote that must publish the tag")
     one.add_argument(
         "--local-candidate",
         action="store_true",
-        help="allow an unpublished tag; the output is marked unpublished and no marketplace file is written",
+        help="allow a tag the canonical GitHub release does not publish; the output is marked unpublished and no marketplace file is written",
     )
     two = sub.add_parser("status", help="report public progress of a proposal")
     two.add_argument("--proposal", type=Path, required=True)
@@ -521,7 +537,6 @@ def main(argv: list[str] | None = None) -> int:
                 args.output,
                 marketplace_file=args.marketplace_file,
                 require_reachable_from=args.reachable_from,
-                published_remote=args.remote,
                 local_candidate=args.local_candidate,
             )
             print(json.dumps({k: manifest[k] for k in ("version", "tag", "sha", "users_received")}))
