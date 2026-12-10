@@ -1,6 +1,8 @@
 """Launcher state, static preflight, and repair ordering tests (no network, no live profile)."""
 import json
 import os
+import stat
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -173,6 +175,47 @@ class StateTests(unittest.TestCase):
         self.assertFalse(launcher.lock_is_held(self.path))
         self.assertEqual(sorted(p.name for p in self.path.parent.iterdir()),
                          ['mcp-stdio', 'mcp-stdio.lock'])
+
+
+class StateDirectoryTests(unittest.TestCase):
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name)
+
+    def test_existing_directory_permissions_are_not_changed(self):
+        shared = self.root / 'shared'
+        shared.mkdir()
+        os.chmod(shared, 0o755)
+        launcher.write_state(shared / 'mcp-stdio', {'entry': '/opt/v/bin/python'}, expected_generation=None)
+        self.assertEqual(stat.S_IMODE(shared.stat().st_mode), 0o755)
+
+    def test_created_directories_are_private(self):
+        launcher.write_state(self.root / 'a' / 'b' / 'mcp-stdio',
+                             {'entry': '/opt/v/bin/python'}, expected_generation=None)
+        self.assertEqual(stat.S_IMODE((self.root / 'a').stat().st_mode), 0o700)
+        self.assertEqual(stat.S_IMODE((self.root / 'a' / 'b').stat().st_mode), 0o700)
+
+    def test_world_writable_directory_is_refused(self):
+        world = self.root / 'world'
+        world.mkdir()
+        os.chmod(world, 0o777)
+        with self.assertRaises(launcher.LauncherError) as caught:
+            launcher.write_state(world / 'mcp-stdio', {'entry': '/opt/v/bin/python'}, expected_generation=None)
+        self.assertIn('world-writable', str(caught.exception))
+
+    def test_apostrophe_state_path_gets_an_unquoted_diagnostic(self):
+        state = self.root / "it's a state"
+        launcher.write_state(state, {'entry': '/missing/bin/python'}, expected_generation=None)
+        result = subprocess.run([str(state), '--db', str(self.root / 'x.sqlite3')],
+                                capture_output=True, text=True,
+                                env={'HOME': str(self.root), 'PATH': '/usr/bin:/bin'})
+        lines = [line for line in result.stderr.splitlines() if line.strip()]
+        self.assertEqual(result.returncode, 78)
+        self.assertEqual(result.stdout, '')
+        self.assertEqual(len(lines), 1)
+        self.assertIn('on state file:', lines[0])
+        self.assertNotIn("--state '", lines[0])
 
 
 class RollbackValidationTests(unittest.TestCase):

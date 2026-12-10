@@ -9,7 +9,7 @@ once.
 Import direction is one-way: this module never imports a host adapter or the
 ``palimpsest.client_setup`` facade, so adapters can be imported on their own.
 """
-import json, os, re, shutil, sys, tempfile
+import json, os, re, shutil, stat, sys, tempfile
 from pathlib import Path
 
 BEGIN = '# BEGIN PALIMPSEST MANAGED\n'
@@ -183,8 +183,13 @@ def launcher_text(argv, generation=1):
               f'# schema: {LAUNCHER_SCHEMA}\n# generation: {int(generation)}\n')
     check = (f'target=\'{argv[0]}\'\n'
              f'if [ ! -x "$target" ]; then\n'
-             f'  printf \'%s\\n\' "palimpsest MCP launcher: target $target is missing or '
-             f'not executable; re-run: palimpsest repair --state \'$0\'" >&2\n'
+             f'  case "$0" in\n'
+             f'    *"\'"*) printf \'%s\\n\' "palimpsest MCP launcher: target '
+             f'$target is missing or not executable; re-run \'palimpsest repair\' on state '
+             f'file: $0" >&2 ;;\n'
+             f'    *) printf \'%s\\n\' "palimpsest MCP launcher: target $target is missing '
+             f'or not executable; re-run: palimpsest repair --state \'$0\'" >&2 ;;\n'
+             f'  esac\n'
              f'  exit {LAUNCHER_FAILURE_STATUS}\n'
              f'fi\n')
     return header + check + LAUNCH_EXEC + '\n'
@@ -228,6 +233,32 @@ def read_state(state):
     return raw.decode('utf-8')
 
 
+def _state_directory(directory):
+    """Create the state directory at 0700, or validate an existing one as-is.
+
+    An existing directory is never chmod-ed: the caller may have chosen those
+    permissions, and rewriting them is a surprise side effect of a lock.
+    """
+    if not directory.exists():
+        missing = []
+        current = directory
+        while not current.exists():
+            missing.append(current)
+            current = current.parent
+        for created in reversed(missing):
+            created.mkdir()
+            os.chmod(created, 0o700)
+        return
+    info = directory.stat()
+    if not stat.S_ISDIR(info.st_mode):
+        raise ValueError('launcher state parent is not a directory')
+    if info.st_uid != os.getuid():
+        raise ValueError('launcher state directory is not owned by this user')
+    if info.st_mode & 0o022:
+        raise ValueError('launcher state directory is group- or world-writable; '
+                         'refusing to record a launcher there')
+
+
 def _lock(state, timeout=30.0):
     """Serialize retarget, rollback and probe-compare on one launcher state."""
     import contextlib
@@ -236,8 +267,7 @@ def _lock(state, timeout=30.0):
 
     @contextlib.contextmanager
     def held():
-        state.parent.mkdir(parents=True, exist_ok=True)
-        os.chmod(state.parent, 0o700)
+        _state_directory(state.parent)
         handle = os.open(str(state) + '.lock', os.O_CREAT | os.O_RDWR, 0o600)
         try:
             deadline = time.monotonic() + timeout
