@@ -1,0 +1,1 @@
+{"name": "palimpsest", "label": "Palimpsest", "icon": "Brain", "version": "0.14.8+ui.4", "tab": {"path": "/palimpsest", "position": "after:skills"}, "entry": "dist/library-v4.js", "css": "dist/library-v3.css", "api": "plugin_api.py"}
