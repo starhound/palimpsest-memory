@@ -508,7 +508,8 @@ class RepairTests(SetupCase):
         self.assertEqual(result.stdout, "")
         lines = [line for line in result.stderr.splitlines() if line.strip()]
         self.assertEqual(len(lines), 1, result.stderr)
-        self.assertIn("palimpsest-setup repair", lines[0])
+        self.assertIn(f"palimpsest repair --state '{self.state}'", lines[0])
+        self.assertIn("is missing or not executable", lines[0])
 
     def test_doctor_withholds_candidate_stderr(self):
         runtime_a = runtime(self.root / "runtime-a")

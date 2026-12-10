@@ -183,8 +183,8 @@ def launcher_text(argv, generation=1):
               f'# schema: {LAUNCHER_SCHEMA}\n# generation: {int(generation)}\n')
     check = (f'target=\'{argv[0]}\'\n'
              f'if [ ! -x "$target" ]; then\n'
-             f'  printf \'%s\\n\' "palimpsest MCP launcher: target is missing or not '
-             f'executable; re-run \'palimpsest-setup repair\'" >&2\n'
+             f'  printf \'%s\\n\' "palimpsest MCP launcher: target $target is missing or '
+             f'not executable; re-run: palimpsest repair --state \'$0\'" >&2\n'
              f'  exit {LAUNCHER_FAILURE_STATUS}\n'
              f'fi\n')
     return header + check + LAUNCH_EXEC + '\n'
