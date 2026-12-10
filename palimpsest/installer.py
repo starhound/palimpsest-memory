@@ -170,6 +170,9 @@ def main(argv=None) -> int:
             p.add_argument('--host-command',help='Explicit Hermes or OpenClaw command (defaults to PATH)')
             p.add_argument('--legacy-hermes',action='store_true',help='Copy the old managed provider without activating it')
     p=sub.add_parser('doctor');p.add_argument('--client',choices=['claude','codex','opencode']);p.add_argument('--config',type=Path);p.add_argument('--probe',action='store_true',help='explicitly launch configured MCP command');p.add_argument('--timeout',type=float,default=15)
+    p=sub.add_parser('repair',help='Verify the running venv and re-point the launcher target')
+    p.add_argument('--state',type=Path,help='Absolute launcher state path (default: user launcher state)')
+    p.add_argument('--timeout',type=float,default=5.0)
     p=sub.add_parser('prepare-hermes',help='Prepare an explicitly selected compatible Hermes source checkout')
     p.add_argument('--source',type=Path,required=True)
     p.add_argument('--check',action='store_true',help='Check whether the packaged patch can be applied without changing files')
@@ -184,6 +187,14 @@ def main(argv=None) -> int:
         try:
             out=prepare_hermes(args.source,check=args.check)
         except HermesPatchError as exc:
+            out={'ok':False,'error':str(exc)}
+        print(json.dumps(out,indent=2))
+        return 0 if out['ok'] else 1
+    if args.command=='repair':
+        from .launcher import LauncherError, repair
+        try:
+            out=repair(args.state,args.timeout)
+        except LauncherError as exc:
             out={'ok':False,'error':str(exc)}
         print(json.dumps(out,indent=2))
         return 0 if out['ok'] else 1
