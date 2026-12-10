@@ -78,6 +78,9 @@ _PYTHON_CACHE_FILE = re.compile(
 _RECEIPT_OWNER = 'palimpsest'
 _RECEIPT_ADAPTER = 'hermes'
 _SAFE_NAME = re.compile(r'^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$')
+# Legacy (pre-receipt) install manifests, see _legacy_owned().
+_LEGACY_MANIFEST = re.compile(rb'^name:[ \t]*["\']?palimpsest["\']?[ \t]*$', re.M)
+_LEGACY_VERSION = re.compile(rb'^version:[ \t]*["\']?([0-9A-Za-z._-]{1,32})["\']?[ \t]*$', re.M)
 _DIGEST = re.compile(r'^[0-9a-f]{64}$')
 
 
@@ -336,7 +339,32 @@ def _managed_entries(target: Path) -> tuple[dict[str, bytes], dict] | None:
     return content, receipt
 
 
-def _classify(target: Path, files: dict[str, bytes]) -> str:
+def _legacy_owned(target: Path, home: Path | None) -> dict | None:
+    """A pre-receipt (0.14.x) managed install: legacy marker + our own manifest.
+
+    Those releases wrote ``plugins/palimpsest`` through the legacy host path and
+    left no ownership receipt, so the receipt check alone would call the
+    provider's own directory foreign and refuse every upgrade. The native marker
+    is only written by that installer, so requiring it keeps a foreign plugin
+    that merely borrows the name unowned.
+    """
+    if home is None or not (home / 'palimpsest-native.enabled').exists():
+        return None
+    manifest = target / 'plugin.yaml'
+    if target.is_symlink() or not manifest.is_file() or manifest.is_symlink():
+        return None
+    try:
+        data = manifest.read_bytes()
+    except OSError:
+        return None
+    if not _LEGACY_MANIFEST.search(data):
+        return None
+    match = _LEGACY_VERSION.search(data)
+    version = match.group(1).decode('ascii', 'replace') if match else 'legacy'
+    return {'version': version, 'files': {}}
+
+
+def _classify(target: Path, files: dict[str, bytes], home: Path | None = None) -> str:
     """``missing``, ``current`` (exact new payload), ``managed`` (owned older install), or ``unowned``."""
     if not target.exists() and not target.is_symlink():
         return 'missing'
@@ -346,7 +374,8 @@ def _classify(target: Path, files: dict[str, bytes]) -> str:
     content = {name: data for name, data in entries.items() if name != RECEIPT}
     if set(content) == set(files) and all(content[name] == files[name] for name in files):
         return 'current'
-    return 'managed' if _managed_entries(target) is not None else 'unowned'
+    owned = _managed_entries(target) is not None or _legacy_owned(target, home) is not None
+    return 'managed' if owned else 'unowned'
 
 
 def _receipt_matches(target: Path, receipt: bytes) -> bool:
@@ -476,10 +505,10 @@ def install_hermes(*, home: Path, endpoint: str, namespace: str, workspace: str,
             build_version = _build_version()
             files = _payload(assets, settings, build_version)
             receipt = _ownership_receipt(files, build_version)
-            if _classify(target, files) == 'unowned':
+            if _classify(target, files, home) == 'unowned':
                 raise HermesSetupError('Refusing to replace an existing Hermes plugin that Palimpsest does not own.')
             _recover_backup(home, target)
-            state = _classify(target, files)
+            state = _classify(target, files, home)
             if state == 'unowned':
                 raise HermesSetupError('Refusing to replace an existing Hermes plugin that Palimpsest does not own.')
             info = _probe(executable, home, 'preflight')
@@ -504,6 +533,9 @@ def install_hermes(*, home: Path, endpoint: str, namespace: str, workspace: str,
                 retained_backup: Path | None = None
                 if needs_write:
                     current_owned = _managed_entries(target) if target.exists() else None
+                    if current_owned is None and target.exists():
+                        legacy = _legacy_owned(target, home)
+                        current_owned = (None, legacy) if legacy is not None else None
                     if current_owned is not None:
                         retained_backup = home / f"{_BACKUP}-{current_owned[1]['version']}"
                         if retained_backup.exists() or retained_backup.is_symlink():
@@ -516,7 +548,7 @@ def install_hermes(*, home: Path, endpoint: str, namespace: str, workspace: str,
                     finally:
                         if staged.exists():
                             shutil.rmtree(staged, ignore_errors=True)
-                if needs_write and not (_classify(target, files) == 'current'
+                if needs_write and not (_classify(target, files, home) == 'current'
                                         and _receipt_matches(target, receipt)):
                     _rollback_plugin(home, target, backup)
                     raise HermesSetupError('The staged Hermes plugin did not read back as installed; nothing was activated.')
