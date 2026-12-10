@@ -510,6 +510,7 @@ class ProviderLoadTests(HermesAuthorityTests):
         self.assertIsNone(settings.write_token)
 
     def test_partial_environment_configuration_names_missing_variable_without_token(self):
+        (self.home / "plugins" / "palimpsest" / "authority.json").unlink()
         env = {"PALIMPSEST_AUTHORITY_ENDPOINT": self.endpoint,
                "PALIMPSEST_AUTHORITY_NAMESPACE": "env-namespace",
                "PALIMPSEST_READ_TOKEN": "SENSITIVE_ENV_TOKEN_VALUE"}
@@ -520,6 +521,7 @@ class ProviderLoadTests(HermesAuthorityTests):
         self.assertNotIn("SENSITIVE_ENV_TOKEN_VALUE", str(caught.exception))
 
     def test_environment_authority_rejects_non_loopback_and_never_echoes_token(self):
+        (self.home / "plugins" / "palimpsest" / "authority.json").unlink()
         env = {"PALIMPSEST_AUTHORITY_ENDPOINT": "https://example.com/mcp",
                "PALIMPSEST_AUTHORITY_NAMESPACE": "env-namespace",
                "PALIMPSEST_AUTHORITY_WORKSPACE": "env-workspace",
@@ -537,7 +539,7 @@ class ProviderLoadTests(HermesAuthorityTests):
                "PALIMPSEST_AUTHORITY_WORKSPACE": WORKSPACE,
                "PALIMPSEST_READ_TOKEN": READ_TOKEN,
                "PALIMPSEST_WRITE_TOKEN": WRITE_TOKEN}
-        with mock.patch.dict(os.environ, env, clear=True):
+        with mock.patch.dict(os.environ, {**env, "HERMES_HOME": str(self.home)}, clear=True):
             provider = self.provider()
             self.assertTrue(provider.is_available())
             provider.initialize("session-env", hermes_home=str(self.home), platform="test")

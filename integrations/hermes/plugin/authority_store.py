@@ -248,12 +248,16 @@ def _environment_settings(home: Path) -> Optional[AuthoritySettings]:
     except (ImportError, AttributeError):
         values = {field: os.environ.get(name) for field, name in names.items()}
     else:
+        # The host's scoped lookup first; a variable the scope does not carry is
+        # read from this process's environment, which is where Hermes puts the
+        # active agent's secrets. Only this provider's own names are consulted.
         values = {}
         for field, name in names.items():
             try:
-                values[field] = get_secret(name)
+                value = get_secret(name)
             except Exception:
-                values[field] = None
+                value = None
+            values[field] = value if value else os.environ.get(name)
 
     configured = any(value is not None for value in values.values())
     if not configured:

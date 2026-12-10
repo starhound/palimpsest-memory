@@ -226,10 +226,12 @@ with tempfile.TemporaryDirectory(prefix='env-authority-') as tmp:
         'PALIMPSEST_WRITE_TOKEN': None,
     }.get(name)
     sys.modules['agent.secret_scope'] = secret_scope
-    os.environ.update({'PALIMPSEST_AUTHORITY_ENDPOINT': 'https://example.com/mcp',
-                       'PALIMPSEST_AUTHORITY_NAMESPACE': 'wrong',
-                       'PALIMPSEST_AUTHORITY_WORKSPACE': 'wrong',
-                       'PALIMPSEST_READ_TOKEN': 'x' * 40})
+    # The scope wins per variable; an unset scope entry falls back to this
+    # process's environment, so clear the environment while the stub is active.
+    for name in ('PALIMPSEST_AUTHORITY_ENDPOINT', 'PALIMPSEST_AUTHORITY_NAMESPACE',
+                 'PALIMPSEST_AUTHORITY_WORKSPACE', 'PALIMPSEST_READ_TOKEN',
+                 'PALIMPSEST_WRITE_TOKEN'):
+        os.environ.pop(name, None)
     secret_settings = load_authority_settings(home)
     assert secret_settings.namespace == 'secret-space'
     assert secret_settings.read_token == 's' * 40 and secret_settings.write_token is None
