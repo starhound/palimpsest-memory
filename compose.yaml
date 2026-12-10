@@ -8,7 +8,7 @@ services:
         PALIMPSEST_PACKAGE_VERSION: "${PALIMPSEST_PACKAGE_VERSION:-unknown}"
         PALIMPSEST_SCHEMA_FINGERPRINT: "${PALIMPSEST_SCHEMA_FINGERPRINT:-unknown}"
         PALIMPSEST_SURFACE_FINGERPRINT: "${PALIMPSEST_SURFACE_FINGERPRINT:-unknown}"
-    image: palimpsest-memory:0.17.0
+    image: palimpsest-memory:0.17.2
     restart: unless-stopped
     init: true
     extra_hosts:
