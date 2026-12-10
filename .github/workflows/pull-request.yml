@@ -16,7 +16,9 @@ env:
 jobs:
   opensearch-authority-live:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # 675 authority tests plus the benchmark comparison exceed 15 minutes on a
+    # cold runner; the previous budget canceled the job after every test passed.
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
         with:
