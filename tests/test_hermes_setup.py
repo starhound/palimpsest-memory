@@ -234,6 +234,34 @@ class HermesSetupTests(unittest.TestCase):
             self.assertFalse(calls)
         self.assertEqual((self.target / '__init__.py').read_text(), '# someone else\n')
 
+    def test_legacy_marker_install_upgrades_and_retains_the_backup(self):
+        (self.home / 'palimpsest-native.enabled').write_text('')
+        (self.home / 'plugins').mkdir(mode=0o755)
+        self.target.mkdir(mode=0o700)
+        (self.target / 'plugin.yaml').write_text('name: palimpsest\nversion: 0.14.8\ndescription: legacy\n')
+        (self.target / '__init__.py').write_text('# legacy managed provider\n')
+        with authority_fixture() as (url, _):
+            self.assertEqual(self.install(url, version='2.0.0'), self.target)
+        self.assertEqual(self.receipt()['version'], '2.0.0')
+        retained = self.home / '.palimpsest-plugin-backup-0.14.8'
+        self.assertTrue((retained / '__init__.py').is_file())
+        self.assertEqual((retained / '__init__.py').read_text(), '# legacy managed provider\n')
+
+    def test_extension_directories_survive_upgrades(self):
+        with authority_fixture() as (url, _):
+            self.install(url, version='1.0.0')
+            panel = self.target / 'dashboard'
+            panel.mkdir()
+            (panel / 'manifest.json').write_text('{"panel": "memory"}')
+            (self.files / 'hermes_authority.py').write_text('# upgraded authority\n')
+            self.assertEqual(self.install(url, version='2.0.0'), self.target)
+            self.assertEqual((self.target / 'dashboard' / 'manifest.json').read_text(),
+                             '{"panel": "memory"}')
+            (self.files / 'hermes_authority.py').write_text('# upgraded twice\n')
+            self.assertEqual(self.install(url, version='3.0.0'), self.target)
+            self.assertEqual((self.target / 'dashboard' / 'manifest.json').read_text(),
+                             '{"panel": "memory"}')
+
     def test_modified_managed_plugin_is_never_replaced(self):
         with authority_fixture() as (url, _):
             self.install(url, version='1.0.0')

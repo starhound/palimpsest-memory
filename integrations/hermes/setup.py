@@ -78,6 +78,9 @@ _PYTHON_CACHE_FILE = re.compile(
 _RECEIPT_OWNER = 'palimpsest'
 _RECEIPT_ADAPTER = 'hermes'
 _SAFE_NAME = re.compile(r'^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$')
+# Legacy (pre-receipt) install manifests, see _legacy_owned().
+_LEGACY_MANIFEST = re.compile(rb'^name:[ \t]*["\']?palimpsest["\']?[ \t]*$', re.M)
+_LEGACY_VERSION = re.compile(rb'^version:[ \t]*["\']?([0-9A-Za-z._-]{1,32})["\']?[ \t]*$', re.M)
 _DIGEST = re.compile(r'^[0-9a-f]{64}$')
 
 
@@ -311,9 +314,19 @@ def _read_directory(target: Path) -> dict[str, bytes] | None:
             return None
         private_parent = not root.st_mode & 0o077
         for entry in target.iterdir():
-            if entry.name == '__pycache__' and _ordinary_bytecode_cache(entry, private_parent=private_parent):
+            if entry.name == '__pycache__':
+                # Only bytecode this payload could have produced is tolerated; an
+                # unknown cache entry is someone else's file, not an extension.
+                if entry.is_dir() and _ordinary_bytecode_cache(entry, private_parent=private_parent):
+                    continue
+                return None
+            if entry.is_symlink():
+                return None
+            # Other directories are host-profile extensions (dashboard panel,
+            # desktop assets); they are carried across swaps, never read as ours.
+            if entry.is_dir():
                 continue
-            if entry.is_symlink() or not entry.is_file() or entry.stat().st_size > 2_097_152:
+            if not entry.is_file() or entry.stat().st_size > 2_097_152:
                 return None
             entries[entry.name] = entry.read_bytes()
     except OSError:
@@ -329,6 +342,8 @@ def _managed_entries(target: Path) -> tuple[dict[str, bytes], dict] | None:
     if receipt is None:
         return None
     content = {name: data for name, data in entries.items() if name != RECEIPT}
+    # Extra files stay a refusal: a stray module beside the payload can shadow an
+    # import. Extra directories are host extensions and never enter ``entries``.
     if set(receipt['files']) != set(content):
         return None
     if not all(receipt['files'][name] == sha256(data).hexdigest() for name, data in content.items()):
@@ -336,22 +351,65 @@ def _managed_entries(target: Path) -> tuple[dict[str, bytes], dict] | None:
     return content, receipt
 
 
-def _classify(target: Path, files: dict[str, bytes]) -> str:
+def _legacy_owned(target: Path, home: Path | None) -> dict | None:
+    """A pre-receipt (0.14.x) managed install: legacy marker + our own manifest.
+
+    Those releases wrote ``plugins/palimpsest`` through the legacy host path and
+    left no ownership receipt, so the receipt check alone would call the
+    provider's own directory foreign and refuse every upgrade. The native marker
+    is only written by that installer, so requiring it keeps a foreign plugin
+    that merely borrows the name unowned.
+    """
+    if home is None or not (home / 'palimpsest-native.enabled').exists():
+        return None
+    manifest = target / 'plugin.yaml'
+    if target.is_symlink() or not manifest.is_file() or manifest.is_symlink():
+        return None
+    try:
+        data = manifest.read_bytes()
+    except OSError:
+        return None
+    if not _LEGACY_MANIFEST.search(data):
+        return None
+    match = _LEGACY_VERSION.search(data)
+    version = match.group(1).decode('ascii', 'replace') if match else 'legacy'
+    return {'version': version, 'files': {}}
+
+
+def _classify(target: Path, files: dict[str, bytes], home: Path | None = None) -> str:
     """``missing``, ``current`` (exact new payload), ``managed`` (owned older install), or ``unowned``."""
     if not target.exists() and not target.is_symlink():
         return 'missing'
     entries = _read_directory(target)
     if entries is None:
-        return 'unowned'
+        return 'managed' if _legacy_owned(target, home) is not None else 'unowned'
     content = {name: data for name, data in entries.items() if name != RECEIPT}
     if set(content) == set(files) and all(content[name] == files[name] for name in files):
         return 'current'
-    return 'managed' if _managed_entries(target) is not None else 'unowned'
+    owned = _managed_entries(target) is not None or _legacy_owned(target, home) is not None
+    return 'managed' if owned else 'unowned'
 
 
 def _receipt_matches(target: Path, receipt: bytes) -> bool:
     entries = _read_directory(target)
     return entries is not None and entries.get(RECEIPT) == receipt
+
+
+def _carry_extensions(target: Path, staged: Path, files: dict[str, bytes], receipt: bytes) -> None:
+    """Copy host-profile extensions (directories beside our payload) into the swap.
+
+    Only entries outside the managed payload and receipt are carried; nothing we
+    own is preserved from the replaced directory.
+    """
+    ours = set(files) | {RECEIPT}
+    for entry in target.iterdir():
+        name = entry.name
+        if name in ours or name == '__pycache__' or entry.is_symlink():
+            continue
+        if entry.is_dir():
+            shutil.copytree(entry, staged / name, symlinks=False, dirs_exist_ok=False)
+        elif entry.is_file():
+            shutil.copy2(entry, staged / name)
 
 
 def _stage_plugin(home: Path, files: dict[str, bytes], receipt: bytes) -> Path:
@@ -476,10 +534,10 @@ def install_hermes(*, home: Path, endpoint: str, namespace: str, workspace: str,
             build_version = _build_version()
             files = _payload(assets, settings, build_version)
             receipt = _ownership_receipt(files, build_version)
-            if _classify(target, files) == 'unowned':
+            if _classify(target, files, home) == 'unowned':
                 raise HermesSetupError('Refusing to replace an existing Hermes plugin that Palimpsest does not own.')
             _recover_backup(home, target)
-            state = _classify(target, files)
+            state = _classify(target, files, home)
             if state == 'unowned':
                 raise HermesSetupError('Refusing to replace an existing Hermes plugin that Palimpsest does not own.')
             info = _probe(executable, home, 'preflight')
@@ -504,6 +562,9 @@ def install_hermes(*, home: Path, endpoint: str, namespace: str, workspace: str,
                 retained_backup: Path | None = None
                 if needs_write:
                     current_owned = _managed_entries(target) if target.exists() else None
+                    if current_owned is None and target.exists():
+                        legacy = _legacy_owned(target, home)
+                        current_owned = (None, legacy) if legacy is not None else None
                     if current_owned is not None:
                         retained_backup = home / f"{_BACKUP}-{current_owned[1]['version']}"
                         if retained_backup.exists() or retained_backup.is_symlink():
@@ -511,12 +572,14 @@ def install_hermes(*, home: Path, endpoint: str, namespace: str, workspace: str,
                     if not plugins.exists():
                         plugins.mkdir(mode=0o700)
                     staged = _stage_plugin(home, files, receipt)
+                    if target.exists():
+                        _carry_extensions(target, staged, files, receipt)
                     try:
                         backup = _exchange(staged, target, home)
                     finally:
                         if staged.exists():
                             shutil.rmtree(staged, ignore_errors=True)
-                if needs_write and not (_classify(target, files) == 'current'
+                if needs_write and not (_classify(target, files, home) == 'current'
                                         and _receipt_matches(target, receipt)):
                     _rollback_plugin(home, target, backup)
                     raise HermesSetupError('The staged Hermes plugin did not read back as installed; nothing was activated.')
