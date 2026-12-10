@@ -49,7 +49,7 @@ finally:
 message = control.recv(4096)
 if not message.startswith(b'S'):
     raise SystemExit(21)
-credential, record_id, content_digest, writable_trial = json.loads(message[1:])
+credential, record_id, content_digest, writable_trial, persistent = json.loads(message[1:])
 sys.path.insert(0, '/release')
 from adapters.global_http import _ShutdownFlag, serve
 
@@ -95,7 +95,23 @@ with serve('/restore/authority.sqlite3', '127.0.0.1', 0, None, shutdown_flag=shu
         verified = (denied == 401 and health == 200 and state.get('engine') == 'Palimpsest'
                     and inspected == 200 and record.get('id') == record_id and isinstance(text, str)
                     and hashlib.sha256(text.encode()).hexdigest() == content_digest)
-        if verified and writable_trial:
+        if verified and persistent:
+            control.sendall(b'H')
+            if control.recv(1) != b'A':
+                raise SystemExit(21)
+            while frame := control.recv(65_537):
+                if len(frame) > 65_536:
+                    raise SystemExit(21)
+                op, args = json.loads(frame)
+                if op not in ('health', 'inspect', 'remember') or not isinstance(args, dict):
+                    raise SystemExit(21)
+                status, reply = request(port, '/v1/dispatch', token=credential,
+                                        args={'operation': op, 'args': args})
+                payload = json.dumps([status, reply]).encode()
+                if len(payload) > 65_536:
+                    raise SystemExit(21)
+                control.sendall(payload)
+        if verified and writable_trial and not persistent:
             sentinel = {'content': 'Disposable managed backend write verification', 'source': 'managed-rehearsal'}
             status, created = request(port, '/v1/dispatch', token=credential,
                                       args={'operation': 'remember', 'args': sentinel})
@@ -122,14 +138,14 @@ _SHA = re.compile(r"[0-9a-f]{64}\Z")
 _ACTOR = SimpleNamespace(agent="managed-release-check", deployment="local", workspace="global")
 
 
-def _verified_payload(credential, record_id, content_sha256, *, writable_trial=False):
+def _verified_payload(credential, record_id, content_sha256, *, writable_trial=False, persistent=False):
     if not isinstance(credential, str) or not _TOKEN.fullmatch(credential):
         raise SupervisorError("release verification requires an existing supported bearer credential")
     if not isinstance(record_id, str) or not 0 < len(record_id) <= 128:
         raise SupervisorError("release verification requires the retained record ID")
     if not isinstance(content_sha256, str) or not _SHA.fullmatch(content_sha256):
         raise SupervisorError("release verification requires the expected record content digest")
-    packet = b"S" + json.dumps([credential, record_id, content_sha256, writable_trial]).encode()
+    packet = b"S" + json.dumps([credential, record_id, content_sha256, writable_trial, persistent]).encode()
     if len(packet) >= 4096:
         raise SupervisorError("release verification evidence is too large")
     return packet
