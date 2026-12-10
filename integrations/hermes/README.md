@@ -37,3 +37,16 @@ Availability checks validate local configuration, not remote health. The provide
 The authority must expose `candidate_capture_automatic` on the installed endpoint. Using the profile's write credential, record an explicit `active` / `durable` policy with no denied categories via `capture_consent_set` (use the version returned by `capture_consent_inspect`). The server checks that credential's actor and the exact current grant version before every enqueue or replay. Another actor's grant, a missing grant, or a changed or revoked grant cannot authorize a new attempt. An enqueue already admitted before a concurrent policy change may finish; consent and queue writes are not atomic. Version `501` is reserved for terminal revocation if a grant reaches version `500`. There is no fallback to manual capture.
 
 On the eligible callback path, `Remember that ` followed by a single line of text proposes only the statement after that prefix. This is not general conversation mining and does not call a model. The queue stores the proposed statement and an opaque turn digest, not the original user message, assistant response, transcript, or tool results. Review remains separate: a pending proposal is not recallable memory. Hermes's own session history is unaffected.
+
+## Catalog updates
+
+Hermes takes catalog plugins at an exact commit a maintainer reviewed, and a listed plugin must not update itself. A release therefore only produces a *proposal*: `python scripts/publish_client_updates.py propose --tag vX.Y.Z --output <dir>` verifies the tag (versions agree and the generated plugin equals its sources) and writes `hermes-catalog/palimpsest.yaml`, the entry for a pull request to `NousResearch/hermes-agent`. The tool opens no pull request.
+
+- **Pending catalog review is not delivery.** Until a maintainer merges the entry and the catalog is republished, no Hermes install can see the new version. After that, the user runs `hermes plugins update palimpsest`.
+- **Unattended updates** are Hermes' own opt-in switch, `hermes plugins auto-update on` (`plugins.auto_apply`, host-wide, off by default). Hermes still refuses a widened pin or new capabilities unattended. Palimpsest never sets it.
+- **Not updated by this path:** installs made with `palimpsest install hermes`, `--legacy-hermes`, a hand copy, or a Git URL / `--ref`. Re-run `palimpsest install hermes` with the same profile and authority options for those.
+- The profile's `authority.json`, token references and `memory.provider` live in the Hermes home and are not part of the catalog payload; an update replaces only the plugin's generated files (verified in an isolated home).
+
+`python scripts/publish_client_updates.py status --proposal <dir>` reads only public state (the published catalog and `main`'s marketplace file) and reports `not_listed`, `listed_other_commit` or `listed_at_release`. It never reports that users received an update, because only a client's own install record can show that.
+
+Tests: `python -m unittest tests.test_client_updates`. Set `PALIMPSEST_CLIENT_UPDATE_HOSTS=1` to also drive the real `claude` and `hermes` executables in disposable config directories.

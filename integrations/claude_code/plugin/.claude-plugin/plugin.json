@@ -1,0 +1,11 @@
+{
+  "name": "palimpsest",
+  "version": "0.17.0",
+  "description": "Usage guidance for the Palimpsest memory tools that `palimpsest install claude` configures. Declares no server.",
+  "author": {
+    "name": "Wesley Reid"
+  },
+  "homepage": "https://github.com/starhound/palimpsest-memory",
+  "repository": "https://github.com/starhound/palimpsest-memory",
+  "license": "MIT"
+}
