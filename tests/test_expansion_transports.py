@@ -124,7 +124,8 @@ class ExpansionTransportTests(unittest.TestCase):
             for field in ('expansion_policy', 'as_of', 'prefetch'):
                 self.assertIn(field, tool['parameters']['properties'])
             self.assertFalse(tool['annotations']['readOnlyHint'])
-            args = dict(self.args(operation), as_of='2001-01-01T00:00:00Z', prefetch=True,
+            selector = '2001-01-01T00:00:00Z'
+            args = dict(self.args(operation), as_of='2000-12-31T19:00:00-05:00', prefetch=True,
                         negative=['replication'])
             wire = provider.handle_tool_call(name, args)
             response = json.loads(wire)
@@ -147,11 +148,12 @@ class ExpansionTransportTests(unittest.TestCase):
                 events = [dict(r) for r in db.execute('SELECT * FROM attribution_events')]
             self.assertEqual(len(events), 1)
             # The wire response echoes the query; the persisted row never does.
-            assert_v2_attribution_event(self, events[0], QUERY, fact['id'], 'supplied', self.principal)
+            assert_v2_attribution_event(self, events[0], QUERY, fact['id'], 'supplied', self.principal, as_of=selector)
             self.assertNotIn(QUERY, json.dumps(events))
             if operation == 'retrieval_attribution':
                 self.assertEqual(row['attribution']['id'], events[0]['id'])
-            replay = json.loads(provider.handle_tool_call(name, args))
+                self.assertEqual(row['attribution']['as_of'], selector)
+            replay = json.loads(provider.handle_tool_call(name, dict(args, as_of=selector)))
             self.assertEqual([r['id'] for r in replay[key]], [fact['id']])
             with self.store._connection() as db:
                 self.assertEqual([dict(r) for r in db.execute('SELECT * FROM attribution_events')], events)

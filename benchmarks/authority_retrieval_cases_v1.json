@@ -1,0 +1,36 @@
+{
+  "version": "authority-retrieval-cases-v1",
+  "description": "Hand-labelled fictional maintenance notes. Relevance means that the record supports the specific requested claim, not just its subject. Before/after labels were authored independently of retrieval output.",
+  "documents": {
+    "lumen-calibration": "Lumen Kelpie calibration uses the amethyst gauge.",
+    "lumen-shipping": "Lumen Kelpie shipping uses the cardboard case.",
+    "fern-north": "Fern Lantern checkpoint north is checked with a copper ruler.",
+    "fern-south": "Fern Lantern checkpoint south is checked with a silver ruler.",
+    "rivet-old": "Rivet Heron mooring override was vermilion latch.",
+    "rivet-current": "Rivet Heron mooring override is cerulean clamp.",
+    "pollen-withdrawn": "Pollen Comet spin interlock uses a jasper pawl.",
+    "pollen-active": "Pollen Comet cleaning schedule is every ninth cycle.",
+    "glimmer-source": "Glimmer Wren pressure worksheet specifies an agate shim."
+  },
+  "seed": ["lumen-calibration", "lumen-shipping", "fern-north", "fern-south", "rivet-old", "pollen-withdrawn", "pollen-active"],
+  "correction": ["rivet-old", "rivet-current"],
+  "withdrawal": "pollen-withdrawn",
+  "after_forbidden": ["rivet-old", "pollen-withdrawn"],
+  "source_drift": {"document": "glimmer-source", "changed_source": "Glimmer Wren pressure worksheet revokes the agate shim without naming a replacement."},
+  "cases": [
+    {"id": "before-correction", "phase": "before", "kind": "positive", "query": "Rivet Heron mooring override vermilion latch", "relevant": ["rivet-old"], "forbidden": []},
+    {"id": "before-withdrawal", "phase": "before", "kind": "positive", "query": "Pollen Comet spin interlock jasper pawl", "relevant": ["pollen-withdrawn"], "forbidden": []},
+    {"id": "calibration-control", "phase": "after", "kind": "positive", "query": "Lumen Kelpie calibration gauge", "relevant": ["lumen-calibration"], "forbidden": []},
+    {"id": "shipping-control", "phase": "after", "kind": "positive", "query": "Cardboard case for Lumen Kelpie shipping", "relevant": ["lumen-shipping"], "forbidden": []},
+    {"id": "multiple-relevant", "phase": "after", "kind": "positive", "query": "Fern Lantern checkpoint ruler", "relevant": ["fern-north", "fern-south"], "forbidden": []},
+    {"id": "corrected-control", "phase": "after", "kind": "positive", "query": "Rivet Heron mooring override", "relevant": ["rivet-current"], "forbidden": ["rivet-old"]},
+    {"id": "neighbor-control", "phase": "after", "kind": "positive", "query": "Pollen Comet cleaning schedule", "relevant": ["pollen-active"], "forbidden": ["pollen-withdrawn"]},
+    {"id": "missing-entity", "phase": "after", "kind": "no_answer", "query": "Obsidian Jackdaw refraction anemometer", "relevant": [], "forbidden": []},
+    {"id": "missing-attribute", "phase": "after", "kind": "no_answer", "query": "Lumen Kelpie calibration gauge serial number", "relevant": [], "forbidden": []},
+    {"id": "missing-relationship", "phase": "after", "kind": "no_answer", "query": "Fern Lantern checkpoint west ruler", "relevant": [], "forbidden": []},
+    {"id": "superseded-only", "phase": "after", "kind": "stale_negative", "query": "Rivet Heron mooring override vermilion latch", "relevant": [], "forbidden": ["rivet-old"]},
+    {"id": "withdrawn-only", "phase": "after", "kind": "stale_negative", "query": "Pollen Comet spin interlock jasper pawl", "relevant": [], "forbidden": ["pollen-withdrawn"]},
+    {"id": "source-before", "phase": "source_before", "kind": "positive", "query": "Glimmer Wren pressure worksheet agate shim", "relevant": ["glimmer-source"], "forbidden": []},
+    {"id": "source-changed", "phase": "source_after", "kind": "stale_negative", "query": "Glimmer Wren pressure worksheet agate shim", "relevant": [], "forbidden": ["glimmer-source"]}
+  ]
+}

@@ -29,16 +29,15 @@ fixtures, not any live vendor deployment.
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import math
-import hashlib
 import ssl
 from http.client import HTTPException
+from typing import Any, NamedTuple
 from urllib.error import HTTPError
-from urllib.parse import quote
-from urllib.request import Request
-from urllib.request import HTTPSHandler, ProxyHandler, build_opener
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
+from urllib.request import HTTPSHandler, ProxyHandler, Request, build_opener
 
 from .vector_adapters import _endpoint, _NoRedirect, urlopen
 from .vector_identity import unit_vector, validate_record
@@ -116,6 +115,27 @@ def _canonical_field_mapping(mapping):
     return mapping
 
 
+class _JSONResponse(NamedTuple):
+    status: int | None
+    body: Any
+
+
+def _unique_json_object(pairs):
+    body = dict(pairs)
+    if len(body) != len(pairs):
+        raise ValueError('duplicate vector response field')
+    return body
+
+
+def _decode_response(raw, *, with_status):
+    try:
+        # Status-aware callers use exact body evidence; do not collapse
+        # contradictory fields before they can validate that evidence.
+        return json.loads(raw, object_pairs_hook=_unique_json_object if with_status else None)
+    except ValueError:
+        raise ValueError('malformed vector response') from None
+
+
 class WriteConflict(RuntimeError):
     """OpenSearch refused an atomic create or compare-and-swap."""
 
@@ -170,8 +190,8 @@ class _NativeSearchVectorStore:
                                            HTTPSHandler(context=context)).open
 
     def _request(self, method, path, body=None, *, allow_not_found=False, root=False,
-                 allow_conflict=False, allow_already_exists=False):
-        """One bounded JSON request; error paths never leak key, URL, or body."""
+                 allow_conflict=False, allow_already_exists=False, with_status=False):
+        """One bounded JSON request; optionally return transport status with the body."""
         data = None if body is None else json.dumps(body).encode()
         if data is not None and len(data) > MAX_REQUEST_BYTES:
             raise ValueError('vector request exceeded byte limit')
@@ -182,6 +202,7 @@ class _NativeSearchVectorStore:
                           headers=headers, method=method)
         try:
             with (self._tls_opener or urlopen)(request, timeout=self.timeout) as response:
+                status = response.status if with_status else None
                 raw = response.read(MAX_RESPONSE_BYTES + 1)
         except HTTPError as exc:
             status = exc.code
@@ -196,28 +217,20 @@ class _NativeSearchVectorStore:
                     raw = b''
             exc.close()
             if len(raw) > MAX_RESPONSE_BYTES:
-                raise ValueError('vector response exceeded byte limit')
+                raise ValueError('vector response exceeded byte limit') from None
             if raw:
-                try:
-                    payload = json.loads(raw)
-                except ValueError:
-                    raise ValueError('malformed vector response') from None
-                if status == 404:
-                    return payload
+                payload = _decode_response(raw, with_status=with_status)
                 error = payload.get('error') if isinstance(payload, dict) else None
-                if isinstance(error, dict) and error.get('type') == 'resource_already_exists_exception':
-                    return payload
+                if status == 404 or (isinstance(error, dict)
+                                     and error.get('type') == 'resource_already_exists_exception'):
+                    return _JSONResponse(status, payload) if with_status else payload
             raise RuntimeError(f'{self.backend} vector request failed') from None
         except (OSError, ValueError, HTTPException):
             raise RuntimeError(f'{self.backend} vector request failed') from None
         if len(raw) > MAX_RESPONSE_BYTES:
             raise ValueError('vector response exceeded byte limit')
-        if not raw:
-            return None
-        try:
-            return json.loads(raw)
-        except ValueError:
-            raise ValueError('malformed vector response') from None
+        payload = _decode_response(raw, with_status=with_status) if raw else None
+        return _JSONResponse(status, payload) if with_status else payload
 
     def inspect(self):
         """Read-only readiness check; never initializes or changes an index."""

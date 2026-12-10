@@ -14,6 +14,225 @@ env:
   PALIMPSEST_HERMES_SOURCE: ${{ github.workspace }}/.ci-hermes-source
 
 jobs:
+  opensearch-authority-live:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        with:
+          python-version: '3.14'
+      - name: Install locked MCP and signed audit test prerequisites
+        run: python scripts/install_ci_dependencies.py --extras mcp,audit
+      - name: Exercise the authority against disposable OpenSearch 3.9.0
+        env:
+          PALIMPSEST_TEST_OPENSEARCH_PORT: '19273'
+          PALIMPSEST_REQUIRE_LIVE_OPENSEARCH: '1'
+          PALIMPSEST_TEST_NATIVE_SERVICE_LIVE: '1'
+          PALIMPSEST_REQUIRE_ISOLATED_RESTORE: '1'
+          PALIMPSEST_TEST_OPENSEARCH_CROSS_CLUSTER: '1'
+          PALIMPSEST_TEST_OPENSEARCH_RESTORE_HOST: '127.0.0.2'
+          OPENSEARCH_JAVA_OPTS: '-Xms512m -Xmx512m'
+        run: |
+          set -euo pipefail
+          runtime="$(mktemp -d "$RUNNER_TEMP/palimpsest-opensearch.XXXXXX")"
+          archive=opensearch-3.9.0-linux-x64.tar.gz
+          checksum=a70e52a93ad66d9497dd734f5cc48eb4a8a8c4a92c47491a7ad0f1a898383d11c2948d4ba4159b2361d961bf221efa0fd02084e6389532df960b1ebe0c0a2099
+          curl --fail --location --retry 2 --max-time 360 \
+            "https://artifacts.opensearch.org/releases/bundle/opensearch/3.9.0/$archive" \
+            --output "$runtime/$archive"
+          printf '%s  %s\n' "$checksum" "$runtime/$archive" | sha512sum --check
+          tar -xzf "$runtime/$archive" -C "$runtime"
+          mkdir -m 700 "$runtime/repository"
+          export PALIMPSEST_TEST_OPENSEARCH_REPOSITORY="$runtime/repository"
+          sudo sysctl -w vm.max_map_count=262144
+          pids=()
+          cleanup() {
+            local pid
+            for pid in "${pids[@]}"; do kill "$pid" 2>/dev/null || true; done
+            for pid in "${pids[@]}"; do wait "$pid" || true; done
+            rm -rf -- "$runtime/repository"
+          }
+          trap cleanup EXIT
+          start_node() {
+            local role=$1 host=$2 transport=$3
+            shift 3
+            cp -a "$runtime/opensearch-3.9.0/config" "$runtime/$role-config"
+            OPENSEARCH_PATH_CONF="$runtime/$role-config" "$runtime/opensearch-3.9.0/bin/opensearch" \
+              -Ecluster.name=palimpsest-authority-contract-test -Enode.name="disposable-$role-node" \
+              -Enetwork.host="$host" -Ehttp.port="$PALIMPSEST_TEST_OPENSEARCH_PORT" \
+              -Etransport.port="$transport" -Ediscovery.type=single-node \
+              -Eplugins.security.disabled=true -Epath.data="$runtime/$role-data" \
+              -Epath.logs="$runtime/$role-logs" "$@" > "$runtime/$role-startup.log" 2>&1 &
+            pids+=("$!")
+          }
+          wait_node() {
+            local role=$1 host=$2 pid=$3 attempt root identity
+            for attempt in {1..60}; do
+              if root=$(curl --noproxy '*' --fail --silent --max-time 2 "http://$host:$PALIMPSEST_TEST_OPENSEARCH_PORT/") &&
+                jq -e --arg node "disposable-$role-node" \
+                  '.name == $node and .cluster_name == "palimpsest-authority-contract-test" and
+                   .version.distribution == "opensearch" and .version.number == "3.9.0" and
+                   (.cluster_uuid | type == "string" and length > 0 and . != "_na_")' <<< "$root" > /dev/null; then
+                return 0
+              fi
+              if ! kill -0 "$pid" 2>/dev/null; then
+                local status=0
+                wait "$pid" || status=$?
+                echo "OpenSearch $role node exited before readiness (status $status)" >&2
+                break
+              fi
+              sleep 2
+            done
+            echo "OpenSearch $role node not ready at $host:$PALIMPSEST_TEST_OPENSEARCH_PORT" >&2
+            if identity=$(jq -c '{name,cluster_name,cluster_uuid,distribution:.version.distribution,version:.version.number}' \
+                <<< "${root:-}" 2>/dev/null) && [[ -n "$identity" ]]; then
+              printf 'Last root identity: %.500s\n' "$identity" >&2
+            fi
+            tail -n 80 "$runtime/$role-startup.log"
+            local log
+            for log in "$runtime/$role-logs"/*.log; do
+              if [[ -f "$log" ]]; then tail -n 80 "$log"; fi
+            done
+            if [[ -r /sys/fs/cgroup/memory.events ]]; then
+              echo 'Runner cgroup memory events:'
+              cat /sys/fs/cgroup/memory.events
+            fi
+            return 1
+          }
+          start_node contract 127.0.0.1 19373 -Epath.repo="$runtime/repository"
+          wait_node contract 127.0.0.1 "${pids[0]}"
+          start_node restore "$PALIMPSEST_TEST_OPENSEARCH_RESTORE_HOST" 19374 -Epath.repo="$runtime/repository"
+          wait_node restore "$PALIMPSEST_TEST_OPENSEARCH_RESTORE_HOST" "${pids[1]}"
+          wait_node contract 127.0.0.1 "${pids[0]}"
+          python - tests.test_opensearch_authority_live tests.test_current_canary_eligibility \
+            tests.test_opensearch_authority_temporal tests.test_temporal_result_parity tests.test_temporal_normalize_parity tests.test_conflict_resolution_parity tests.test_opensearch_aggregate_live \
+            tests.test_opensearch_candidates tests.test_opensearch_hms_live \
+            tests.test_opensearch_provenance tests.test_opensearch_credentials_live \
+            tests.test_opensearch_credentials_auth tests.test_opensearch_mcp_registry_errors \
+            tests.test_opensearch_document_sync_live tests.test_opensearch_audit tests.test_opensearch_audit_live \
+            tests.test_sqlite_authority_import_live tests.test_opensearch_candidate_list_mcp \
+            tests.test_opensearch_local_git_document_live tests.test_opensearch_retention_receipt tests.test_opensearch_retention_cli \
+            tests.test_retention_cutoff_parity \
+            tests.test_opensearch_credential_cli_live tests.test_opensearch_audit_mcp \
+            tests.test_opensearch_revision_mcp tests.test_opensearch_exact_revision tests.test_opensearch_attribution \
+            tests.test_opensearch_attribution_revision \
+            tests.test_opensearch_typo_fallback tests.test_opensearch_typo_mcp \
+            tests.test_opensearch_audit_cli tests.test_opensearch_audit_cli_live \
+            tests.test_opensearch_document_mcp tests.test_opensearch_document_history_mcp tests.test_hermes_turn_capture \
+            tests.test_opensearch_authority_mcp.NativeMcpTests.test_literal_bsc_dimension_schema_reports_native_bounds \
+            tests.test_opensearch_authority_mcp.NativeMcpTests.test_literal_bsc_dimension_validation_precedes_dispatch_for_all_tools \
+            tests.test_opensearch_authority_mcp.NativeMcpTests.test_native_paging_prefetch_on_wire \
+            tests.test_opensearch_authority_mcp.NativeMcpTests.test_paging_client_mixed_version_contract \
+            tests.test_opensearch_authority_mcp.NativeMcpTests.test_authority_client_literal_association_uses_exact_scope_and_dedicated_roles \
+            tests.test_opensearch_restore_fixture tests.test_opensearch_snapshot_restore_live tests.test_shared_backend_contract \
+            tests.test_native_browse_parity tests.test_retention_suppression_parity \
+            tests.test_historical_reference_parity \
+            tests.test_hermes_gateway_receipt_boundary.GatewayReceiptBoundaryTests.test_installed_provider_keeps_gateway_and_tui_capture_ineligible \
+            tests.test_opensearch_cross_cluster_fixture tests.test_opensearch_cross_cluster_snapshot_live \
+            tests.test_opensearch_sidecar_inventory_live \
+            tests.test_authority_retrieval_bench tests.test_authority_retrieval_heldout \
+            tests.test_opensearch_query_support_gate tests.test_opensearch_retrieval_controls \
+            tests.test_opensearch_service tests.test_opensearch_json \
+            tests.test_opensearch_hms_offline tests.test_opensearch_hms_prefetch tests.test_opensearch_history_contract \
+            tests.test_opensearch_relationship tests.test_opensearch_authority_relationship \
+            tests.test_opensearch_relationship_live tests.test_opensearch_relationship_mcp \
+            tests.test_opensearch_durable_correction tests.test_opensearch_candidate_mcp \
+            tests.test_opensearch_literal_bsc tests.test_opensearch_document_runtime tests.test_opensearch_document_checkpoint \
+            tests.test_opensearch_attribution_cli tests.test_authority_client \
+            tests.test_opensearch_retrieval_provenance tests.test_opensearch_temporal_provenance \
+            tests.test_opensearch_provenance_mcp tests.test_opensearch_memory_documents \
+            tests.test_opensearch_ac3_live tests.test_opensearch_sidecar_recovery_live \
+            tests.test_opensearch_attribution_recovery_migration_live \
+            tests.test_opensearch_supervised_drain <<'PY'
+          import sys
+          import unittest
+          from collections import Counter
+
+          class RequiredTestResult(unittest.TextTestResult):
+              def __init__(self, *args, **kwargs):
+                  super().__init__(*args, **kwargs)
+                  self.successful_ids = Counter()
+
+              def addSuccess(self, test):
+                  super().addSuccess(test)
+                  self.successful_ids[test.id()] += 1
+
+          def test_ids(suite):
+              for test in suite:
+                  if isinstance(test, unittest.TestSuite):
+                      yield from test_ids(test)
+                  else:
+                      yield test.id()
+
+          selectors = sys.argv[1:]
+          if not selectors:
+              raise SystemExit('No required OpenSearch test selectors')
+
+          loader = unittest.TestLoader()
+          suite = unittest.TestSuite()
+          discovered = Counter()
+          # A healthy total can hide a required selector that loads no tests.
+          for selector in selectors:
+              selected = loader.loadTestsFromName(selector)
+              if loader.errors:
+                  raise SystemExit(f'Cannot load required OpenSearch selector {selector}:\n' + '\n'.join(loader.errors))
+              ids = list(test_ids(selected))
+              if not ids:
+                  raise SystemExit(f'Required OpenSearch selector {selector} discovered no tests')
+              for test_id in ids:
+                  if test_id in discovered:
+                      raise SystemExit(f'Duplicate required OpenSearch test {test_id} in {selector}')
+                  discovered[test_id] += 1
+              suite.addTest(selected)
+
+          result = unittest.TextTestRunner(verbosity=2, resultclass=RequiredTestResult).run(suite)
+          ran = f'{result.testsRun}/{len(discovered)}'
+          if (not result.wasSuccessful() or result.skipped or result.expectedFailures
+                  or result.testsRun != len(discovered) or result.successful_ids != discovered):
+              missing = discovered - result.successful_ids
+              extra = result.successful_ids - discovered
+              raise SystemExit(
+                  f'Required OpenSearch checks did not all pass: ran={ran}, skipped={len(result.skipped)}, '
+                  f'failures={len(result.failures)}, errors={len(result.errors)}, '
+                  f'expected failures={len(result.expectedFailures)}, '
+                  f'unexpected successes={len(result.unexpectedSuccesses)}, '
+                  f'missing successful IDs: {dict(missing)}, extra successful IDs: {dict(extra)}'
+              )
+          print(f'Required OpenSearch checks passed: {ran} tests across {len(selectors)} selectors, zero skips')
+          PY
+          python -m benchmarks.bench_authority_retrieval --live --repeats 5 > "$runtime/retrieval.json"
+          python - "$runtime/retrieval.json" <<'PY'
+          import json
+          import sys
+          from pathlib import Path
+
+          report = json.loads(Path(sys.argv[1]).read_text())
+          for name in ('sqlite', 'authority'):
+              metrics = report[name]['common']['metrics']
+              print(name, metrics)
+              for metric, expected, cases in (
+                  ('recall_at_k', 1.0, 7), ('top1', 1.0, 7),
+                  ('no_answer_abstention', 1.0, 3), ('stale_negative_abstention', 1.0, 2),
+                  ('stale_leak_at_k', 0.0, 10),
+              ):
+                  if metrics[metric] != {'value': expected, 'cases': cases}:
+                      raise SystemExit(f'{name}: failed frozen retrieval gate {metric}')
+          PY
+          python -m benchmarks.bench_authority_retrieval_heldout --live --stale-probe > "$runtime/stale-delivery.json"
+          jq -e '
+            .authority.status == "live" and .authority.index_cleanup_verified == true and
+            .stale_candidate_delivery_verified == true and
+            (.stale_probe.refreshed_replacement_id | type == "string" and length > 0) and
+            (.stale_probe.cases | keys == ["diameter-retired", "old-setpoint-retired", "replacement-live"]) and
+            (.stale_probe.cases["diameter-retired"].readback_state == "forgotten") and
+            (.stale_probe.cases["old-setpoint-retired"].readback_state == "active") and
+            (.stale_probe.cases["replacement-live"].readback_state == "active") and
+            ([.stale_probe.cases[] | (.search_hit_version[0] < .readback_version[0]) and (.returned_ids == [])] | all)
+          ' "$runtime/stale-delivery.json"
+
   benchmark-reproducibility:
     runs-on: ${{ vars.PALIMPSEST_CI_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 30
@@ -37,7 +256,8 @@ jobs:
   core:
     if: github.event.pull_request.head.repo.full_name == github.repository || github.event_name == 'workflow_dispatch'
     runs-on: ${{ vars.PALIMPSEST_CI_RUNNER || 'ubuntu-24.04' }}
-    timeout-minutes: 30
+    # Give both bounded suite steps time to finish before evaluation and release checks.
+    timeout-minutes: 50
     strategy:
       matrix:
         python: ['3.14']
@@ -91,6 +311,7 @@ jobs:
           python scripts/run_discovery.py --workers 2 --deadline 870
           --start tests --report discovery-report.json
       - name: Run the complete test suite
+        timeout-minutes: 25
         run: python -m unittest discover -s tests -p 'test_*.py' -q
       - name: Run the evaluation suite
         run: python -m unittest discover -s evaluation -p 'test_*.py' -q

@@ -19,8 +19,9 @@ Run with::
     PALIMPSEST_HERMES_SOURCE=/path/to/hermes-agent \\
         python -m pytest tests/test_hermes_authority_provider.py
 
-The Hermes checkout must be importable (its own dependencies installed); without it the
-module skips rather than pretending the hook works.
+The Hermes checkout must be importable (its own dependencies and the shipped provider-store
+compatibility patch installed). Generic discovery can skip without this fixture; the dedicated
+Hermes native integration workflow requires this suite and rejects skips.
 """
 from __future__ import annotations
 
@@ -397,7 +398,8 @@ class HermesAuthorityTests(unittest.TestCase):
         shutil.copyfile(REPO / "integrations" / "hermes" / "authority.py", plugin / "__init__.py")
         shutil.copyfile(REPO / "integrations" / "hermes" / "authority_store.py",
                         plugin / "hermes_authority_store.py")
-        shutil.copyfile(REPO / "palimpsest" / "authority_client.py", plugin / "authority_client.py")
+        for name in ('authority_client.py', 'relationship_policy.py'):
+            shutil.copyfile(REPO / 'palimpsest' / name, plugin / name)
 
     # -- host entry points --------------------------------------------------
 

@@ -8,18 +8,79 @@ from __future__ import annotations
 
 import json
 import math
+import socket
 import threading
 import time
 from dataclasses import dataclass
 from http.client import HTTPException
 from urllib.error import HTTPError
 from urllib.request import Request
+
 from .vector_adapters import _endpoint, urlopen
 from .vector_identity import unit_vector
 
 
 class EmbeddingProviderError(RuntimeError):
     """The remote provider returned an unusable or unavailable result."""
+
+
+_MAX_RESPONSE_BYTES = 128 * 1024 * 1024
+
+
+def _read_response(response, deadline):
+    limit = _MAX_RESPONSE_BYTES
+    if response.length is not None and response.length > limit:
+        raise ValueError('embedding response too large')
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise TimeoutError('embedding response deadline elapsed')
+
+    # urllib's HTTPResponse owns a buffered socket reader. Even one bounded
+    # read can perform many socket reads (including chunk framing reads), so
+    # a socket idle timeout alone cannot enforce a wall-clock deadline.
+    try:
+        sock = response.fp.raw._sock
+    except AttributeError:
+        raise OSError('unsupported embedding response transport') from None
+    if response.chunked:
+        read_chunk_size = response._read_next_chunk_size
+
+        def checked_chunk_size():
+            size = read_chunk_size()
+            if size < 0:
+                raise ValueError('invalid embedding response chunk size')
+            return size
+
+        response._read_next_chunk_size = checked_chunk_size
+    expired = threading.Event()
+
+    def interrupt():
+        expired.set()
+        try:
+            socket.socket.shutdown(sock, socket.SHUT_RDWR)
+        except OSError:
+            pass  # The response may already have closed the socket.
+
+    timer = threading.Timer(remaining, interrupt)
+    timer.daemon = True
+    timer.start()
+    try:
+        raw = bytearray()
+        while len(raw) <= limit:
+            block = response.read(min(64 * 1024, limit + 1 - len(raw)))
+            if expired.is_set() or time.monotonic() >= deadline:
+                raise TimeoutError('embedding response deadline elapsed')
+            if not block:
+                break
+            raw.extend(block)
+        if len(raw) > limit or response.length not in (None, 0):
+            # Unlike unbounded HTTPResponse.read(), read(n) can return short
+            # at EOF without raising IncompleteRead for Content-Length bodies.
+            raise ValueError('embedding response too large or incomplete')
+        return raw
+    finally:
+        timer.cancel()
+        timer.join()
 
 
 @dataclass(frozen=True)
@@ -173,9 +234,10 @@ class RemoteGPUEmbeddingProvider:
         if self.api_key:
             headers["Authorization"] = "Bearer " + self.api_key
         request = Request(self.base_url + "/embeddings", data=payload, headers=headers, method="POST")
+        deadline = time.monotonic() + self.timeout
         try:
             with urlopen(request, timeout=self.timeout) as response:
-                raw = response.read()
+                raw = _read_response(response, deadline)
         except HTTPError as exc:
             exc.close()
             raise EmbeddingProviderError("embedding provider request failed") from None

@@ -345,9 +345,10 @@ class ResearchLayer:
             return self.hybrid_search(query, self.vector_provider, self.vector_store,
                                       limit=limit, candidate_limit=candidate_limit,
                                       principal=principal, prefetch=prefetch, as_of=as_of)
-        q = self._vec(query)
         rows = self.store.search(query, limit=200, resolve=False, principal=principal,
                                  prefetch=prefetch, as_of=as_of)
+        from .retrieval import normalize_query_support_input
+        q = self._vec(normalize_query_support_input(query))
         scored = [(sum(a*b for a,b in zip(q,self._vec(row['content']))), row) for row in rows]
         if not any(score > 0 for score, _ in scored):
             return [dict(row, retrieval_method='deterministic-fallback',
@@ -691,11 +692,13 @@ class ResearchLayer:
                                        resolve=False, principal=principal, prefetch=prefetch,
                                        as_of=as_of)
         from .native_hms import score_candidates
-        candidates = score_candidates(query, candidates, store=self.store)
+        from .retrieval import normalize_query_support_input
+        ranking_query = normalize_query_support_input(query)
+        candidates = score_candidates(ranking_query, candidates, store=self.store)
         fallback = [dict(row, retrieval_method="deterministic-fallback",
                          retrieval_metadata_version=row.get("retrieval_metadata_version","retrieval-v1")) for row in candidates[:limit]]
         try:
-            rows = self._vector_rerank_candidates(query, candidates, provider, vector_store, limit)
+            rows = self._vector_rerank_candidates(ranking_query, candidates, provider, vector_store, limit)
         except Exception:
             rows = fallback
         self.invalidate_forgotten()

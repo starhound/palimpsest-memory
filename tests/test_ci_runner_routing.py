@@ -59,10 +59,23 @@ class KubernetesWorkflowTests(unittest.TestCase):
   self.assertIn('unittest discover -s tests',text)
   self.assertIn('unittest discover -s evaluation',text)
   self.assertIn('scripts/evaluate.py',text)
-  self.assertIn('timeout-minutes: 30',text)
   self.assertIn('Run complete test discovery\n        timeout-minutes: 20',text)
   self.assertIn('scripts/check_release_contract.py',text)
   self.assertNotIn('continue-on-error',text)
+
+ def test_core_budget_leaves_time_for_checks_after_discovery_and_execution(self):
+  import re
+  text=(ROOT/'.github/workflows/pull-request.yml').read_text().split('\n  core:\n',1)[1]
+  budget=re.search(r'^    timeout-minutes: (\d+)$',text,re.M)
+  if budget is None:self.fail('core must have a job deadline')
+  job=int(budget.group(1))
+  limits=[]
+  for step in ('Run complete test discovery','Run the complete test suite'):
+   timeout=re.search(rf'^      - name: {step}\n        timeout-minutes: (\d+)$',text,re.M)
+   if timeout is None:self.fail(step+' must have its own deadline')
+   limits.append(int(timeout.group(1)))
+  self.assertGreaterEqual(job-sum(limits),5,'reserve time for setup and post-suite checks')
+  self.assertLessEqual(job,50,'core must remain bounded')
 
  def test_disposable_sqlite_fixtures_respect_tempdir(self):
   import ast

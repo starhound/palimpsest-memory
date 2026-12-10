@@ -265,17 +265,20 @@ def load_authority_settings(hermes_home: str | Path) -> Optional[AuthoritySettin
 
 
 def _authority_client_module():
-    """The shared Palimpsest client: sibling module when deployed, engine copy in-tree."""
-    names = [f"{__package__}.authority_client"] if __package__ else []
-    names += ["authority_client", "palimpsest.authority_client"]
-    for name in names:
-        try:
-            module = importlib.import_module(name)
-        except ImportError:
-            continue
-        if getattr(module, "AuthorityClient", None) and getattr(module, "AuthorityClientError", None):
-            return module
-    raise AuthorityConfigError("the Palimpsest authority client module is not installed")
+    """Use only the deployed sibling, except for the canonical source integration."""
+    if __package__ == "integrations.hermes":
+        name = "palimpsest.authority_client"
+    elif __package__:
+        name = f"{__package__}.authority_client"
+    else:  # Historical bare-module load.
+        name = "authority_client"
+    try:
+        module = importlib.import_module(name)
+    except ImportError as exc:
+        raise AuthorityConfigError("the Palimpsest authority client module is not installed correctly") from exc
+    if getattr(module, "AuthorityClient", None) and getattr(module, "AuthorityClientError", None):
+        return module
+    raise AuthorityConfigError("the Palimpsest authority client module is not installed correctly")
 
 
 def build_authority_client(settings: AuthoritySettings):

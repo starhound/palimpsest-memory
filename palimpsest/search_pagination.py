@@ -9,7 +9,7 @@ import time
 
 from contracts.operations import ContractError, AuthorizationError
 from .freshness import FreshnessPolicy
-from .retrieval import support_decision
+from .retrieval import QUERY_SUPPORT_VERSION, support_decision
 from .store import SearchCapacityError, validate_string, validate_time
 
 ORDER_VERSION = "lexical-snapshot-v2"
@@ -209,6 +209,7 @@ def _search_page(store, query, limit=20, cursor=None, as_of=None, prefetch=False
         "prefetch": prefetch, "resolve": resolve, "namespace": store.namespace,
         "workspace": store.workspace, "actor": actor, "order": ORDER_VERSION,
         "freshness": [store.freshness_policy.version, store.freshness_policy.rules],
+        "query_support": QUERY_SUPPORT_VERSION,
         "support": [store.support_threshold, store.threshold_version]}).encode()).hexdigest()
     # Bounded transactions per request, never one spanning pages. Serialize
     # materialization with mutation so rows and their dependency epoch agree.

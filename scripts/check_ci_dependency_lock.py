@@ -19,7 +19,7 @@ LOCK_INPUTS = (
     Path("requirements-lint.txt"),
 )
 HEADER = "# palimpsest-input-sha256: "
-CI_EXTRAS = ("mcp", "audit", "code", "documents", "ui-sso")
+CI_EXTRAS = ("mcp", "audit", "code", "documents", "ui-sso", "opensearch-json")
 
 
 def _normal_requirement(value: str) -> str:

@@ -4,6 +4,23 @@
 
 Work from a clean isolated branch and a fresh virtual environment. Use disposable data. Trace operations from `contracts/operations.py` through `palimpsest/service.py` to the responsible engine and adapters. Preserve scope, provenance, temporal behavior, replay and typed errors across surfaces. The separate OpenSearch authority has a smaller contract; do not assume parity from matching tool names.
 
+### Live OpenSearch authority checks
+
+Use a disposable single-node OpenSearch instance with the k-NN plugin, bound
+only to loopback. Use cluster name `palimpsest-authority-contract-test`, a
+fresh data directory and an unused port. Never point the tests at a live
+memory workspace. The tests verify the cluster name before creating unique
+synthetic indexes and remove only those indexes and their test templates.
+
+```bash
+PALIMPSEST_TEST_OPENSEARCH_PORT=19273 \
+  python -m unittest tests.test_opensearch_authority_live -v
+```
+
+Do not count a skipped run as live verification. These checks exercise writes,
+readback, recall, forgetting and concurrent corrections, not full SQLite
+feature parity, production security configuration or ranking quality.
+
 ```bash
 python -m pip install -e '.[mcp,audit,code,documents,ui-sso]' -r requirements-lint.txt -r requirements-hermes-test.txt -r requirements-docs.txt
 # Point to a separate read-only checkout at eb8421ba9864cd58b0cf246cdffc6d45f6949372.

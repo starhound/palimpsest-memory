@@ -104,6 +104,8 @@ nav:
           - Explicit projection: backend-projection.md
           - Switching and parity: backend-switching.md
           - OpenSearch memory authority: opensearch-memory-authority.md
+          - Attribution receipt recovery: opensearch-attribution-recovery.md
+          - Revision retention and sidecar recovery: opensearch-ac3-retention-recovery.md
           - Vendor safeguards: vendor-safeguards.md
           - MongoDB: mongodb.md
           - Weaviate: weaviate.md

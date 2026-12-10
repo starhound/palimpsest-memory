@@ -6,7 +6,7 @@ Exact contracts and advanced configuration. For a first working example use [Sta
 
 - **[HTTP and Python entry points](../api.md)** — request/response shape, scope boundaries and refusal behavior.
 - **[Operation catalog](operations.md)** — generated arguments, permissions and replay support. It is a lookup table, not a tutorial or a promise that every transport exposes every operation.
-- **[OpenSearch authority tools](../api.md#mcp-discovery-and-opensearch-authority)** — the separate eight-tool contract. No full SQLite Service parity.
+- **[OpenSearch authority tools](../api.md#mcp-discovery-and-opensearch-authority)** — the separate OpenSearch contract. No full SQLite Service parity.
 - **[Agent setup and provider contracts](../agents.md)** — stdio installer, Hermes tool discovery, credential binding and optional native context hooks. See `palimpsest/installer.py`, `palimpsest/client_setup.py`, `adapters/hermes.py` and `adapters/hermes_runtime_hooks.py`.
 
 ### How to read the operation catalog

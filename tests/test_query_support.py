@@ -78,13 +78,30 @@ class QuerySupportTests(unittest.TestCase):
         self.remember("Cedar backup encryption keynote is tomorrow")
         self.assert_abstains("Cedar backup encryption key")
 
+    def test_exact_verb_inflection_does_not_admit_related_nouns_or_missing_predicates(self):
+        self.remember('The Cedar probe entrance is marked on the left edge.')
+        query = 'From which edge does the Cedar probe enter?'
+        self.assert_abstains(query)
+        fact = self.remember('The Cedar probe enters from the left edge.')
+        for search in self.routes():
+            self.assertEqual([row['id'] for row in search(query)], [fact['id']])
+        self.assert_abstains('How high above the deck does the Cedar probe enter?')
+
+    def test_current_record_is_not_proof_of_current_approval(self):
+        self.remember('The formerly approved valve for Cedar pump was V-3.')
+        query = 'Which valve is currently approved for Cedar pump?'
+        self.assert_abstains(query)
+        current = self.remember('The currently approved valve for Cedar pump is V-7.')
+        for search in self.routes():
+            self.assertEqual([row['id'] for row in search(query)], [current['id']])
+
     def test_one_hop_packet_can_cover_a_single_relational_request(self):
         seed = self.remember("Atlas gateway owner is Mira")
         neighbor = self.remember("Mira belongs to Platform team")
         for search in self.routes():
             rows = search("Atlas gateway owner team", limit=8)
             self.assertEqual({row["id"] for row in rows}, {seed["id"], neighbor["id"]})
-            self.assertTrue(all(row["query_support_version"] == "query-support-v1" for row in rows))
+            self.assertTrue(all(row["query_support_version"] == "query-support-v3" for row in rows))
             self.assertTrue(all(set(row["query_support_evidence_ids"]) == {seed["id"], neighbor["id"]}
                                 for row in rows))
         # One missing requested predicate is not repaired by an entity bridge.

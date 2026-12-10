@@ -34,6 +34,12 @@ def _utc(value):
 
 def _iso(dt): return dt.astimezone(UTC).isoformat(timespec='seconds').replace('+00:00','Z')
 
+# Include one sentinel to distinguish complete discovery from overflow.
+_REVISION_REFERENCE_CAP = 100
+_REVISION_REFERENCE_CANDIDATES = '''SELECT evidence_id, relation
+    FROM evidence_revision_attestations INDEXED BY evidence_attestation_revision
+    WHERE memory_id=? AND content_sha256=? ORDER BY evidence_id,relation LIMIT ?'''
+
 class MemoryImprovements:
     def __init__(self, store):
         self.store=store
@@ -60,6 +66,8 @@ class MemoryImprovements:
             ecols={r[1] for r in db.execute('PRAGMA table_info(immutable_evidence)')}
             for c,t in [('prev_hash','TEXT'),('chain_hash','TEXT'),('provenance_json','TEXT')]:
                 if c not in ecols: db.execute(f'ALTER TABLE immutable_evidence ADD COLUMN {c} {t}')
+            if self._has_revision_attestations(db):
+                self._index_revision_attestations(db)
             previous=None
             rows=db.execute('SELECT * FROM immutable_evidence WHERE namespace=? AND workspace=? ORDER BY created_at,id',self._scope()).fetchall()
             for row in rows:
@@ -102,8 +110,13 @@ class MemoryImprovements:
             db.execute('UPDATE prospective_memory SET status=?,completed_at=? WHERE id=?',(status,done,id))
             return self._row(db.execute('SELECT * FROM prospective_memory WHERE id=?',(id,)).fetchone())
     def evidence_append(self,content,source,provenance=None,memory_ids=None,relation='supports'):
+        return self._append_evidence(content,source,provenance,memory_ids,relation)
+
+    def _append_evidence(self,content,source,provenance=None,memory_ids=None,relation='supports',*,_attest_revisions=False):
         if not isinstance(content,str) or not content.strip() or not isinstance(source,str) or not source.strip(): raise ValueError('content and source required')
         provenance=provenance or {}; memory_ids=memory_ids or []
+        if _attest_revisions and (not isinstance(memory_ids, (list, tuple)) or len(memory_ids) > 100):
+            raise ValueError('revision attestations require a list or tuple of at most 100 memory IDs')
         digest=hashlib.sha256((self.store.namespace+'\0'+self.store.workspace+'\0'+source+'\0'+content).encode()).hexdigest(); ident=str(uuid.uuid4())
         with self.store._connection(write=True) as db:
             old=db.execute('SELECT * FROM immutable_evidence WHERE namespace=? AND workspace=? AND digest=?',(*self._scope(),digest)).fetchone()
@@ -114,10 +127,97 @@ class MemoryImprovements:
                 db.execute('INSERT INTO immutable_evidence (id,namespace,workspace,content,source,digest,prev_hash,chain_hash,provenance_json,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)',(ident,*self._scope(),content,source,digest,prev_hash,chain,json.dumps(provenance,sort_keys=True),self.store._now()))
                 row=db.execute('SELECT * FROM immutable_evidence WHERE id=?',(ident,)).fetchone()
             for mid in memory_ids:
-                self.store._get(db,mid,owning=True)
-                db.execute('INSERT OR IGNORE INTO evidence_memory_links VALUES(?,?,?)',(row['id'],mid,relation))
+                target = self.store._get(db,mid,owning=True)
+                inserted = db.execute('INSERT OR IGNORE INTO evidence_memory_links VALUES(?,?,?)',(row['id'],mid,relation))
+                if _attest_revisions and inserted.rowcount == 1:
+                    expiry = db.execute('''SELECT 1 FROM retention WHERE fact_id=? AND expires_at IS NOT NULL
+                        AND (palimpsest_instant(expires_at) IS NULL
+                          OR palimpsest_instant(expires_at)<=palimpsest_instant(?))''',
+                        (mid, self.store._now(db))).fetchone()
+                    if (target['status'] != 'active' or target['superseded_by']
+                            or target['conflict_status'] in ('forgotten', 'retention_purged') or expiry is not None):
+                        raise ValueError('evidence attestation requires a retained active revision')
+                    # SQLite corrections assign a new memory ID to each revision.
+                    # No migration or replay can attest a pre-existing ID-only link.
+                    db.execute('''CREATE TABLE IF NOT EXISTS evidence_revision_attestations (
+                        evidence_id TEXT NOT NULL, memory_id TEXT NOT NULL, relation TEXT NOT NULL,
+                        content_sha256 TEXT NOT NULL, PRIMARY KEY(evidence_id,memory_id,relation)
+                    ) WITHOUT ROWID''')
+                    self._index_revision_attestations(db)
+                    db.execute('INSERT INTO evidence_revision_attestations VALUES(?,?,?,?)',
+                               (row['id'],mid,relation,hashlib.sha256(target['content'].encode('utf-8')).hexdigest()))
             links=[dict(x) for x in db.execute('SELECT memory_id,relation FROM evidence_memory_links WHERE evidence_id=?',(row['id'],))]
             return self._evidence_row(row,links)
+    @staticmethod
+    def _has_revision_attestations(db):
+        return db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='evidence_revision_attestations'").fetchone() is not None
+
+    @staticmethod
+    def _index_revision_attestations(db):
+        db.execute('''CREATE INDEX IF NOT EXISTS evidence_attestation_revision
+            ON evidence_revision_attestations(memory_id,content_sha256,evidence_id,relation)''')
+
+    def _discover_revision_evidence(self, memory_id, *, content_sha256):
+        """Return internal (evidence ID, relation) refs for a known exact revision.
+
+        The caller must independently authorize historical access. Store scope
+        and a matching digest are consistency checks, not access grants.
+        Empty means unavailable, no matches, or over budget (never partial on
+        overflow). This does not resolve or disclose evidence payloads.
+        """
+        if (not isinstance(memory_id, str) or not memory_id
+                or not isinstance(content_sha256, str)
+                or not re.fullmatch(r'[0-9a-f]{64}', content_sha256)):
+            raise ValueError('exact memory ID and canonical SHA-256 required')
+        with self.store.read_session(), self.store._connection() as db:
+            if not self._has_revision_attestations(db):
+                return ()
+            revision = db.execute('''SELECT m.content FROM memories m
+                WHERE m.id=? AND m.namespace=? AND m.workspace=?
+                  AND m.status IN ('active','superseded')
+                  AND m.conflict_status IS NOT 'forgotten'
+                  AND m.conflict_status IS NOT 'retention_purged'
+                  AND NOT EXISTS (SELECT 1 FROM retention r WHERE r.fact_id=m.id
+                    AND r.expires_at IS NOT NULL AND (palimpsest_instant(r.expires_at) IS NULL
+                      OR palimpsest_instant(r.expires_at)<=palimpsest_instant(?)))''',
+                (memory_id, *self._scope(), self.store._now(db))).fetchone()
+            if (not revision or not isinstance(revision[0], str)
+                    or hashlib.sha256(revision[0].encode('utf-8')).hexdigest() != content_sha256):
+                return ()
+            candidates = db.execute(_REVISION_REFERENCE_CANDIDATES,
+                (memory_id, content_sha256, _REVISION_REFERENCE_CAP + 1)).fetchall()
+            if len(candidates) > _REVISION_REFERENCE_CAP:
+                return ()
+            return tuple((eid, relation) for eid, relation in candidates if db.execute('''
+                SELECT 1 FROM evidence_memory_links l
+                JOIN immutable_evidence e ON e.id=l.evidence_id
+                WHERE l.evidence_id=? AND l.memory_id=? AND l.relation=?
+                  AND e.namespace=? AND e.workspace=?''',
+                (eid, memory_id, relation, *self._scope())).fetchone())
+
+    def _read_evidence_attestation(self, evidence_id, memory_id, relation='supports'):
+        """Read an exact internal receipt, withholding expired and forgotten revisions."""
+        with self.store._connection() as db:
+            if not self._has_revision_attestations(db):
+                return None
+            row = db.execute('''SELECT a.content_sha256, m.content FROM evidence_revision_attestations a
+                JOIN evidence_memory_links l USING (evidence_id,memory_id,relation)
+                JOIN immutable_evidence e ON e.id=a.evidence_id
+                JOIN memories m ON m.id=a.memory_id AND m.namespace=e.namespace AND m.workspace=e.workspace
+                WHERE a.evidence_id=? AND a.memory_id=? AND a.relation=?
+                  AND e.namespace=? AND e.workspace=?
+                  AND m.status IN ('active','superseded')
+                  AND m.conflict_status IS NOT 'forgotten'
+                  AND m.conflict_status IS NOT 'retention_purged'
+                  AND NOT EXISTS (SELECT 1 FROM retention r WHERE r.fact_id=m.id
+                    AND r.expires_at IS NOT NULL AND (palimpsest_instant(r.expires_at) IS NULL
+                      OR palimpsest_instant(r.expires_at)<=palimpsest_instant(?)))''',
+                (evidence_id, memory_id, relation, *self._scope(), self.store._now(db))).fetchone()
+            if not row or not isinstance(row[1], str):
+                return None
+            digest = hashlib.sha256(row[1].encode('utf-8')).hexdigest()
+            return digest if row[0] == digest else None
+
     def _evidence_row(self,row,links=None):
         out=self._row(row); out['provenance']=json.loads(out.pop('provenance_json') or '{}'); out['memory_links']=links if links is not None else [] ; out['immutable']=True; out['chain_verified']=True; return out
     def evidence_list(self,limit=50,verify=True):
@@ -135,50 +235,100 @@ class MemoryImprovements:
             if re.search(rx,q): return {'intent':intent,'confidence':1.0,'deterministic':True}
         return {'intent':'abstain','confidence':0.0,'deterministic':True}
     def retrieval_attribution(self,query,limit=5,negative=None,event='supplied',attribution_id=None,feedback=None,principal=None,
-                              expansion_policy=None,as_of=None,prefetch=False):
+                              expansion_policy=None,as_of=None,prefetch=False,overlap_start=None,overlap_end=None):
         if not isinstance(event,str) or event not in {'supplied','used','cited','contradicted'}:
             raise ValueError('event must be one of supplied, used, cited, contradicted')
+        from .temporal import overlap_bounds
+        try:
+            bounds = overlap_bounds(overlap_start, overlap_end, as_of=as_of)
+        except (ValueError, OverflowError):
+            raise ValueError('overlap_start and overlap_end must be valid ISO 8601 timestamps with overlap_start before overlap_end') from None
+        selector = None
+        if as_of is not None:
+            from .freshness import FreshnessPolicy
+            from .store import validate_time
+            from .temporal import iso
+
+            try:
+                validate_time(as_of, 'as_of')
+                selector = iso(FreshnessPolicy._timestamp(as_of))
+            except (ValueError, OverflowError):
+                raise ValueError('as_of must be a valid ISO 8601 timestamp') from None
+            if selector is None:
+                raise ValueError('as_of must be a valid ISO 8601 timestamp')
         negative={str(x).lower() for x in (negative or [])}; at=[]
         # Attribution is a write, not a read-only search. Keep policy admission
         # and events in one snapshot, including when joining a caller transaction.
         with self.store.transaction() as db:
             results=self.store.search(query,limit=limit,resolve=True,principal=principal,
-                                      expansion_policy=expansion_policy,as_of=as_of,prefetch=prefetch)
+                                      expansion_policy=expansion_policy,as_of=as_of,prefetch=prefetch,
+                                      overlap_start=overlap_start,overlap_end=overlap_end)
             from .attribution_key import query_commitment
             query_hash=query_commitment(self.store,query,principal) if results else None
-            metadata=json.dumps({'policy_version':'retrieval-attribution-v2',
-                                 'query_hash':query_hash,'result_count':len(results),
-                                 'retention_policy':'explicit-scoped-purge-v1',
-                                 'threshold_version':str(self.store.threshold_version)[:64]},
-                                sort_keys=True,separators=(',',':'))
+            metadata_fields = {'policy_version':'retrieval-attribution-v2',
+                               'query_hash':query_hash,'result_count':len(results),
+                               'retention_policy':'explicit-scoped-purge-v1',
+                               'threshold_version':str(self.store.threshold_version)[:64]}
+            selector_fields = {'as_of': selector} if selector is not None else {}
+            selector_identity = ('point', selector) if selector is not None else None
+            if bounds is not None:
+                selector_fields = {'overlap_start': bounds[0], 'overlap_end': bounds[1]}
+                selector_identity = ('interval', bounds)
+            metadata=json.dumps({**metadata_fields, **selector_fields}, sort_keys=True,separators=(',',':'))
             for r in results:
                 current = self.store._get(db, r['id'], owning=False, principal=principal)
                 if current['status'] in {'deleted', 'tombstoned'}:
                     continue
-                decision=support_decision(r, threshold=self.store.support_threshold, threshold_version=self.store.threshold_version)
+                # The scoped search already selected the applicable revision in
+                # this transaction. Supersession outside that instant does not
+                # make its evidence stale at the requested point in time.
+                decision=support_decision(r, threshold=self.store.support_threshold,
+                                          threshold_version=self.store.threshold_version,
+                                          applicable_revision=selector_identity is not None)
                 if not decision.supported: continue
                 if negative_match(r.get('content',''), negative): continue
                 # New IDs must not become an unkeyed query-guessing oracle.
-                aid=attribution_id or str(uuid.uuid5(uuid.NAMESPACE_URL,query_hash+'/'+r['id']+'/'+event)); key=aid+':'+event
-                legacy=str(uuid.uuid5(uuid.NAMESPACE_URL,self.store.namespace+'/'+self.store.workspace+'/'+query+'/'+r['id']+'/'+event))
-                # Raw legacy rows have no trustworthy caller binding. Only the
-                # principal-less operator path can replay these unbound receipts.
-                if principal is None and attribution_id is None and db.execute('SELECT 1 FROM attribution_events WHERE id=? AND namespace=? AND workspace=?',(legacy,*self._scope())).fetchone():
-                    aid=legacy; key=aid+':'+event
+                identity = query_hash+'/'+r['id']+'/'+event
+                if selector is not None:
+                    identity += '/as_of/'+selector
+                elif bounds is not None:
+                    identity += '/overlap/'+str(bounds[0])+'/'+str(bounds[1])
+                aid=attribution_id or str(uuid.uuid5(uuid.NAMESPACE_URL,identity)); key=aid+':'+event
+                # Raw legacy rows have no trustworthy caller or selector binding.
+                # Only the current, principal-less operator path can replay them.
+                if selector is None and principal is None and attribution_id is None:
+                    legacy=str(uuid.uuid5(uuid.NAMESPACE_URL,self.store.namespace+'/'+self.store.workspace+'/'+query+'/'+r['id']+'/'+event))
+                    if db.execute('SELECT 1 FROM attribution_events WHERE id=? AND namespace=? AND workspace=?',(legacy,*self._scope())).fetchone():
+                        aid=legacy; key=aid+':'+event
                 old=db.execute('SELECT namespace,workspace,memory_id,query,event FROM attribution_events WHERE id=? OR request_key=?',(aid,key)).fetchone()
-                same_query=not old or principal is None and old['query']==query
-                if old and not same_query:
-                    try: same_query=json.loads(old['query']).get('query_hash')==query_hash
-                    except (ValueError,AttributeError): same_query=False
-                if old and (tuple(old[:3]) != (*self._scope(),r['id']) or old['event'] != event
-                            or not same_query):
-                    raise ValueError('attribution replay conflict')
+                if old:
+                    try:
+                        old_fields = json.loads(old['query'])
+                    except (ValueError, TypeError):
+                        old_fields = {}
+                    if not isinstance(old_fields, dict):
+                        old_fields = {}
+                    same_query = old_fields.get('query_hash') == query_hash or (
+                        selector_identity is None and principal is None and old['query'] == query)
+                    if old_fields.get('policy_version') == metadata_fields['policy_version']:
+                        if 'as_of' in old_fields:
+                            old_selector = ('point', old_fields.get('as_of'))
+                        elif 'overlap_start' in old_fields or 'overlap_end' in old_fields:
+                            old_selector = ('interval', (old_fields.get('overlap_start'),
+                                                         old_fields.get('overlap_end')))
+                        else:
+                            old_selector = None
+                    else:
+                        old_selector = None
+                    if (tuple(old[:3]) != (*self._scope(),r['id']) or old['event'] != event
+                            or not same_query or old_selector != selector_identity):
+                        raise ValueError('attribution replay conflict')
                 # Keep the legacy column/layout for retention joins and existing
                 # databases. Its new value is finite versioned metadata only.
                 # Explicit columns also tolerate retention-owner additions.
                 db.execute('INSERT OR IGNORE INTO attribution_events(id,namespace,workspace,memory_id,query,event,usefulness,factuality,request_key,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)',
                            (aid,*self._scope(),r['id'],metadata,event,None,None,key,self.store._now()))
-                at.append({'id':r['id'],'content':r['content'],'source':r.get('source'),'category':r.get('category'),'score':r.get('score',0),'citation':r['citation'],'attribution':{'id':aid,'event':event,'namespace':self.store.namespace,'workspace':self.store.workspace,'memory_id':r['id']}})
+                at.append({'id':r['id'],'content':r['content'],'source':r.get('source'),'category':r.get('category'),'score':r.get('score',0),'citation':r['citation'],'attribution':{'id':aid,'event':event,'namespace':self.store.namespace,'workspace':self.store.workspace,'memory_id':r['id'], **selector_fields}})
                 if expansion_policy is not None and principal is not None:
                     # Only delivered, authorized evidence gets finite rule
                     # diagnostics. Never export candidate/work counters: they
@@ -189,7 +339,7 @@ class MemoryImprovements:
                             'max_evidence_chars','evidence_policy','candidate_window')
                     at[-1]['expansion_retrieval']={k:expansion_metadata[k] for k in fields if k in expansion_metadata}
                     at[-1]['retrieval_method']=r['retrieval_method']
-        return {'query':query,'attributions':at,'abstained':not bool(at),'abstention_type':'unsupported' if not at else None,'rejection_reasons':sorted({reason for r in results for reason in r.get('rejection_reasons',[])}) if not at else [],'negative_constraints':sorted(negative),'lifecycle_events':['supplied','used','cited','contradicted']}
+        return {'query':query,'attributions':at,'abstained':not bool(at),'abstention_type':'unsupported' if not at else None,'rejection_reasons':sorted({reason for r in results for reason in r.get('rejection_reasons',[])}) if not at else [],'negative_constraints':sorted(negative),'lifecycle_events':['supplied','used','cited','contradicted'], **selector_fields}
     def usefulness_feedback(self, attribution_id, usefulness=None, factuality=None, note='', request_id=None):
         if usefulness is not None and not 0 <= float(usefulness) <= 1: raise ValueError('usefulness must be 0..1')
         if factuality is not None and not 0 <= float(factuality) <= 1: raise ValueError('factuality must be 0..1')
@@ -213,8 +363,10 @@ class MemoryImprovements:
         return result
 
     def attribution_feedback(self,attribution_id,usefulness=None,factuality=None,note='',request_id=None):
-        if usefulness is not None and not 0<=float(usefulness)<=1: raise ValueError('usefulness must be 0..1')
-        if factuality is not None and not 0<=float(factuality)<=1: raise ValueError('factuality must be 0..1')
+        if usefulness is not None and (type(usefulness) not in (int,float) or not 0<=usefulness<=1):
+            raise ValueError('usefulness must be 0..1')
+        if factuality is not None and (type(factuality) not in (int,float) or not 0<=factuality<=1):
+            raise ValueError('factuality must be 0..1')
         ident=str(uuid.uuid4())
         with self.store._connection(write=True) as db:
             if not db.execute('SELECT 1 FROM attribution_events WHERE id=? AND namespace=? AND workspace=?',(attribution_id,*self._scope())).fetchone():

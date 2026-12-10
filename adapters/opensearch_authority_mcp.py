@@ -3,27 +3,53 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-from ipaddress import ip_address
 import json
 import logging
 import re
 import time
+from contextvars import ContextVar
+from functools import partial
+from ipaddress import ip_address
+from typing import Annotated, Any, Literal
 from uuid import uuid4
 
 import anyio
 from mcp.server.fastmcp import FastMCP
 from mcp.server.fastmcp.exceptions import ToolError
-from mcp.types import ToolAnnotations
-from pydantic import StrictInt
+from mcp.types import CallToolRequest, CallToolResult, ServerResult, ToolAnnotations
+from pydantic import Field, StrictBool, StrictInt, TypeAdapter
 from starlette.responses import JSONResponse
 
-from palimpsest.opensearch_authority import SCHEMA, WriteConflict
 from palimpsest.authority_usage import AuthorityUsage
+from palimpsest.opensearch_authority import SCHEMA, WriteConflict
+from palimpsest.opensearch_credentials import CredentialRegistryUnavailable
+from palimpsest.relationship_policy import RELATIONSHIP_VERSION
 from palimpsest.security import AuthenticationError
-from .http_admission import validate_body_limit, validate_body_timeout, validate_worker_limit
-from .mcp_http_admission import McpBodyAdmissionMiddleware, McpHttpAdmissionMiddleware
+
+from .http_admission import (
+    validate_body_limit,
+    validate_body_timeout,
+    validate_worker_limit,
+)
+from .mcp_execution import validate_drain_timeout
+from .mcp_http_admission import (
+    McpBodyAdmissionMiddleware,
+    McpHttpAdmissionMiddleware,
+    ShutdownAdmissionFlag,
+    install_lifespan_drain,
+)
+from .opensearch_credential_integration import (
+    OpenSearchAuthorityCredentialAdapter,
+    register_credential_management_tools,
+)
 
 _AUDIT = logging.getLogger('palimpsest.authority.audit')
+LiteralBSCDimensions = Annotated[StrictInt, Field(ge=256, le=65536)]
+LiteralBSCLabel = Annotated[str, Field(min_length=1, max_length=256)]
+LiteralBSCOption = Annotated[str, Field(min_length=1, max_length=128)]
+LiteralBSCValue = Annotated[str, Field(min_length=1, max_length=4096)]
+LiteralBSCValues = Annotated[list[LiteralBSCValue], Field(min_length=1, max_length=256)]
+LiteralBSCRecallLimit = Annotated[StrictInt, Field(ge=1, le=32)]
 
 
 class AuthorityCredentials:
@@ -70,7 +96,56 @@ class LoopbackOnly:
         await self.app(scope, receive, send)
 
 
+class _CursorRefused(Exception):
+    """Internal signal for an authenticated paging refusal."""
+
+
+_CURSOR_REFUSAL: ContextVar[bool] = ContextVar('opensearch_cursor_refusal', default=False)
+_MCP_SERVER_RESULT = TypeAdapter(ServerResult)
+
+
 class AuthorityToolServer(FastMCP):
+    def __init__(self, *args, shutdown_event=None, **kwargs):
+        super().__init__(*args, **kwargs)
+        self._shutdown_event = shutdown_event
+        self._active_calls = 0
+
+    def _setup_handlers(self):
+        super()._setup_handlers()
+        handlers = self._mcp_server.request_handlers
+        standard_call = handlers[CallToolRequest]
+
+        async def call(request):
+            if request.params.name != 'memory_search_hybrid_page':
+                return await standard_call(request)
+            marker = _CURSOR_REFUSAL.set(False)
+            try:
+                ordinary = await standard_call(request)
+                if not _CURSOR_REFUSAL.get():
+                    return ordinary
+                return _MCP_SERVER_RESULT.validate_python(CallToolResult.model_validate({
+                    'isError': True,
+                    'content': [{'type': 'text', 'text': (
+                        'Discard previous pages and explicitly restart the search without a cursor.')}],
+                    'structuredContent': {'error': {'code': 'cursor_invalid', 'restart': {
+                        'version': 'cursor-restart-v1', 'action': 'restart_search',
+                        'discard_previous_results': True, 'automatic_retry': False,
+                    }}},
+                }))
+            finally:
+                _CURSOR_REFUSAL.reset(marker)
+
+        handlers[CallToolRequest] = call
+
+    async def drain_execution(self, *, timeout_ms):
+        if self._shutdown_event is not None:
+            self._shutdown_event.set()
+        with anyio.move_on_after(timeout_ms / 1000, shield=True):
+            while self._active_calls:
+                await anyio.sleep(0.01)
+            return True
+        return False
+
     async def list_tools(self):
         tools = [tool.model_copy(deep=True) for tool in await super().list_tools()]
         for tool in tools:
@@ -81,43 +156,196 @@ class AuthorityToolServer(FastMCP):
         known = next((tool for tool in await self.list_tools() if tool.name == name), None)
         if known is None or not isinstance(arguments, dict) or set(arguments) - set(known.inputSchema.get('properties', {})):
             raise ToolError('unsupported memory operation or arguments in OpenSearch authority mode')
-        return await super().call_tool(name, arguments)
+        if name == 'memory_retrieve_with_attribution' and any(
+                arguments.get(key) is not None for key in ('as_of', 'overlap_start', 'overlap_end')):
+            from palimpsest.temporal import overlap_bounds
+
+            # FastMCP can decode the string "null" into an omitted selector.
+            # Refuse malformed raw input before it can trigger a write.
+            try:
+                if arguments.get('as_of') is not None:
+                    from palimpsest.temporal import aware_timestamp
+
+                    aware_timestamp(arguments['as_of'], 'as_of')
+                overlap_bounds(arguments.get('overlap_start'), arguments.get('overlap_end'),
+                               as_of=arguments.get('as_of'))
+            except (ValueError, OverflowError) as exc:
+                raise ToolError(str(exc)) from None
+        if name == 'memory_search_hybrid' and arguments.get('relationship_policy') is not None:
+            # FastMCP can decode JSON-looking strings before the tool sees them.
+            # Validate the opt-in at the raw boundary without changing legacy recall.
+            if not isinstance(arguments['relationship_policy'], dict):
+                raise ToolError('relationship_policy must be a JSON object or null')
+            if any(arguments.get(bound) is not None for bound in ('as_of', 'overlap_start', 'overlap_end')):
+                raise ToolError('relationship_policy is current-only; omit as_of, overlap_start and overlap_end')
+            if type(arguments.get('prefetch', False)) is not bool:
+                raise ToolError('prefetch must be a boolean for relationship recall')
+            if not isinstance(arguments.get('query'), str):
+                raise ToolError('query must be a string for relationship recall')
+        if name == 'memory_search_hybrid' and arguments.get('typo_policy') is not None:
+            policy = arguments['typo_policy']
+            if not isinstance(policy, dict):
+                raise ToolError('typo_policy must be a JSON object or null')
+            if set(policy) - {'version', 'terms', 'candidate_limit', 'max_work'}:
+                raise ToolError('unsupported typo_policy fields')
+            terms = policy.get('terms')
+            if (not isinstance(terms, list) or len(terms) != 1
+                    or not isinstance(terms[0], str) or not re.fullmatch(r'[a-z]{5,24}', terms[0])):
+                raise ToolError('typo_policy.terms must contain one lowercase ASCII token')
+            if 'version' in policy and policy['version'] != 'typo-fallback-v1':
+                raise ToolError('unsupported typo_policy version')
+            for key, low, high in (('candidate_limit', 1, 64), ('max_work', 1, 2000000)):
+                if key in policy and (type(policy[key]) is not int or not low <= policy[key] <= high):
+                    raise ToolError(f'invalid typo_policy {key}')
+            if any(arguments.get(bound) is not None for bound in ('as_of', 'overlap_start', 'overlap_end')):
+                raise ToolError('typo_policy is current-only; omit as_of and overlap bounds')
+            if arguments.get('relationship_policy') is not None:
+                raise ToolError('typo_policy cannot combine with relationship_policy')
+            if type(arguments.get('prefetch', False)) is not bool:
+                raise ToolError('prefetch must be a boolean for typo recall')
+            if not isinstance(arguments.get('query'), str):
+                raise ToolError('query must be a string for typo recall')
+        if self._shutdown_event is None:
+            return await self._call_validated_tool(name, arguments)
+        if self._shutdown_event.is_set():
+            raise ToolError('server shutting down; no tool invocation')
+        self._active_calls += 1
+        try:
+            return await self._call_validated_tool(name, arguments)
+        finally:
+            self._active_calls -= 1
+
+    async def _call_validated_tool(self, name, arguments):
+        try:
+            return await super().call_tool(name, arguments)
+        except (ToolError, _CursorRefused) as exc:
+            if name != 'memory_search_hybrid_page' or not (
+                    isinstance(exc, _CursorRefused) or isinstance(exc.__cause__, _CursorRefused)):
+                raise
+            # Older SDKs cannot pass a typed error through the tool converter.
+            _CURSOR_REFUSAL.set(True)
+            raise ToolError('cursor refused') from None
 
 
 def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=1048576,
-                         body_timeout=10., shutdown_event=None):
+                         body_timeout=10., shutdown_event=None, candidate_service=None,
+                         provenance_service=None, audit_chain=None,
+                         audit_checkpoint_signer=None, audit_checkpoint_verifier=None,
+                         attribution_service=None, literal_bsc=None, document_runtime=None,
+                         memory_documents=None,
+                         drain_on_exit=False, drain_timeout_ms=1000, enable_exact_revision_metadata=False,
+                         enable_relationship_recall=False, enable_native_typo_recall=False):
     from .palimpsest_mcp_http import RegistryAuthMiddleware, _request_authorization
+
+    if type(enable_exact_revision_metadata) is not bool:
+        raise ValueError('invalid exact revision metadata option; require boolean')
+    if type(enable_relationship_recall) is not bool:
+        raise ValueError('invalid relationship recall option; require boolean')
+    if type(enable_native_typo_recall) is not bool:
+        raise ValueError('invalid native typo recall option; require boolean')
 
     validate_worker_limit(max_requests, 'max_requests')
     validate_body_limit(max_body_bytes)
     validate_body_timeout(body_timeout)
+    if type(drain_on_exit) is not bool:
+        raise ValueError('invalid MCP drain option; require boolean')
+    validate_drain_timeout(drain_timeout_ms)
+    if drain_on_exit and shutdown_event is None:
+        shutdown_event = ShutdownAdmissionFlag()
     # The existing middleware expects the service to expose these two attributes.
     from types import SimpleNamespace
     service = SimpleNamespace(store=store, security=credentials)
-    server = AuthorityToolServer('palimpsest-opensearch', stateless_http=True, json_response=True)
+    server = AuthorityToolServer('palimpsest-opensearch', stateless_http=True, json_response=True,
+                                 shutdown_event=shutdown_event if drain_on_exit else None)
     limiter = anyio.CapacityLimiter(max_requests)
     usage = AuthorityUsage()
+    paging_enabled = isinstance(credentials, OpenSearchAuthorityCredentialAdapter)
 
-    async def run(method, *args, write=False, operation=None, report_role=False):
+    async def authenticate(token):
+        return await anyio.to_thread.run_sync(partial(credentials.authenticate, workspace=store.workspace),
+                                              token, limiter=limiter)
+    if audit_chain is not None:
+        if (audit_chain.namespace, audit_chain.workspace) != (store.namespace, store.workspace):
+            raise ValueError('audit chain scope must match authority scope')
+        if audit_chain.backend.index == store.backend.index:
+            raise ValueError('audit chain must use a separate index')
+    if audit_chain is None and (audit_checkpoint_signer is not None or audit_checkpoint_verifier is not None):
+        raise ValueError('audit callbacks require an audit chain')
+    if any(callback is not None and not callable(callback) for callback in (audit_checkpoint_signer, audit_checkpoint_verifier)):
+        raise ValueError('audit callbacks must be callable')
+
+    def reauthenticate(method, *args, **kwargs):
+        # Translate only authentication failures, before any tool side effects.
+        try:
+            return method(*args, **kwargs)
+        except CredentialRegistryUnavailable:
+            raise ToolError('credential registry unavailable') from None
+        except AuthenticationError:
+            raise ToolError('unauthorized') from None
+
+    def authenticate_role(token):
+        return reauthenticate(credentials.authenticate, token, workspace=store.workspace)
+
+    def authenticate_principal(token):
+        return reauthenticate(credentials.authenticate_principal, token, store.workspace)
+
+    async def run(method, *args, write=False, operation=None, report_role=False, correction_actor=False):
         context = _request_authorization.get()
         if context is None or context[0] is not service:
             raise ToolError('unauthorized')
-        role = credentials.authenticate(context[1], workspace=store.workspace)
+        audit_write = write and operation not in (None, 'candidate_inspect', 'evidence_read', 'evidence_verify')
+        principal = credentials.writer_label
+        if (correction_actor or (audit_write and audit_chain is not None)) and hasattr(credentials, 'authenticate_principal'):
+            actor = await anyio.to_thread.run_sync(authenticate_principal, context[1], limiter=limiter)
+            principal = actor.principal_id
+            role = 'write' if actor.role in ('admin', 'read-write') else 'read'
+        else:
+            role = await anyio.to_thread.run_sync(authenticate_role, context[1], limiter=limiter)
         if write and role != 'write':
             raise ToolError('write credential required')
+        if correction_actor:
+            method = partial(method, actor=principal)
         start = time.monotonic()
         outcome = 'error'
         audit = None
-        if write:
-            audit = {'event_id': uuid4().hex, 'credential': credentials.writer_label,
+        write_confirmed = False
+        if audit_write:
+            audit = {'event_id': uuid4().hex, 'credential': principal,
                      'namespace': store.namespace, 'workspace': store.workspace, 'operation': operation}
             _AUDIT.warning('%s', json.dumps({**audit, 'phase': 'started'}))
         try:
-            result = await anyio.to_thread.run_sync(method, *args, limiter=limiter)
-            outcome = 'empty' if operation in ('prefetch','search') and not result else 'ok'
+            try:
+                result = await anyio.to_thread.run_sync(method, *args, limiter=limiter)
+            except Exception:
+                if audit is not None and audit_chain is not None:
+                    try:
+                        await anyio.to_thread.run_sync(audit_chain.append, {
+                            'request_id': audit['event_id'], 'principal': principal,
+                            'operation': operation, 'resource': 'authority',
+                            'outcome': 'not_confirmed', 'details': {}}, limiter=limiter)
+                    except Exception:
+                        raise ToolError('write outcome unconfirmed and audit append failed; inspect before retrying') from None
+                raise
+            write_confirmed = audit_write
+            if audit is not None and audit_chain is not None:
+                try:
+                    await anyio.to_thread.run_sync(audit_chain.append, {
+                        'request_id': audit['event_id'], 'principal': principal,
+                        'operation': operation, 'resource': 'authority',
+                        'outcome': 'confirmed', 'details': {}}, limiter=limiter)
+                except Exception:
+                    raise ToolError('write confirmed but audit append failed or unconfirmed; inspect before retrying') from None
+            results = result.get('results') if isinstance(result, dict) else result
+            outcome = 'empty' if operation in ('prefetch','search') and not results else 'ok'
             if audit is not None:
-                _AUDIT.warning('%s', json.dumps({**audit, 'phase': 'confirmed',
-                                                'record_id': result['id'], 'revision': result['revision']}))
+                confirmed = {**audit, 'phase': 'confirmed'}
+                # Attribution result IDs are private receipt handles, not audit record IDs.
+                if operation not in ('retrieve_attribution', 'attribution_feedback') and isinstance(result, dict):
+                    if isinstance(result.get('id'), str):
+                        confirmed['record_id'] = result['id']
+                    if type(result.get('revision')) is int:
+                        confirmed['revision'] = result['revision']
+                _AUDIT.warning('%s', json.dumps(confirmed))
             return {**result, 'credential_role': role} if report_role else result
         except WriteConflict:
             raise ToolError('memory revision conflict; inspect before retrying') from None
@@ -127,14 +355,23 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
             raise ToolError('OpenSearch authority unavailable or outcome unconfirmed; inspect before retrying') from None
         finally:
             if audit is not None and outcome == 'error':
-                _AUDIT.warning('%s', json.dumps({**audit, 'phase': 'not_confirmed'}))
+                phase = 'write_confirmed_audit_not_confirmed' if write_confirmed else 'not_confirmed'
+                _AUDIT.warning('%s', json.dumps({**audit, 'phase': phase}))
             if operation is not None:
                 usage.record(operation, outcome, int((time.monotonic()-start)*1000))
 
     def check_health():
         store.verify()
-        return {'status': 'ok', 'engine': 'Palimpsest', 'memory_backend': 'opensearch',
-                'authoritative': True, 'schema': SCHEMA, **store.scope, 'embedding_dimension': store.backend.dimension}
+        status = {'status': 'ok', 'engine': 'Palimpsest', 'memory_backend': 'opensearch',
+                  'authoritative': True, 'schema': SCHEMA, **store.scope, 'embedding_dimension': store.backend.dimension}
+        if paging_enabled:
+            status['search_hybrid_page_prefetch'] = True
+        if attribution_service is not None:
+            status['attribution_point_in_time'] = True
+            status['attribution_interval'] = True
+        if provenance_service is not None:
+            status['temporal_evidence_references'] = True
+        return status
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
     async def memory_health() -> dict:
@@ -146,17 +383,121 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
         """Report bounded, content-free operation counters for this service process."""
         return await run(usage.report)
 
-    @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
-    async def memory_search_hybrid(query: str, limit: StrictInt = 5, prefetch: bool = False) -> dict:
-        """Recall via OpenSearch vector, lexical, BSC and entity signals; prefetch returns at most eight facts."""
+    async def search_hybrid(query, limit, prefetch, as_of, overlap_start, overlap_end, *,
+                            relationship_policy=None, typo_policy=None,
+                            include_evidence_references=False):
         if not 1 <= limit <= 20:
             raise ToolError('limit must be 1 through 20')
         if prefetch:
             limit = min(8, limit)
-        rows = await run(store.search, query, limit, operation='prefetch' if prefetch else 'search')
-        return {'results': rows, 'retrieval_status': 'supported' if rows else 'insufficient_evidence',
-                'abstention_reason': None if rows else 'no_eligible_evidence',
-                'retrieval_metadata_version': 'opensearch-authority-v1', 'as_of': None}
+        if type(include_evidence_references) is not bool:
+            raise ToolError('include_evidence_references must be a boolean')
+        if include_evidence_references:
+            if as_of is None and overlap_start is None and overlap_end is None:
+                raise ToolError('include_evidence_references requires as_of, overlap_start or overlap_end')
+            if relationship_policy is not None or typo_policy is not None:
+                raise ToolError('include_evidence_references is temporal-only; omit relationship_policy '
+                                'and typo_policy')
+            if provenance_service is None:
+                raise ToolError('include_evidence_references requires source provenance')
+        if relationship_policy is not None and any(bound is not None for bound in (as_of, overlap_start, overlap_end)):
+            raise ToolError('relationship_policy is current-only; omit as_of, overlap_start and overlap_end')
+        if typo_policy is not None and (relationship_policy is not None or any(
+                bound is not None for bound in (as_of, overlap_start, overlap_end))):
+            raise ToolError('typo_policy is current-only and cannot combine with relationship_policy or temporal bounds')
+
+        def recall():
+            if relationship_policy is not None:
+                # The authority validates policy before discovery and returns only final-read projections.
+                # Do not enrich witnesses (including via the ordinary source provenance path).
+                packet = store._search_relationship_packet(query, limit, policy=relationship_policy, prefetch=prefetch)
+                return {'results': list(packet.rows), 'retrieval_status': packet.retrieval_status,
+                        'abstention_reason': packet.abstention_reason,
+                        'retrieval_metadata_version': 'opensearch-authority-v1', 'as_of': None,
+                        'relationship_retrieval': {
+                            'version': RELATIONSHIP_VERSION, 'evidence_policy': 'lexical_chain_not_entailment',
+                            'chains': [[{'id': selector.id, 'revision': selector.revision} for selector in chain]
+                                       for chain in packet.chains],
+                            'truncated': bool(packet.truncation_reasons),
+                            'truncation_reasons': list(packet.truncation_reasons),
+                        }}
+            if typo_policy is not None:
+                rows = store._search_typo_current(query, typo_policy, limit=limit, prefetch=prefetch)
+                return {'results': rows, 'retrieval_status': 'supported' if rows else 'insufficient_evidence',
+                        'abstention_reason': None if rows else 'no_eligible_evidence',
+                        'retrieval_metadata_version': 'opensearch-authority-v1', 'as_of': None,
+                        'typo_policy_applied': 'typo-fallback-v1'}
+            rows = store.search(query, limit, as_of=as_of, overlap_start=overlap_start,
+                                overlap_end=overlap_end, prefetch=prefetch)
+            response = {'results': rows, 'retrieval_status': 'supported' if rows else 'insufficient_evidence',
+                        'abstention_reason': None if rows else 'no_eligible_evidence',
+                        'retrieval_metadata_version': 'opensearch-authority-v1', 'as_of': as_of}
+            if provenance_service is not None and as_of is None and overlap_start is None and overlap_end is None:
+                response['source_provenance'] = provenance_service.recall_graph(store, rows)
+            service = provenance_service if include_evidence_references else None
+            if service is not None:
+                response['temporal_evidence_references'] = service.recall_temporal_evidence_references(
+                    store, rows, as_of=as_of, overlap_start=overlap_start, overlap_end=overlap_end)
+            return response
+
+        return await run(recall, operation='prefetch' if prefetch else 'search')
+
+    def register_relationship_search():
+        if enable_native_typo_recall:
+            @server.tool(annotations=ToolAnnotations.model_validate({'readOnlyHint': True}))
+            async def memory_search_hybrid(query: str, limit: StrictInt = 5, prefetch: bool = False,
+                                           as_of: str | None = None, overlap_start: str | None = None,
+                                           overlap_end: str | None = None,
+                                           relationship_policy: dict[str, Any] | None = None,
+                                           typo_policy: dict[str, Any] | None = None,
+                                           include_evidence_references: StrictBool = False) -> dict:
+                return await search_hybrid(query, limit, prefetch, as_of, overlap_start, overlap_end,
+                                           relationship_policy=relationship_policy, typo_policy=typo_policy,
+                                           include_evidence_references=include_evidence_references)
+            return
+        @server.tool(annotations=ToolAnnotations.model_validate({'readOnlyHint': True}))
+        async def memory_search_hybrid(query: str, limit: StrictInt = 5, prefetch: bool = False,
+                                       as_of: str | None = None, overlap_start: str | None = None,
+                                       overlap_end: str | None = None,
+                                       relationship_policy: dict[str, Any] | None = None,
+                                       include_evidence_references: StrictBool = False) -> dict:
+            """Recall memories; ordinary current recall includes evidence references if configured.
+
+            Use relationship_policy={} for bounded current-only lexical chains, not predicate proof.
+            Supports relationship-v1 and max_hops, max_results, max_expansions and max_work.
+            Do not combine with as_of or overlap bounds. Chains contain ordered ID/revision selectors.
+            """
+            return await search_hybrid(query, limit, prefetch, as_of, overlap_start, overlap_end,
+                                       relationship_policy=relationship_policy,
+                                       include_evidence_references=include_evidence_references)
+
+    def register_typo_search():
+        @server.tool(annotations=ToolAnnotations.model_validate({'readOnlyHint': True}))
+        async def memory_search_hybrid(query: str, limit: StrictInt = 5, prefetch: bool = False,
+                                       as_of: str | None = None, overlap_start: str | None = None,
+                                       overlap_end: str | None = None,
+                                       typo_policy: dict[str, Any] | None = None,
+                                       include_evidence_references: StrictBool = False) -> dict:
+            """Recall current OpenSearch results with an explicit bounded typo fallback policy."""
+            return await search_hybrid(query, limit, prefetch, as_of, overlap_start, overlap_end,
+                                       typo_policy=typo_policy,
+                                       include_evidence_references=include_evidence_references)
+
+    if enable_relationship_recall and enable_native_typo_recall:
+        register_relationship_search()
+    elif enable_relationship_recall:
+        register_relationship_search()
+    elif enable_native_typo_recall:
+        register_typo_search()
+    else:
+        @server.tool(annotations=ToolAnnotations.model_validate({'readOnlyHint': True}))
+        async def memory_search_hybrid(query: str, limit: StrictInt = 5, prefetch: bool = False,
+                                       as_of: str | None = None, overlap_start: str | None = None,
+                                       overlap_end: str | None = None,
+                                       include_evidence_references: StrictBool = False) -> dict:
+            """Recall memories; current recall includes evidence references if configured."""
+            return await search_hybrid(query, limit, prefetch, as_of, overlap_start, overlap_end,
+                                       include_evidence_references=include_evidence_references)
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
     async def memory_browse(limit: StrictInt = 20, offset: StrictInt = 0) -> dict:
@@ -166,26 +507,377 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
     @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
     async def memory_inspect(id: str) -> dict:
         """Read an active memory and its current revision."""
-        return await run(store.inspect, id, operation='inspect')
+        return await run(inspect_retained, store, id, operation='inspect')
+
+    @server.tool(annotations=ToolAnnotations.model_validate({'readOnlyHint': True}))
+    async def memory_temporal_normalize(value: str, now: str = None,
+                                        timezone: str | None = None) -> dict:
+        """Propose explicit period/transition bounds; no memory or index read."""
+        from palimpsest.temporal import normalize
+
+        # A pure grammar proposal: the credential is still checked by the
+        # transport, but a degraded index must not make this unanswerable.
+        return await run(partial(normalize, value=value, now=now, timezone=timezone),
+                         operation='temporal_normalize')
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=False))
-    async def memory_remember(content: str, source: str, category: str = 'general', request_id: str | None = None) -> dict:
+    async def memory_remember(content: str, source: str, category: str = 'general', request_id: str | None = None,
+                              t_valid: str | None = None) -> dict:
         """Commit one memory with its embedding; use request_id to make initial creation retryable."""
-        return await run(store.remember, content, source, category, request_id, write=True, operation='remember')
+        return await run(partial(store.remember, t_valid=t_valid), content, source, category, request_id,
+                         write=True, operation='remember')
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=False))
-    async def memory_correct(id: str, content: str, source: str, expected_revision: StrictInt) -> dict:
+    async def memory_correct(id: str, content: str, source: str, expected_revision: StrictInt,
+                             t_valid: str | None = None, request_id: str | None = None) -> dict:
         """Replace the current content and vector only if the inspected revision still matches."""
-        return await run(store.correct, id, content, source, expected_revision, write=True, operation='correct')
+        return await run(partial(store.correct, t_valid=t_valid, request_id=request_id), id, content, source, expected_revision,
+                         write=True, operation='correct', correction_actor=True)
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=False))
     async def memory_forget(id: str, expected_revision: StrictInt) -> dict:
         """Tombstone the current version and remove its searchable content and vector."""
         return await run(store.forget, id, expected_revision, write=True, operation='forget')
 
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=False))
+    async def memory_set_retention(id: str, expires_at: str, expected_revision: StrictInt) -> dict:
+        """Set expiry only on the exact current revision."""
+        return await run(partial(store.set_retention, expected_revision=expected_revision), id, expires_at,
+                         write=True, operation='set_retention')
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
+    async def memory_retention_preview(now: str | None = None, policy_version: str = 'opensearch-retention-v1') -> dict:
+        """Preview a bounded scoped expiry batch without returning record contents."""
+        return await run(store.retention_preview, now, policy_version, operation='retention_preview')
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
+    async def memory_retention_receipt(request_id: str) -> dict:
+        """Read verified, content-free tombstone receipts for a scoped request."""
+        from palimpsest.opensearch_retention_receipt import retention_receipt
+
+        return await run(retention_receipt, store, request_id, operation='retention_receipt')
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=False))
+    async def memory_retention_execute(now: str, policy_version: str, preview_hash: str,
+                                       confirmed: bool, request_id: str) -> dict:
+        """Apply the exact reviewed preview and report confirmed tombstones."""
+        return await run(store.retention_execute, now, policy_version, preview_hash, confirmed, request_id,
+                         write=True, operation='retention_execute')
+
+    def bsc():
+        from palimpsest.opensearch_hms import OpenSearchBSC
+        return OpenSearchBSC(store)
+
+    def project_source(ident):
+        return bsc().write(ident)
+
+    def association(subject, relation, limit, prefetch):
+        return bsc().recall_association(subject, relation, limit, prefetch=prefetch)
+
+    def sequence(episode, limit, prefetch, from_position):
+        return bsc().recall_sequence(episode, limit, prefetch=prefetch, from_position=from_position)
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=False))
+    async def memory_bsc_project_source(id: str) -> dict:
+        """Materialize the BSC projection of an existing authoritative revision."""
+        return await run(project_source, id, write=True, operation='bsc_project_source')
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
+    async def memory_bsc_association_recall(subject: LiteralBSCLabel, relation: LiteralBSCLabel,
+                                            limit: LiteralBSCRecallLimit = 5,
+                                            prefetch: bool = False) -> dict:
+        """Recall an explicit, current association without requiring a stored BSC projection."""
+        return await run(association, subject, relation, limit, prefetch)
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
+    async def memory_bsc_sequence_recall(episode: LiteralBSCLabel, limit: LiteralBSCRecallLimit = 32,
+                                         prefetch: bool = False,
+                                         from_position: Annotated[int, Field(ge=0, le=255, strict=True)] = 0) -> dict:
+        """Recall explicit, current sequence steps without requiring stored BSC projections."""
+        return await run(sequence, episode, limit, prefetch, from_position)
+
+    if audit_chain is not None:
+        @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
+        async def memory_audit_verify(checkpoint: dict | None = None) -> dict:
+            """Verify the scoped audit chain; anchors use server-configured trust."""
+            if checkpoint is not None:
+                if audit_checkpoint_verifier is None:
+                    raise ToolError('trusted checkpoint verifier not configured')
+                return await run(audit_checkpoint_verifier, checkpoint)
+            return await run(audit_chain.verify)
+
+        @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
+        async def memory_audit_checkpoint() -> dict:
+            """Sign the scoped audit head using server-owned signing configuration."""
+            context = _request_authorization.get()
+            if context is None or context[0] is not service:
+                raise ToolError('unauthorized')
+            if not hasattr(credentials, 'authenticate_principal'):
+                raise ToolError('admin credential required')
+            actor = authenticate_principal(context[1])
+            if actor.role != 'admin' or actor.workspace != store.workspace:
+                raise ToolError('admin credential required')
+            if audit_checkpoint_signer is None:
+                raise ToolError('checkpoint signer not configured')
+            return await run(audit_checkpoint_signer)
+
+    from .opensearch_revision_mcp import (
+        inspect_retained,
+        register_exact_revision_tool,
+        register_revision_tools,
+    )
+
+    register_revision_tools(server, store, invoke=run)
+    if enable_exact_revision_metadata:
+        register_exact_revision_tool(server, store, invoke=run)
+    if literal_bsc is not None:
+        if (literal_bsc.authority is not store or literal_bsc.repo.scope != store.scope
+                or literal_bsc.repo.backend.index in (store.backend.index, store.backend.index + '-bsc')):
+            raise ValueError('literal BSC requires a separate scoped index and matching authority')
+
+        if literal_bsc.strict_sources and not callable(getattr(credentials, 'authenticate_principal', None)):
+            raise ValueError('strict BSC sources require authenticated scoped principals')
+
+        async def projection_actor():
+            context = _request_authorization.get()
+            if context is None or context[0] is not service:
+                raise ToolError('unauthorized')
+            if not hasattr(credentials, 'authenticate_principal'):
+                return None
+            return await anyio.to_thread.run_sync(authenticate_principal, context[1], limiter=limiter)
+
+        if literal_bsc.strict_sources:
+            @server.tool(annotations=ToolAnnotations(readOnlyHint=False))
+            async def memory_bsc_set_source_policy(memory_id: str, policy: dict[str, Any] | None,
+                                                    expected_source_revision: StrictInt, expected_revision: StrictInt,
+                                                    request_id: str) -> dict[str, Any]:
+                """Admin only: attest a linked source revision. Use policy revision 0 to create, or null policy to revoke.
+
+                Policy fields: visibility, owner_agent, owner_deployment, support_score, provenance_complete,
+                provenance_status, stale_status, conflict_status. Private/agent policy requires both owner fields;
+                global/workspace policy is limited to the authority scope and requires null owners.
+                """
+                actor = await projection_actor()
+                if actor is None or actor.role != 'admin' or actor.workspace != store.workspace:
+                    raise ToolError('admin credential required')
+                return await run(partial(literal_bsc.set_source_policy, principal=actor, request_id=request_id,
+                                         expected_source_revision=expected_source_revision, expected_revision=expected_revision),
+                                 memory_id, policy, write=True, operation='bsc_set_source_policy')
+
+        @server.tool(annotations=ToolAnnotations.model_validate({'readOnlyHint': False}))
+        async def memory_bsc_put_association(subject: LiteralBSCLabel, relation: LiteralBSCLabel,
+                                             value: LiteralBSCValue, role: LiteralBSCLabel | None = None,
+                                             memory_id: LiteralBSCOption | None = None, dimensions: LiteralBSCDimensions = 8192,
+                                             expires_at: LiteralBSCOption | None = None,
+                                             request_id: LiteralBSCOption | None = None) -> dict[str, Any]:
+            return await run(partial(literal_bsc.bsc_put_association, principal=await projection_actor()),
+                             subject, relation, value, role, memory_id, dimensions, expires_at, request_id,
+                             write=True, operation='bsc_put_association')
+
+        @server.tool(annotations=ToolAnnotations.model_validate({'readOnlyHint': False}))
+        async def memory_bsc_put_sequence(items: LiteralBSCValues, memory_id: LiteralBSCOption | None = None,
+                                          dimensions: LiteralBSCDimensions = 8192, expires_at: LiteralBSCOption | None = None,
+                                          request_id: LiteralBSCOption | None = None) -> dict[str, Any]:
+            return await run(partial(literal_bsc.bsc_put_sequence, principal=await projection_actor()),
+                             items, memory_id, dimensions, expires_at, request_id,
+                             write=True, operation='bsc_put_sequence')
+
+        @server.tool(annotations=ToolAnnotations.model_validate({'readOnlyHint': True}))
+        async def memory_bsc_query_association(subject: LiteralBSCLabel, relation: LiteralBSCLabel,
+                                               candidates: LiteralBSCValues, role: LiteralBSCLabel | None = None,
+                                               dimensions: LiteralBSCDimensions = 8192) -> list[tuple[str, float]]:
+            return await run(partial(literal_bsc.bsc_query_association, principal=await projection_actor()),
+                             subject, relation, candidates, role, dimensions)
+
+        @server.tool(annotations=ToolAnnotations.model_validate({'readOnlyHint': True}))
+        async def memory_bsc_query_sequence(sequence: LiteralBSCValues, dimensions: LiteralBSCDimensions = 8192) -> list[dict[str, Any]]:
+            return await run(partial(literal_bsc.bsc_query_sequence, principal=await projection_actor()), sequence, dimensions)
+    if candidate_service is not None:
+        from .opensearch_candidate_mcp import register_candidate_tools
+
+        def candidate_actor():
+            context = _request_authorization.get()
+            if context is None or context[0] is not service:
+                raise ToolError('unauthorized')
+            if hasattr(credentials, 'authenticate_principal'):
+                principal = authenticate_principal(context[1])
+                if principal.role not in ('admin', 'read-write'):
+                    raise ToolError('write credential required')
+                return principal.principal_id
+            if authenticate_role(context[1]) != 'write':
+                raise ToolError('write credential required')
+            return credentials.writer_label
+
+        register_candidate_tools(server, candidate_service, aggregate_store=candidate_service.aggregates,
+                                 authority_store=store, invoke=run, actor=candidate_actor)
+    if provenance_service is not None:
+        from .opensearch_provenance_mcp import register_provenance_tools
+        register_provenance_tools(server, provenance_service, store, invoke=run)
+    from .opensearch_conflict_mcp import register_conflict_tools
+    register_conflict_tools(server, store, invoke=run,
+                            resolutions=getattr(store, '_conflict_resolution', False))
+    if memory_documents is not None and (
+        not paging_enabled or memory_documents.namespace != store.namespace
+        or memory_documents.workspace != store.workspace
+        or memory_documents.backend.index == store.backend.index
+    ):
+        raise ValueError('memory documents require a separate native index and matching credential scope')
+    if memory_documents is not None:
+        if not hasattr(credentials, 'authenticate_principal'):
+            raise ValueError('memory document tools require owner-bound native credentials')
+        # Serving never creates the authority index. Provision it explicitly,
+        # then verify its concrete identity before tools become discoverable.
+        memory_documents.verify()
+
+        def memory_document_principal(write=False):
+            context = _request_authorization.get()
+            if context is None or context[0] is not service:
+                raise ToolError('unauthorized')
+            actor = authenticate_principal(context[1])
+            if write and actor.role not in ('admin', 'read-write'):
+                raise ToolError('write credential required')
+            return actor
+
+        @server.tool(annotations=ToolAnnotations.model_validate({'readOnlyHint': True}))
+        async def memory_document(name: Literal['MEMORY.md', 'USER.md']) -> dict[str, Any] | None:
+            actor = memory_document_principal()
+            return await run(partial(memory_documents.document, principal=actor), name, operation='document')
+
+        @server.tool(annotations=ToolAnnotations.model_validate({'readOnlyHint': False}))
+        async def memory_doc_sync(name: Literal['MEMORY.md', 'USER.md'], content_b64: str,
+                                  sha256: str, expected_revision: Annotated[StrictInt, Field(ge=0)]) -> dict[str, Any]:
+            actor = memory_document_principal(write=True)
+            return await run(partial(memory_documents.sync, principal=actor), name, content_b64,
+                             sha256, expected_revision, write=True, operation='doc_sync')
+
+    if document_runtime is not None and (
+        not paging_enabled or document_runtime.scope != (store.namespace, store.workspace)
+    ):
+        raise ValueError('document tools require matching native credentials and authority scope')
+    if paging_enabled:
+        registry = credentials.registry
+        if (registry.namespace, registry.workspace) != (store.namespace, store.workspace):
+            raise ValueError('credential registry scope must match authority scope')
+
+        def current_principal():
+            context = _request_authorization.get()
+            if context is None or context[0] is not service:
+                raise AuthenticationError('unauthorized')
+            return authenticate_principal(context[1])
+
+        register_credential_management_tools(server, registry, current_principal, workspace=store.workspace)
+        if document_runtime is not None:
+            from .opensearch_document_mcp import register_opensearch_document_tools
+
+            async def run_document_reader(reader):
+                try:
+                    return await anyio.to_thread.run_sync(reader, limiter=limiter)
+                except (AuthenticationError, PermissionError, ValueError, LookupError, RuntimeError, OSError):
+                    raise ToolError('source or document unavailable') from None
+
+            expose_sync_status = getattr(document_runtime, 'expose_sync_status', False) is True
+            expose_sync_history = getattr(document_runtime, 'expose_sync_history', False) is True
+            register_opensearch_document_tools(
+                server, resolve_source=document_runtime.resolve_source,
+                read_documents=document_runtime.read_documents, read_document=document_runtime.read_document,
+                current_principal=current_principal, invoke=run_document_reader,
+                read_sync_status=(partial(document_runtime.read_sync_status, require_existing_lock=True)
+                                  if expose_sync_status else None),
+                read_sync_history=(partial(document_runtime.read_sync_history, require_existing_lock=True)
+                                   if expose_sync_history else None),
+            )
+
+        from palimpsest.opensearch_retrieval_controls import OpenSearchRetrievalControls
+        from palimpsest.search_pagination import CursorError
+
+        controls = OpenSearchRetrievalControls(store)
+
+        @server.tool(annotations=ToolAnnotations.model_validate({'readOnlyHint': True}))
+        async def memory_search_hybrid_page(query: str, limit: StrictInt = 20, cursor: str | None = None,
+                                            negative: list[str] | None = None,
+                                            prefetch: StrictBool = False) -> dict[str, Any]:
+            """Read a bounded current-result page. Repeat the same prefetch setting on continuation."""
+            principal = current_principal()
+
+            def read_page():
+                try:
+                    page = controls.search_page(query, limit, cursor, principal=principal,
+                                                negative=negative, prefetch=prefetch)
+                except CursorError:
+                    if cursor is None:
+                        raise
+                    raise _CursorRefused() from None
+                return {**page, 'prefetch_applied': True} if prefetch else page
+
+            return await run(read_page)
+
+    if attribution_service is not None:
+        from palimpsest.identity import Identity
+
+        if not isinstance(credentials, OpenSearchAuthorityCredentialAdapter) or attribution_service.authority is not store:
+            raise ValueError('attribution requires matching authority and native credentials')
+        attribution_service._require_live()
+
+        def attribution_principal(*, write=False):
+            actor = current_principal()
+            if write and actor.role not in ('admin', 'read-write'):
+                raise ToolError('write credential required')
+            return Identity(actor.agent, actor.deployment, actor.workspace)
+
+        @server.tool(annotations=ToolAnnotations.model_validate({'readOnlyHint': False}))
+        async def memory_retrieve_with_attribution(query: str, limit: StrictInt = 5,
+                                                   negative: list[str] | None = None,
+                                                   event: str = 'supplied', as_of: str | None = None,
+                                                   overlap_start: str | None = None,
+                                                   overlap_end: str | None = None) -> dict[str, Any]:
+            """Retrieve current, point-in-time or interval evidence and record scoped attribution receipts."""
+            principal = attribution_principal(write=True)
+            return await run(partial(attribution_service.retrieve, principal=principal,
+                                     negative=negative, event=event, as_of=as_of,
+                                     overlap_start=overlap_start, overlap_end=overlap_end), query, limit,
+                             write=True, operation='retrieve_attribution')
+
+        @server.tool(annotations=ToolAnnotations.model_validate({'readOnlyHint': True}))
+        async def memory_attribution_receipt(attribution_id: str) -> dict[str, Any]:
+            """Read an owned attribution receipt without exposing query or evidence contents."""
+            return await run(partial(attribution_service.attribution_receipt,
+                                     principal=attribution_principal()), attribution_id)
+
+        from palimpsest.opensearch_attribution import resolve_attribution_revision
+
+        if enable_exact_revision_metadata:
+            @server.tool(annotations=ToolAnnotations.model_validate({'readOnlyHint': True}))
+            async def memory_attribution_revision(attribution_id: str) -> dict[str, Any]:
+                """Resolve an owned attribution handle to exact body-free retained revision metadata."""
+                principal = attribution_principal()
+                return await run(partial(resolve_attribution_revision, attribution_service,
+                                         principal=principal), attribution_id)
+
+        @server.tool(annotations=ToolAnnotations.model_validate({'readOnlyHint': False}))
+        async def memory_attribution_feedback(attribution_id: str, usefulness: float | None = None,
+                                              factuality: float | None = None, note: str = '',
+                                              request_id: str | None = None) -> dict[str, Any]:
+            """Record feedback for an owned event; an exact request replay returns the same receipt."""
+            return await run(partial(attribution_service.attribution_feedback,
+                                     principal=attribution_principal(write=True)),
+                             attribution_id, usefulness, factuality, note, request_id,
+                             write=True, operation='attribution_feedback')
+
+        @server.tool(annotations=ToolAnnotations.model_validate({'readOnlyHint': True}))
+        async def memory_attribution_feedback_receipt(attribution_id: str, feedback_id: str) -> dict[str, Any]:
+            """Read metadata for an owned feedback receipt."""
+            return await run(partial(attribution_service.feedback_receipt,
+                                     principal=attribution_principal()), attribution_id, feedback_id)
+
     app = server.streamable_http_app()
+    if drain_on_exit:
+        install_lifespan_drain(app, drain_timeout_ms=drain_timeout_ms, drain_execution=server.drain_execution,
+                               logger=logging.getLogger(__name__))
+    # Expose the exact registered server for local schema inventory; this does
+    # not start the server or alter request handling.
+    app.state.authority_mcp_server = server
     app.add_middleware(McpBodyAdmissionMiddleware, max_body_bytes=max_body_bytes, body_timeout=body_timeout)
-    app.add_middleware(RegistryAuthMiddleware, service=service)
+    app.add_middleware(RegistryAuthMiddleware, service=service, authenticate_async=authenticate)
     app.add_middleware(McpHttpAdmissionMiddleware, max_requests=max_requests, shutdown_event=shutdown_event)
     app.add_middleware(LoopbackOnly)
     return app

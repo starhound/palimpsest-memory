@@ -1,16 +1,16 @@
 """Issue #49: isolated recovery artifacts only; never use deployment data."""
 import base64
-from contextlib import closing, redirect_stdout
 import hashlib
 import io
 import json
 import os
-from pathlib import Path
 import sqlite3
 import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import closing, redirect_stdout
+from pathlib import Path
 from unittest.mock import patch
 
 from palimpsest import recovery_drill as recovery
@@ -68,6 +68,22 @@ class RecoveryDrillTests(unittest.TestCase):
             self.assertEqual(source.execute("SELECT * FROM memories ORDER BY id").fetchall(),
                              target.execute("SELECT * FROM memories ORDER BY id").fetchall())
         self.assertEqual(list(self.root.glob(".recovery-*")), [])
+
+    def test_publication_cleanup_continues_after_directory_sync_failure(self):
+        sync_calls = []
+
+        def sync_directory(path):
+            sync_calls.append(path)
+            if len(sync_calls) == 2:
+                raise OSError("publication sync failed")
+            if len(sync_calls) == 3:
+                raise OSError("cleanup sync failed")
+
+        with patch.object(recovery, "_sync_directory", side_effect=sync_directory):
+            with self.assertRaisesRegex(OSError, "publication sync failed"):
+                self.backup()
+        self.no_artifacts()
+        self.assertTrue(self.source.is_file())
 
     def test_online_backup_includes_committed_uncheckpointed_wal_not_uncommitted_rows(self):
         with closing(sqlite3.connect(self.source)) as writer:

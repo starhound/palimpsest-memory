@@ -64,6 +64,7 @@
  .workspace-status{margin:0 0 12px}
  .mobile-nav{position:static;z-index:7;display:flex;justify-content:space-around;align-items:center;gap:var(--ws-space-2);min-height:52px;margin-top:12px;padding:6px 12px calc(6px + env(safe-area-inset-bottom));border-top:1px solid var(--ws-line);background:var(--ws-surface)}
  .mobile-nav>button,.mobile-more>summary{min-width:56px;height:38px;padding:0 9px;border:0;border-radius:7px;background:transparent;color:var(--ws-muted);font-size:11px;font-weight:500;list-style:none;text-align:center;line-height:38px}
+ .mobile-nav button:hover:not(:disabled){transform:none}
  .mobile-nav>button[aria-current=page]{background:var(--ws-mint-bg);color:var(--ws-mint)}
  .mobile-more{position:relative}.mobile-more>summary{cursor:pointer}.mobile-more[open]>summary{background:var(--ws-raised);color:var(--ws-text)}
  .mobile-more>div{position:absolute;right:0;bottom:46px;display:grid;gap:4px;width:190px;padding:8px;border:1px solid var(--ws-line);border-radius:10px;background:var(--ws-surface);box-shadow:0 12px 30px var(--ws-shadow)}

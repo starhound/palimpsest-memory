@@ -72,54 +72,17 @@ class StrictFastMCP(FastMCP):
 
     def streamable_http_app(self, *, drain_on_exit=False, drain_timeout_ms=1000):
         """Opted-in exit fences admission and waits boundedly, never cancels tools."""
-        from contextlib import asynccontextmanager
-        import anyio
+        import logging
+
         from adapters.mcp_execution import validate_drain_timeout
+        from adapters.mcp_http_admission import install_lifespan_drain
+
         validate_drain_timeout(drain_timeout_ms)
         app = super().streamable_http_app()
-        if not drain_on_exit:
-            return app
-        original_lifespan = app.router.lifespan_context
-        active_requests = 0
-
-        class ResponseDrainMiddleware:
-            async def __call__(middleware, scope, receive, send):
-                nonlocal active_requests
-                if scope['type'] != 'http':
-                    await middleware.app(scope, receive, send)
-                    return
-                active_requests += 1
-                try:
-                    await middleware.app(scope, receive, send)
-                finally:
-                    active_requests -= 1
-
-            def __init__(middleware, app):
-                middleware.app = app
-
-        app.add_middleware(ResponseDrainMiddleware)
-
-        @asynccontextmanager
-        async def lifespan(application):
-            async with original_lifespan(application) as state:
-                try:
-                    yield state
-                finally:
-                    deadline = anyio.current_time() + drain_timeout_ms / 1000
-                    workers_idle = await self.drain_execution(timeout_ms=drain_timeout_ms)
-                    # Worker occupancy ends before MCP serializes/sends its result.
-                    # Keep its session task group alive until the HTTP continuation
-                    # completes too, but do not start a second shutdown allowance.
-                    if active_requests:
-                        with anyio.move_on_after(max(0, deadline - anyio.current_time())):
-                            while active_requests:
-                                await anyio.sleep(0.01)
-                    if not workers_idle or active_requests:
-                        import logging
-                        logging.getLogger(__name__).warning(
-                            "MCP drain deadline reached; active outcomes remain unknown")
-
-        app.router.lifespan_context = lifespan
+        if drain_on_exit:
+            install_lifespan_drain(app, drain_timeout_ms=drain_timeout_ms,
+                                   drain_execution=self.drain_execution,
+                                   logger=logging.getLogger(__name__))
         return app
 
     def add_tool(self, fn, *args, **kwargs):
@@ -335,10 +298,12 @@ def memory_search_hybrid(
     diversity_policy: dict | None = None,
     expansion_policy: dict | None = None,
     subject_id: str | None = None,
+    include_evidence_references: bool = False,
 ) -> dict:
     """Scoped, time-bounded deterministic retrieval with optional HMS/vector reranking."""
     return get_service().dispatch("search_hybrid", {
         "query": query, "limit": limit, "prefetch": prefetch, "as_of": as_of,
+        **({'include_evidence_references': True} if include_evidence_references else {}),
         **({'expansion_policy': expansion_policy} if expansion_policy is not None else {}),
         **({'typo_policy': typo_policy} if typo_policy is not None else {}),
         **({'normalization_policy': normalization_policy} if normalization_policy is not None else {}),
@@ -358,6 +323,8 @@ def memory_retrieval_attribution(
     expansion_policy: dict | None = None,
     as_of: str | None = None,
     prefetch: bool = False,
+    overlap_start: str | None = None,
+    overlap_end: str | None = None,
 ) -> dict:
     """Attribute eligible memories supplied for a task; returns per-fact IDs for explicit later feedback.
 
@@ -371,6 +338,10 @@ def memory_retrieval_attribution(
         args["expansion_policy"] = expansion_policy
     if as_of is not None:
         args["as_of"] = as_of
+    if overlap_start is not None:
+        args["overlap_start"] = overlap_start
+    if overlap_end is not None:
+        args["overlap_end"] = overlap_end
     return get_service().dispatch("retrieval_attribution", args)
 
 @mcp.tool(annotations=_RW)

@@ -85,7 +85,7 @@ _RAW = {
  'evaluate': ({'commit'},set(),False,False), 'backup': ({'source','destination'},{'source','destination'},True,False), 'restore': ({'backup','destination'},{'backup','destination'},True,False), 'integrity_check': ({'path'},{'path'},False,False),
  'search': ({'query','limit','prefetch','as_of','resolve','overlap_start','overlap_end','relationship_policy','diversity_policy','normalization_policy','typo_policy','expansion_policy','subject_id'},{'query'},False,True),
  'search_page': ({'query','limit','cursor','prefetch','as_of','resolve','overlap_start','overlap_end','relationship_policy','typo_policy','expansion_policy'},{'query'},False,True),
- 'search_hybrid': ({'query','limit','resolve','prefetch','as_of','overlap_start','overlap_end','relationship_policy','diversity_policy','normalization_policy','typo_policy','expansion_policy','subject_id'},{'query'},False,True),
+ 'search_hybrid': ({'query','limit','resolve','prefetch','as_of','overlap_start','overlap_end','relationship_policy','diversity_policy','normalization_policy','typo_policy','expansion_policy','subject_id','include_evidence_references'},{'query'},False,True),
  'remember': ({'content','source','category','request_id','t_valid','entities','visibility','memory_type','preference_state','owner_agent','owner_deployment'},{'content','source'},True,True),
  'update_preference': ({'id','state'},{'id','state'},True,True),
  'preference_observe': ({'content','source','category'},{'content'},True,True), 'preference_list': ({'state'},set(),False,True), 'preference_promote': ({'id'},{'id'},True,True), 'preference_activate': ({'id'},{'id'},True,True), 'preference_inspect': ({'id'},{'id'},False,True), 'preference_expire': ({'id'},{'id'},True,True),
@@ -136,7 +136,7 @@ _RAW['forget_cleanup_process'] = ({'limit'}, set(), True, True)
 _RAW['lifecycle_integrity'] = (set(), set(), False, True)
 _RAW['retrieval_attribution'] = (
     {'query','limit','negative','event','attribution_id','feedback',
-     'expansion_policy','as_of','prefetch'}, {'query'}, True, True)
+     'expansion_policy','as_of','prefetch','overlap_start','overlap_end'}, {'query'}, True, True)
 _RAW['context_packet'] = (
     {'query','budget','negative','expansion_policy','as_of','prefetch'},
     {'query'}, True, True)
@@ -437,7 +437,7 @@ ARGUMENT_METADATA = MappingProxyType({name: MappingProxyType(fields) for name, f
         'value': Argument('string', (('minLength', 1), ('maxLength', 4096))),
         'role': Argument('string', (('minLength', 1), ('maxLength', 256))),
         'memory_id': Argument('string', (('minLength', 1), ('maxLength', 128))),
-        'dimensions': Argument('integer', (('minimum', 64), ('maximum', 65536))),
+        'dimensions': Argument('integer', (('minimum', 256), ('maximum', 65536))),
         'expires_at': Argument('string', (('minLength', 1), ('maxLength', 128))),
         'request_id': Argument('string', (('minLength', 1), ('maxLength', 128)))},
     'bsc_query_association': {
@@ -445,16 +445,16 @@ ARGUMENT_METADATA = MappingProxyType({name: MappingProxyType(fields) for name, f
         'relation': Argument('string', (('minLength', 1), ('maxLength', 256))),
         'candidates': Argument('array', (('minItems', 1), ('maxItems', 256), ('items', Argument('string', (('minLength', 1), ('maxLength', 4096)))))),
         'role': Argument('string', (('minLength', 1), ('maxLength', 256))),
-        'dimensions': Argument('integer', (('minimum', 64), ('maximum', 65536)))},
+        'dimensions': Argument('integer', (('minimum', 256), ('maximum', 65536)))},
     'bsc_put_sequence': {
         'items': Argument('array', (('minItems', 1), ('maxItems', 256), ('items', Argument('string', (('minLength', 1), ('maxLength', 4096)))))),
         'memory_id': Argument('string', (('minLength', 1), ('maxLength', 128))),
-        'dimensions': Argument('integer', (('minimum', 64), ('maximum', 65536))),
+        'dimensions': Argument('integer', (('minimum', 256), ('maximum', 65536))),
         'expires_at': Argument('string', (('minLength', 1), ('maxLength', 128))),
         'request_id': Argument('string', (('minLength', 1), ('maxLength', 128)))},
     'bsc_query_sequence': {
         'sequence': Argument('array', (('minItems', 1), ('maxItems', 256), ('items', Argument('string', (('minLength', 1), ('maxLength', 4096)))))),
-        'dimensions': Argument('integer', (('minimum', 64), ('maximum', 65536)))},
+        'dimensions': Argument('integer', (('minimum', 256), ('maximum', 65536)))},
     'bsc_invalidate_projection': {
         'projection_id': Argument('string', (('minLength', 1), ('maxLength', 128))),
         'memory_id': Argument('string', (('minLength', 1), ('maxLength', 128))),
@@ -571,7 +571,7 @@ ARGUMENT_METADATA = MappingProxyType({name: MappingProxyType(fields) for name, f
         'request_id': Argument('string', (('minLength', 16), ('maxLength', 128)))},
     'temporal_normalize': _strings('value', 'now', 'timezone'),
     'retrieval_attribution': {
-        **_strings('query', 'as_of'), 'limit': _LIMIT_20, 'negative': _STRINGS,
+        **_strings('query', 'as_of', 'overlap_start', 'overlap_end'), 'limit': _LIMIT_20, 'negative': _STRINGS,
         'event': Argument('string', (('enum', ('supplied', 'used', 'cited', 'contradicted')),)),
         'prefetch': _PREFETCH, 'expansion_policy': _EXPANSION_POLICY},
     'usefulness_feedback': {**_strings('attribution_id', 'note', 'request_id'),

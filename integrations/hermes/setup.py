@@ -44,7 +44,10 @@ print(json.dumps({'provider': memory.get('provider'), 'manual_approval': memory.
 
 RECEIPT = '.palimpsest-ownership.json'
 _BACKUP = '.palimpsest-plugin-backup'
-_PYTHON_CACHE_FILE = re.compile(r'(?:__init__|authority_client|hermes_authority_store)\.cpython-[0-9]+t?(?:\.opt-[12])?\.pyc\Z')
+_PYTHON_CACHE_FILE = re.compile(
+    r'(?:__init__|authority_client|hermes_authority_store|capture_redaction|relationship_policy|retrieval)'
+    r'\.cpython-[0-9]+t?(?:\.opt-[12])?\.pyc\Z'
+)
 _RECEIPT_OWNER = 'palimpsest'
 _RECEIPT_ADAPTER = 'hermes'
 _SAFE_NAME = re.compile(r'^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$')
@@ -193,11 +196,15 @@ def _asset(assets: Path, *names: str) -> bytes:
 
 
 def _payload(assets: Path, settings: dict, build_version: str) -> dict[str, bytes]:
+    engine = Path(__file__).parents[2] / 'palimpsest'
     return {
         '__init__.py': _asset(assets, 'hermes_authority.py', 'authority.py'),
         'hermes_authority_store.py': _asset(assets, 'hermes_authority_store.py',
                                             'authority_store.py'),
         'authority_client.py': _asset(assets, 'authority_client.py'),
+        'relationship_policy.py': _asset(engine, 'relationship_policy.py'),
+        'retrieval.py': _asset(engine, 'retrieval.py'),
+        'capture_redaction.py': _asset(engine, 'redaction.py'),
         'plugin.yaml': f'name: palimpsest\nkind: memory\nversion: {build_version}\ndescription: Palimpsest OpenSearch native memory\n'.encode(),
         'authority.json': (json.dumps(settings, sort_keys=True, indent=2) + '\n').encode(),
     }

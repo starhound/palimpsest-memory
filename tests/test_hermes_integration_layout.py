@@ -138,6 +138,84 @@ print(json.dumps({
 
 
 class DeployedPluginLayoutTests(unittest.TestCase):
+    def test_staged_plugin_builds_its_own_client_without_sqlite_or_engine_imports(self):
+        from integrations.hermes.setup import (
+            _ownership_receipt,
+            _payload,
+            _stage_plugin,
+        )
+
+        with tempfile.TemporaryDirectory(prefix="palimpsest-hermes-plugin-") as temporary:
+            home = Path(temporary)
+            (home / "plugins").mkdir()
+            assets = home / "assets"
+            assets.mkdir()
+            for name in ("authority.py", "authority_store.py"):
+                shutil.copyfile(HERMES / name, assets / name)
+            shutil.copyfile(ROOT / "palimpsest" / "authority_client.py", assets / "authority_client.py")
+            token = home / "read"
+            token.write_text("synthetic-hermes-layout-reader-token")
+            token.chmod(0o600)
+            payload = _payload(assets, {
+                "endpoint": "http://127.0.0.1:1/mcp", "namespace": "synthetic",
+                "workspace": "fixture", "read_token_file": str(token),
+            }, "0.0.0")
+            plugin = home / "plugins" / "palimpsest"
+            _stage_plugin(home, payload, _ownership_receipt(payload, "0.0.0")).rename(plugin)
+            script = _STUB_HOST + r"""
+from importlib.util import module_from_spec, spec_from_file_location
+from pathlib import Path
+from unittest.mock import patch
+sys.path.extend(sys.argv[3:])
+spec = spec_from_file_location('hermes_deployed_plugin', sys.argv[1])
+plugin = sys.modules[spec.name] = module_from_spec(spec)
+spec.loader.exec_module(plugin)
+
+with patch('sqlite3.connect', side_effect=AssertionError('SQLite forbidden')), \
+     patch('socket.socket.connect', side_effect=AssertionError('Network forbidden')):
+    settings = plugin.load_authority_settings(Path.cwd())
+    if sys.argv[2] == 'missing-policy':
+        try:
+            plugin.build_authority_client(settings)
+        except plugin.AuthorityConfigError as exc:
+            assert 'authority client module is not installed correctly' in str(exc), str(exc)
+            assert 'palimpsest' not in sys.modules, 'Deployed client fell back to the engine package'
+        else:
+            raise AssertionError('Deployed client accepted a missing policy dependency')
+        sys.exit(0)
+    client = plugin.build_authority_client(settings)
+    assert 'palimpsest' not in sys.modules, 'Deployed client imported the engine package'
+    client_type = type(client)
+    assert Path(sys.modules[client_type.__module__].__file__).parent == Path(plugin.__file__).parent
+    try:
+        client.search_relationships('synthetic', policy={'max_hops': True})
+    except sys.modules[client_type.__module__].AuthorityClientError as exc:
+        assert str(exc) == 'Invalid current relationship recall policy.'
+    else:
+        raise AssertionError('Invalid typed policy was accepted')
+    try:
+        client.search_typos('Cedar bakcup and who owns Fir', policy={'terms': ['bakcup']})
+    except sys.modules[client_type.__module__].AuthorityClientError as exc:
+        assert str(exc) == ('Native typo recall validation is not installed.' if sys.argv[2] == 'missing-retrieval'
+                            else 'Invalid current native typo recall arguments.')
+    else:
+        raise AssertionError('Invalid typed typo query was accepted')
+    assert 'palimpsest' not in sys.modules, 'Typo validation fell back to the engine package'
+"""
+            for mode, ambient in (("complete", False), ("complete", True),
+                                  ("missing-retrieval", True), ("missing-policy", True)):
+                with self.subTest(mode=mode, engine_available=ambient):
+                    if mode == "missing-retrieval":
+                        (plugin / "retrieval.py").unlink()
+                    if mode == "missing-policy":
+                        (plugin / "relationship_policy.py").unlink()
+                    result = subprocess.run(
+                        [sys.executable, "-I", "-S", "-B", "-c", script,
+                         os.fspath(plugin / "__init__.py"), mode, *([os.fspath(ROOT)] if ambient else [])],
+                        cwd=home, env={}, text=True, capture_output=True, timeout=20,
+                    )
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
     def test_deployed_file_names_load_without_the_integrations_package(self):
         with tempfile.TemporaryDirectory(prefix="palimpsest-hermes-plugin-") as temporary:
             plugin = Path(temporary) / "hermes_deployed_plugin"

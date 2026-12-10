@@ -2225,7 +2225,9 @@ class KnowledgeSources:
               OR (m.visibility='agent' AND m.owner_agent=? AND m.owner_deployment=?)
               OR (m.visibility='private' AND m.owner_agent=? AND m.owner_deployment=?))
             AND NOT EXISTS (SELECT 1 FROM retention rt WHERE rt.fact_id=m.id
-              AND rt.expires_at IS NOT NULL AND julianday(rt.expires_at)<=julianday('now'))"""
+              AND rt.expires_at IS NOT NULL
+              AND (palimpsest_instant(rt.expires_at) IS NULL
+                   OR palimpsest_instant(rt.expires_at)<=palimpsest_instant(?)))"""
         memory_params = (
             self.store.namespace,
             self.store.workspace,
@@ -2234,6 +2236,7 @@ class KnowledgeSources:
             principal.deployment,
             principal.agent,
             principal.deployment,
+            self.store._now(db),
         )
         def acl_sql(column):
             return f"""EXISTS (SELECT 1 FROM json_each({column}) grant

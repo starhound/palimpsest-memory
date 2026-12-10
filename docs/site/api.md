@@ -48,7 +48,8 @@ Use `initialize → tools/list → tools/call` on the intended transport. MCP pr
 | OpenSearch authority tools | Contract |
 | --- | --- |
 | `memory_health`, `memory_usage` | Verify the configured mapping/scope; read process-local usage windows. Neither is a data export or a backup. |
-| `memory_search_hybrid`, `memory_browse`, `memory_inspect` | Read current scoped records. Search `limit` is 1–20; prefetch caps it at eight. Browse uses bounded offsets, not a stable cursor; inspect returns the current revision of an active record. |
+| `memory_search_hybrid`, `memory_browse`, `memory_inspect` | Read scoped records. Search accepts bounded point-in-time or interval recall and a `limit` of 1–20; prefetch caps it at eight. Browse uses bounded offsets, not a stable cursor; inspect returns the current revision and retained history of an active record. |
+| `memory_bsc_project_source`, `memory_bsc_association_recall`, `memory_bsc_sequence_recall` | Writers can optionally materialize a structured source revision. Readers can recall eligible current associations and steps without a stored projection. |
 | `memory_remember` | Write bearer only. Commits content with a vector, optionally using `request_id` for matching initial creation. Do not assume a creation replay works after the record changes. |
 | `memory_correct`, `memory_forget` | Write bearer only. Require `id` and `expected_revision`; correct also requires replacement content and source. Conflicts or missing responses require inspection/reconciliation, not an automatic retry. |
 

@@ -8,6 +8,8 @@ MAXIMA = {'max_hops': 3, 'max_results': 64, 'max_expansions': 128,
 RELATIONSHIP_VERSION = 'relationship-v1'
 INTERVAL_VERSION = 'relationship-interval-v1'
 MAX_SERIALIZED_EVIDENCE_BYTES = 262144
+# OpenSearch current relationship-v1 wire bound; the discovery sentinel is not admitted.
+OPENSEARCH_RELATIONSHIP_CANDIDATE_MAX = 25
 
 
 def validate_policy(value, overlap_start=None, overlap_end=None):

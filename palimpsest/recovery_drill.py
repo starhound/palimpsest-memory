@@ -202,6 +202,7 @@ def _inventory(db, expected_database_id):
     committed_tables = {
         "bsc_projections", "bsc_source_bindings_v1", "native_bsc_projection",
         "native_bsa_projection", "native_bsq_projection", "requests", "audit_events",
+        "evidence_revision_attestations",
     }
     for table in tables:
         ident = _identifier(table)
@@ -276,8 +277,9 @@ def _publish(pairs):
             _new_path(target)
             _sync_file(staged)
             # link is an atomic no-replace publication on the same filesystem.
+            info = staged.stat()
             os.link(staged, target)
-            installed.append((target, staged.stat().st_ino, staged.stat().st_dev))
+            installed.append((target, info.st_ino, info.st_dev))
             _sync_directory(target.parent)
     except BaseException:
         for target, inode, device in reversed(installed):
@@ -286,7 +288,9 @@ def _publish(pairs):
                 if (info.st_ino, info.st_dev) == (inode, device):
                     target.unlink()
                     _sync_directory(target.parent)
-            except FileNotFoundError:
+            except OSError:
+                # Cleanup is best-effort: preserve the publication failure and
+                # still attempt rollback of the other installed artifacts.
                 pass
         raise
 

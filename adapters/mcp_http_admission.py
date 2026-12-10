@@ -1,8 +1,10 @@
 """Nonwaiting shared MCP HTTP request admission; no mutation retries."""
 
 import asyncio
+from contextlib import asynccontextmanager
 from threading import BoundedSemaphore
 
+import anyio
 from starlette.responses import JSONResponse
 
 from adapters.http_admission import (
@@ -56,6 +58,48 @@ class McpHttpAdmissionMiddleware:
             self._requests.release()
 
 
+def install_lifespan_drain(app, *, drain_timeout_ms, drain_execution, logger):
+    """Keep the MCP session manager alive for bounded execution and response drain."""
+    original_lifespan = app.router.lifespan_context
+    active_requests = 0
+
+    class ResponseDrainMiddleware:
+        def __init__(self, app):
+            self.app = app
+
+        async def __call__(self, scope, receive, send):
+            nonlocal active_requests
+            if scope['type'] != 'http':
+                await self.app(scope, receive, send)
+                return
+            active_requests += 1
+            try:
+                await self.app(scope, receive, send)
+            finally:
+                active_requests -= 1
+
+    app.add_middleware(ResponseDrainMiddleware)
+
+    @asynccontextmanager
+    async def lifespan(application):
+        async with original_lifespan(application) as state:
+            try:
+                yield state
+            finally:
+                deadline = anyio.current_time() + drain_timeout_ms / 1000
+                workers_idle = await drain_execution(timeout_ms=drain_timeout_ms)
+                # Execution can finish before MCP serializes and sends the result.
+                # Keep its session task group alive without a second wait budget.
+                if active_requests:
+                    with anyio.move_on_after(max(0, deadline - anyio.current_time())):
+                        while active_requests:
+                            await anyio.sleep(0.01)
+                if not workers_idle or active_requests:
+                    logger.warning('MCP drain deadline reached; active outcomes remain unknown')
+
+    app.router.lifespan_context = lifespan
+
+
 class McpBodyAdmissionMiddleware:
     """Buffer a bounded encoded HTTP body before the MCP parser can allocate JSON."""
 
@@ -76,7 +120,7 @@ class McpBodyAdmissionMiddleware:
                 message = await asyncio.wait_for(receive(), deadline - loop.time())
                 if loop.time() >= deadline:
                     raise TimeoutError
-            except TimeoutError:
+            except (asyncio.TimeoutError, TimeoutError):
                 await JSONResponse(
                     {
                         "error": {
