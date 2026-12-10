@@ -247,6 +247,21 @@ class HermesSetupTests(unittest.TestCase):
         self.assertTrue((retained / '__init__.py').is_file())
         self.assertEqual((retained / '__init__.py').read_text(), '# legacy managed provider\n')
 
+    def test_extension_directories_survive_upgrades(self):
+        with authority_fixture() as (url, _):
+            self.install(url, version='1.0.0')
+            panel = self.target / 'dashboard'
+            panel.mkdir()
+            (panel / 'manifest.json').write_text('{"panel": "memory"}')
+            (self.files / 'hermes_authority.py').write_text('# upgraded authority\n')
+            self.assertEqual(self.install(url, version='2.0.0'), self.target)
+            self.assertEqual((self.target / 'dashboard' / 'manifest.json').read_text(),
+                             '{"panel": "memory"}')
+            (self.files / 'hermes_authority.py').write_text('# upgraded twice\n')
+            self.assertEqual(self.install(url, version='3.0.0'), self.target)
+            self.assertEqual((self.target / 'dashboard' / 'manifest.json').read_text(),
+                             '{"panel": "memory"}')
+
     def test_modified_managed_plugin_is_never_replaced(self):
         with authority_fixture() as (url, _):
             self.install(url, version='1.0.0')

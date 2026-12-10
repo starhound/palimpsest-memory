@@ -314,9 +314,19 @@ def _read_directory(target: Path) -> dict[str, bytes] | None:
             return None
         private_parent = not root.st_mode & 0o077
         for entry in target.iterdir():
-            if entry.name == '__pycache__' and _ordinary_bytecode_cache(entry, private_parent=private_parent):
+            if entry.name == '__pycache__':
+                # Only bytecode this payload could have produced is tolerated; an
+                # unknown cache entry is someone else's file, not an extension.
+                if entry.is_dir() and _ordinary_bytecode_cache(entry, private_parent=private_parent):
+                    continue
+                return None
+            if entry.is_symlink():
+                return None
+            # Other directories are host-profile extensions (dashboard panel,
+            # desktop assets); they are carried across swaps, never read as ours.
+            if entry.is_dir():
                 continue
-            if entry.is_symlink() or not entry.is_file() or entry.stat().st_size > 2_097_152:
+            if not entry.is_file() or entry.stat().st_size > 2_097_152:
                 return None
             entries[entry.name] = entry.read_bytes()
     except OSError:
@@ -332,6 +342,8 @@ def _managed_entries(target: Path) -> tuple[dict[str, bytes], dict] | None:
     if receipt is None:
         return None
     content = {name: data for name, data in entries.items() if name != RECEIPT}
+    # Extra files stay a refusal: a stray module beside the payload can shadow an
+    # import. Extra directories are host extensions and never enter ``entries``.
     if set(receipt['files']) != set(content):
         return None
     if not all(receipt['files'][name] == sha256(data).hexdigest() for name, data in content.items()):
@@ -370,7 +382,7 @@ def _classify(target: Path, files: dict[str, bytes], home: Path | None = None) -
         return 'missing'
     entries = _read_directory(target)
     if entries is None:
-        return 'unowned'
+        return 'managed' if _legacy_owned(target, home) is not None else 'unowned'
     content = {name: data for name, data in entries.items() if name != RECEIPT}
     if set(content) == set(files) and all(content[name] == files[name] for name in files):
         return 'current'
@@ -381,6 +393,23 @@ def _classify(target: Path, files: dict[str, bytes], home: Path | None = None) -
 def _receipt_matches(target: Path, receipt: bytes) -> bool:
     entries = _read_directory(target)
     return entries is not None and entries.get(RECEIPT) == receipt
+
+
+def _carry_extensions(target: Path, staged: Path, files: dict[str, bytes], receipt: bytes) -> None:
+    """Copy host-profile extensions (directories beside our payload) into the swap.
+
+    Only entries outside the managed payload and receipt are carried; nothing we
+    own is preserved from the replaced directory.
+    """
+    ours = set(files) | {RECEIPT}
+    for entry in target.iterdir():
+        name = entry.name
+        if name in ours or name == '__pycache__' or entry.is_symlink():
+            continue
+        if entry.is_dir():
+            shutil.copytree(entry, staged / name, symlinks=False, dirs_exist_ok=False)
+        elif entry.is_file():
+            shutil.copy2(entry, staged / name)
 
 
 def _stage_plugin(home: Path, files: dict[str, bytes], receipt: bytes) -> Path:
@@ -543,6 +572,8 @@ def install_hermes(*, home: Path, endpoint: str, namespace: str, workspace: str,
                     if not plugins.exists():
                         plugins.mkdir(mode=0o700)
                     staged = _stage_plugin(home, files, receipt)
+                    if target.exists():
+                        _carry_extensions(target, staged, files, receipt)
                     try:
                         backup = _exchange(staged, target, home)
                     finally:
