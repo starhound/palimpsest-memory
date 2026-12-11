@@ -7,6 +7,7 @@ are separate components. Updating one does not prove the others changed.
 | --- | --- | --- |
 | Published wheel in a pip-managed virtual environment | Use the wheel updater below, from that environment. | The installed version and CLI health. |
 | Source checkout or container | Follow the [deployment upgrade procedure](deployment.md#upgrade-procedure) with a pinned replacement. | The running version, same database or index, and authenticated client recall. |
+| A client whose Python environment moved or was rebuilt | Run `palimpsest-setup repair` from the replacement environment ([Guided setup](setup-cli.md#keep-clients-working-when-python-moves)). | The client connects and reads the same database and scope. |
 | Hermes or another agent client | Follow the [agent integration guide](agents.md) for the installation method you used. | The intended client profile can still recall from the same authority. |
 
 ## Check, stage or apply a wheel

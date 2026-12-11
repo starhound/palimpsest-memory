@@ -71,6 +71,7 @@ published to PyPI for this release. This route does not need those downloads
 or the separate [CI browser runtime](ci-browser-runtime.md).
 Use [Update an installation](updating.md) to choose the maintenance path for
 the installation method you picked.
+Once installed, [Guided setup](setup-cli.md) configures a coding client, attaches to an existing authority, and diagnoses or repairs a setup with one command.
 
 | Extra | Purpose |
 | --- | --- |
