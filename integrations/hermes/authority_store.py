@@ -47,8 +47,11 @@ Invariants this module is built around:
   before anything is sent, and nothing is queued for later replay. Hermes' batch shape still
   works for a single change.
 * **Credentials are files or scoped environment secrets.** Existing installs keep owner-only
-  files inside the profile home. Catalog installs use the host's secret scope when available,
-  with process environment fallback only outside Hermes; tokens remain in memory only.
+  files inside the profile home. Catalog installs resolve every setting through the host's
+  profile secret scope (`agent.secret_scope.get_secret`) and never through the ambient
+  process environment, which belongs to the launching profile; a runtime without that API
+  leaves the environment configuration unconfigured instead of borrowing. Tokens remain in
+  memory only.
 """
 
 from __future__ import annotations
@@ -235,7 +238,13 @@ def _profile_path(home: Path, value: Any, *, field: str) -> Path:
 
 
 def _environment_settings(home: Path) -> Optional[AuthoritySettings]:
-    """Load environment settings only when no profile authority.json exists."""
+    """Resolve the catalog configuration through the host's profile secret scope only.
+
+    ``None`` means this profile has no environment configuration. A host that does not
+    expose ``agent.secret_scope.get_secret`` cannot attribute a value to a profile, so the
+    environment configuration reads as unconfigured instead of borrowing the launching
+    profile's environment; a profile's own ``authority.json`` is read before this path.
+    """
     names = {
         "endpoint": "PALIMPSEST_AUTHORITY_ENDPOINT",
         "namespace": "PALIMPSEST_AUTHORITY_NAMESPACE",

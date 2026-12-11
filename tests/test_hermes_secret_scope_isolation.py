@@ -7,9 +7,15 @@ provider must resolve every ``PALIMPSEST_*`` setting through that scope only. An
 profile's endpoint, namespace and tokens — it would then recall and write that
 profile's memories.
 
-These tests import the source module directly, so they run without a Hermes
-checkout; the host integration surface is stubbed per test.
+The store module imports Hermes-owned surfaces at import time, and generic discovery
+runs against the unpinned checkout where those modules do not exist yet (the native
+workflow prepares it, generic discovery does not). These tests therefore load the
+production source file under a private module name with the two Hermes-owned imports
+stubbed for the import only — nothing is left in ``sys.modules`` and the canonical
+module is never shadowed — so the suite runs instead of skipping. The host secret
+scope is stubbed per test.
 """
+import importlib.util
 import json
 import os
 import sys
@@ -19,50 +25,56 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-# The store imports its host's memory-tool module and threat-scanning policy at
-# import time. This suite is about secret-scope resolution, so it installs
-# name-compatible stand-ins when a checkout is not importable -- the same stubs
-# the deployed-layout suite uses -- instead of skipping the isolation coverage
-# wherever Hermes is absent.
-def _host_stub(name, **attributes):
-    module = types.ModuleType(name)
-    for attribute, value in attributes.items():
-        setattr(module, attribute, value)
-    sys.modules[name] = module
-    if "." in name:
-        parent, _, child = name.rpartition(".")
-        package = sys.modules.get(parent)
-        if package is not None:
-            setattr(package, child, module)
+REPO = Path(__file__).resolve().parents[1]
+_IMPORT_STUBS = {}
+
+
+def _load_store_module():
+    """Load the store with only its module-import host surfaces stubbed."""
+    tools = types.ModuleType("tools")
+    store = types.ModuleType("tools.memory_tool_store")
+
+    class MemoryStore:  # the abstract base the store subclasses; unused here
+        pass
+
+    class FailureClass:
+        @classmethod
+        def set(cls, value):
+            return cls()
+
+    setattr(store, "MemoryStore", MemoryStore)
+    setattr(store, "ENTRY_DELIMITER", "\n§\n")
+    setattr(store, "FAILURE_CLASS", FailureClass)
+    threats = types.ModuleType("tools.threat_patterns")
+    setattr(threats, "scan_for_threats", lambda text, **kwargs: [])
+    setattr(tools, "memory_tool_store", store)
+    setattr(tools, "threat_patterns", threats)
+    stubs = {"tools": tools, "tools.memory_tool_store": store,
+             "tools.threat_patterns": threats}
+    _IMPORT_STUBS.update(stubs)
+    spec = importlib.util.spec_from_file_location(
+        "palimpsest_authority_store_under_test",
+        REPO / "integrations" / "hermes" / "authority_store.py")
+    assert spec is not None and spec.loader is not None, "the store source is missing"
+    module = importlib.util.module_from_spec(spec)
+    saved = {name: sys.modules.get(name) for name in stubs}
+    try:
+        sys.modules.update(stubs)
+        sys.modules[spec.name] = module  # dataclasses resolve their module by name
+        spec.loader.exec_module(module)
+    finally:
+        for name, value in saved.items():
+            if value is None:
+                sys.modules.pop(name, None)
+            else:
+                sys.modules[name] = value
     return module
 
 
-try:  # pragma: no cover - present when a Hermes checkout is on sys.path
-    import tools.memory_tool_store  # noqa: F401
-except Exception:  # noqa: BLE001 - any import failure means "not installed here"
-    class _MemoryStore:
-        """Stand-in for the host store; this suite never calls it."""
-
-    if "tools" not in sys.modules:
-        _host_stub("tools")
-    _host_stub("tools.memory_tool_store", MemoryStore=_MemoryStore, ENTRY_DELIMITER="\n\u00a7\n")
-
-try:  # pragma: no cover
-    from tools.threat_patterns import scan_for_threats  # noqa: F401
-except Exception:  # noqa: BLE001
-    try:  # pragma: no cover
-        from approval.threat_patterns import scan_for_threats  # noqa: F401
-    except Exception:  # noqa: BLE001
-        if "tools" not in sys.modules:
-            _host_stub("tools")
-        _host_stub("tools.threat_patterns", scan_for_threats=lambda text, scope="strict": [])
-
-
-from integrations.hermes.authority_store import (  # noqa: E402 - stub must precede
-    AuthorityConfigError,
-    AuthoritySettings,
-    load_authority_settings,
-)
+authority_store = _load_store_module()
+AuthorityConfigError = authority_store.AuthorityConfigError
+AuthoritySettings = authority_store.AuthoritySettings
+load_authority_settings = authority_store.load_authority_settings
 
 ENDPOINT = "http://127.0.0.1:15307/mcp"
 NAMES = ("PALIMPSEST_AUTHORITY_ENDPOINT", "PALIMPSEST_AUTHORITY_NAMESPACE",
@@ -196,6 +208,73 @@ class SecretScopeIsolationTests(unittest.TestCase):
             with self.assertRaises(AuthorityConfigError) as caught:
                 load_authority_settings(self.home)
         self.assertIn("PALIMPSEST_AUTHORITY_NAMESPACE", str(caught.exception))
+
+
+class ScopeBackedValidationTests(unittest.TestCase):
+    """The scoped path keeps every validation the ambient fallback used to carry."""
+
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.home = Path(scratch.name) / "profile"
+        self.home.mkdir(mode=0o700)
+
+    def scoped(self, get_secret):
+        module = types.ModuleType("agent.secret_scope")
+        setattr(module, "get_secret", get_secret)
+        patcher = mock.patch.dict(sys.modules, {"agent.secret_scope": module})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_scoped_non_loopback_endpoint_is_refused_without_echoing_tokens(self):
+        """A scoped but invalid endpoint fails closed; ambient values are never mixed in."""
+        self.scoped(lambda name: {
+            "PALIMPSEST_AUTHORITY_ENDPOINT": "https://example.com/mcp",
+            "PALIMPSEST_AUTHORITY_NAMESPACE": "scoped-namespace",
+            "PALIMPSEST_AUTHORITY_WORKSPACE": "scoped-workspace",
+            "PALIMPSEST_READ_TOKEN": "s" * 40,
+        }.get(name))
+        with mock.patch.dict(os.environ, {"PALIMPSEST_READ_TOKEN": "r" * 40}, clear=True):
+            with self.assertRaises(AuthorityConfigError) as caught:
+                load_authority_settings(self.home)
+        message = str(caught.exception)
+        self.assertIn("PALIMPSEST_AUTHORITY_ENDPOINT", message)
+        self.assertNotIn("s" * 40, message)
+        self.assertNotIn("r" * 40, message)
+
+    def test_scoped_tokens_must_differ_and_never_appear_in_the_error(self):
+        self.scoped(lambda name: {
+            "PALIMPSEST_AUTHORITY_ENDPOINT": ENDPOINT,
+            "PALIMPSEST_AUTHORITY_NAMESPACE": "scoped-namespace",
+            "PALIMPSEST_AUTHORITY_WORKSPACE": "scoped-workspace",
+            "PALIMPSEST_READ_TOKEN": "x" * 40,
+            "PALIMPSEST_WRITE_TOKEN": "x" * 40,
+        }.get(name))
+        with mock.patch.dict(os.environ, {}, clear=True):
+            with self.assertRaises(AuthorityConfigError) as caught:
+                load_authority_settings(self.home)
+        self.assertNotIn("x" * 40, str(caught.exception))
+
+    def test_environment_settings_source_has_no_ambient_read(self):
+        """The resolution path never touches os.environ, and the plugin copy matches."""
+        import ast
+        import inspect
+        import textwrap
+
+        body = textwrap.dedent(inspect.getsource(authority_store._environment_settings))
+        ambient = [node.lineno for node in ast.walk(ast.parse(body))
+                   if isinstance(node, ast.Attribute) and node.attr == "environ"
+                   and isinstance(node.value, ast.Name) and node.value.id == "os"]
+        self.assertEqual(ambient, [], "environment settings must not read os.environ")
+        source = (REPO / "integrations" / "hermes" / "authority_store.py").read_bytes()
+        generated = (REPO / "integrations" / "hermes" / "plugin" / "authority_store.py").read_bytes()
+        self.assertEqual(generated, source, "the generated plugin copy is stale")
+
+    def test_loading_the_store_leaves_no_host_stubs_in_sys_modules(self):
+        """The import-time stubs are scoped to the load and never shadow the host."""
+        leaked = [name for name, stub in _IMPORT_STUBS.items()
+                  if sys.modules.get(name) is stub]
+        self.assertEqual(leaked, [], "host stubs leaked into sys.modules")
 
 
 if __name__ == "__main__":
