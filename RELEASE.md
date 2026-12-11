@@ -198,3 +198,16 @@ vector projections are not additional authorities.
 The checksum manifest checks file integrity; it is not native provenance
 attestation. The CI browser bundle and its signed-package fallback are
 separate from the wheel, source distribution, and Docker image.
+
+## Propose client updates (after the release exists)
+
+Before the release commit lands on `main`, regenerate the committed Claude Code plugin with `.venv/bin/python scripts/build_claude_code_plugin.py` and commit the result; `scripts/build_claude_code_plugin.py --check` (also run by `tests/test_client_updates.py`) fails on drift, and `propose` refuses a tag whose plugin differs from its sources.
+
+Publishing a release does not update any Hermes or Claude Code client. After the stable tag `vX.Y.Z` is on `main`, generate the reviewable proposals from that exact tag:
+
+```sh
+.venv/bin/python scripts/publish_client_updates.py propose --tag vX.Y.Z --output "$(mktemp -d)/proposal" \
+  --marketplace-file .claude-plugin/marketplace.json
+```
+
+The tool refuses release candidates, tags the canonical GitHub repository (`starhound/palimpsest-memory`, fixed; there is no remote option) does not confirm as a published, stable, immutable release whose tag ref, peeled through annotated tags, equals the local commit (a bare `git ls-remote` ref is not accepted; `--local-candidate` is a rehearsal that skips this, marks the output `production: false` with a "not for publication" banner, never writes a marketplace file and cannot be passed to `status`), any output path that exists and is not an empty directory (nothing in it is ever deleted or reused), tags not reachable from `origin/main`, a tag whose `pyproject.toml` version differs, a generated plugin that differs from its sources, a marketplace file it did not write, a downgrade, and a version that would move to another commit. It writes a Hermes catalog entry and a commit-pinned Claude Code marketplace file; it opens no pull request and publishes nothing. Submitting the Hermes entry to `NousResearch/hermes-agent` and merging the marketplace file here are separate human-reviewed gates. `publish_client_updates.py status --proposal <dir>` reports how far each has progressed; neither state means a user has the update. See [Hermes](integrations/hermes/README.md#catalog-updates) and [Claude Code](integrations/claude_code/README.md#marketplace-plugin-updates).
