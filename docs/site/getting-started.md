@@ -2,6 +2,12 @@
 
 Choose one route. A new local engine, an agent attached to an existing service, and a dashboard are different installations. The dashboard does not create an engine; attaching an agent must not create a second database.
 
+**Fast path:** start with [Route A](#route-a-new-local-engine) if you are new. Use
+[Route B](#route-b-attach-hermes-to-an-existing-service) only when an operator
+has already provisioned the service and your scoped credential. Choose
+[Route C](#route-c-browse-the-dashboard) to inspect an existing HTTP engine;
+the viewer is not an engine installer.
+
 | Your starting point | Route | Success means |
 | --- | --- | --- |
 | No engine yet | [A: new local engine](#route-a-new-local-engine) | Disposable SQLite health, reviewed recall and a negative control |
@@ -63,6 +69,9 @@ covers the checksummed wheel, source distribution and offline Linux `amd64`
 Docker archive, plus the matching GHCR image. Palimpsest itself is not
 published to PyPI for this release. This route does not need those downloads
 or the separate [CI browser runtime](ci-browser-runtime.md).
+Use [Update an installation](updating.md) to choose the maintenance path for
+the installation method you picked.
+Once installed, [Guided setup](setup-cli.md) configures a coding client, attaches to an existing authority, and diagnoses or repairs a setup with one command.
 
 | Extra | Purpose |
 | --- | --- |
