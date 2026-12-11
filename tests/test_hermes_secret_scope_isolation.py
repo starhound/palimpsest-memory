@@ -10,6 +10,7 @@ profile's memories.
 These tests import the source module directly, so they run without a Hermes
 checkout; the host integration surface is stubbed per test.
 """
+import json
 import os
 import sys
 import tempfile
@@ -94,6 +95,60 @@ class SecretScopeIsolationTests(unittest.TestCase):
         self.assertEqual(settings.read_token, "o" * 40)
         self.assertIsNone(settings.write_token)
         self.assertFalse(settings.writable)  # no write token was scoped
+
+    def test_missing_scope_module_leaves_environment_configuration_unconfigured(self):
+        """No scoped API means no way to attribute the environment to a profile."""
+        patcher = mock.patch.dict(sys.modules, {"agent.secret_scope": None})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        with mock.patch.dict(os.environ, {
+            "PALIMPSEST_AUTHORITY_ENDPOINT": ENDPOINT,
+            "PALIMPSEST_AUTHORITY_NAMESPACE": "launch-profile",
+            "PALIMPSEST_AUTHORITY_WORKSPACE": "launch-workspace",
+            "PALIMPSEST_READ_TOKEN": "r" * 40,
+            "PALIMPSEST_WRITE_TOKEN": "w" * 40,
+        }, clear=True):
+            self.assertIsNone(load_authority_settings(self.home))
+
+    def test_scope_module_without_get_secret_leaves_it_unconfigured(self):
+        """A broken scoped API is treated as unavailable, not as single-profile."""
+        patcher = mock.patch.dict(sys.modules, {"agent.secret_scope": types.ModuleType("agent.secret_scope")})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        with mock.patch.dict(os.environ, {
+            "PALIMPSEST_AUTHORITY_ENDPOINT": ENDPOINT,
+            "PALIMPSEST_AUTHORITY_NAMESPACE": "launch-profile",
+            "PALIMPSEST_AUTHORITY_WORKSPACE": "launch-workspace",
+            "PALIMPSEST_READ_TOKEN": "r" * 40,
+        }, clear=True):
+            self.assertIsNone(load_authority_settings(self.home))
+
+    def test_profile_local_configuration_still_works_without_the_scope(self):
+        """An explicit authority.json is profile-local, so it needs no scope."""
+        config_dir = self.home / "plugins" / "palimpsest"
+        config_dir.mkdir(parents=True, mode=0o700)
+        token = config_dir / "read.token"
+        token.write_text("t" * 40 + "\n")
+        token.chmod(0o600)
+        config = config_dir / "authority.json"
+        payload = {
+            "endpoint": ENDPOINT,
+            "namespace": "own-namespace",
+            "workspace": "own-workspace",
+            "read_token_file": str(token),
+        }
+        config.write_text(json.dumps(payload))
+        config.chmod(0o600)
+        patcher = mock.patch.dict(sys.modules, {"agent.secret_scope": None})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        with mock.patch.dict(os.environ, {
+            "PALIMPSEST_AUTHORITY_ENDPOINT": ENDPOINT,
+            "PALIMPSEST_AUTHORITY_NAMESPACE": "launch-profile",
+        }, clear=True):
+            settings = load_authority_settings(self.home)
+        assert settings is not None, "a profile-local configuration must still load"
+        self.assertEqual((settings.namespace, settings.workspace), ("own-namespace", "own-workspace"))
 
     def test_partial_scoped_configuration_names_the_missing_variable(self):
         """A scope that carries only some settings is still an error, not a borrow."""

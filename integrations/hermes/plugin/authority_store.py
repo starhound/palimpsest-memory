@@ -244,9 +244,16 @@ def _environment_settings(home: Path) -> Optional[AuthoritySettings]:
         "write_token": "PALIMPSEST_WRITE_TOKEN",
     }
     try:
-        get_secret = importlib.import_module("agent.secret_scope").get_secret
+        scope = importlib.import_module("agent.secret_scope")
+        lookup = scope.get_secret
     except (ImportError, AttributeError):
-        values = {field: os.environ.get(name) for field, name in names.items()}
+        # Without the scoped lookup there is no way to tell this profile's
+        # settings from another profile's environment, and a gateway can serve
+        # several profiles from one process. Environment-based configuration is
+        # therefore unavailable rather than guessed; a profile-local
+        # authority.json is handled before this function is reached and still
+        # works.
+        return None
     else:
         # Resolve every setting through the host's scoped lookup only. A gateway
         # serves several profiles, and get_secret deliberately refuses to hand one
@@ -256,7 +263,7 @@ def _environment_settings(home: Path) -> Optional[AuthoritySettings]:
         # falls back to the process environment when that is safe, so an
         # unconfigured profile must read as unconfigured and an unscoped request
         # must raise.
-        values = {field: get_secret(name) for field, name in names.items()}
+        values = {field: lookup(name) for field, name in names.items()}
 
     configured = any(value is not None for value in values.values())
     if not configured:
