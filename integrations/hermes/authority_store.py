@@ -248,16 +248,15 @@ def _environment_settings(home: Path) -> Optional[AuthoritySettings]:
     except (ImportError, AttributeError):
         values = {field: os.environ.get(name) for field, name in names.items()}
     else:
-        # The host's scoped lookup first; a variable the scope does not carry is
-        # read from this process's environment, which is where Hermes puts the
-        # active agent's secrets. Only this provider's own names are consulted.
-        values = {}
-        for field, name in names.items():
-            try:
-                value = get_secret(name)
-            except Exception:
-                value = None
-            values[field] = value if value else os.environ.get(name)
+        # Resolve every setting through the host's scoped lookup only. A gateway
+        # serves several profiles, and get_secret deliberately refuses to hand one
+        # profile another's environment, so an os.environ fallback here would bind
+        # an unconfigured profile to the launch profile's endpoint and tokens --
+        # it would recall and write that profile's memories. The scope already
+        # falls back to the process environment when that is safe, so an
+        # unconfigured profile must read as unconfigured and an unscoped request
+        # must raise.
+        values = {field: get_secret(name) for field, name in names.items()}
 
     configured = any(value is not None for value in values.values())
     if not configured:
