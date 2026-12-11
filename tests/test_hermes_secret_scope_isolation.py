@@ -19,7 +19,46 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
-from integrations.hermes.authority_store import (
+# The store imports its host's memory-tool module and threat-scanning policy at
+# import time. This suite is about secret-scope resolution, so it installs
+# name-compatible stand-ins when a checkout is not importable -- the same stubs
+# the deployed-layout suite uses -- instead of skipping the isolation coverage
+# wherever Hermes is absent.
+def _host_stub(name, **attributes):
+    module = types.ModuleType(name)
+    for attribute, value in attributes.items():
+        setattr(module, attribute, value)
+    sys.modules[name] = module
+    if "." in name:
+        parent, _, child = name.rpartition(".")
+        package = sys.modules.get(parent)
+        if package is not None:
+            setattr(package, child, module)
+    return module
+
+
+try:  # pragma: no cover - present when a Hermes checkout is on sys.path
+    import tools.memory_tool_store  # noqa: F401
+except Exception:  # noqa: BLE001 - any import failure means "not installed here"
+    class _MemoryStore:
+        """Stand-in for the host store; this suite never calls it."""
+
+    if "tools" not in sys.modules:
+        _host_stub("tools")
+    _host_stub("tools.memory_tool_store", MemoryStore=_MemoryStore, ENTRY_DELIMITER="\n\u00a7\n")
+
+try:  # pragma: no cover
+    from tools.threat_patterns import scan_for_threats  # noqa: F401
+except Exception:  # noqa: BLE001
+    try:  # pragma: no cover
+        from approval.threat_patterns import scan_for_threats  # noqa: F401
+    except Exception:  # noqa: BLE001
+        if "tools" not in sys.modules:
+            _host_stub("tools")
+        _host_stub("tools.threat_patterns", scan_for_threats=lambda text, scope="strict": [])
+
+
+from integrations.hermes.authority_store import (  # noqa: E402 - stub must precede
     AuthorityConfigError,
     AuthoritySettings,
     load_authority_settings,
