@@ -440,21 +440,36 @@ def propose(
 
 def render_proposal(manifest: dict) -> str:
     version, sha, tag = manifest["version"], manifest["sha"], manifest["tag"]
-    banner = ""
+    validate = (
+        "Run `hermes plugins validate integrations/hermes/plugin --install-deps "
+        f"--catalog-entry hermes-catalog/palimpsest.yaml` in a checkout of `{sha}`."
+    )
+    other_installs = (
+        "Installs made any other way (`palimpsest install claude|hermes`, "
+        "a hand-copied directory, a Git URL install) are not updated by either path.\n"
+    )
     if not manifest.get("production"):
-        banner = (
+        # A rehearsal stops at validation: every submission step is omitted, not just discouraged.
+        return (
+            f"# Palimpsest {version} client updates (local candidate)\n\n"
             "> **LOCAL CANDIDATE - NOT FOR PUBLICATION.** The canonical repository did not "
-            "confirm this tag. Do not submit these files to any catalog or marketplace.\n\n"
+            "confirm this tag. This output is for validation only; there is nothing to submit.\n\n"
+            f"Release `{tag}` resolves to `{sha}`. Nothing was submitted, merged or published, "
+            "and no user receives an update from this output.\n\n"
+            "## Hermes (`hermes plugins`)\n\n"
+            f"1. {validate}\n"
+            "2. Stop there. A candidate entry is never a catalog proposal.\n\n"
+            "## Claude Code (`claude plugin`)\n\n"
+            "A local candidate writes no marketplace file, so there is nothing to check or "
+            "submit for Claude Code from this output.\n\n" + other_installs
         )
-    text = (
-        f"# Palimpsest {version} client updates (proposal)\n\n" + banner +
-
+    return (
+        f"# Palimpsest {version} client updates (proposal)\n\n"
         f"Release `{tag}` resolves to `{sha}`. Nothing below has been submitted, merged or "
         "published by this tool. **No user receives an update until the later gate for that "
         "host is passed.**\n\n"
         "## Hermes (`hermes plugins`)\n\n"
-        "1. Run `hermes plugins validate integrations/hermes/plugin --install-deps "
-        f"--catalog-entry hermes-catalog/palimpsest.yaml` in a checkout of `{sha}`.\n"
+        f"1. {validate}\n"
         "2. Open a pull request to `NousResearch/hermes-agent` that adds or bumps "
         "`plugin-catalog/palimpsest.yaml` with the file in `hermes-catalog/`. "
         "That review is human-merged and not under this project's control; the pull "
@@ -471,22 +486,8 @@ def render_proposal(manifest: dict) -> str:
         "`claude plugin marketplace update palimpsest` then "
         "`claude plugin update palimpsest@palimpsest`, or on session start when the "
         "marketplace has auto-update turned on (off by default for third-party "
-        "marketplaces). `/reload-plugins` applies it in a running session.\n\n"
-        "Installs made any other way (`palimpsest install claude|hermes`, "
-        "a hand-copied directory, a Git URL install) are not updated by either path.\n"
+        "marketplaces). `/reload-plugins` applies it in a running session.\n\n" + other_installs
     )
-    if not manifest.get("production"):
-        # A candidate writes no marketplace file, so it must not instruct anyone to submit one.
-        heading = "## Claude Code (`claude plugin`)\n\n"
-        head, _, rest = text.partition(heading)
-        _, _, tail = rest.partition("Installs made any other way")
-        text = (
-            head + heading
-            + "A local candidate writes no marketplace file, so there is nothing to submit "
-            "for Claude Code from this output.\n\n"
-            + "Installs made any other way" + tail
-        )
-    return text
 
 
 def _fetch_json(url: str, timeout: float = 10.0) -> dict | None:

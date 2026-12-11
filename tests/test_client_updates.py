@@ -347,6 +347,12 @@ class LocalCandidateTests(Scratch):
         proposal = (self.tmp / "c/PROPOSAL.md").read_text()
         self.assertNotIn("claude-code/marketplace.json", proposal)
         self.assertIn("nothing to submit", proposal)
+        lowered = proposal.lower()
+        for forbidden in ("pull request", "hermes-agent", "plugin-catalog", "plugins update",
+                          "auto-update", "marketplace update", "claude plugin update"):
+            self.assertNotIn(forbidden, lowered)
+        self.assertIn("hermes plugins validate", proposal)
+        self.assertIn("Stop there", proposal)
         self.assertIn("Installs made any other way", proposal)
         self.assertEqual(manifest["claude_code"]["state"], "not_proposed_local_candidate")
         self.assertTrue((self.tmp / "c/hermes-catalog/palimpsest.yaml").is_file())
