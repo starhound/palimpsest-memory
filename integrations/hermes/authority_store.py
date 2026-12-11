@@ -47,8 +47,11 @@ Invariants this module is built around:
   before anything is sent, and nothing is queued for later replay. Hermes' batch shape still
   works for a single change.
 * **Credentials are files or scoped environment secrets.** Existing installs keep owner-only
-  files inside the profile home. Catalog installs use the host's secret scope when available,
-  with process environment fallback only outside Hermes; tokens remain in memory only.
+  files inside the profile home. Catalog installs resolve every setting through the host's
+  profile secret scope (`agent.secret_scope.get_secret`) and never through the ambient
+  process environment, which belongs to the launching profile; a runtime without that API
+  leaves the environment configuration unconfigured instead of borrowing. Tokens remain in
+  memory only.
 """
 
 from __future__ import annotations
@@ -235,7 +238,13 @@ def _profile_path(home: Path, value: Any, *, field: str) -> Path:
 
 
 def _environment_settings(home: Path) -> Optional[AuthoritySettings]:
-    """Load environment settings only when no profile authority.json exists."""
+    """Resolve the catalog configuration through the host's profile secret scope only.
+
+    ``None`` means this profile has no environment configuration. A host that does not
+    expose ``agent.secret_scope.get_secret`` cannot attribute a value to a profile, so the
+    environment configuration reads as unconfigured instead of borrowing the launching
+    profile's environment; a profile's own ``authority.json`` is read before this path.
+    """
     names = {
         "endpoint": "PALIMPSEST_AUTHORITY_ENDPOINT",
         "namespace": "PALIMPSEST_AUTHORITY_NAMESPACE",
@@ -244,20 +253,26 @@ def _environment_settings(home: Path) -> Optional[AuthoritySettings]:
         "write_token": "PALIMPSEST_WRITE_TOKEN",
     }
     try:
-        get_secret = importlib.import_module("agent.secret_scope").get_secret
+        scope = importlib.import_module("agent.secret_scope")
+        lookup = scope.get_secret
     except (ImportError, AttributeError):
-        values = {field: os.environ.get(name) for field, name in names.items()}
+        # Without the scoped lookup there is no way to tell this profile's
+        # settings from another profile's environment, and a gateway can serve
+        # several profiles from one process. Environment-based configuration is
+        # therefore unavailable rather than guessed; a profile-local
+        # authority.json is handled before this function is reached and still
+        # works.
+        return None
     else:
-        # The host's scoped lookup first; a variable the scope does not carry is
-        # read from this process's environment, which is where Hermes puts the
-        # active agent's secrets. Only this provider's own names are consulted.
-        values = {}
-        for field, name in names.items():
-            try:
-                value = get_secret(name)
-            except Exception:
-                value = None
-            values[field] = value if value else os.environ.get(name)
+        # Resolve every setting through the host's scoped lookup only. A gateway
+        # serves several profiles, and get_secret deliberately refuses to hand one
+        # profile another's environment, so an os.environ fallback here would bind
+        # an unconfigured profile to the launch profile's endpoint and tokens --
+        # it would recall and write that profile's memories. The scope already
+        # falls back to the process environment when that is safe, so an
+        # unconfigured profile must read as unconfigured and an unscoped request
+        # must raise.
+        values = {field: lookup(name) for field, name in names.items()}
 
     configured = any(value is not None for value in values.values())
     if not configured:

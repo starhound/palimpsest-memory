@@ -11,7 +11,8 @@ things:
   read-only ``palimpsest_recall`` tool.
 
 Everything profile-specific is bound from ``initialize()``'s ``hermes_home``; catalog installs
-read authority settings from Hermes' secret scope (or process environment outside Hermes).
+read authority settings from Hermes' secret scope only, so a runtime without that scoped API
+reads as unconfigured rather than borrowing the process environment.
 The provider never writes MEMORY.md / USER.md and never falls back to the file store once the
 authority store is selected: a missing credential or an unreachable authority fails closed
 and is reported, not routed to disk.

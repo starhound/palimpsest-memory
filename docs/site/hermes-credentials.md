@@ -42,7 +42,11 @@ settings from Hermes' secret scope when the profile has no
 
 A profile that carries `authority.json` always uses it, so the installer path
 and a catalog install can coexist; a partial or malformed environment
-configuration fails closed and names the variable, never its value. The
+configuration fails closed and names the variable, never its value. Every name is
+resolved through Hermes' profile secret scope only: the process environment belongs
+to the profile that launched Hermes, so a runtime that does not expose
+`agent.secret_scope.get_secret` leaves the environment configuration unconfigured
+instead of borrowing the launching profile's endpoint and tokens. The
 committed plugin directory is generated (`scripts/build_hermes_plugin.py`) and a
 test fails the build if it drifts from source.
 

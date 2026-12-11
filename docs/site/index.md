@@ -93,51 +93,15 @@ workflow, evidence receipts, or retained prior content.
 
 ## Pick the path that matches your situation
 
-<div class="grid cards" markdown>
+| Starting point | What you will do | Start here |
+| --- | --- | --- |
+| New installation | Create disposable SQLite, review a synthetic fact, test a negative control. | [First-run walkthrough](getting-started.md) |
+| Existing service and agent | Connect without creating a second database; verify scoped recall. | [Agent connections](agents.md) |
+| Inspect stored evidence | Use the responsive workspace against an existing HTTP engine. | [Workspace guide](local-ui.md) |
+| Use documents or repositories | Index selected sources and retrieve cited evidence. | [Connect sources](sources.md) |
+| Operate the service | Secure an authenticated endpoint and rehearse recovery. | [Operations](operations.md) |
+| Judge quality claims | Separate test, deployment and task-outcome evidence. | [Evidence and limits](evidence.md) |
 
--   **Nothing installed yet**
-
-    Create a disposable SQLite database, save a synthetic record, review it and
-    observe a negative control—without a model API or a vector server.
-
-    [Start the walkthrough →](getting-started.md)
-
--   **An engine already runs; I need an agent attached**
-
-    Install the MCP client integration against the existing database instead of
-    creating a second one, then verify scoped recall from the real client.
-
-    [Connect an agent →](agents.md)
-
--   **I want to inspect and review what is stored**
-
-    Sign in to the responsive workspace for inventory, eligible search, exact
-    evidence and reviewed actions—with read-only defaults.
-
-    [Use the workspace UI →](local-ui.md) · [Workspace workflows →](workspace-workflows.md)
-
--   **I need documents and repositories as evidence**
-
-    Index selected sources, retrieve cited passages, then approve exact
-    proposals into durable memory.
-
-    [Connected sources →](sources.md) · [Provider setup →](source-connections.md)
-
--   **I operate the service**
-
-    Deploy an authenticated endpoint, keep SQLite on local storage, secure
-    credentials, then rehearse recovery and snapshot verification.
-
-    [Run and maintain →](operations.md) · [Deployment →](deployment.md)
-
--   **I am judging quality claims**
-
-    Separate unit, contract, full-suite, deployment and task-outcome evidence
-    before repeating any statement about reliability.
-
-    [Evidence and limits →](evidence.md) · [Evaluation method →](evaluation.md)
-
-</div>
 
 Engine internals, optional backends and exact operation schemas are deliberately
 kept off this page: start with the [engine reading order](engine.md) or go
