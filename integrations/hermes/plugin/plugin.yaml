@@ -1,5 +1,5 @@
 name: palimpsest
-version: "0.17.2"
+version: "0.18.0"
 description: "Palimpsest memory provider for a scoped loopback authority"
 requires_hermes: ">=1.0.0"
 requires_env:
