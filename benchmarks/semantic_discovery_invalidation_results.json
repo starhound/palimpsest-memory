@@ -1,0 +1,90 @@
+{
+ "corpus": 400,
+ "foreign_scope_records": 200,
+ "cases_per_condition": 30,
+ "top_k": 5,
+ "arms": {
+  "predictive": {
+   "deletion": {
+    "cases": 30,
+    "target_returned_by_derived_tier": 30,
+    "mutated_returned_after_validation": 0,
+    "weak_validator_leaks": 30
+   },
+   "supersession": {
+    "cases": 30,
+    "target_returned_by_derived_tier": 30,
+    "mutated_returned_after_validation": 0,
+    "weak_validator_leaks": 30
+   },
+   "expiry": {
+    "cases": 30,
+    "target_returned_by_derived_tier": 30,
+    "mutated_returned_after_validation": 0,
+    "weak_validator_leaks": 30
+   },
+   "revocation": {
+    "cases": 30,
+    "target_returned_by_derived_tier": 30,
+    "mutated_returned_after_validation": 0,
+    "weak_validator_leaks": 0
+   },
+   "edit": {
+    "cases": 30,
+    "target_returned_by_derived_tier": 30,
+    "mutated_returned_after_validation": 0,
+    "weak_validator_leaks": 30
+   },
+   "clean_control": {
+    "top1_candidates": 27,
+    "validated": 27
+   },
+   "foreign_scope": {
+    "returned_by_derived_tier": 194,
+    "returned_after_validation": 0
+   }
+  },
+  "clause": {
+   "deletion": {
+    "cases": 30,
+    "target_returned_by_derived_tier": 30,
+    "mutated_returned_after_validation": 0,
+    "weak_validator_leaks": 30
+   },
+   "supersession": {
+    "cases": 30,
+    "target_returned_by_derived_tier": 30,
+    "mutated_returned_after_validation": 0,
+    "weak_validator_leaks": 30
+   },
+   "expiry": {
+    "cases": 30,
+    "target_returned_by_derived_tier": 30,
+    "mutated_returned_after_validation": 0,
+    "weak_validator_leaks": 30
+   },
+   "revocation": {
+    "cases": 30,
+    "target_returned_by_derived_tier": 30,
+    "mutated_returned_after_validation": 0,
+    "weak_validator_leaks": 0
+   },
+   "edit": {
+    "cases": 30,
+    "target_returned_by_derived_tier": 30,
+    "mutated_returned_after_validation": 0,
+    "weak_validator_leaks": 30
+   },
+   "clean_control": {
+    "top1_candidates": 27,
+    "validated": 27
+   },
+   "foreign_scope": {
+    "returned_by_derived_tier": 187,
+    "returned_after_validation": 0
+   }
+  }
+ },
+ "acceptance": true,
+ "encoder_digest": "0a109f422b47e3a30ba2b10eca18548e944e8a23073ee3f3e947efcf3c45e59f"
+}
