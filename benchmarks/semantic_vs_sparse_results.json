@@ -2,22 +2,62 @@
  "encoder": {
   "model": "nomic-embed-text",
   "dim": 768,
-  "service": "local Ollama"
+  "service": "local Ollama",
+  "digest": "0a109f422b47e3a30ba2b10eca18548e944e8a23073ee3f3e947efcf3c45e59f",
+  "preprocessing": {
+   "document": "search_document: ",
+   "query": "search_query: "
+  }
  },
  "corpus": {
   "passages": 984,
   "query": "opening 12 tokens of each passage",
   "kind": "development fixture, not the sealed holdout"
  },
- "spearman_bm25_vs_semantic": {
-  "mean": 0.3354,
-  "p10": 0.1852,
-  "p90": 0.499
- },
- "mean_top10_overlap": 0.3113,
- "recall@10": {
-  "bm25": 0.997,
-  "semantic": 0.999,
-  "fusion": 0.999
- }
+ "runs": [
+  {
+   "mode": "unprefixed",
+   "spearman_bm25_vs_semantic": {
+    "mean": 0.3354,
+    "p10": 0.1852,
+    "p90": 0.499
+   },
+   "mean_top10_overlap": 0.3113,
+   "recall@10": {
+    "bm25": 0.997,
+    "semantic": 0.999,
+    "fusion": 0.999
+   },
+   "fixtures": {
+    "docs_sha256_16": "31f01ba2fbfcb1b4",
+    "query_sha256_16": "45a9d1fd030d5a1c",
+    "shape": [
+     984,
+     768
+    ]
+   }
+  },
+  {
+   "mode": "prefixed",
+   "spearman_bm25_vs_semantic": {
+    "mean": 0.3164,
+    "p10": 0.1726,
+    "p90": 0.4822
+   },
+   "mean_top10_overlap": 0.3019,
+   "recall@10": {
+    "bm25": 0.997,
+    "semantic": 1.0,
+    "fusion": 0.999
+   },
+   "fixtures": {
+    "docs_sha256_16": "12712d3606ca6061",
+    "query_sha256_16": "bf3371f33196c582",
+    "shape": [
+     984,
+     768
+    ]
+   }
+  }
+ ]
 }
