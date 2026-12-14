@@ -1,0 +1,11 @@
+[Unit]
+Description=Check Palimpsest native Hermes binding after upgrades (read only)
+After=palimpsest-authority.service hermes-gateway.service
+
+[Service]
+Type=oneshot
+Environment=HERMES_HOME=%h/.hermes
+UMask=0077
+NoNewPrivileges=true
+TimeoutStartSec=90
+ExecStart=%h/.local/share/palimpsest/guard/python -I %h/.local/share/palimpsest/guard/memory_guard.py --host-root %h/.hermes/hermes-agent --require-memory
