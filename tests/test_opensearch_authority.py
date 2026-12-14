@@ -58,12 +58,21 @@ class OpenSearchFixture:
                 filters = body['query']['bool']['filter']
                 hits = [hit for hit in hits if all(
                     hit['_source'].get(key) == value for f in filters if 'term' in f for key, value in f['term'].items())]
+                if 'post_filter' in body:
+                    assert body['aggs'] == {'scope': {'filter': {'match_all': {}}}}
+                    scope_count = len(hits)
+                    sources = body['post_filter']['terms']['source']
+                    hits = [hit for hit in hits if hit['_source']['source'] in sources]
+                    matched_count = len(hits)
                 if 'sort' in body:
                     hits.sort(key=lambda hit: hit['_source']['updated_at'], reverse=True)
                 start = body.get('from', 0)
                 hits = hits[start:start + body['size']]
             return {'timed_out': False, '_shards': {'total': 1, 'successful': 1, 'skipped': 0, 'failed': 0},
-                    'hits': {'hits': copy.deepcopy(hits)}}
+                    'hits': {'hits': copy.deepcopy(hits), **({'total': {'relation': 'eq', 'value': matched_count}}
+                                                            if body and 'post_filter' in body else {})},
+                    **({'aggregations': {'scope': {'doc_count': scope_count}}}
+                       if body and 'post_filter' in body else {})}
         if route == '/_mget':
             assert body is not None
             return {'docs': [copy.deepcopy(self.documents.get(i, {'_id': i, '_index': self.index, 'found': False})) for i in body['ids']]}

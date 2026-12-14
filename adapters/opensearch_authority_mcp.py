@@ -156,6 +156,11 @@ class AuthorityToolServer(FastMCP):
         known = next((tool for tool in await self.list_tools() if tool.name == name), None)
         if known is None or not isinstance(arguments, dict) or set(arguments) - set(known.inputSchema.get('properties', {})):
             raise ToolError('unsupported memory operation or arguments in OpenSearch authority mode')
+        if name == 'memory_browse' and 'sources' in arguments:
+            sources = arguments['sources']
+            if not isinstance(sources, list) or not 1 <= len(sources) <= 2 or not all(
+                    isinstance(source, str) and source.strip() for source in sources):
+                raise ToolError('invalid browse sources')
         if name == 'memory_retrieve_with_attribution' and any(
                 arguments.get(key) is not None for key in ('as_of', 'overlap_start', 'overlap_end')):
             from palimpsest.temporal import overlap_bounds
@@ -364,6 +369,7 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
         store.verify()
         status = {'status': 'ok', 'engine': 'Palimpsest', 'memory_backend': 'opensearch',
                   'authoritative': True, 'schema': SCHEMA, **store.scope, 'embedding_dimension': store.backend.dimension}
+        status['browse_sources'] = True
         if paging_enabled:
             status['search_hybrid_page_prefetch'] = True
         if attribution_service is not None:
@@ -500,9 +506,11 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
                                        include_evidence_references=include_evidence_references)
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
-    async def memory_browse(limit: StrictInt = 20, offset: StrictInt = 0) -> dict:
-        """List the most recent active memories in the current authority scope."""
-        return await run(store.browse, limit, offset, operation='browse')
+    async def memory_browse(limit: StrictInt = 20, offset: StrictInt = 0, sources: list[str] | None = None) -> dict:
+        """List active memories, optionally restricted to one or two exact sources within this scope."""
+        if sources is None:
+            return await run(store.browse, limit, offset, operation='browse')
+        return await run(lambda: store.browse(limit, offset, sources=sources), operation='browse')
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
     async def memory_inspect(id: str) -> dict:

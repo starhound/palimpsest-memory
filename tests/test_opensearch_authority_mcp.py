@@ -517,6 +517,31 @@ class NativeMcpTests(unittest.TestCase):
         self.assertTrue(value['authoritative'])
         self.assertEqual(len(threads), 2)
 
+    def test_browse_sources_through_registered_http_tool(self):
+        reader = 'r' * 32
+        store = OpenSearchAuthority(OpenSearchFixture(), Embeddings(), 'vm', 'default')
+        store.initialize()
+        store.remember('managed', 'hermes-builtin:user')
+        store.remember('unrelated', 'other')
+        app = create_authority_app(store, AuthorityCredentials(reader, 'w' * 32, 'default'))
+        with TestClient(app, base_url='http://127.0.0.1:15301', client=('127.0.0.1', 12345)) as client:
+            def call(name, **arguments):
+                return client.post('/mcp', headers={'Accept': 'application/json, text/event-stream',
+                                   'Authorization': 'Bearer ' + reader}, json={'jsonrpc': '2.0', 'id': 1,
+                                   'method': 'tools/call', 'params': {'name': name, 'arguments': arguments}}
+                                   ).json()['result']
+
+            def data(result):
+                self.assertFalse(result.get('isError'), result)
+                return result.get('structuredContent') or json.loads(result['content'][0]['text'])
+
+            self.assertIs(data(call('memory_health')).get('browse_sources'), True)
+            page = data(call('memory_browse', sources=['hermes-builtin:user']))
+            self.assertEqual((page['scope_count'], page['matched_count']), (2, 1))
+            self.assertEqual([row['content'] for row in page['results']], ['managed'])
+            for invalid in ([], [' '], ['a', 'b', 'c'], '["other"]', 'null'):
+                self.assertTrue(call('memory_browse', sources=invalid)['isError'])
+
     def test_temporal_recall_through_registered_http_tool(self):
         reader, writer = 'r' * 32, 'w' * 32
         store = OpenSearchAuthority(OpenSearchFixture(), Embeddings(), 'vm', 'default')

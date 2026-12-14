@@ -470,7 +470,8 @@ class PalimpsestMemoryStore(MemoryStore):
         if self._client is None:
             self._client = build_authority_client(self._settings)
         if not self._scope_verified:
-            self._client.health()  # exact engine, backend, scope and read-credential role
+            health = self._client.health()  # exact engine, backend, scope and read-credential role
+            self._indexed_browse = isinstance(health, dict) and health.get('browse_sources') is True
             self._scope_verified = True
         return self._client
 
@@ -487,48 +488,50 @@ class PalimpsestMemoryStore(MemoryStore):
 
         if not host_feature_enabled("builtin_memory"):
             return
-        for target in ("memory", "user"):
-            try:
-                rows = self._managed(target)
-                entries = list(dict.fromkeys(row["content"] for row in rows))
-                if len(entries) != len(rows):
-                    LOG.warning(
-                        "Palimpsest authority holds %d duplicate-content entries for %s; the "
-                        "memory tool will refuse edits and removals until they are reconciled",
-                        len(rows) - len(entries), target)
-            except Exception as exc:  # noqa: BLE001 - any failure is "unavailable", never a fallback
-                entries = []
-                self._set_entries(target, entries)
-                LOG.warning("Palimpsest authority memory unavailable for %s (%s); no local "
-                            "fallback is used", target, type(exc).__name__)
+        try:
+            managed, _ = self._scan_managed()
+        except Exception as exc:  # noqa: BLE001 - never substitute a partial or local snapshot
+            for target in SOURCE:
+                self._set_entries(target, [])
                 self._system_prompt_snapshot[target] = ""
-                continue
+            LOG.warning("Palimpsest authority memory unavailable (%s); no local fallback is used",
+                        type(exc).__name__)
+            return
+        for target, source in SOURCE.items():
+            rows = [row for row in managed if row["source"] == source]
+            entries = list(dict.fromkeys(row["content"] for row in rows))
+            if len(entries) != len(rows):
+                LOG.warning(
+                    "Palimpsest authority holds %d duplicate-content entries for %s; the "
+                    "memory tool will refuse edits and removals until they are reconciled",
+                    len(rows) - len(entries), target)
             self._set_entries(target, entries)
             self._system_prompt_snapshot[target] = self._render_block(
                 target, [_snapshot_safe(entry) for entry in entries])
 
-    def _managed(self, target: str) -> list[dict[str, Any]]:
-        """Every active entry the built-in memory tool owns for *target*, page by page.
-
-        The authority's browse window is the bound: pagination must complete without a
-        shifted, short or still-open page, and a listing that cannot be enumerated in full
-        fails closed before anything is read into the live list or written. The managed
-        count is deliberately not capped below that window, so a profile that grew past the
-        old 1000-entry guard can still be loaded and pruned instead of being permanently
-        unwritable.
-        """
-        return self._scan_managed(target)[0]
-
-    def _scan_managed(self, target: str) -> tuple[list[dict[str, Any]], int]:
-        """Return managed rows and the count across the entire browse scope."""
+    def _scan_managed(self, target: Optional[str] = None) -> tuple[list[dict[str, Any]], int]:
+        """Scan both targets once at load; mutations always rescan under the write lock."""
         client = self._authority()
+        sources = list(SOURCE.values()) if target is None else [SOURCE[target]]
         rows: list[dict[str, Any]] = []
         seen: set[str] = set()
+        counts = None
         for offset in range(0, MAX_BROWSE_OFFSET + 1, BROWSE_LIMIT):
-            page = client.call("memory_browse", {"limit": BROWSE_LIMIT, "offset": offset})
+            arguments: dict[str, Any] = {"limit": BROWSE_LIMIT, "offset": offset}
+            if self._indexed_browse:
+                arguments['sources'] = sources
+            page = client.call("memory_browse", arguments)
             results = page.get("results")
             if not isinstance(results, list) or len(results) > BROWSE_LIMIT:
                 raise ValueError("invalid memory listing")
+            if self._indexed_browse:
+                scope, matched = page.get('scope_count'), page.get('matched_count')
+                if (type(scope) is not int or type(matched) is not int or not 0 <= matched <= scope
+                        or (counts is not None and counts != (scope, matched))
+                        or len(results) != min(BROWSE_LIMIT, matched - offset)
+                        or any(row.get('source') not in sources for row in results)):
+                    raise ValueError('inconsistent indexed memory listing')
+                counts = (scope, matched)
             for row in results:
                 ident, content, revision = row.get("id"), row.get("content"), row.get("revision")
                 if (not isinstance(ident, str) or not ident or not isinstance(content, str)
@@ -537,10 +540,14 @@ class PalimpsestMemoryStore(MemoryStore):
                 if ident in seen:
                     raise ValueError("memory listing shifted during pagination")
                 seen.add(ident)
-                if row.get("source") == SOURCE[target]:
+                if row.get("source") in sources:
                     rows.append(row)
             next_offset = page.get("next_offset")
             if next_offset is None:
+                if counts is not None:
+                    if len(seen) != counts[1]:
+                        raise ValueError('truncated indexed listing')
+                    return rows, counts[0]
                 if offset == MAX_BROWSE_OFFSET and len(results) == BROWSE_LIMIT:
                     raise ValueError("memory library exceeds safe bounds")
                 return rows, len(seen)

@@ -24,6 +24,13 @@ _PORT = os.environ.get('PALIMPSEST_TEST_OPENSEARCH_PORT')
 
 @unittest.skipUnless(_PORT, 'requires an explicit disposable loopback OpenSearch port')
 class LiveOpenSearchAuthorityTests(unittest.TestCase):
+    def test_source_index(self):
+        for source in ('user', 'memory', 'memory-extra', 'other'):
+            self.store.remember('Source fixture ' + source, source)
+        page = self.store.browse(limit=25, sources=['memory', 'user'])
+        self.assertEqual((page['scope_count'], page['matched_count']), (4, 2))
+        self.assertCountEqual([r['source'] for r in page['results']], ['memory', 'user'])
+
     def setUp(self):
         if not _PORT or not _PORT.isascii() or not _PORT.isdecimal() or not 1 <= int(_PORT) <= 65535:
             self.fail('PALIMPSEST_TEST_OPENSEARCH_PORT must be a TCP port')
