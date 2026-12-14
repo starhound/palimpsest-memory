@@ -1,5 +1,7 @@
 # Evaluation and performance
 
+See [memory quality gates](memory-quality.md) for sample counts and recovery drills. Run `PALIMPSEST_HERMES_SOURCE=/path/to/hermes-agent python -m benchmarks.bench_hermes_recall` from source for synthetic recall regressions. Report exploratory misses separately. This fixture is not an OpenSearch latency test or held-out quality estimate.
+
 ## What a test result means
 
 Pick the input, comparison and observable result before running a study. The same engine can pass a provenance test, tie a retrieval baseline and still have unknown user benefit. Use the [acceptance boundaries](evidence.md#acceptance-levels) when reporting results.

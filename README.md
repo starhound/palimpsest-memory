@@ -1,5 +1,7 @@
 # Palimpsest Memory
 
+**0.19.0:** [Upgrade and rollback](docs/site/updating.md) · [Hermes recall](integrations/hermes/README.md) · [Read-only maintenance](docs/maintenance.md) · [Opt-in layers](docs/layers.md) · [Quality and recovery](docs/memory-quality.md).
+
 ![Palimpsest hero: layered manuscript pages with a scraped passage rewritten in teal, beside the Palimpsest wordmark, the tagline Evidence-first memory for AI agents, chips for SQLite or OpenSearch storage, hybrid BSC ranking and bounded citations, and a dot grid for 8,192-bit Binary Spatter Codes.](docs/site/assets/diagrams/palimpsest-hero.svg)
 
 **Persistent, scoped memory and grounded code context for AI agents — with evidence you can inspect.**
