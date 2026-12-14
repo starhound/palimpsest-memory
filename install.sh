@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 umask 077
+unset PYTHONPATH PYTHONHOME
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)
 dest=${PALIMPSEST_INSTALL_DIR:-"$HOME/.local/share/palimpsest/cli"}
 if [[ $dest != /* || -e $dest || -L $dest ]]; then
