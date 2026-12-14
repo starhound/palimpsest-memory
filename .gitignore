@@ -62,3 +62,4 @@ dist/
 
 # local embedding fixtures (regenerate with bench_semantic_vs_sparse)
 benchmarks/.cache/
+benchmarks/traces/
