@@ -421,6 +421,12 @@
       
         
       
+        
+      
+        
+      
+        
+      
     
     
     
@@ -482,14 +488,42 @@
   
   
     <li class="md-nav__item">
-      <a href="../product-tour/" class="md-nav__link">
+      <a href="../setup-cli/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    Product tour
+    Guided installation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../first-memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Your first memory
   
 
     
@@ -517,7 +551,63 @@
   <span class="md-ellipsis">
     
   
-    Install and first memory
+    Manual setup and existing services
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../troubleshooting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Troubleshooting
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../product-tour/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Product tour
   
 
     
@@ -1297,6 +1387,14 @@
       
         
       
+        
+      
+        
+      
+        
+      
+        
+      
     
     
     
@@ -1357,6 +1455,90 @@
     
   
     Run and maintain
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../maintenance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Review duplicates and conflicts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../layers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Share memory by permission
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../memory-quality/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Measure recall and recovery
   
 
     
@@ -1441,6 +1623,34 @@
     
   
     Deploy a service
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../updating/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Update an installation
   
 
     
@@ -1904,6 +2114,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -2103,6 +2317,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#move-sqlite-facts-to-opensearch" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Move SQLite facts to OpenSearch
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#explicit-local-sqlite" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2192,6 +2417,62 @@
     
   
     OpenSearch memory authority
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../opensearch-attribution-recovery/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Attribution receipt recovery
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../opensearch-ac3-retention-recovery/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Revision retention and sidecar recovery
   
 
     
@@ -2540,6 +2821,17 @@
     <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
       
         <li class="md-nav__item">
+  <a href="#move-sqlite-facts-to-opensearch" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Move SQLite facts to OpenSearch
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#explicit-local-sqlite" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2634,6 +2926,18 @@ previous index.</p>
 <code>palimpsest-mcp-http --storage-backend</code>. See <a href="../opensearch-memory-authority/#limitations-and-migration">OpenSearch memory authority</a>
 if you need to change where records are committed and recovered; there is no
 automatic migration between authorities.</p>
+<h2 id="move-sqlite-facts-to-opensearch">Move SQLite facts to OpenSearch<a class="headerlink" href="#move-sqlite-facts-to-opensearch" title="Permanent link">&para;</a></h2>
+<p>This is an <strong>authority import</strong>, not a vector selector change. The supported direction is SQLite to a pre-initialized dedicated OpenSearch authority. Only eligible facts and verified linear corrections are supported. Unsupported state is refused, not silently dropped. There is no reverse conversion or automatic client switch.</p>
+<p>Back up both stores. Drain and fence all writers. Use one operator and a private checkpoint directory outside the database. Configure the <a href="../opensearch-memory-authority/#migration">OpenSearch authority environment and embedding provider</a> with access to the entire target index. Do not put secrets in command arguments. Review where the embedder will receive content. In Bash, using the default installation:</p>
+<div class="highlight"><pre><span></span><code><span class="nv">cli</span><span class="o">=</span><span class="s2">"</span><span class="nv">$HOME</span><span class="s2">/.local/share/palimpsest/cli/bin/palimpsest"</span>
+<span class="nv">args</span><span class="o">=(</span>sqlite-to-opensearch<span class="w"> </span>--source-db<span class="w"> </span>/absolute/source.sqlite3
+<span class="w">      </span>--namespace<span class="w"> </span>my-team<span class="w"> </span>--workspace<span class="w"> </span>my-project<span class="w"> </span>--checkpoint<span class="w"> </span>/private/import.json<span class="o">)</span>
+<span class="s2">"</span><span class="nv">$cli</span><span class="s2">"</span><span class="w"> </span>migrate<span class="w"> </span><span class="s2">"</span><span class="si">${</span><span class="nv">args</span><span class="p">[@]</span><span class="si">}</span><span class="s2">"</span>
+</code></pre></div>
+<p>The preview reads metadata and search-visible counts without refreshing or writing. Review the scope, index identity, model and planned totals. Confirm the backup and writer fence yourself, then supply the returned <code>plan_id</code>:</p>
+<div class="highlight"><pre><span></span><code><span class="s2">"</span><span class="nv">$cli</span><span class="s2">"</span><span class="w"> </span>migrate<span class="w"> </span><span class="s2">"</span><span class="si">${</span><span class="nv">args</span><span class="p">[@]</span><span class="si">}</span><span class="s2">"</span><span class="w"> </span>--apply<span class="w"> </span><span class="s2">"</span><span class="nv">$PLAN_ID</span><span class="s2">"</span><span class="w"> </span>--writers-stopped
+</code></pre></div>
+<p>A changed plan is rejected. Fresh imports require an empty target after refresh. Keep the checkpoint for replay; after interruption repeat the same command with the same paths and unchanged data. Require <code>status: verified</code>, matching planned and verified counts and a successful scoped read before repointing clients. If verification fails, keep clients on SQLite, preserve the checkpoint and investigate the partial target. Never resume both writers. After cutover, reconcile any new writes before reverting. <code>palimpsest-cli migrate</code> is an alias.</p>
 <h2 id="explicit-local-sqlite">Explicit local SQLite<a class="headerlink" href="#explicit-local-sqlite" title="Permanent link">&para;</a></h2>
 <p>Set these variables before constructing a new ResearchLayer (normally restart
 the process):</p>

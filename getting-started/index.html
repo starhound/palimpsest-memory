@@ -13,10 +13,10 @@
         <link rel="canonical" href="https://starhound.github.io/palimpsest-memory/getting-started/">
       
       
-        <link rel="prev" href="../product-tour/">
+        <link rel="prev" href="../first-memory/">
       
       
-        <link rel="next" href="../guides/">
+        <link rel="next" href="../troubleshooting/">
       
       
         
@@ -27,7 +27,7 @@
     
     
       
-        <title>Install and first memory - Palimpsest Memory</title>
+        <title>Manual setup and existing services - Palimpsest Memory</title>
       
     
     
@@ -118,7 +118,7 @@
         <div class="md-header__topic" data-md-component="header-topic">
           <span class="md-ellipsis">
             
-              Install and first memory
+              Manual setup and existing services
             
           </span>
         </div>
@@ -423,6 +423,12 @@
       
         
       
+        
+      
+        
+      
+        
+      
     
     
     
@@ -487,14 +493,42 @@
   
   
     <li class="md-nav__item">
-      <a href="../product-tour/" class="md-nav__link">
+      <a href="../setup-cli/" class="md-nav__link">
         
   
   
   <span class="md-ellipsis">
     
   
-    Product tour
+    Guided installation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../first-memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Your first memory
   
 
     
@@ -531,7 +565,7 @@
   <span class="md-ellipsis">
     
   
-    Install and first memory
+    Manual setup and existing services
   
 
     
@@ -549,7 +583,7 @@
   <span class="md-ellipsis">
     
   
-    Install and first memory
+    Manual setup and existing services
   
 
     
@@ -672,6 +706,62 @@
   
 </nav>
       
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../troubleshooting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Troubleshooting
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../product-tour/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Product tour
+  
+
+    
+  </span>
+  
+  
+
+      </a>
     </li>
   
 
@@ -1443,6 +1533,14 @@
       
         
       
+        
+      
+        
+      
+        
+      
+        
+      
     
     
     
@@ -1503,6 +1601,90 @@
     
   
     Run and maintain
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../maintenance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Review duplicates and conflicts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../layers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Share memory by permission
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../memory-quality/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Measure recall and recovery
   
 
     
@@ -1587,6 +1769,34 @@
     
   
     Deploy a service
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../updating/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Update an installation
   
 
     
@@ -2043,6 +2253,10 @@
       
         
       
+        
+      
+        
+      
     
     
     
@@ -2215,6 +2429,62 @@
     
   
     OpenSearch memory authority
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../opensearch-attribution-recovery/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Attribution receipt recovery
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../opensearch-ac3-retention-recovery/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Revision retention and sidecar recovery
   
 
     
@@ -2677,7 +2947,13 @@
 
 
 <h1 id="start-with-your-task">Start with your task<a class="headerlink" href="#start-with-your-task" title="Permanent link">&para;</a></h1>
+<p>For a guided first install, run <code>bash install.sh</code> from a reviewed source checkout with Python 3.10+ and <code>venv</code>. <a href="../setup-cli/">Guided setup</a> includes the installation paths and PowerShell commands. To move supported existing SQLite facts, follow <a href="../backend-switching/#move-sqlite-facts-to-opensearch">backend migration</a>; installing a client does not copy data.</p>
 <p>Choose one route. A new local engine, an agent attached to an existing service, and a dashboard are different installations. The dashboard does not create an engine; attaching an agent must not create a second database.</p>
+<p><strong>Fast path:</strong> start with <a href="#route-a-new-local-engine">Route A</a> if you are new. Use
+<a href="#route-b-attach-hermes-to-an-existing-service">Route B</a> only when an operator
+has already provisioned the service and your scoped credential. Choose
+<a href="#route-c-browse-the-dashboard">Route C</a> to inspect an existing HTTP engine;
+the viewer is not an engine installer.</p>
 <table>
 <thead>
 <tr>
@@ -2776,7 +3052,10 @@ guide</a>
 covers the checksummed wheel, source distribution and offline Linux <code>amd64</code>
 Docker archive, plus the matching GHCR image. Palimpsest itself is not
 published to PyPI for this release. This route does not need those downloads
-or the separate <a href="../ci-browser-runtime/">CI browser runtime</a>.</p>
+or the separate <a href="../ci-browser-runtime/">CI browser runtime</a>.
+Use <a href="../updating/">Update an installation</a> to choose the maintenance path for
+the installation method you picked.
+Once installed, <a href="../setup-cli/">Guided setup</a> configures a coding client, attaches to an existing authority, and diagnoses or repairs a setup with one command.</p>
 <table>
 <thead>
 <tr>
@@ -2952,7 +3231,7 @@ palimpsest-global<span class="w"> </span>--db<span class="w"> </span><span class
       <nav class="md-footer__inner md-grid" aria-label="Footer" >
         
           
-          <a href="../product-tour/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Product tour">
+          <a href="../first-memory/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Your first memory">
             <div class="md-footer__button md-icon">
               
               <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
@@ -2962,20 +3241,20 @@ palimpsest-global<span class="w"> </span>--db<span class="w"> </span><span class
                 Previous
               </span>
               <div class="md-ellipsis">
-                Product tour
+                Your first memory
               </div>
             </div>
           </a>
         
         
           
-          <a href="../guides/" class="md-footer__link md-footer__link--next" aria-label="Next: Use Palimpsest">
+          <a href="../troubleshooting/" class="md-footer__link md-footer__link--next" aria-label="Next: Troubleshooting">
             <div class="md-footer__title">
               <span class="md-footer__direction">
                 Next
               </span>
               <div class="md-ellipsis">
-                Use Palimpsest
+                Troubleshooting
               </div>
             </div>
             <div class="md-footer__button md-icon">
