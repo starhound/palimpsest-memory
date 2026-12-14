@@ -157,8 +157,17 @@ def uninstall(client,path=None):
     return remove(client,path)
 
 def main(argv=None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    if argv[:1] == ['setup']:
+        from .setup_cli import main as setup
+        return setup(argv[1:])
+    if argv[:1] == ['migrate']:
+        from .migrate_cli import main as migrate
+        return migrate(argv[1:])
     ap=argparse.ArgumentParser(prog='palimpsest')
     sub=ap.add_subparsers(dest='command',required=True)
+    sub.add_parser('setup', help='Start the interactive installation wizard')
+    sub.add_parser('migrate', help='Plan or apply a storage migration')
     for op in ('install','uninstall'):
         p=sub.add_parser(op);p.add_argument('client',choices=['hermes','openclaw','claude','codex','opencode'] if op=='install' else ['claude','codex','opencode']);p.add_argument('--config',type=Path)
         if op=='install':

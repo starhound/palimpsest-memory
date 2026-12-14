@@ -1,5 +1,7 @@
 # Start with your task
 
+For a guided first install, run `bash install.sh` from a reviewed source checkout with Python 3.10+ and `venv`. [Guided setup](setup-cli.md) includes the installation paths and PowerShell commands. To move supported existing SQLite facts, follow [backend migration](backend-switching.md#move-sqlite-facts-to-opensearch); installing a client does not copy data.
+
 Choose one route. A new local engine, an agent attached to an existing service, and a dashboard are different installations. The dashboard does not create an engine; attaching an agent must not create a second database.
 
 **Fast path:** start with [Route A](#route-a-new-local-engine) if you are new. Use

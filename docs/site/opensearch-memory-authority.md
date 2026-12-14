@@ -1250,7 +1250,7 @@ bootstrap, or serving modes, and does not fall back to another operation.
 ### Migration
 
 The current-record export writes to a dedicated export index. A separate
-operator-only Python entry point, `palimpsest.sqlite_authority_import.import_current_records`,
+operator command, [palimpsest migrate sqlite-to-opensearch](backend-switching.md#move-sqlite-facts-to-opensearch), backed by `palimpsest.sqlite_authority_import.import_current_records`,
 imports a supported subset of scoped facts into a pre-initialized, dedicated
 authority index. It preserves valid intervals and verified linear correction
 chains, including historical vectors and correction event metadata. The

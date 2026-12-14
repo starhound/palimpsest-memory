@@ -55,8 +55,11 @@ markdown_extensions:
 nav:
   - Start:
       - index.md
+      - Guided installation: setup-cli.md
+      - Your first memory: first-memory.md
+      - Manual setup and existing services: getting-started.md
+      - Troubleshooting: troubleshooting.md
       - Product tour: product-tour.md
-      - Install and first memory: getting-started.md
   - Guides:
       - guides.md
       - Search in the local UI: local-ui.md
@@ -64,7 +67,7 @@ nav:
       - Capture and review: memory.md
       - Connected sources and RAG: sources.md
       - Provider setup: source-connections.md
-      - Guided setup: setup-cli.md
+
       - Connect an agent: agents.md
       - Hermes credentials: hermes-credentials.md
       - Memory graph preview: brain-map.md
@@ -82,9 +85,9 @@ nav:
       - Techniques and algorithms: engine-techniques.md
   - Operate:
       - operations.md
-      - maintenance.md
-      - layers.md
-      - memory-quality.md
+      - Review duplicates and conflicts: maintenance.md
+      - Share memory by permission: layers.md
+      - Measure recall and recovery: memory-quality.md
       - Global HTTP shutdown: global-http-shutdown.md
       - MCP HTTP shutdown: mcp-http-shutdown.md
       - Deploy a service: deployment.md
@@ -108,6 +111,7 @@ nav:
           - Vector validation: vector-validation.md
           - Explicit projection: backend-projection.md
           - Switching and parity: backend-switching.md
+          - OpenSearch to SQLite: reverse-import.md
           - OpenSearch memory authority: opensearch-memory-authority.md
           - Attribution receipt recovery: opensearch-attribution-recovery.md
           - Revision retention and sidecar recovery: opensearch-ac3-retention-recovery.md

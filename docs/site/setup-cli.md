@@ -1,13 +1,65 @@
 # Guided setup with `palimpsest-setup`
 
+## One-command preview
+
+```bash
+curl -fsSL https://starhound.github.io/palimpsest-memory/install.sh | bash
+```
+
+This runs a [public Bash script](install.sh). It downloads preview `ef7ff05`, checks its archive digest before extraction, and uses the terminal for prompts. It requires `curl`, `tar` and Python 3.10+ with `venv`. For diagnostics without prompting, replace `bash` after the pipe with `bash -s -- --non-interactive doctor`.
+
+To inspect the exact script you will run, download it first in a new directory:
+
+```bash
+curl -fsSLo bootstrap.sh https://starhound.github.io/palimpsest-memory/install.sh
+less bootstrap.sh
+bash bootstrap.sh
+```
+
+## Start from a trusted checkout
+
+If you used the one-command installer, **skip the second install**. Choose [your first memory](first-memory.md) or [connect an agent](agents.md). For a failed or partial install, use [troubleshooting](troubleshooting.md).
+
+With Git, Python 3.10+ and `venv`, open a terminal in the repository root. Use `bash install.sh` on Linux or macOS. It creates `~/.local/share/palimpsest/cli` and installs the checkout with MCP, code and audit extras. Set `PYTHON` to a Python executable or `PALIMPSEST_INSTALL_DIR` to a new absolute directory to override defaults. The script refuses existing destinations. If interrupted, inspect the partial environment before selecting another path. For unattended diagnostics use `bash install.sh --non-interactive doctor` on a new installation.
+
+To return, run `~/.local/share/palimpsest/cli/bin/palimpsest setup` or substitute your chosen directory. The application environment is not the memory database. No global PATH changes are made.
+
+## Windows PowerShell
+
+Download the [PowerShell preview installer](install.ps1) into a new folder and review it before running. It uses a new environment under `%LOCALAPPDATA%\Palimpsest\cli`. It does not change execution policy. If your workstation blocks unsigned scripts, follow your organization’s policy or use the manual commands below.
+
+```powershell
+Invoke-WebRequest https://starhound.github.io/palimpsest-memory/install.ps1 -OutFile install.ps1
+Get-Content .\install.ps1
+.\install.ps1
+```
+
+Use `-Doctor` for noninteractive diagnostics on a fresh installation. The preview's managed local MCP launcher and repair require POSIX; use Bash in WSL for that workflow, keeping the database on the Linux filesystem. The PowerShell bootstrap alone does not provide a Windows-native replacement for that launcher.
+
+For manual installation with the Python launcher, from a trusted checkout:
+
+```powershell
+$dir = Join-Path $env:LOCALAPPDATA 'Palimpsest\cli'
+if (Test-Path $dir) { throw 'Use the existing installation or choose a new directory' }
+py -3 -m venv $dir
+if ($LASTEXITCODE) { throw 'Virtual environment creation failed' }
+& "$dir\Scripts\python.exe" -m pip install '.[mcp,code,audit]'
+if ($LASTEXITCODE) { throw 'Installation failed' }
+& "$dir\Scripts\palimpsest.exe" setup
+```
+
+Run the last command again to return. `palimpsest setup` and `palimpsest-cli setup` forward to `palimpsest-setup`. For existing data see [migration](backend-switching.md#move-sqlite-facts-to-opensearch).
+
+## Setup commands
+
 `palimpsest-setup` is one command for the three things people actually do at
 install time: run a local engine for a coding client, attach to an authority
 that already exists, or plan a new self-hosted OpenSearch authority. It also
 diagnoses a setup and recovers a client whose Python environment has moved.
 
 !!! note "Availability"
-    `palimpsest-setup` is in current source and ships with the first release
-    after 0.17.2. Earlier wheels do not include it. Run
+    The setup tool is available in 0.18.0 source and later. The `palimpsest setup`
+    alias requires the guided installer preview. Older wheels may lack both. Run
     `palimpsest-setup --help` to check what you have, and use
     [Install and first memory](getting-started.md) if the command is missing.
 

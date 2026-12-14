@@ -3,6 +3,7 @@
 This is not a cutover or full migration. The operator must fence source and
  destination writers, run just one importer, and retain the private checkpoint.
 """
+import hashlib
 import json
 import os
 import re
@@ -159,7 +160,7 @@ def _reconcile_range(authority, ids, cursor, digests):
     return present
 
 
-def _import(authority, identity, snapshot, source_digest, checkpoint, dry_run, batch_size):
+def _import(authority, identity, snapshot, source_digest, checkpoint, dry_run, batch_size, reviewed_plan=None):
     namespace, workspace = authority.namespace, authority.workspace
     ids, histories, lineage = [], [], {}
     for chain, events in snapshot.chains:
@@ -192,6 +193,9 @@ def _import(authority, identity, snapshot, source_digest, checkpoint, dry_run, b
                'source': identity, 'source_digest': source_digest, **scope, 'destination': destination, 'planned_count': count}
     if lineage:
         binding['lineage'] = lineage
+    plan_id = hashlib.sha256(json.dumps(binding, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+    if reviewed_plan is not None and reviewed_plan != plan_id:
+        raise MigrationRefused('reviewed plan does not match current migration')
     fresh = not checkpoint.exists()
     state = _load(checkpoint, binding, ids)
     # The operator must stop and drain writers. Refresh makes earlier writes visible;
@@ -202,7 +206,7 @@ def _import(authority, identity, snapshot, source_digest, checkpoint, dry_run, b
         if _count(authority) != 0:
             qualification = ' (search-visible documents found)' if dry_run else ''
             raise MigrationRefused(f'destination must be empty before starting a fresh import{qualification}')
-    report = {'planned_count': count, 'planned_revision_count': revision_count, 'source_digest': source_digest,
+    report = {'plan_id': plan_id, 'planned_count': count, 'planned_revision_count': revision_count, 'source_digest': source_digest,
               'destination': destination, 'scope': scope, 'source_only_cleanup_count': snapshot.cleanup_count}
     cursor, digests, pending = state['cursor'], state['digests'], state['pending']
     # Completed applies already do exact final readback. Before filling holes,
@@ -261,7 +265,7 @@ def _import(authority, identity, snapshot, source_digest, checkpoint, dry_run, b
 
 
 def import_current_records(source_path, authority, *, checkpoint_path, dry_run=False, batch_size=100,
-                           allow_source_vector_cleanup=False):
+                           allow_source_vector_cleanup=False, reviewed_plan=None):
     """Import a bounded fact subset into a dedicated native authority index.
 
     A verified linear chain becomes one document keyed by its SQLite root,
@@ -286,7 +290,7 @@ def import_current_records(source_path, authority, *, checkpoint_path, dry_run=F
     inspect = partial(inspect_snapshot, allow_source_vector_cleanup=allow_source_vector_cleanup)
     db, identity, snapshot, source_digest = _source(source, authority.namespace, authority.workspace, inspect=inspect)
     try:
-        result = _import(authority, identity, snapshot, source_digest, checkpoint, dry_run, batch_size)
+        result = _import(authority, identity, snapshot, source_digest, checkpoint, dry_run, batch_size, reviewed_plan)
         if not dry_run:
             try:
                 readback, current_identity, _, current_digest = _source(

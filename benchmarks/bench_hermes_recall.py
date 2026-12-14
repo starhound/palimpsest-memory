@@ -2,7 +2,9 @@
 
 PALIMPSEST_HERMES_SOURCE=/path/to/hermes-agent python -m benchmarks.bench_hermes_recall
 
-Scores exact ordered content (including all witnesses), not just any hit.
+Scores exact ordered content, identity and revision (including all witnesses).
+Each correction batch shares competing subjects and properties. Trials within
+a batch are correlated; these are not production release-gate observations.
 Baseline: same authority's original current, unmodified query. Fixture search
 returns the tiny candidate pool, not real OpenSearch ANN ranks. Embeddings are
 synthetic. No transport, credentials, model downloads, or durable writes.
@@ -68,9 +70,19 @@ CASES = (
     ("abstain", "Kite-repo permissions", ()),
     ("abstain", "Unknown owner manager role", ()),
     ("abstain", "Aster maintenance slot encryption key", ()),
-    # Known vocabulary gaps. Report misses rather than rewarding abstention.
+    ("abstain", "When must Reef not be completed?", ()),
+    ("abstain", "When must Reef be finished early?", ()),
+    ("abstain", "When must Reef Phase Two be finished?", ()),
+    ("abstain", "Whose responsibility is Harbor Billing?", ()),
+    ("abstain", "Whose responsibility is not Harbor?", ()),
+    ("abstain", "Whose responsibility is Harbor or Elm?", ()),
+    # Open-ended probes, including previously unsupported question shapes.
     ("exploratory", "When must Reef be finished?", (2,)),
     ("exploratory", "Whose responsibility is Harbor?", (8,)),
+    ("exploratory", "By when do we need to wrap up Reef?", (2,)),
+    ("exploratory", "Who looks after Harbor?", (8,)),
+    ("exploratory", "Which day can we ship Orchid?", (0,)),
+    ("exploratory", "What editor does Luna favor?", (4,)),
 )
 
 
@@ -80,9 +92,15 @@ class FixtureClient:
     def __init__(self):
         self.store = OpenSearchAuthority(OpenSearchFixture(), Embeddings(), self.namespace, self.workspace)
         self.store.initialize()
-        for text in FACTS:
-            record = self.store.remember(text, "evaluation:fixture", t_valid="2025-01-01T00:00:00Z")
-        self.store.correct(record["id"], CURRENT, "evaluation:fixture", 1, t_valid="2025-04-01T12:00:00Z")
+        self.selectors = {}
+
+    def seed(self, text, replacement=None):
+        record = self.store.remember(text, "evaluation:fixture", t_valid="2025-01-01T00:00:00Z")
+        self.selectors[text] = (record["id"], 1)
+        if replacement:
+            self.store.correct(record["id"], replacement, "evaluation:fixture", 1,
+                               t_valid="2025-04-01T12:00:00Z")
+            self.selectors[replacement] = (record["id"], 2)
 
     def health(self):
         return self.store.verify()
@@ -98,26 +116,95 @@ class FixtureClient:
             "evidence_policy": "lexical_chain_not_entailment"}}
 
 
+# Query wording and evidence are specified independently of the rewrite table.
+PARAPHRASES = (
+    ("What is the release window for Nimbus?", "Nimbus deploy window Wednesday"),
+    ("Who has ownership of Juniper?", "Engineering owns Juniper"),
+    ("Who is responsible for Cobalt?", "Research owns Cobalt"),
+    ("What is the cutoff date for Indigo?", "Indigo deadline September"),
+    ("Briar disaster recovery plan", "Briar disaster recovery procedure uses snapshots"),
+    ("How do I sign in to Trellis?", "I log in to Trellis via SSO"),
+    ("Does Delta require two factor authentication?", "Delta does require 2fa"),
+    ("Beacon data retention period", "Beacon data retention duration thirty days"),
+    ("How to restore from backup for Pearl?", "Pearl recover from backup using archive"),
+    ("What Maple likes best", "Maple prefers short reviews"),
+    ("What is Raven's repository?", "Raven repo is tools/core"),
+    ("What is Finch's deadline?", "Finch due date Tuesday"),
+    ("Who is the manager of Aspen?", "Aspen supervisor is Rowan"),
+)
+
+PROJECTS = ("Marble", "Pine", "Dune", "Thistle", "Willow", "Grove", "Ripple", "Fog", "Shell", "Ash")
+# Rotate values so an obsolete answer for one project can be current for another.
+CHANGES = (
+    ("deploy window", "rollout slot", ("Monday", "Thursday", "Saturday")),
+    ("deadline", "due date", ("March", "April", "July")),
+    ("editor preference", "preferred editor", ("Emacs", "Vim", "Nano")),
+    ("timezone", "time zone", ("UTC", "CET", "JST")),
+    ("manager", "supervisor", ("Robin", "Sky", "River")),
+    ("backup location", "backup location", ("vault", "tape", "cloud")),
+    ("release channel", "release channel", ("beta", "stable", "nightly")),
+    ("review cadence", "review cadence", ("daily", "weekly", "monthly")),
+    ("export format", "export format", ("JSON", "CSV", "XML")),
+    ("build system", "build system", ("CMake", "Meson", "Bazel")),
+)
+
+
+def batches():
+    client = FixtureClient()
+    for fact in FACTS[:-1]:
+        client.seed(fact)
+    client.seed(FACTS[-1], CURRENT)
+    contents = FACTS + (CURRENT,)
+    yield client, [(group, query, tuple(contents[i] for i in indices)) for group, query, indices in CASES]
+
+    client = FixtureClient()
+    for _, fact in PARAPHRASES:
+        client.seed(fact)
+    yield client, [("paraphrase", query, (fact,)) for query, fact in PARAPHRASES]
+
+    for start in range(0, len(PROJECTS), 2):
+        client = FixtureClient()
+        cases = []
+        for index, project in enumerate(PROJECTS[start:start + 2], start):
+            for offset, (field, alias, values) in enumerate(CHANGES):
+                before = values[(index + offset) % len(values)]
+                after = values[(index + offset + 1) % len(values)]
+                original = f"{project} {field} {before}"
+                current = f"{project} {field} {after}"
+                client.seed(original, current)
+                cases.append(("current", f"{project} {alias}", (current,)))
+                cases.append(("obsolete_only", original, ()))
+            # All key terms appear in the batch, but no single record supports them together.
+            for mismatch in ("backup format", "release deadline channel", "editor build system",
+                             "review supervisor", "export location"):
+                cases.append(("abstain", f"{project} {mismatch}", ()))
+        yield client, cases
+
+
 def evaluate():
     sys.path.insert(0, os.environ["PALIMPSEST_HERMES_SOURCE"])
     from integrations.hermes.authority import PalimpsestProvider
 
-    provider = PalimpsestProvider()
-    client = provider._client = FixtureClient()
+    def observed(rows):
+        return [(row["content"], row["id"], row["revision"]) for row in rows]
+
     scores, misses = {}, []
-    for group, query, indices in CASES:
-        expected = [(FACTS + (CURRENT,))[i] for i in indices]
-        baseline = client.store.search(query, limit=8)
-        answer = json.loads(provider.handle_tool_call("palimpsest_recall", {"query": query, "limit": 8}))
-        if "error" in answer:
-            raise RuntimeError((query, answer["error"]))
-        tally = scores.setdefault(group, Counter(total=0, baseline=0, enhanced=0))
-        tally["total"] += 1
-        tally["baseline"] += [row["content"] for row in baseline] == expected
-        if [row["content"] for row in answer["results"]] == expected:
-            tally["enhanced"] += 1
-        else:
-            misses.append((group, query))
+    for client, cases in batches():
+        provider = PalimpsestProvider()
+        provider._client = client
+        for group, query, contents in cases:
+            expected = [(text, *client.selectors[text]) for text in contents]
+            baseline = client.store.search(query, limit=8)
+            answer = json.loads(provider.handle_tool_call("palimpsest_recall", {"query": query, "limit": 8}))
+            if "error" in answer:
+                raise RuntimeError((query, answer["error"]))
+            tally = scores.setdefault(group, Counter(total=0, baseline=0, enhanced=0))
+            tally["total"] += 1
+            tally["baseline"] += observed(baseline) == expected
+            if observed(answer["results"]) == expected:
+                tally["enhanced"] += 1
+            else:
+                misses.append((group, query))
     return {"scores": scores, "misses": misses}
 
 
