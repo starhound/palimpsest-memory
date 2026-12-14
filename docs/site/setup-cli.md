@@ -1,5 +1,27 @@
 # Guided setup with `palimpsest-setup`
 
+## Start from a trusted checkout
+
+With Git, Python 3.10+ and `venv`, open a terminal in the repository root. Use `bash install.sh` on Linux or macOS. It creates `~/.local/share/palimpsest/cli` and installs the checkout with MCP, code and audit extras. Set `PYTHON` to a Python executable or `PALIMPSEST_INSTALL_DIR` to a new absolute directory to override defaults. The script refuses existing destinations. If interrupted, inspect the partial environment before selecting another path. For unattended diagnostics use `bash install.sh --non-interactive doctor` on a new installation.
+
+To return, run `~/.local/share/palimpsest/cli/bin/palimpsest setup` or substitute your chosen directory. The application environment is not the memory database. No global PATH changes are made.
+
+For Windows PowerShell with the Python launcher, from the same checkout:
+
+```powershell
+$dir = Join-Path $env:LOCALAPPDATA 'Palimpsest\cli'
+if (Test-Path $dir) { throw 'Use the existing installation or choose a new directory' }
+py -3 -m venv $dir
+if ($LASTEXITCODE) { throw 'Virtual environment creation failed' }
+& "$dir\Scripts\python.exe" -m pip install '.[mcp,code,audit]'
+if ($LASTEXITCODE) { throw 'Installation failed' }
+& "$dir\Scripts\palimpsest.exe" setup
+```
+
+Run the last command again to return. `palimpsest setup` and `palimpsest-cli setup` forward to `palimpsest-setup`. For existing data see [migration](backend-switching.md#move-sqlite-facts-to-opensearch).
+
+## Setup commands
+
 `palimpsest-setup` is one command for the three things people actually do at
 install time: run a local engine for a coding client, attach to an authority
 that already exists, or plan a new self-hosted OpenSearch authority. It also

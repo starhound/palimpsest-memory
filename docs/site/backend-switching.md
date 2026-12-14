@@ -10,6 +10,27 @@ This guide changes `PALIMPSEST_NATIVE_VECTOR_BACKEND`, not
 if you need to change where records are committed and recovered; there is no
 automatic migration between authorities.
 
+## Move SQLite facts to OpenSearch
+
+This is an **authority import**, not a vector selector change. The supported direction is SQLite to a pre-initialized dedicated OpenSearch authority. Only eligible facts and verified linear corrections are supported. Unsupported state is refused, not silently dropped. There is no reverse conversion or automatic client switch.
+
+Back up both stores. Drain and fence all writers. Use one operator and a private checkpoint directory outside the database. Configure the [OpenSearch authority environment and embedding provider](opensearch-memory-authority.md#migration) with access to the entire target index. Do not put secrets in command arguments. Review where the embedder will receive content. In Bash, using the default installation:
+
+```bash
+cli="$HOME/.local/share/palimpsest/cli/bin/palimpsest"
+args=(sqlite-to-opensearch --source-db /absolute/source.sqlite3
+      --namespace my-team --workspace my-project --checkpoint /private/import.json)
+"$cli" migrate "${args[@]}"
+```
+
+The preview reads metadata and search-visible counts without refreshing or writing. Review the scope, index identity, model and planned totals. Confirm the backup and writer fence yourself, then supply the returned `plan_id`:
+
+```bash
+"$cli" migrate "${args[@]}" --apply "$PLAN_ID" --writers-stopped
+```
+
+A changed plan is rejected. Fresh imports require an empty target after refresh. Keep the checkpoint for replay; after interruption repeat the same command with the same paths and unchanged data. Require `status: verified`, matching planned and verified counts and a successful scoped read before repointing clients. If verification fails, keep clients on SQLite, preserve the checkpoint and investigate the partial target. Never resume both writers. After cutover, reconcile any new writes before reverting. `palimpsest-cli migrate` is an alias.
+
 ## Explicit local SQLite
 
 Set these variables before constructing a new ResearchLayer (normally restart

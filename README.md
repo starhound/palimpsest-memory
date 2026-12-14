@@ -52,6 +52,22 @@ cause stale snippets to be withheld until an explicit refresh.
 
 ## Quickstart
 
+### Guided first install
+
+Use Python 3.10+ with `venv` and Git. Review the checkout before running it. From a terminal:
+
+```bash
+git clone https://github.com/starhound/palimpsest-memory.git
+cd palimpsest-memory
+bash install.sh
+```
+
+The installer creates a private virtual environment and opens a menu: local SQLite, connect to OpenSearch, plan a new authority, or diagnostics. It never overwrites an existing installation or edits your shell profile. Return with `~/.local/share/palimpsest/cli/bin/palimpsest setup`. For custom paths and PowerShell see [guided setup](docs/site/setup-cli.md).
+
+Already have data? [Preview a SQLite → OpenSearch migration](docs/site/backend-switching.md#move-sqlite-facts-to-opensearch) before switching clients. `palimpsest migrate` is separate from first install.
+
+### Manual source installation
+
 This walkthrough uses **local SQLite**. It requires Git and **Python 3.10+**
 with `venv`, and installs the current source checkout. For a pinned source
 install, check out a published release tag before installing and use its
