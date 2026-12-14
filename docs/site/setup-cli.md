@@ -18,6 +18,8 @@ bash bootstrap.sh
 
 ## Start from a trusted checkout
 
+If you used the one-command installer, **skip the second install**. Choose [your first memory](first-memory.md) or [connect an agent](agents.md). For a failed or partial install, use [troubleshooting](troubleshooting.md).
+
 With Git, Python 3.10+ and `venv`, open a terminal in the repository root. Use `bash install.sh` on Linux or macOS. It creates `~/.local/share/palimpsest/cli` and installs the checkout with MCP, code and audit extras. Set `PYTHON` to a Python executable or `PALIMPSEST_INSTALL_DIR` to a new absolute directory to override defaults. The script refuses existing destinations. If interrupted, inspect the partial environment before selecting another path. For unattended diagnostics use `bash install.sh --non-interactive doctor` on a new installation.
 
 To return, run `~/.local/share/palimpsest/cli/bin/palimpsest setup` or substitute your chosen directory. The application environment is not the memory database. No global PATH changes are made.
@@ -44,8 +46,8 @@ that already exists, or plan a new self-hosted OpenSearch authority. It also
 diagnoses a setup and recovers a client whose Python environment has moved.
 
 !!! note "Availability"
-    `palimpsest-setup` is in current source and ships with the first release
-    after 0.17.2. Earlier wheels do not include it. Run
+    The setup tool is available in 0.18.0 source and later. The `palimpsest setup`
+    alias requires the guided installer preview. Older wheels may lack both. Run
     `palimpsest-setup --help` to check what you have, and use
     [Install and first memory](getting-started.md) if the command is missing.
 

@@ -4,11 +4,11 @@
 
 # Memory that keeps its evidence
 
-<p class="pm-hero__lead">Palimpsest gives agents scoped memory across conversations. The default SQLite engine tracks review, evidence and revisions; experimental OpenSearch authority serves scoped current records and embeddings. Remembering a sentence does not by itself make it trustworthy context.</p>
+<p class="pm-hero__lead">Keep project decisions across conversations. See where an answer came from, correct it when the decision changes, and control which agents can recall it.</p>
 
 <div class="pm-hero__actions" markdown>
 
-[Start with a first record](getting-started.md){ .md-button .md-button--primary } [See the whole workflow](product-tour.md){ .md-button }
+[Install Palimpsest](setup-cli.md){ .md-button .md-button--primary } [Try a first memory](first-memory.md){ .md-button }
 
 </div>
 
@@ -16,7 +16,18 @@
 
 </div>
 
-## What it is—and what it refuses to be
+## Start with your situation
+
+| If you’re here to… | Start here | Check before continuing |
+| --- | --- | --- |
+| Try memory on one computer | [Guided installation](setup-cli.md) | Choose local SQLite. No embedding endpoint required. |
+| Connect a new agent to existing data | [Agent setup](agents.md) | Match the namespace and workspace; don’t initialize another store. |
+| Fix a missing memory | [Troubleshooting](troubleshooting.md) | Check eligibility and scope before changing search settings. |
+| Share a project with another agent | [Permissioned layers](layers.md) | Give the intended reader access only to the project scope. |
+| Change the storage backend | [Migration guide](backend-switching.md#move-sqlite-facts-to-opensearch) | Review the supported subset before scheduling downtime. |
+| Upgrade a deployment | [Update and rollback](updating.md) | Check the running service and the installed client separately. |
+
+## What gets remembered?
 
 Palimpsest is a memory **engine**, not a chat log with a search box. It stores
 what a client asked to remember, what a reviewer approved, and what a later

@@ -9,6 +9,10 @@ for an isolated database, then choose a task below.
 
 | Task | Where to start |
 | --- | --- |
+| Test a new installation without touching real data | [First memory](first-memory.md) |
+| Investigate missing records, credentials or launcher errors | [Troubleshooting](troubleshooting.md) |
+| Review potential duplicates and stale facts | [Maintenance](maintenance.md) |
+| Move eligible SQLite records to OpenSearch | [Preview and apply](backend-switching.md#move-sqlite-facts-to-opensearch) |
 | Save, correct or forget a claim | [Capture, review and lifecycle](memory.md) |
 | Inspect a record and explore Atlas | [Workspace UI](local-ui.md) and [workspace workflows](workspace-workflows.md) |
 | Connect an account and index selected content | [Source connections](source-connections.md) |
