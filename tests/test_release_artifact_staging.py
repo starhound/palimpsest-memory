@@ -112,6 +112,7 @@ class ReleaseArtifactWorkflowTests(unittest.TestCase):
                       "integrations/openclaw/README.md", "integrations/openclaw/index.js",
                       "integrations/openclaw/lib/plugin.js", "integrations/openclaw/openclaw.plugin.json",
                       "integrations/openclaw/package.json", "integrations/openclaw/tests/plugin.test.js",
+                      "integrations/claude_code/plugin/.claude-plugin/plugin.json",
                       "evaluation/manifest.json")
             for name in inputs:
                 path = repo / name

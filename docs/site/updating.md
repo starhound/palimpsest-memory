@@ -1,5 +1,9 @@
 # Update an installation
 
+## Upgrading from 0.18.0 to 0.19.0
+
+Keep a verified off-node backup, previous service directory, plugin receipt and configuration. No index migration is required. Upgrade the authority before reinstalling the native provider. Check `memory_health`, then `memory_browse` with both managed sources. Drain and restart long-lived hosts; verify native selection and [measure recall](evaluation.md). If checks fail, restore the previous provider and service paths, restart and verify access. Do not overwrite newer data. Sharing and maintenance are opt-in.
+
 The Palimpsest wheel, the running memory service, and the agent integration
 are separate components. Updating one does not prove the others changed.
 

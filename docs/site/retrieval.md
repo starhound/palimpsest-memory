@@ -1,5 +1,9 @@
 # Retrieval: from query to context
 
+## Hermes native recall (0.19.0)
+
+After an empty search, Hermes can try one vocabulary-based alternate. Quoted and negated queries are not rewritten. This is not general semantic inference. Two-hop results require supported relationship search and both current pieces of evidence. Dated questions depend on retained revisions. Confidence and freshness are heuristics, not probabilities or deletion rules. Recalled text remains untrusted.
+
 <div class="pm-lead">SQLite hybrid recall starts with authorized, query-supported evidence and normally ranks it with lexical, BSC and entity signals. Learned embeddings are opt-in there. OpenSearch authority is a different engine path and can discover semantic candidates directly.</div>
 
 ## 1. Follow the actual route

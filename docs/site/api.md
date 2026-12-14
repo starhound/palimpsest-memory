@@ -1,5 +1,7 @@
 # API and contracts
 
+**OpenSearch MCP (0.19.0):** When `memory_health` advertises `browse_sources: true`, `memory_browse` accepts optional `sources` for exact source filtering. Filtered responses include `scope_count` and `matched_count` alongside `results` and `next_offset`. Older servers require unfiltered pagination. Reject inconsistent pages instead of interpreting them as an empty store.
+
 ## Transport and support map
 
 | Surface | Authority / entry point | Read and write support |

@@ -3,6 +3,7 @@ from __future__ import annotations
 import re
 from contextvars import ContextVar
 from dataclasses import dataclass
+from datetime import datetime, timedelta, timezone
 
 # Request-local observer, isolated across threads and asynchronous contexts.
 # The owning retrieval boundary resets its token even on operation failure.
@@ -254,3 +255,168 @@ def support_decision(row,*,threshold=.5,threshold_version="support-v1", applicab
  # Non-retrieval validation/maintenance must not emit suppression events.
  if not d.supported and applicable_revision: _notify_stale_suppression(row, d.rejection_reasons)
  return d
+
+
+# Hermes-only, before candidate discovery. Do not weaken the shared evidence
+# gates or mix evidence from separate calls (a revision may have changed).
+_RECALL_PHRASES = (
+    ("rollout slot", "deploy window"), ("deployment window", "deploy window"),
+    ("release window", "deploy window"), ("maintenance slot", "maintenance window"),
+    ("is in charge of", "owns"), ("is responsible for", "owns"),
+    ("has ownership of", "owns"), ("supervisor", "manager"),
+    ("is part of", "member of"), ("belongs to", "member of"),
+    ("due date", "deadline"), ("cutoff date", "deadline"),
+    ("disaster recovery plan", "disaster recovery procedure"),
+    ("sign in", "log in"), ("two factor authentication", "2fa"),
+    ("time zone", "timezone"), ("working hours", "work hours"),
+    ("preferred editor", "editor preference"), ("likes best", "prefers"),
+    ("data retention period", "data retention duration"),
+    ("restore from backup", "recover from backup"),
+    ("repository", "repo"), ("database", "db"),
+)
+_RECALL_CANONICAL = dict(_RECALL_PHRASES)
+_RECALL_REVERSE = {v: k for k, v in reversed(_RECALL_PHRASES)}
+
+
+def recall_variant(query):
+    """One deterministic alternate, never a prefix, stem, or substring of an ID."""
+    if len(query) > 4096 or re.search(r"[\"`]|\b(?:no|not|never|except|without|exclude)\b", query, re.I):
+        return None
+    for mapping in (_RECALL_CANONICAL, _RECALL_REVERSE):
+        pattern = r"(?<![\w./-])(?:" + "|".join(mapping) + r")(?![\w/-]|\.\w)"
+        alternate = re.sub(pattern, lambda m: mapping[m[0].casefold()], query, flags=re.I | re.ASCII)
+        if alternate != query and len(alternate) <= 4096:
+            return alternate
+    return None
+
+
+_RECALL_TIMESTAMP = re.compile(
+    r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d{1,6})?)?(?:Z|[+-]\d{2}:?\d{2})")
+_RECALL_TIME_SUFFIX = re.compile(
+    r"\s+(?:(as of|on|during) (\d{4}-\d{2}-\d{2}(?:T[\d:.+Z-]+)?)|"
+    r"(yesterday|last week|last month))\s*[?.]?$", re.I)
+
+
+def _recall_time(value):
+    if not isinstance(value, str) or not _RECALL_TIMESTAMP.fullmatch(value):
+        raise ValueError("offset timestamp required")
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        return parsed.astimezone(timezone.utc)
+    except OverflowError:
+        raise ValueError("invalid timestamp") from None
+
+
+def _utc_text(value):
+    return value.isoformat().replace("+00:00", "Z")
+
+
+def recall_window(query, options, *, now=None):
+    """Parse only anchored UTC calendar expressions; never widen invalid bounds."""
+    bounds = dict(options)
+    suffix = _RECALL_TIME_SUFFIX.search(query)
+    if suffix:
+        if bounds:
+            raise ValueError("duplicate recall selectors")
+        query = query[:suffix.start()].strip()
+        kind, stamp, relative = suffix.groups()
+        if relative:
+            today = (now or datetime.now(timezone.utc)).astimezone(timezone.utc).replace(
+                hour=0, minute=0, second=0, microsecond=0)
+            if relative.lower() == "last month":
+                end = today.replace(day=1)
+                start = (end - timedelta(days=1)).replace(day=1)
+            elif relative.lower() == "last week":
+                end = today - timedelta(days=today.weekday())
+                start = end - timedelta(days=7)
+            else:
+                start, end = today - timedelta(days=1), today
+        elif kind.lower() == "as of":
+            bounds["as_of"] = stamp if len(stamp) > 10 else stamp + "T00:00:00Z"
+        else:
+            start = datetime.strptime(stamp, "%Y-%m-%d").replace(tzinfo=timezone.utc)
+            end = start + timedelta(days=1)
+        if not bounds:
+            bounds = {"overlap_start": _utc_text(start), "overlap_end": _utc_text(end)}
+    if not query or bounds.keys() - {"as_of", "overlap_start", "overlap_end"}:
+        raise ValueError("invalid recall arguments")
+    parsed = {key: _recall_time(value) for key, value in bounds.items()}
+    if len(parsed) > 1 and ("as_of" in parsed or parsed["overlap_start"] >= parsed["overlap_end"]):
+        raise ValueError("invalid recall interval")
+    return query, bounds
+
+
+def _episode(row, bounds):
+    # Require the native retained interval, not a current result with a similar date.
+    if "t_invalid" not in row or "t_valid" not in row:
+        return False
+    start = _recall_time(row["t_valid"])
+    end = None if row["t_invalid"] is None else _recall_time(row["t_invalid"])
+    if end and start >= end:
+        return False
+    if "as_of" in bounds:
+        point = _recall_time(bounds["as_of"])
+        return start <= point and (end is None or point < end)
+    return (("overlap_end" not in bounds or start < _recall_time(bounds["overlap_end"]))
+            and ("overlap_start" not in bounds or end is None or end > _recall_time(bounds["overlap_start"])))
+
+
+def rank_recall(rows, *, match, bounds, prefetch, now=None):
+    """Heuristic evidence strength, not truth probability or an eligibility grant."""
+    now = now or datetime.now(timezone.utc)
+    ranked = []
+    for row in rows:
+        strength = {"direct": .95, "paraphrase": .80, "relationship": .65}[match]
+        if bounds:
+            if not _episode(row, bounds):
+                continue
+            freshness = "historical"
+        else:
+            volatile = (row.get("category") == "operational" or re.search(
+                r"\b(?:temporary|incident|outage|deploy window|on-call|deadline)\b", row["content"], re.I))
+            durable = row.get("category") in ("preference", "user_pref")
+            days = 14 if volatile else 365 if durable else 90
+            try:
+                age = (now - _recall_time(row.get("updated_at"))).total_seconds() / 86400
+            except ValueError:
+                age = -1
+            if age < 0:
+                freshness = "unknown"
+                strength *= .75
+            else:
+                freshness = "review" if age > days else "recent"
+                strength /= 1 + age / (2 * days)
+            if prefetch and freshness == "review":
+                continue
+        ranked.append(dict(row, match=match, freshness=freshness, confidence=round(strength, 3)))
+    if bounds:
+        ranked.sort(key=lambda r: _recall_time(r["t_valid"]))
+    elif match != "relationship":
+        ranked.sort(key=lambda r: -r["confidence"])
+    return ranked
+
+
+def recall_relationship_intent(query):
+    """Reserve automatic graph reads for compound relation questions."""
+    return len(set(query_support_tokens(query)) & _RELATION_TOKENS) >= 2
+
+
+def recall_chain(query, rows, metadata):
+    """One complete ordered path from AuthorityClient's validated projection.
+
+    A result cap may omit selectors and local threat checks may drop witnesses.
+    Never splice paths or treat an independently supported clause as the whole.
+    """
+    if not isinstance(metadata, dict) or metadata.get("evidence_policy") != "lexical_chain_not_entailment":
+        return []
+    index = {(row["id"], row["revision"]): row for row in rows}
+    clauses = query_support_clauses(normalize_query_support_input(query))
+    for selectors in metadata["chains"]:
+        keys = [(s["id"], s["revision"]) for s in selectors]
+        if not keys or not all(key in index for key in keys):
+            continue
+        chain = [index[key] for key in keys]
+        terms = {token for row in chain for token in query_support_tokens(row["content"])}
+        if clauses and all(clause <= terms for clause in clauses):
+            return chain
+    return []

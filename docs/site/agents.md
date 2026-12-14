@@ -1,5 +1,7 @@
 # Agent clients
 
+For permissioned user, operational, project, agent, working and episodic scopes, see [opt-in layers](layers.md). A trusted host enforces allowlists; no profile is enrolled automatically.
+
 Pick the authority first, then connect the client to a supported transport. A
 client integration does not make SQLite and OpenSearch interchangeable.
 

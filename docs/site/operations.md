@@ -1,5 +1,7 @@
 # Run and maintain
 
+Use [maintenance review](maintenance.md) for duplicate, conflict and stale-record proposals, [memory quality](memory-quality.md) for upgrade monitoring and disposable restore drills, and [layers](layers.md) for explicit scope grants.
+
 Start by identifying the authority: the full SQLite engine or the narrower OpenSearch memory authority. Keep SQLite on local storage, credentials outside source control, and service installation separate from proof of recovery.
 
 ## Install → secure → verify → recover

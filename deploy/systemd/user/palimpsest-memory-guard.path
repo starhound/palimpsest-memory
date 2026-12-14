@@ -1,0 +1,13 @@
+[Unit]
+Description=Detect Hermes memory host and provider changes
+
+[Path]
+PathChanged=%h/.hermes/hermes-agent/tools/memory_tool.py
+PathChanged=%h/.hermes/hermes-agent/agent/agent_init.py
+PathChanged=%h/.hermes/hermes-agent/tools/memory_provider_store.py
+PathChanged=%h/.hermes/plugins/palimpsest/.palimpsest-ownership.json
+PathChanged=%h/.hermes/hermes-agent/.git/HEAD
+Unit=palimpsest-memory-guard.service
+
+[Install]
+WantedBy=default.target

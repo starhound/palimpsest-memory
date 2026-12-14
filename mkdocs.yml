@@ -82,6 +82,9 @@ nav:
       - Techniques and algorithms: engine-techniques.md
   - Operate:
       - operations.md
+      - maintenance.md
+      - layers.md
+      - memory-quality.md
       - Global HTTP shutdown: global-http-shutdown.md
       - MCP HTTP shutdown: mcp-http-shutdown.md
       - Deploy a service: deployment.md
