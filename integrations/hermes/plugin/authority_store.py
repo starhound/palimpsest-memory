@@ -533,6 +533,10 @@ class PalimpsestMemoryStore(MemoryStore):
                     raise ValueError('inconsistent indexed memory listing')
                 counts = (scope, matched)
             for row in results:
+                if (row.get('namespace') != self._settings.namespace
+                        or row.get('workspace') != self._settings.workspace
+                        or row.get('status') != 'active'):
+                    raise ValueError('invalid managed memory scope or status')
                 ident, content, revision = row.get("id"), row.get("content"), row.get("revision")
                 if (not isinstance(ident, str) or not ident or not isinstance(content, str)
                         or not content or type(revision) is not int or revision < 1):

@@ -67,7 +67,7 @@ if ! kill -0 "$node_pid" 2>/dev/null ||
     exit 1
 fi
 
-# These modules are optional in generic discovery. In this isolated job both
+# These modules are optional in generic discovery. In this isolated job all
 # must execute: a missing dependency, import error, empty suite, or skip fails CI.
 "${isolated[@]}" PALIMPSEST_HERMES_SOURCE="$source" PALIMPSEST_CAPTURE_HERMES_SOURCE="$source" \
     PALIMPSEST_TEST_HERMES_OPENSEARCH_PORT="$http_port" "$python" -I -B - "$root" <<'PY'
@@ -77,7 +77,8 @@ import unittest
 # The acceptance tests are in the checkout; capture's subprocess does not
 # inherit this path and loads the plugin solely from its synthetic profile.
 sys.path.insert(0, sys.argv[1])
-for name in ('tests.test_hermes_authority_provider', 'tests.test_hermes_turn_capture_runtime'):
+for name in ('tests.test_hermes_authority_provider', 'tests.test_hermes_turn_capture_runtime',
+             'tests.test_hermes_managed_browse', 'tests.test_hermes_reasoned_recall'):
     suite = unittest.defaultTestLoader.loadTestsFromName(name)
     result = unittest.TextTestRunner(verbosity=2).run(suite)
     if not result.wasSuccessful() or result.skipped or not result.testsRun:

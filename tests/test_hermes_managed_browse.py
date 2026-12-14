@@ -16,6 +16,24 @@ class SharedBrowseTests(HermesAuthorityTests):
         self.assertEqual(len(calls), 3)
         self.authority.seed('Another memory')
         self.assertTrue(store.remove('memory', 'Another memory')['success'])
+
+    def test_invalid_scope_rejects_whole_scan_and_mutations(self):
+        self.authority.seed('Original memory')
+        self.authority.seed('User fact', source='hermes-builtin:user')
+        public = self.authority._public
+        for indexed in (False, True):
+            if indexed:
+                self.enable_indexed()
+            for field, value in [('workspace', 'other'), ('namespace', 'other'),
+                                 ('namespace', None), ('status', 'forgotten')]:
+                with self.subTest(indexed=indexed, field=field, value=value):
+                    self.authority._public = lambda row: dict(public(row), **{field: value})
+                    store = self.make_store()
+                    store.load_from_disk()
+                    self.assertEqual((store.memory_entries, store.user_entries), ([], []))
+                    self.assertFalse(store.remove('memory', 'Original memory')['success'])
+                    self.assertFalse(self.authority.write_calls())
+
     def enable_indexed(self):
         original = self.authority.dispatch
 

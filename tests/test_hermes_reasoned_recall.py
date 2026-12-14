@@ -1,15 +1,15 @@
 """Offline Hermes recall; all records and authority reads are synthetic."""
 import json
-import os
-import sys
+
 import unittest
 from unittest.mock import Mock
 
 from palimpsest.retrieval import query_support_decision
 
 
-if os.getenv("PALIMPSEST_HERMES_SOURCE"):
-    sys.path.insert(0, os.environ["PALIMPSEST_HERMES_SOURCE"])
+from tests.test_hermes_authority_provider import HERMES_IMPORT_ERROR
+
+if not HERMES_IMPORT_ERROR:
     from integrations.hermes.authority import PalimpsestProvider
 
 
@@ -18,7 +18,7 @@ def row(ident, content, **kwargs) -> dict:
                 namespace="synthetic", workspace="fixture", status="active", **kwargs)
 
 
-@unittest.skipUnless(os.getenv("PALIMPSEST_HERMES_SOURCE"), "requires Hermes checkout")
+@unittest.skipIf(HERMES_IMPORT_ERROR, f"requires compatible Hermes checkout: {HERMES_IMPORT_ERROR}")
 class HermesRecall(unittest.TestCase):
     def setUp(self):
         self.provider = PalimpsestProvider()
