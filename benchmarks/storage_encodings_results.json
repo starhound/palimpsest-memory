@@ -1,0 +1,152 @@
+{
+ "corpus": {
+  "kind": "synthetic topic-conditioned",
+  "dim": 768,
+  "clusters": 200,
+  "noise": 0.55,
+  "queries": 200,
+  "top_k": 10,
+  "rerank_k": 100,
+  "production_vectors": false
+ },
+ "runs": [
+  {
+   "n": 10000,
+   "arms": [
+    {
+     "arm": "dense_fp32",
+     "bytes_per_memory": 3072,
+     "recall@10": 1.0,
+     "index_build_s": 0.0,
+     "index_vectors_per_s": 11363850498,
+     "p50_ms": 0.116,
+     "p95_ms": 0.144
+    },
+    {
+     "arm": "dense_fp16",
+     "bytes_per_memory": 1536,
+     "recall@10": 0.999,
+     "index_build_s": 0.019,
+     "index_vectors_per_s": 535191,
+     "p50_ms": 11.152,
+     "p95_ms": 19.452
+    },
+    {
+     "arm": "int8_scalar",
+     "bytes_per_memory": 772,
+     "recall@10": 0.9725,
+     "index_build_s": 0.007,
+     "index_vectors_per_s": 1462336,
+     "p50_ms": 4.965,
+     "p95_ms": 5.307
+    },
+    {
+     "arm": "binary_sign",
+     "bytes_per_memory": 96,
+     "recall@10": 0.111,
+     "index_build_s": 0.002,
+     "index_vectors_per_s": 5306638,
+     "p50_ms": 1.84,
+     "p95_ms": 1.858
+    },
+    {
+     "arm": "sparse_top64",
+     "bytes_per_memory": 192,
+     "recall@10": 0.027,
+     "index_build_s": 0.052,
+     "index_vectors_per_s": 193010,
+     "p50_ms": 7.772,
+     "p95_ms": 11.911
+    },
+    {
+     "arm": "bsc_8192_bit",
+     "bytes_per_memory": 1024,
+     "recall@10": 0.4295,
+     "index_build_s": 0.327,
+     "index_vectors_per_s": 30555,
+     "p50_ms": 19.706,
+     "p95_ms": 27.576
+    },
+    {
+     "arm": "int8_plus_fp32_rerank_top100",
+     "bytes_per_memory_int8": 772,
+     "bytes_per_memory_with_fp32_retained": 3844,
+     "candidate_recall_ceiling": 1.0,
+     "recall@10": 1.0,
+     "reranked_per_query": 100,
+     "p50_ms": 5.102,
+     "p95_ms": 5.375
+    }
+   ]
+  },
+  {
+   "n": 100000,
+   "arms": [
+    {
+     "arm": "dense_fp32",
+     "bytes_per_memory": 3072,
+     "recall@10": 1.0,
+     "index_build_s": 0.0,
+     "index_vectors_per_s": 175448010457,
+     "p50_ms": 8.976,
+     "p95_ms": 13.545
+    },
+    {
+     "arm": "dense_fp16",
+     "bytes_per_memory": 1536,
+     "recall@10": 0.999,
+     "index_build_s": 0.196,
+     "index_vectors_per_s": 510050,
+     "p50_ms": 133.372,
+     "p95_ms": 150.58
+    },
+    {
+     "arm": "int8_scalar",
+     "bytes_per_memory": 772,
+     "recall@10": 0.9605,
+     "index_build_s": 0.106,
+     "index_vectors_per_s": 939037,
+     "p50_ms": 65.901,
+     "p95_ms": 68.037
+    },
+    {
+     "arm": "binary_sign",
+     "bytes_per_memory": 96,
+     "recall@10": 0.064,
+     "index_build_s": 0.023,
+     "index_vectors_per_s": 4355542,
+     "p50_ms": 18.759,
+     "p95_ms": 19.03
+    },
+    {
+     "arm": "sparse_top64",
+     "bytes_per_memory": 192,
+     "recall@10": 0.008,
+     "index_build_s": 0.499,
+     "index_vectors_per_s": 200284,
+     "p50_ms": 75.588,
+     "p95_ms": 92.425
+    },
+    {
+     "arm": "bsc_8192_bit",
+     "bytes_per_memory": 1024,
+     "recall@10": 0.3645,
+     "index_build_s": 2.768,
+     "index_vectors_per_s": 36124,
+     "p50_ms": 198.078,
+     "p95_ms": 208.921
+    },
+    {
+     "arm": "int8_plus_fp32_rerank_top100",
+     "bytes_per_memory_int8": 772,
+     "bytes_per_memory_with_fp32_retained": 3844,
+     "candidate_recall_ceiling": 1.0,
+     "recall@10": 1.0,
+     "reranked_per_query": 100,
+     "p50_ms": 66.25,
+     "p95_ms": 67.857
+    }
+   ]
+  }
+ ]
+}
