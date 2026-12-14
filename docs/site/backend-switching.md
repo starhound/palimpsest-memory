@@ -12,7 +12,7 @@ automatic migration between authorities.
 
 ## Move SQLite facts to OpenSearch
 
-This is an **authority import**, not a vector selector change. The supported direction is SQLite to a pre-initialized dedicated OpenSearch authority. Only eligible facts and verified linear corrections are supported. Unsupported state is refused, not silently dropped. There is no reverse conversion or automatic client switch.
+This is an **authority import**, not a vector selector change. Use a pre-initialized dedicated OpenSearch authority. Only eligible facts and verified linear corrections are supported. Unsupported state is refused, not silently dropped. Neither route switches clients. For the opposite direction, see [copy current facts to a new SQLite database](reverse-import.md). The reverse route is more restrictive and is not a rollback for correction histories.
 
 Back up both stores. Drain and fence all writers. Use one operator and a private checkpoint directory outside the database. Configure the [OpenSearch authority environment and embedding provider](opensearch-memory-authority.md#migration) with access to the entire target index. Do not put secrets in command arguments. Review where the embedder will receive content. In Bash, using the default installation:
 

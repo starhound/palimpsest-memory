@@ -278,10 +278,29 @@ _RECALL_CANONICAL = dict(_RECALL_PHRASES)
 _RECALL_REVERSE = {v: k for k, v in reversed(_RECALL_PHRASES)}
 
 
+# Whole questions only: a bare "finished" can describe status, not a deadline.
+# Keep one short, explicitly named subject; don't drop connective words during
+# the subsequent bag-of-words support check.
+_NAME_PART = r"[A-Z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)*"
+_NAMED_SUBJECT = rf"({_NAME_PART}(?: {_NAME_PART}){{0,2}})"
+_NON_NAMES = _QUERY_FUNCTION_WORDS | _RELATION_TOKENS | {"it", "this", "that"}
+_RECALL_QUESTIONS = (
+    (re.compile(rf"(?i:when must) {_NAMED_SUBJECT} (?i:be (?:completed|finished))\??"), "deadline"),
+    (re.compile(rf"(?i:whose responsibility is) {_NAMED_SUBJECT}\??"), "owner"),
+)
+
+
 def recall_variant(query):
     """One deterministic alternate, never a prefix, stem, or substring of an ID."""
     if len(query) > 4096 or re.search(r"[\"`]|\b(?:no|not|never|except|without|exclude)\b", query, re.I):
         return None
+    for question, predicate in _RECALL_QUESTIONS:
+        match = question.fullmatch(query)
+        if match:
+            subject = match[1]
+            if any(word.casefold() in _NON_NAMES for word in subject.split()):
+                return None
+            return f"{subject} {predicate}"
     for mapping in (_RECALL_CANONICAL, _RECALL_REVERSE):
         pattern = r"(?<![\w./-])(?:" + "|".join(mapping) + r")(?![\w/-]|\.\w)"
         alternate = re.sub(pattern, lambda m: mapping[m[0].casefold()], query, flags=re.I | re.ASCII)

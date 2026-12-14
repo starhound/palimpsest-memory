@@ -5,6 +5,13 @@ from scripts.check_ci_boundaries import ROOT, main, routing_errors
 
 
 class ReleaseRunnerBoundaryTests(unittest.TestCase):
+    def test_windows_only_for_installer_smoke(self):
+        build = self.job('windows-2025', 'python tests/test_windows_installer.py')
+        smoke = build.replace('build:', 'smoke:')
+        self.assertEqual(routing_errors('windows-installer.yml', smoke), [])
+        self.assertTrue(routing_errors('release-gates.yml', smoke))
+        self.assertTrue(routing_errors('windows-installer.yml', build))
+
     def job(self, runner, command):
         return f"jobs:\n  build:\n    runs-on: {runner}\n    steps:\n      - run: {command}\n"
 

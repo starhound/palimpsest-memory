@@ -111,6 +111,7 @@ nav:
           - Vector validation: vector-validation.md
           - Explicit projection: backend-projection.md
           - Switching and parity: backend-switching.md
+          - OpenSearch to SQLite: reverse-import.md
           - OpenSearch memory authority: opensearch-memory-authority.md
           - Attribution receipt recovery: opensearch-attribution-recovery.md
           - Revision retention and sidecar recovery: opensearch-ac3-retention-recovery.md

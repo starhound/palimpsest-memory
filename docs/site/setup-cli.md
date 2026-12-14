@@ -24,7 +24,19 @@ With Git, Python 3.10+ and `venv`, open a terminal in the repository root. Use `
 
 To return, run `~/.local/share/palimpsest/cli/bin/palimpsest setup` or substitute your chosen directory. The application environment is not the memory database. No global PATH changes are made.
 
-For Windows PowerShell with the Python launcher, from the same checkout:
+## Windows PowerShell
+
+Download the [PowerShell preview installer](install.ps1) into a new folder and review it before running. It uses a new environment under `%LOCALAPPDATA%\Palimpsest\cli`. It does not change execution policy. If your workstation blocks unsigned scripts, follow your organization’s policy or use the manual commands below.
+
+```powershell
+Invoke-WebRequest https://starhound.github.io/palimpsest-memory/install.ps1 -OutFile install.ps1
+Get-Content .\install.ps1
+.\install.ps1
+```
+
+Use `-Doctor` for noninteractive diagnostics on a fresh installation. The preview's managed local MCP launcher and repair require POSIX; use Bash in WSL for that workflow, keeping the database on the Linux filesystem. The PowerShell bootstrap alone does not provide a Windows-native replacement for that launcher.
+
+For manual installation with the Python launcher, from a trusted checkout:
 
 ```powershell
 $dir = Join-Path $env:LOCALAPPDATA 'Palimpsest\cli'

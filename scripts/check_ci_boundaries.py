@@ -31,7 +31,8 @@ def routing_errors(name, text):
         # The rootless apt artifact producer is pinned to Ubuntu 24.04 because
         # the consumer's extracted runtime is explicitly built for Noble.
         noble_artifact_builder = name == "browser-runtime.yml" and match.group(1) == "build" and runner == "ubuntu-24.04"
-        if runner not in {TEST_RUNNER, BUILD_RUNNER} and not noble_artifact_builder:
+        windows_smoke = (name, match.group(1), runner) == ('windows-installer.yml', 'smoke', 'windows-2025')
+        if runner not in {TEST_RUNNER, BUILD_RUNNER} and not noble_artifact_builder and not windows_smoke:
             errors.append(f"{label}: unknown or dynamic runner")
         if runner == TEST_RUNNER:
             if re.search(

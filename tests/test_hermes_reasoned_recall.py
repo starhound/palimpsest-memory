@@ -18,6 +18,30 @@ def row(ident, content, **kwargs) -> dict:
                 namespace="synthetic", workspace="fixture", status="active", **kwargs)
 
 
+class RecallCorpus(unittest.TestCase):
+    def test_distinct_trials_and_real_corrections(self):
+        from benchmarks.bench_hermes_recall import batches
+
+        trials = {}
+        corrected = set()
+        for client, cases in batches():
+            for group, query, expected in cases:
+                queries = trials.setdefault(group, set())
+                self.assertNotIn(query, queries)
+                queries.add(query)
+                if group == "current":
+                    content, = expected
+                    ident, revision = client.selectors[content]
+                    self.assertGreater(revision, 1)
+                    self.assertIn((ident, revision - 1), client.selectors.values())
+                    corrected.add(ident)
+                elif group == "abstain":
+                    self.assertFalse(expected)
+        self.assertGreaterEqual(len(corrected), 100)
+        self.assertGreaterEqual(len(trials["abstain"]), 50)
+        self.assertGreaterEqual(len(trials["paraphrase"]), 20)
+
+
 @unittest.skipIf(HERMES_IMPORT_ERROR, f"requires compatible Hermes checkout: {HERMES_IMPORT_ERROR}")
 class HermesRecall(unittest.TestCase):
     def setUp(self):
@@ -45,6 +69,25 @@ class HermesRecall(unittest.TestCase):
         self.assertEqual(answer["results"][0]["match"], "paraphrase")
         for extra in ("emergency", "not", "production"):
             self.assertEqual(self.recall(f"Orchid {extra} rollout slot")["count"], 0)
+
+    def test_bounded_questions_keep_the_entire_named_subject(self):
+        self.rows = [row("a", "Copper Finch deadline Friday"), row("b", "Finch deadline Sunday"),
+                     row("c", "Ops owns Echo-7"), row("d", "Ops owns Echo")]
+        for question, expected in (("When must Copper Finch be completed?", "a"),
+                                   ("Whose responsibility is Echo-7?", "c")):
+            with self.subTest(question=question):
+                self.client.call.reset_mock()
+                answer = self.recall(question)
+                self.assertEqual([r["id"] for r in answer["results"]], [expected])
+                self.assertEqual(self.client.call.call_count, 2)
+        for question in ("When must Copper Finch not be finished?", "When must Copper Finch be finished early?",
+                         "When must Finch and Copper be finished?", "When must it be completed?",
+                         "Whose responsibility is Echo-7 billing?", "Whose responsibility is Echo or Echo-7?",
+                         "Whose responsibility is not Echo?", 'Whose responsibility is "Echo"?'):
+            with self.subTest(question=question):
+                self.client.call.reset_mock()
+                self.assertEqual(self.recall(question)["count"], 0)
+                self.assertEqual(self.client.call.call_count, 1)
 
     def test_reject_stale_and_canary_packets_even_if_returned(self):
         for marker in ({"stale_status": "superseded"}, {"source": "canary"},

@@ -20,7 +20,8 @@ The wizard helps you set up local memory or connect to an existing service. It i
 
 ## Where to start
 
-- [Save and recall your first memory](docs/site/getting-started.md)
+- [Save and recall your first memory](docs/site/first-memory.md)
+- [Troubleshoot setup and missing results](docs/site/troubleshooting.md)
 - [Connect your agent](docs/site/agents.md)
 - [Ask questions about a codebase with file and line citations](docs/site/coding.md)
 - [Compare storage backends and plan a migration](docs/site/backend-switching.md)
