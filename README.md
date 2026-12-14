@@ -54,6 +54,14 @@ cause stale snippets to be withheld until an explicit refresh.
 
 ### Guided first install
 
+**One command (Bash, preview build):** Requires `curl`, `tar`, Python 3.10+ with `venv`, and a terminal. No Git or sudo required.
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/starhound/palimpsest-memory/676c2ae69c58d772088b37c2115819285ca40f9b/get.sh | bash
+```
+
+This executes a [pinned bootstrap script](https://github.com/starhound/palimpsest-memory/blob/676c2ae69c58d772088b37c2115819285ca40f9b/get.sh) that checks the source archive SHA-256 before installation. It installs preview `9c66d57`, not a floating stable release. To install from a checkout instead:
+
 Use Python 3.10+ with `venv` and Git. Review the checkout before running it. From a terminal:
 
 ```bash

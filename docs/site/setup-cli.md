@@ -1,5 +1,13 @@
 # Guided setup with `palimpsest-setup`
 
+## One-command preview
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/starhound/palimpsest-memory/676c2ae69c58d772088b37c2115819285ca40f9b/get.sh | bash
+```
+
+This executes remote code. Review `get.sh` first if required. The bootstrap downloads preview `9c66d57`, checks its archive digest before extraction, and uses the terminal for prompts. It requires `curl`, `tar` and Python 3.10+ with `venv`. To install and run diagnostics without prompting, replace `bash` after the pipe with `bash -s -- --non-interactive doctor`.
+
 ## Start from a trusted checkout
 
 With Git, Python 3.10+ and `venv`, open a terminal in the repository root. Use `bash install.sh` on Linux or macOS. It creates `~/.local/share/palimpsest/cli` and installs the checkout with MCP, code and audit extras. Set `PYTHON` to a Python executable or `PALIMPSEST_INSTALL_DIR` to a new absolute directory to override defaults. The script refuses existing destinations. If interrupted, inspect the partial environment before selecting another path. For unattended diagnostics use `bash install.sh --non-interactive doctor` on a new installation.
