@@ -89,7 +89,7 @@ To install the sdist instead, use `python -m pip install ./palimpsest_memory-0.1
 in a fresh virtual environment after checking the same manifest. Pip may
 fetch Python dependencies or build tools; this is not a PyPI install of
 Palimpsest itself. With either package installed, skip the source install in
-the [quickstart](README.md#quickstart) and continue at the `DEMO_DIR` command.
+the [local walkthrough](docs/site/getting-started.md#route-a-new-local-engine) and continue at the `DEMO_DIR` command.
 That SQLite walkthrough needs no extras; install the relevant extras for MCP,
 additional code grammars, or audit signing.
 

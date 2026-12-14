@@ -3,10 +3,18 @@
 ## One-command preview
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/starhound/palimpsest-memory/676c2ae69c58d772088b37c2115819285ca40f9b/get.sh | bash
+curl -fsSL https://starhound.github.io/palimpsest-memory/install.sh | bash
 ```
 
-This executes remote code. Review `get.sh` first if required. The bootstrap downloads preview `9c66d57`, checks its archive digest before extraction, and uses the terminal for prompts. It requires `curl`, `tar` and Python 3.10+ with `venv`. To install and run diagnostics without prompting, replace `bash` after the pipe with `bash -s -- --non-interactive doctor`.
+This runs a [public Bash script](install.sh). It downloads preview `9c66d57`, checks its archive digest before extraction, and uses the terminal for prompts. It requires `curl`, `tar` and Python 3.10+ with `venv`. For diagnostics without prompting, replace `bash` after the pipe with `bash -s -- --non-interactive doctor`.
+
+To inspect the exact script you will run, download it first in a new directory:
+
+```bash
+curl -fsSLo bootstrap.sh https://starhound.github.io/palimpsest-memory/install.sh
+less bootstrap.sh
+bash bootstrap.sh
+```
 
 ## Start from a trusted checkout
 
