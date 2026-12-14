@@ -760,6 +760,34 @@ class RecallTests(Base):
         self.assertIn("stale_revision", [entry["reason"] for entry in nested])
         self.assertNotIn("summary", project)
 
+    def test_project_withheld_when_child_is_revoked(self):
+        # Revocation mid-flight: the child is no longer in the caller's
+        # authorized set, so the whole project summary must disappear rather
+        # than be returned with the remaining children.
+        records = self.seed()
+        out = self.recall(records[1:], levels=["project"])
+        self.assertEqual(out["units"], [])
+        self.assertFalse(out["complete"])
+        project = out["withheld"][0]
+        self.assertEqual(project["level"], "project")
+        nested = project["withheld"][0]["withheld"]
+        self.assertIn("unavailable", [entry["reason"] for entry in nested])
+        self.assertNotIn("summary", project)
+        self.assertNotIn("Deploy window", json.dumps(project))
+
+    def test_project_withheld_when_child_is_expired(self):
+        expired = record("m1", "Metadata expiry note.",
+                         metadata={"expires_at": "2026-03-05T00:00:00Z"})
+        self.append([expired], [self.event("e1", "s1", ref("m1"))])
+        self.call("rebuild", {"as_of": NOW})
+        out = self.recall([expired], levels=["project"])
+        self.assertEqual(out["units"], [])
+        self.assertFalse(out["complete"])
+        project = out["withheld"][0]
+        nested = project["withheld"][0]["withheld"]
+        self.assertIn("expired", [entry["reason"] for entry in nested])
+        self.assertNotIn("summary", project)
+
     def test_project_revision_changes_when_hierarchy_changes(self):
         self.seed()
         first = self.call("inspect", {})["projects"][0]["ref"]
