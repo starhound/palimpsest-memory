@@ -755,11 +755,9 @@ class RealModel(unittest.TestCase):
     evidence about retrieval in general.
     """
 
-    @classmethod
-    def setUpClass(cls):
-        cls.enc = _real_encoder()
-
     def setUp(self):
+        # Skip per test so the discovery worker accounts for every case.
+        self.enc = _real_encoder()
         self.db = sqlite3.connect(":memory:")
 
     def tearDown(self):
