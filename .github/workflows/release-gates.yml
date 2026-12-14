@@ -103,9 +103,11 @@ jobs:
             integrations/openclaw/README.md integrations/openclaw/index.js \
             integrations/openclaw/lib integrations/openclaw/openclaw.plugin.json integrations/openclaw/package.json \
             | tar -xf - -C "$context"
+          manifest_dir="$context/integrations/claude_code/plugin/.claude-plugin"
           unsafe=$(find "$context" -mindepth 1 \( \
             \! -type d \! -type f -o \
-            -name '.*' \! -path "$context/.dockerignore" -o \
+            -name '.*' \! -path "$context/.dockerignore" \! \( -type d -path "$manifest_dir" \) -o \
+            -path "$manifest_dir/*" \! \( -type f -path "$manifest_dir/plugin.json" \) -o \
             -iname '*.key' -o -iname '*.pem' -o -iname '*.p12' -o -iname '*-key' -o \
             -iname '*.db' -o -iname '*.db-*' -o -iname '*.sqlite*' -o \
             -iname '*.pyc' -o -name __pycache__ \
