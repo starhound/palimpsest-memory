@@ -1,6 +1,10 @@
 # Text-grounded sparse retrieval and derived-key invalidation
 
-Exploratory, not a release gate. Harness: `python -m benchmarks.bench_sparse_and_invalidation`.
+Exploratory, not a release gate. **Retrieval class: full-scan, not budget-compliant** — the
+retrieval arms scan the whole corpus and exceed the protocol's read/candidate/latency budget by
+construction, so they are not comparable to bounded arms. The invalidation half is a validation
+test rather than a retrieval arm and is unaffected by that limit. Harness:
+`benchmarks/bench_sparse_and_invalidation.py`.
 Raw output: `benchmarks/sparse_invalidation_results.json`.
 
 Corpus: this repository's public documentation — 984 passages from 73 files,

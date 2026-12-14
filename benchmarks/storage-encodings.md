@@ -1,6 +1,10 @@
 # Storage cost vs recall for compressed embedding tiers
 
-Exploratory, not a release gate. Harness: `python -m benchmarks.bench_storage_encodings`.
+Exploratory, not a release gate. **Retrieval class: full-scan, not budget-compliant** — these
+arms scan the whole corpus (single logical read, 984 candidates), so they exceed the protocol's
+2-read / 10-candidate / 150 ms budget by construction. The numbers are usable for encoding size
+and recall trade-offs on a fixed corpus and are **not** comparable to any bounded arm. Harness:
+`benchmarks/bench_storage_encodings.py`.
 Raw output: `benchmarks/storage_encodings_results.json`.
 
 Synthetic data only — 768-d unit vectors from 200 latent topic centroids plus

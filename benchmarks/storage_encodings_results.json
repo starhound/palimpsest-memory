@@ -18,54 +18,54 @@
      "bytes_per_memory": 3072,
      "recall@10": 1.0,
      "index_build_s": 0.0,
-     "index_vectors_per_s": 11363850498,
-     "p50_ms": 0.116,
-     "p95_ms": 0.144
+     "index_vectors_per_s": 12819841193,
+     "p50_ms": 0.106,
+     "p95_ms": 0.146
     },
     {
      "arm": "dense_fp16",
      "bytes_per_memory": 1536,
      "recall@10": 0.999,
-     "index_build_s": 0.019,
-     "index_vectors_per_s": 535191,
-     "p50_ms": 11.152,
-     "p95_ms": 19.452
+     "index_build_s": 0.018,
+     "index_vectors_per_s": 560157,
+     "p50_ms": 11.197,
+     "p95_ms": 20.959
     },
     {
      "arm": "int8_scalar",
      "bytes_per_memory": 772,
      "recall@10": 0.9725,
-     "index_build_s": 0.007,
-     "index_vectors_per_s": 1462336,
-     "p50_ms": 4.965,
-     "p95_ms": 5.307
+     "index_build_s": 0.006,
+     "index_vectors_per_s": 1624385,
+     "p50_ms": 4.982,
+     "p95_ms": 5.232
     },
     {
      "arm": "binary_sign",
      "bytes_per_memory": 96,
      "recall@10": 0.111,
      "index_build_s": 0.002,
-     "index_vectors_per_s": 5306638,
-     "p50_ms": 1.84,
-     "p95_ms": 1.858
+     "index_vectors_per_s": 5452645,
+     "p50_ms": 1.824,
+     "p95_ms": 1.862
     },
     {
      "arm": "sparse_top64",
      "bytes_per_memory": 192,
      "recall@10": 0.027,
-     "index_build_s": 0.052,
-     "index_vectors_per_s": 193010,
-     "p50_ms": 7.772,
-     "p95_ms": 11.911
+     "index_build_s": 0.053,
+     "index_vectors_per_s": 188466,
+     "p50_ms": 7.58,
+     "p95_ms": 15.926
     },
     {
      "arm": "bsc_8192_bit",
      "bytes_per_memory": 1024,
      "recall@10": 0.4295,
-     "index_build_s": 0.327,
-     "index_vectors_per_s": 30555,
-     "p50_ms": 19.706,
-     "p95_ms": 27.576
+     "index_build_s": 0.338,
+     "index_vectors_per_s": 29544,
+     "p50_ms": 20.731,
+     "p95_ms": 41.039
     },
     {
      "arm": "int8_plus_fp32_rerank_top100",
@@ -74,8 +74,8 @@
      "candidate_recall_ceiling": 1.0,
      "recall@10": 1.0,
      "reranked_per_query": 100,
-     "p50_ms": 5.102,
-     "p95_ms": 5.375
+     "p50_ms": 5.306,
+     "p95_ms": 5.663
     }
    ]
   },
@@ -87,54 +87,54 @@
      "bytes_per_memory": 3072,
      "recall@10": 1.0,
      "index_build_s": 0.0,
-     "index_vectors_per_s": 175448010457,
-     "p50_ms": 8.976,
-     "p95_ms": 13.545
+     "index_vectors_per_s": 222220530125,
+     "p50_ms": 9.773,
+     "p95_ms": 14.168
     },
     {
      "arm": "dense_fp16",
      "bytes_per_memory": 1536,
      "recall@10": 0.999,
-     "index_build_s": 0.196,
-     "index_vectors_per_s": 510050,
-     "p50_ms": 133.372,
-     "p95_ms": 150.58
+     "index_build_s": 0.194,
+     "index_vectors_per_s": 516512,
+     "p50_ms": 133.241,
+     "p95_ms": 149.97
     },
     {
      "arm": "int8_scalar",
      "bytes_per_memory": 772,
      "recall@10": 0.9605,
-     "index_build_s": 0.106,
-     "index_vectors_per_s": 939037,
-     "p50_ms": 65.901,
-     "p95_ms": 68.037
+     "index_build_s": 0.107,
+     "index_vectors_per_s": 936971,
+     "p50_ms": 65.47,
+     "p95_ms": 66.892
     },
     {
      "arm": "binary_sign",
      "bytes_per_memory": 96,
      "recall@10": 0.064,
-     "index_build_s": 0.023,
-     "index_vectors_per_s": 4355542,
-     "p50_ms": 18.759,
-     "p95_ms": 19.03
+     "index_build_s": 0.022,
+     "index_vectors_per_s": 4549205,
+     "p50_ms": 18.666,
+     "p95_ms": 19.321
     },
     {
      "arm": "sparse_top64",
      "bytes_per_memory": 192,
      "recall@10": 0.008,
-     "index_build_s": 0.499,
-     "index_vectors_per_s": 200284,
-     "p50_ms": 75.588,
-     "p95_ms": 92.425
+     "index_build_s": 0.498,
+     "index_vectors_per_s": 200975,
+     "p50_ms": 76.955,
+     "p95_ms": 102.157
     },
     {
      "arm": "bsc_8192_bit",
      "bytes_per_memory": 1024,
      "recall@10": 0.3645,
-     "index_build_s": 2.768,
-     "index_vectors_per_s": 36124,
-     "p50_ms": 198.078,
-     "p95_ms": 208.921
+     "index_build_s": 3.253,
+     "index_vectors_per_s": 30744,
+     "p50_ms": 198.691,
+     "p95_ms": 210.954
     },
     {
      "arm": "int8_plus_fp32_rerank_top100",
@@ -143,10 +143,23 @@
      "candidate_recall_ceiling": 1.0,
      "recall@10": 1.0,
      "reranked_per_query": 100,
-     "p50_ms": 66.25,
-     "p95_ms": 67.857
+     "p50_ms": 67.047,
+     "p95_ms": 69.423
     }
    ]
   }
- ]
+ ],
+ "classification": {
+  "retrieval_class": "full_scan_exploratory",
+  "budget_compliant": false,
+  "budget": {
+   "max_logical_reads": 2,
+   "max_candidates": 10,
+   "max_returned": 5,
+   "latency_ms": 150
+  },
+  "usable_for": "encoding size and recall trade-offs on a fixed corpus",
+  "not_usable_for": "recall against the protocol's retrieval budget, or any comparison to bounded arms",
+  "requires": "scoring the sealed holdout with a budgeted arm before any improvement claim"
+ }
 }

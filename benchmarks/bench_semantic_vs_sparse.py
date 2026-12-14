@@ -153,6 +153,15 @@ def main() -> None:
         report["runs"].append(result)
         print(json.dumps(result, indent=1), flush=True)
 
+    report["classification"] = {
+        "retrieval_class": "full_scan_exploratory",
+        "budget_compliant": False,
+        "budget": {"max_logical_reads": 2, "max_candidates": 10, "max_returned": 5, "latency_ms": 150},
+        "usable_for": "encoding size and recall trade-offs on a fixed corpus",
+        "not_usable_for": "recall against the protocol's retrieval budget, or any comparison to bounded arms",
+        "requires": "scoring the sealed holdout with a budgeted arm before any improvement claim",
+    }
+
     Path(args.out).write_text(json.dumps(report, indent=1), encoding="utf-8")
     print(f"wrote {args.out}")
 
