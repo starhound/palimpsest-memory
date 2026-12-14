@@ -6,8 +6,8 @@ param([switch]$Doctor)
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-$revision = 'ef7ff0587de41447df5b6ae05338836e757ac07b'
-$digest = 'fd8ae7a14433aabab484606d9051cfa48d3eeaedc4677d0377b626879c6b2fb5'
+$revision = 'f1d24f62503c12cde576289832e7903a936ad6c4'
+$digest = '8b8c0f557b3bb2cebceac465b22f23cc7a1b0bf34dd22ef9ad224046c5283b16'
 $windowsHost = [IO.Path]::DirectorySeparatorChar -eq '\'
 if (-not $env:LOCALAPPDATA -or -not [IO.Path]::IsPathRooted($env:LOCALAPPDATA) -or
     ($windowsHost -and $env:LOCALAPPDATA -notmatch '^[A-Za-z]:[\\/]')) {

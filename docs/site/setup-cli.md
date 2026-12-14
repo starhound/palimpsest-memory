@@ -6,7 +6,7 @@
 curl -fsSL https://starhound.github.io/palimpsest-memory/install.sh | bash
 ```
 
-This runs a [public Bash script](install.sh). It downloads preview `ef7ff05`, checks its archive digest before extraction, and uses the terminal for prompts. It requires `curl`, `tar` and Python 3.10+ with `venv`. For diagnostics without prompting, replace `bash` after the pipe with `bash -s -- --non-interactive doctor`.
+This runs a [public Bash script](install.sh). It downloads preview `f1d24f6`, checks its archive digest before extraction, and uses the terminal for prompts. It requires `curl`, `tar` and Python 3.10+ with `venv`. For diagnostics without prompting, replace `bash` after the pipe with `bash -s -- --non-interactive doctor`.
 
 To inspect the exact script you will run, download it first in a new directory:
 
