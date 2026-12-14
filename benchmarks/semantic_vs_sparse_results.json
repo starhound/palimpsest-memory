@@ -1,0 +1,23 @@
+{
+ "encoder": {
+  "model": "nomic-embed-text",
+  "dim": 768,
+  "service": "local Ollama"
+ },
+ "corpus": {
+  "passages": 984,
+  "query": "opening 12 tokens of each passage",
+  "kind": "development fixture, not the sealed holdout"
+ },
+ "spearman_bm25_vs_semantic": {
+  "mean": 0.3354,
+  "p10": 0.1852,
+  "p90": 0.499
+ },
+ "mean_top10_overlap": 0.3113,
+ "recall@10": {
+  "bm25": 0.997,
+  "semantic": 0.999,
+  "fusion": 0.999
+ }
+}

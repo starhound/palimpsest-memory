@@ -59,3 +59,6 @@ dist/
 /evaluation/support_calibration_evidence_v1.json
 /evaluation.json
 .worktrees/
+
+# local embedding fixtures (regenerate with bench_semantic_vs_sparse)
+benchmarks/.cache/
