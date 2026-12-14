@@ -575,6 +575,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#windows-powershell" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Windows PowerShell
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#setup-commands" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2273,6 +2284,8 @@
       
         
       
+        
+      
     
     
     
@@ -2417,6 +2430,34 @@
     
   
     Switching and parity
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reverse-import/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OpenSearch to SQLite
   
 
     
@@ -2871,6 +2912,17 @@
 </li>
       
         <li class="md-nav__item">
+  <a href="#windows-powershell" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Windows PowerShell
+      
+    </span>
+  </a>
+  
+</li>
+      
+        <li class="md-nav__item">
   <a href="#setup-commands" class="md-nav__link">
     <span class="md-ellipsis">
       
@@ -2982,7 +3034,7 @@
 <h2 id="one-command-preview">One-command preview<a class="headerlink" href="#one-command-preview" title="Permanent link">&para;</a></h2>
 <div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-fsSL<span class="w"> </span>https://starhound.github.io/palimpsest-memory/install.sh<span class="w"> </span><span class="p">|</span><span class="w"> </span>bash
 </code></pre></div>
-<p>This runs a <a href="../install.sh">public Bash script</a>. It downloads preview <code>9c66d57</code>, checks its archive digest before extraction, and uses the terminal for prompts. It requires <code>curl</code>, <code>tar</code> and Python 3.10+ with <code>venv</code>. For diagnostics without prompting, replace <code>bash</code> after the pipe with <code>bash -s -- --non-interactive doctor</code>.</p>
+<p>This runs a <a href="../install.sh">public Bash script</a>. It downloads preview <code>ef7ff05</code>, checks its archive digest before extraction, and uses the terminal for prompts. It requires <code>curl</code>, <code>tar</code> and Python 3.10+ with <code>venv</code>. For diagnostics without prompting, replace <code>bash</code> after the pipe with <code>bash -s -- --non-interactive doctor</code>.</p>
 <p>To inspect the exact script you will run, download it first in a new directory:</p>
 <div class="highlight"><pre><span></span><code>curl<span class="w"> </span>-fsSLo<span class="w"> </span>bootstrap.sh<span class="w"> </span>https://starhound.github.io/palimpsest-memory/install.sh
 less<span class="w"> </span>bootstrap.sh
@@ -2992,7 +3044,14 @@ bash<span class="w"> </span>bootstrap.sh
 <p>If you used the one-command installer, <strong>skip the second install</strong>. Choose <a href="../first-memory/">your first memory</a> or <a href="../agents/">connect an agent</a>. For a failed or partial install, use <a href="../troubleshooting/">troubleshooting</a>.</p>
 <p>With Git, Python 3.10+ and <code>venv</code>, open a terminal in the repository root. Use <code>bash install.sh</code> on Linux or macOS. It creates <code>~/.local/share/palimpsest/cli</code> and installs the checkout with MCP, code and audit extras. Set <code>PYTHON</code> to a Python executable or <code>PALIMPSEST_INSTALL_DIR</code> to a new absolute directory to override defaults. The script refuses existing destinations. If interrupted, inspect the partial environment before selecting another path. For unattended diagnostics use <code>bash install.sh --non-interactive doctor</code> on a new installation.</p>
 <p>To return, run <code>~/.local/share/palimpsest/cli/bin/palimpsest setup</code> or substitute your chosen directory. The application environment is not the memory database. No global PATH changes are made.</p>
-<p>For Windows PowerShell with the Python launcher, from the same checkout:</p>
+<h2 id="windows-powershell">Windows PowerShell<a class="headerlink" href="#windows-powershell" title="Permanent link">&para;</a></h2>
+<p>Download the <a href="../install.ps1">PowerShell preview installer</a> into a new folder and review it before running. It uses a new environment under <code>%LOCALAPPDATA%\Palimpsest\cli</code>. It does not change execution policy. If your workstation blocks unsigned scripts, follow your organization’s policy or use the manual commands below.</p>
+<div class="highlight"><pre><span></span><code><span class="nb">Invoke-WebRequest</span> <span class="n">https</span><span class="p">://</span><span class="n">starhound</span><span class="p">.</span><span class="n">github</span><span class="p">.</span><span class="n">io</span><span class="p">/</span><span class="n">palimpsest-memory</span><span class="p">/</span><span class="n">install</span><span class="p">.</span><span class="n">ps1</span> <span class="n">-OutFile</span> <span class="n">install</span><span class="p">.</span><span class="n">ps1</span>
+<span class="nb">Get-Content</span> <span class="p">.\</span><span class="n">install</span><span class="p">.</span><span class="n">ps1</span>
+<span class="p">.\</span><span class="n">install</span><span class="p">.</span><span class="n">ps1</span>
+</code></pre></div>
+<p>Use <code>-Doctor</code> for noninteractive diagnostics on a fresh installation. The preview's managed local MCP launcher and repair require POSIX; use Bash in WSL for that workflow, keeping the database on the Linux filesystem. The PowerShell bootstrap alone does not provide a Windows-native replacement for that launcher.</p>
+<p>For manual installation with the Python launcher, from a trusted checkout:</p>
 <div class="highlight"><pre><span></span><code><span class="nv">$dir</span> <span class="p">=</span> <span class="nb">Join-Path</span> <span class="nv">$env:LOCALAPPDATA</span> <span class="s1">'Palimpsest\cli'</span>
 <span class="k">if</span> <span class="p">(</span><span class="nb">Test-Path</span> <span class="nv">$dir</span><span class="p">)</span> <span class="p">{</span> <span class="k">throw</span> <span class="s1">'Use the existing installation or choose a new directory'</span> <span class="p">}</span>
 <span class="n">py</span> <span class="p">-</span><span class="n">3</span> <span class="n">-m</span> <span class="n">venv</span> <span class="nv">$dir</span>
