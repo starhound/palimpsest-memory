@@ -79,6 +79,8 @@ nav:
       - engine.md
       - Architecture: architecture.md
       - Retrieval flow: retrieval.md
+      - Opt-in cognition: cognition.md
+      - Cognition operator checks: cognition-operations.md
       - Holographic memory and Binary Spatter Codes: holographic-memory.md
       - Reviewed lexical aliases: lexical-alias-packs.md
       - Retrieval policy rollback: retrieval-policy-rollback.md

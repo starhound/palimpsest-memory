@@ -1,5 +1,6 @@
 """Real child startup delay must not masquerade as exercised fault coverage."""
 import io
+import os
 import subprocess
 import unittest
 from unittest.mock import patch
@@ -30,3 +31,24 @@ class RegistrationFaultReadinessTests(unittest.TestCase):
             result = unittest.TextTestRunner(stream=output).run(suite)
         self.assertEqual(len(starts), 2, output.getvalue())
         self.assertTrue(result.wasSuccessful(), output.getvalue())
+
+    def test_child_readiness_handshake_works_with_inherited_high_descriptors(self):
+        held = []
+        try:
+            # Full discovery can hold enough descriptors that the fixture's
+            # handshake pipe is a two-digit descriptor.
+            for _ in range(8):
+                read_fd, write_fd = os.pipe()
+                held.extend((read_fd, write_fd))
+            self.assertGreaterEqual(max(held), 10)
+            suite = unittest.TestSuite([
+                fixtures.RegistrationPreviewTests(
+                    "test_revision_child_output_and_deadline_are_bounded_and_reaped"
+                )
+            ])
+            output = io.StringIO()
+            result = unittest.TextTestRunner(stream=output).run(suite)
+            self.assertTrue(result.wasSuccessful(), output.getvalue())
+        finally:
+            for descriptor in held:
+                os.close(descriptor)

@@ -2,6 +2,12 @@
 
 ## 0.19.0 changes
 
+### RC.3: opt-in cognition
+
+`palimpsest-cognition` adds a private POSIX working set for 1–32 authorized sources. It supports bitemporal queries, episodic consolidation, pattern separation, procedural outcomes, counterfactuals, adaptive routing, reversible feedback, predictive prefetch and optional contextual token MaxSim. See [setup](docs/site/cognition.md) and [operations](docs/site/cognition-operations.md). No existing profile is enrolled, and the CLI does not modify source memories.
+
+Semantic discovery is experimental and disabled by default. On a reused synthetic evaluation, rejection retained 99/150 positives and returned evidence on 4/50 negatives. This missed the adoption criteria. The optional MiniLM encoder is not trained as a ColBERT model. No model weights or evaluation traces are included in the package. Keep the existing retrieval defaults. To roll back, stop using the optional CLI and explicitly erase private working sets before uninstalling; downgrading alone does not remove derived data.
+
 Includes the 0.18.0 setup CLI, recoverable launcher and client update proposals. Adds indexed managed reads, one shared fallback scan, bounded paraphrase and temporal recall, two-hop evidence, freshness hints, read-only maintenance, opt-in layers and upgrade monitoring. No schema migration, automatic sharing or automatic deletion. See [upgrade order](docs/site/updating.md) and [quality thresholds](docs/memory-quality.md). Tagging a candidate does not publish binaries.
 
 GitHub Actions runs the full release gate only for version tags. The tag-only workflow is `.github/workflows/release-gates.yml`. Separate pull-request workflows run the suite on Python 3.14, deterministic evaluation, the static release contract and the advanced-base admission gate; they can also be dispatched manually and never deploy a service or replace release image validation:
