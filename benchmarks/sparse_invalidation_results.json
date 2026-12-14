@@ -1,0 +1,52 @@
+{
+ "sparse": {
+  "corpus": {
+   "passages": 984,
+   "docs_files": 73,
+   "vocab": 6616,
+   "avg_tokens": 87.0,
+   "corpus_sha256": "9a8d6b13cb9f11fe",
+   "kind": "public repository documentation"
+  },
+  "queries": 200,
+  "sparse_bm25": {
+   "recall@10": 0.985,
+   "bytes_per_memory_token_ids": "postings ~ len(tokens) * 4B",
+   "p50_ms": null
+  },
+  "dense_hashed_768": {
+   "recall@10": 1.0,
+   "bytes_per_memory": 3072
+  },
+  "top10_overlap_sparse_vs_dense": 0.3965
+ },
+ "invalidation": {
+  "records": 10000,
+  "cases_per_condition": 400,
+  "total_cases": 1600,
+  "per_condition": {
+   "deletion": {
+    "cases": 400,
+    "returned_by_derived_tier": 400,
+    "returned_after_authority_validation": 0
+   },
+   "supersession": {
+    "cases": 400,
+    "returned_by_derived_tier": 400,
+    "returned_after_authority_validation": 0
+   },
+   "expiry": {
+    "cases": 400,
+    "returned_by_derived_tier": 400,
+    "returned_after_authority_validation": 0
+   },
+   "revocation": {
+    "cases": 400,
+    "returned_by_derived_tier": 400,
+    "returned_after_authority_validation": 0
+   }
+  },
+  "stale_or_unauthorized_after_validation": 0,
+  "acceptance_zero": true
+ }
+}
