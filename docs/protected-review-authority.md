@@ -27,12 +27,15 @@ mutation or alternate promotion routes fail before handlers run.
 
 Capabilities are bound to the authority namespace and workspace in
 `protected_review_grants`; a credential from another workspace fails
-authentication and a grant for another project scope grants nothing. Both the
-reviewer's cached `Principal` and the live grant are checked: the preview and
-decision write transactions re-read the active principal, credential and grant,
-so a revocation committed after the request authenticated (or after a stale
-`Principal` snapshot was loaded) wins and returns `request_denied` before any
-proposal lookup or mutation.
+authentication and a grant for another project scope grants nothing. The
+`protected_review_grants` table is created only when a Service starts in
+protected review mode, so legacy (including 0.19) startup schema evidence and
+the pinned migration layout are unchanged unless protected mode is opted in.
+Both the reviewer's cached `Principal` and the live grant are checked: the
+preview and decision write transactions re-read the active principal,
+credential and grant, so a revocation committed after the request
+authenticated (or after a stale `Principal` snapshot was loaded) wins and
+returns `request_denied` before any proposal lookup or mutation.
 
 ## Preview classification and exact review consent
 
@@ -138,6 +141,34 @@ Configure the live gate with `PALIMPSEST_SEPARATE_IDENTITY_ROOT`,
 `PALIMPSEST_SEPARATE_IDENTITY_ENDPOINT` and
 `PALIMPSEST_SEPARATE_IDENTITY_AGENT_TOKEN` plus optional
 `PALIMPSEST_REVIEWER_TOKEN_FILE`/`PALIMPSEST_BROKER_TOKEN_FILE`. On a host that
-has no separate service identity (including this experimental workspace) the
-test fails against the same-user layout and reports **not deployed here**; it
-never passes by simulation. Same-UID with writable SQLite remains shared-trust.
+has no separate service identity the test builds a disposable same-user layout
+and **passes by proving refusal**: the gate must report the agent UID can write
+the authority directory/database and read the synthetic reviewer credentials,
+and the authority must still deny the agent credential with `request_denied`.
+This is an intentional negative check; it is never skipped, xfailed or treated
+as an isolation pass.
+
+The positive acceptance gate is the `protected-deployment-isolation` GitHub
+Actions job in `Pull request checks` (runs on `ubuntu-latest`, root only inside
+the disposable runner). It builds synthetic temporary agent and reviewer OS
+identities, a disposable protected-mode SQLite MCP authority, and synthetic
+credential files, then asserts the supported two-identity layout works:
+
+1. the temporary agent identity's actual write attempts against the authority
+   directory, `authority.sqlite3`, its `-wal`/`-shm` sidecars and SQLite, plus
+   reads of reviewer/broker credential files, are denied;
+2. the agent's own `proposal_submit` credential is rejected with
+   `request_denied` on approval of the exact current preview;
+3. the temporary reviewer approves that exact current preview once and the
+   memory becomes searchable; a second approval follows replay semantics and
+   creates no second durable memory;
+4. revoking the reviewer grant prevents subsequent approve/reject/preview
+   decisions;
+5. teardown (with trap/finally cleanup on failure) removes both temporary
+   identities, their groups, every synthetic database/credential file and any
+   synthetic process, and verifies nothing remains.
+
+The CI job proves the supported layout works with synthetic data; it does not
+assert that any host (including a developer machine) is configured that way,
+and it never creates or modifies accounts or permissions on a developer host.
+Same-UID with writable SQLite remains shared-trust.

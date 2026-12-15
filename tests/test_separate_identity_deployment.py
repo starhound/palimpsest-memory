@@ -27,11 +27,13 @@ Configure the live gate with:
 ``PALIMPSEST_SEPARATE_IDENTITY_ENDPOINT`` and
 ``PALIMPSEST_SEPARATE_IDENTITY_AGENT_TOKEN``.
 
-On this host no such separate identity exists.  In that case the test builds a
-disposable *same-user* layout and runs the same assertions against it, which
-must fail (the current agent UID can write the database directory and read the
-credential files).  The failure is reported as "not deployed here" and is never
-treated as a pass from simulation.
+On this host no such separate identity exists.  In that case the test builds
+a disposable *same-user* layout and proves that the gate detects and refuses
+it (the current agent UID can write the database directory and read the
+credential files).  The test passes only when the refusal is actually proven;
+it never reports a simulated isolation pass and is never skipped or xfailed.
+Authority-level credential checks still run against the same-user fixture and
+must deny an agent approval with ``request_denied``.
 """
 import hashlib
 import http.client
@@ -157,41 +159,39 @@ class SeparateIdentityDeploymentGateTests(unittest.TestCase):
                              '{"error":"request_denied"}', response)
             return
 
-        # Current host layout: prove the gate fails against this same-user
-        # fixture rather than reporting a simulated pass.
+        # Current host layout: prove the gate detects and refuses this
+        # same-user fixture rather than reporting a simulated pass.  The
+        # negative check must run and pass by proving refusal (no skip/xfail).
         with protected_fixture("alpha") as alpha:
-            violations = []
             with tempfile.TemporaryDirectory() as credentials_root:
                 credentials_root = Path(credentials_root)
                 reviewer_file = credentials_root / "reviewer.token"
                 broker_file = credentials_root / "broker.token"
                 reviewer_file.write_text("synthetic-reviewer-token\n")
                 broker_file.write_text("synthetic-broker-token\n")
-                try:
+                with self.assertRaises(AssertionError) as caught:
                     _assert_agent_isolation(
                         self, alpha["db"], [reviewer_file, broker_file])
-                except AssertionError as exc:
-                    violations.append(str(exc))
+                detail = str(caught.exception)
+                self.assertIn("same-UID/agent-readable authority layout", detail)
+                self.assertGreaterEqual(
+                    detail.count("can write"), 2,
+                    "gate did not detect writable authority files: " + detail)
+                self.assertIn("can read credential file", detail)
+                self.assertIn("is owned by the agent uid", detail)
 
             # Even in this same-UID fixture the authority credential check must
-            # reject the agent writer credential for approval.
+            # reject the agent's own proposal credential for approval.
             digest = hashlib.sha256(b"agent credential approval probe").hexdigest()
             status, response = _approve_with_agent_credential(
-                alpha["endpoint"], alpha["writer"],
+                alpha["endpoint"], alpha["proposer"],
                 "00000000-0000-4000-8000-000000000000", digest)
-            if status != 200:
-                violations.append(f"approve probe returned HTTP {status}: {response}")
-            else:
-                result = response["result"]
-                if not result.get("isError"):
-                    violations.append(f"agent credential approve was accepted: {response}")
-                elif result["content"][0]["text"] != '{"error":"request_denied"}':
-                    violations.append(
-                        f"agent credential approve denial drifted: {result['content'][0]['text']}")
-            if violations:
-                self.fail(
-                    "not deployed here: separate OS/service identity deployment is absent "
-                    f"(current uid={os.geteuid()}). Gate evidence: " + " | ".join(violations))
+            self.assertEqual(status, 200, response)
+            result = response["result"]
+            self.assertTrue(result.get("isError"), response)
+            self.assertEqual(
+                result["content"][0]["text"], '{"error":"request_denied"}',
+                "agent credential approval was not rejected with request_denied")
 
 
 if __name__ == "__main__":

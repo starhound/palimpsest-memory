@@ -13,6 +13,7 @@ import sqlite3
 
 from .schema import SchemaCompatibilityError, validate as validate_core
 from .entity_identity import SCHEMA_OBJECTS as ENTITY_IDENTITY_OBJECTS
+from .security import PROTECTED_REVIEW_GRANTS_CANONICAL_SQL
 
 MIGRATION = 'service-extensions-v1'
 READER_VERSION = 1
@@ -77,6 +78,11 @@ OPTIONAL_SCHEMA_OBJECTS = {
     **{name: (kind, table, sql)
        for name, (kind, table, sql) in ENTITY_IDENTITY_OBJECTS.items()},
     **BSC_PROJECTION_OBJECTS,
+    # Created only by an opt-in protected-review Service, never by legacy
+    # startup; when present its exact definition is validated like the other
+    # optional extension objects.
+    'protected_review_grants': ('table', 'protected_review_grants',
+                                _normal(PROTECTED_REVIEW_GRANTS_CANONICAL_SQL)),
 }
 EXPECTED = {name: [[kind, obj, table, _normal(sql)] for kind, obj, table, sql in rows]
             for name, rows in _MANIFEST.items()}

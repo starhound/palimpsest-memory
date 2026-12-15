@@ -9,6 +9,15 @@ from datetime import datetime, timezone
 
 ROLES = {"agent", "read-write", "admin"}
 PROTECTED_CAPABILITIES = {"proposal_submit", "proposal_review"}
+PROTECTED_REVIEW_GRANTS_SQL = """CREATE TABLE IF NOT EXISTS protected_review_grants (
+              principal_id TEXT NOT NULL REFERENCES principals(id),
+              namespace TEXT NOT NULL, workspace TEXT NOT NULL,
+              capability TEXT NOT NULL CHECK(capability IN ('proposal_submit','proposal_review')),
+              created_at TEXT NOT NULL,
+              PRIMARY KEY(principal_id, namespace, workspace, capability)
+            )"""
+PROTECTED_REVIEW_GRANTS_CANONICAL_SQL = PROTECTED_REVIEW_GRANTS_SQL.replace(
+    "CREATE TABLE IF NOT EXISTS ", "CREATE TABLE ", 1)
 
 @dataclass(frozen=True)
 class Principal:
@@ -34,10 +43,17 @@ class RoleError(SecurityError):
 
 class CredentialRegistry:
     """SQLite-backed registry; plaintext credentials are never stored or logged."""
-    def __init__(self, store):
+    def __init__(self, store, *, protected_review=None):
         self.store = store
+        if protected_review is None:
+            protected_review = getattr(store, "_protected_review", False)
+        self.protected_review = bool(protected_review)
         if not getattr(store, 'read_only', False):
             self.ensure_schema()
+
+    def _require_protected(self):
+        if not self.protected_review:
+            raise ValueError("protected review is not enabled")
 
     def ensure_schema(self):
         with self.store._connection(write=True) as db:
@@ -58,16 +74,14 @@ class CredentialRegistry:
               rotated_at TEXT, revoked_at TEXT
             );
             CREATE INDEX IF NOT EXISTS credentials_active ON credentials(token_hash, revoked_at);
-            CREATE TABLE IF NOT EXISTS protected_review_grants (
-              principal_id TEXT NOT NULL REFERENCES principals(id),
-              namespace TEXT NOT NULL, workspace TEXT NOT NULL,
-              capability TEXT NOT NULL CHECK(capability IN ('proposal_submit','proposal_review')),
-              created_at TEXT NOT NULL,
-              PRIMARY KEY(principal_id, namespace, workspace, capability)
-            );
             """)
+            # Protected review is opt-in per Service.  Creating its grant
+            # table must not change the legacy/0.19 startup schema evidence.
+            if self.protected_review:
+                db.execute(PROTECTED_REVIEW_GRANTS_SQL)
 
     def grant_capability(self, principal_id, capability, namespace=None, workspace=None):
+        self._require_protected()
         if capability not in PROTECTED_CAPABILITIES:
             raise ValueError("invalid protected review capability")
         namespace = self.store.namespace if namespace is None else namespace
@@ -91,6 +105,7 @@ class CredentialRegistry:
                 "workspace": workspace, "capability": capability}
 
     def revoke_capability(self, principal_id, capability, namespace=None, workspace=None):
+        self._require_protected()
         if capability not in PROTECTED_CAPABILITIES:
             raise ValueError("invalid protected review capability")
         namespace = self.store.namespace if namespace is None else namespace
@@ -117,6 +132,8 @@ class CredentialRegistry:
         if role not in ROLES: raise ValueError("invalid role")
         if capability is not None and (capability not in PROTECTED_CAPABILITIES or role != "agent"):
             raise ValueError("invalid protected capability or role")
+        if capability is not None:
+            self._require_protected()
         for value in (agent, deployment, workspace):
             if not isinstance(value, str) or not value.strip(): raise ValueError("identity values must be non-empty")
         token = token or secrets.token_urlsafe(32)
