@@ -7,6 +7,7 @@ one OS user; it demonstrates authority checks, not OS or human identity
 isolation.  Legacy shared-trust behavior is characterized separately and
 remains the default outside protected mode.
 """
+from contextlib import nullcontext
 from datetime import datetime, timedelta
 import hashlib
 import http.client
@@ -313,7 +314,10 @@ class ProtectedReviewAuthorityTests(unittest.TestCase):
             endpoint = alpha["endpoint"]
             candidate, digest = _propose(alpha, "Revocation race fact 7781.")
             target_id = candidate["id"]
-            preview = _preview(endpoint, alpha["reviewer"], target_id)
+            try:
+                preview = _preview(endpoint, alpha["reviewer"], target_id)
+            except AssertionError:
+                preview = None
             direct = _direct_service(alpha)
             stale = direct.security.authenticate(alpha["reviewer"], workspace=alpha["workspace"])
             self.assertIn("proposal_review", stale.capabilities)
@@ -322,12 +326,15 @@ class ProtectedReviewAuthorityTests(unittest.TestCase):
             direct.security.revoke_capability(
                 alpha["records"]["reviewer"]["principal_id"], "proposal_review")
             before = _domain_state(alpha["db"])
+            approval_kwargs = {} if preview is None else {
+                "review_envelope_sha256": preview["review_envelope_sha256"],
+                "expected_revision": preview["revision"],
+            }
 
             with self.assertRaises(RequestDenied) as raised:
                 review_approve(
-                    direct.store, target_id, digest,
-                    review_envelope_sha256=preview["review_envelope_sha256"],
-                    expected_revision=preview["revision"], principal=stale)
+                    direct.store, target_id, digest, principal=stale,
+                    **approval_kwargs)
             self.assertEqual(getattr(raised.exception, "code", None), "request_denied")
             self.assertEqual(_domain_state(alpha["db"]), before)
 
@@ -452,6 +459,46 @@ class ProtectedReviewAuthorityTests(unittest.TestCase):
                         review_envelope_sha256=expiring_preview["review_envelope_sha256"],
                         expected_revision=expiring_preview["revision"],
                         principal=reviewer)
+            self.assertEqual(getattr(raised.exception, "code", None), "conflict")
+            self.assertEqual(_domain_state(alpha["db"]), before)
+
+    def test_expired_preview_clock_rejects_without_promoting(self):
+        with protected_fixture("alpha") as alpha:
+            endpoint = alpha["endpoint"]
+            candidate, digest = _propose(
+                alpha, "Expired preview clock fact 9042.",
+                source="probe:protected:expired-clock")
+            target_id = candidate["id"]
+            try:
+                preview = _preview(endpoint, alpha["reviewer"], target_id)
+            except AssertionError:
+                preview = None
+            direct = _direct_service(alpha)
+            reviewer = direct.security.authenticate(alpha["reviewer"],
+                                                    workspace=alpha["workspace"])
+            if preview is None:
+                # Parent 1360bce has no preview operation and ignores the
+                # proposal wall-clock expires_at while status is still pending.
+                with sqlite3.connect(alpha["db"]) as conn:
+                    conn.execute(
+                        "UPDATE semantic_candidates SET expires_at="
+                        "'2000-01-01T00:00:00.000Z' WHERE id=?", (target_id,))
+                approval_kwargs = {}
+                clock = nullcontext()
+            else:
+                expires = datetime.fromisoformat(
+                    preview["expires_at"].replace("Z", "+00:00"))
+                approval_kwargs = {
+                    "review_envelope_sha256": preview["review_envelope_sha256"],
+                    "expected_revision": preview["revision"],
+                }
+                clock = patch("palimpsest.candidate_review._utcnow",
+                              return_value=expires + timedelta(seconds=1))
+            before = _domain_state(alpha["db"])
+            with clock:
+                with self.assertRaises(ConflictError) as raised:
+                    review_approve(direct.store, target_id, digest,
+                                   principal=reviewer, **approval_kwargs)
             self.assertEqual(getattr(raised.exception, "code", None), "conflict")
             self.assertEqual(_domain_state(alpha["db"]), before)
 
