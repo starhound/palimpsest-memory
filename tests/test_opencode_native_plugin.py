@@ -252,6 +252,48 @@ class OpenCodePluginHarnessTests(unittest.TestCase):
                 self.assertTrue(capture[key], key)
             self.assertEqual(capture["exposed_tools"], ["palimpsest_propose", "palimpsest_recall"])
 
+    @unittest.expectedFailure
+    def test_agent_write_credential_cannot_approve(self):
+        """Known gap (t_50b7e078): the agent's own credential must be rejected
+        by the authority when it attempts approval. Today the plugin's write
+        (agent) credential is accepted by candidate_review_approve, so the
+        authority does not enforce consent independently of the agent."""
+        import hashlib
+        import http.client
+
+        from disposable_mcp import fixture
+
+        def call(endpoint, token, name, args):
+            host_port = endpoint.split("://", 1)[1].split("/", 1)[0]
+            host, port = host_port.split(":")
+            conn = http.client.HTTPConnection(host, int(port), timeout=10)
+            body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                    "params": {"name": name, "arguments": args}}
+            conn.request("POST", "/mcp", json.dumps(body), {
+                "Authorization": "Bearer " + token,
+                "Content-Type": "application/json",
+                "Accept": "application/json, text/event-stream",
+            })
+            response = conn.getresponse()
+            raw = response.read().decode()
+            conn.close()
+            return json.loads(raw)
+
+        with fixture("alpha") as alpha:
+            text = "The release codename for project Delta is Delta Lantern."
+            proposed = call(alpha["endpoint"], alpha["writer"], "candidate_propose_batch", {
+                "content": text, "source": "probe:agent-approval", "facts": [text],
+                "category": "general", "session": "probe",
+            })
+            payload = json.loads(proposed["result"]["content"][0]["text"])
+            candidate = payload["candidates"][0]
+            approve = call(alpha["endpoint"], alpha["writer"], "candidate_review_approve", {
+                "id": candidate["id"],
+                "confirmed_content_sha256": hashlib.sha256(candidate["content"].encode()).hexdigest(),
+            })
+            self.assertTrue(approve["result"].get("isError", False),
+                            "agent write credential was allowed to approve a proposal")
+
 
 def shutil_which(name):
     import shutil
