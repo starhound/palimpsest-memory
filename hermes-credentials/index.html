@@ -3060,10 +3060,13 @@ supports both host contracts:</p>
 <p>A runtime exposing neither capability is refused by name; stock Hermes is never
 silently patched.</p>
 <h3 id="catalog-install">Catalog install<a class="headerlink" href="#catalog-install" title="Permanent link">&para;</a></h3>
-<p>The provider is also published as a catalog plugin (<code>palimpsest</code>, category
-<code>memory</code>), which needs no installer step. A catalog install reads the authority
-settings from Hermes' secret scope when the profile has no
-<code>.palimpsest/authority.json</code>:</p>
+<p>For new profiles on Hermes 1.0.0 or later, start with the <a href="https://github.com/NousResearch/hermes-agent/blob/main/plugin-catalog/palimpsest.yaml">community catalog entry</a>. Palimpsest is community-maintained, not bundled with Hermes. You need a <a href="../opensearch-memory-authority/">running OpenSearch authority</a> reachable over loopback.</p>
+<div class="highlight"><pre><span></span><code>hermes<span class="w"> </span>plugins<span class="w"> </span>info<span class="w"> </span>palimpsest
+hermes<span class="w"> </span>plugins<span class="w"> </span>install<span class="w"> </span>palimpsest
+</code></pre></div>
+<p>Review the version, commit and permissions shown by Hermes. The catalog pins a reviewed revision; it may lag the latest Palimpsest release. Installation does not start a server, patch Hermes or transfer ownership of its built-in memory store.</p>
+<p>Configure these values in the intended profile’s secret scope, not in chat or shell history. The provider uses them when the profile has no
+<code>$HERMES_HOME/plugins/palimpsest/authority.json</code>:</p>
 <table>
 <thead>
 <tr>
@@ -3103,6 +3106,11 @@ to the profile that launched Hermes, so a runtime that does not expose
 instead of borrowing the launching profile's endpoint and tokens. The
 committed plugin directory is generated (<code>scripts/build_hermes_plugin.py</code>) and a
 test fails the build if it drifts from source.</p>
+<p>After configuring the profile, enable the plugin if needed and select the provider:</p>
+<div class="highlight"><pre><span></span><code>hermes<span class="w"> </span>plugins<span class="w"> </span><span class="nb">enable</span><span class="w"> </span>palimpsest
+hermes<span class="w"> </span>config<span class="w"> </span><span class="nb">set</span><span class="w"> </span>memory.provider<span class="w"> </span>palimpsest
+</code></pre></div>
+<p>After active turns finish, reload the host and open a fresh session. Run <code>memory_health</code> to confirm the expected namespace and workspace, then use <code>palimpsest_recall</code> for a known, non-sensitive fact. Health alone does not prove recall. If the scope is wrong, stop and check the profile before writing anything.</p>
 <h3 id="pinned-compatibility-patch">Pinned compatibility patch<a class="headerlink" href="#pinned-compatibility-patch" title="Permanent link">&para;</a></h3>
 <p>The adapter supports one upstream revision,
 <code>a428f5344f777ccafe389c79d5b09384abef1437</code>. Prepare a <strong>separate clean
