@@ -96,6 +96,10 @@ class ReleaseArtifactWorkflowTests(unittest.TestCase):
         self.assertIn('org.opencontainers.image.version', command)
         self.assertIn('org.opencontainers.image.source', command)
 
+    def test_runtime_image_includes_glab_license_from_verified_source(self):
+        runtime = (WORKFLOW.parents[2] / "Dockerfile").read_text().split("FROM python:", 1)[1]
+        self.assertIn("COPY --from=glab-build /src/LICENSE /usr/share/doc/glab/copyright", runtime.splitlines())
+
     def test_compose_build_context_does_not_inherit_workspace_files(self):
         command = self.run_command("Build the release image")
         with tempfile.TemporaryDirectory() as tmp:
