@@ -1,5 +1,7 @@
 # Run and maintain
 
+Use [maintenance review](maintenance.md) for duplicate, conflict and stale-record proposals, [memory quality](memory-quality.md) for upgrade monitoring and disposable restore drills, and [layers](layers.md) for explicit scope grants.
+
 Start by identifying the authority: the full SQLite engine or the narrower OpenSearch memory authority. Keep SQLite on local storage, credentials outside source control, and service installation separate from proof of recovery.
 
 ## Install → secure → verify → recover
@@ -7,6 +9,7 @@ Start by identifying the authority: the full SQLite engine or the narrower OpenS
 | Stage | Guide | Required check |
 | --- | --- | --- |
 | Run the engine | [Deployment](deployment.md) | Expected commit, database identity, health and actual client recall |
+| Update an installation | [Choose an update path](updating.md) | Installed artifact and running service verified separately |
 | Expose a viewer | [Local UI](local-ui.md) | Login, scoped results, negative control and unauthenticated refusal |
 | Establish access boundaries | [Security and privacy](security.md) | Credential-bound scope and no bypass through proxy headers |
 | Protect the data | [Backup and recovery](recovery.md) | Identity-bound restore and target admission on an isolated copy |

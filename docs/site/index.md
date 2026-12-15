@@ -4,11 +4,11 @@
 
 # Memory that keeps its evidence
 
-<p class="pm-hero__lead">Palimpsest gives agents scoped memory across conversations. The default SQLite engine tracks review, evidence and revisions; experimental OpenSearch authority serves scoped current records and embeddings. Remembering a sentence does not by itself make it trustworthy context.</p>
+<p class="pm-hero__lead">Keep project decisions across conversations. See where an answer came from, correct it when the decision changes, and control which agents can recall it.</p>
 
 <div class="pm-hero__actions" markdown>
 
-[Start with a first record](getting-started.md){ .md-button .md-button--primary } [See the whole workflow](product-tour.md){ .md-button }
+[Install Palimpsest](setup-cli.md){ .md-button .md-button--primary } [Try a first memory](first-memory.md){ .md-button }
 
 </div>
 
@@ -16,7 +16,28 @@
 
 </div>
 
-## What it is—and what it refuses to be
+## Using Hermes Agent?
+
+Install Palimpsest from the [Hermes community plugin catalog](https://github.com/NousResearch/hermes-agent/blob/main/plugin-catalog/palimpsest.yaml):
+
+```bash
+hermes plugins install palimpsest
+```
+
+[Connect your profile](hermes-credentials.md#catalog-install) to a running OpenSearch authority on loopback. If you need a server first, follow the [authority setup guide](opensearch-memory-authority.md).
+
+## Start with your situation
+
+| If you’re here to… | Start here | Check before continuing |
+| --- | --- | --- |
+| Try memory on one computer | [Guided installation](setup-cli.md) | Choose local SQLite. No embedding endpoint required. |
+| Connect a new agent to existing data | [Agent setup](agents.md) | Match the namespace and workspace; don’t initialize another store. |
+| Fix a missing memory | [Troubleshooting](troubleshooting.md) | Check eligibility and scope before changing search settings. |
+| Share a project with another agent | [Permissioned layers](layers.md) | Give the intended reader access only to the project scope. |
+| Change the storage backend | [Migration guide](backend-switching.md#move-sqlite-facts-to-opensearch) | Review the supported subset before scheduling downtime. |
+| Upgrade a deployment | [Update and rollback](updating.md) | Check the running service and the installed client separately. |
+
+## What gets remembered?
 
 Palimpsest is a memory **engine**, not a chat log with a search box. It stores
 what a client asked to remember, what a reviewer approved, and what a later
@@ -93,51 +114,15 @@ workflow, evidence receipts, or retained prior content.
 
 ## Pick the path that matches your situation
 
-<div class="grid cards" markdown>
+| Starting point | What you will do | Start here |
+| --- | --- | --- |
+| New installation | Create disposable SQLite, review a synthetic fact, test a negative control. | [First-run walkthrough](getting-started.md) |
+| Existing service and agent | Connect without creating a second database; verify scoped recall. | [Agent connections](agents.md) |
+| Inspect stored evidence | Use the responsive workspace against an existing HTTP engine. | [Workspace guide](local-ui.md) |
+| Use documents or repositories | Index selected sources and retrieve cited evidence. | [Connect sources](sources.md) |
+| Operate the service | Secure an authenticated endpoint and rehearse recovery. | [Operations](operations.md) |
+| Judge quality claims | Separate test, deployment and task-outcome evidence. | [Evidence and limits](evidence.md) |
 
--   **Nothing installed yet**
-
-    Create a disposable SQLite database, save a synthetic record, review it and
-    observe a negative control—without a model API or a vector server.
-
-    [Start the walkthrough →](getting-started.md)
-
--   **An engine already runs; I need an agent attached**
-
-    Install the MCP client integration against the existing database instead of
-    creating a second one, then verify scoped recall from the real client.
-
-    [Connect an agent →](agents.md)
-
--   **I want to inspect and review what is stored**
-
-    Sign in to the responsive workspace for inventory, eligible search, exact
-    evidence and reviewed actions—with read-only defaults.
-
-    [Use the workspace UI →](local-ui.md) · [Workspace workflows →](workspace-workflows.md)
-
--   **I need documents and repositories as evidence**
-
-    Index selected sources, retrieve cited passages, then approve exact
-    proposals into durable memory.
-
-    [Connected sources →](sources.md) · [Provider setup →](source-connections.md)
-
--   **I operate the service**
-
-    Deploy an authenticated endpoint, keep SQLite on local storage, secure
-    credentials, then rehearse recovery and snapshot verification.
-
-    [Run and maintain →](operations.md) · [Deployment →](deployment.md)
-
--   **I am judging quality claims**
-
-    Separate unit, contract, full-suite, deployment and task-outcome evidence
-    before repeating any statement about reliability.
-
-    [Evidence and limits →](evidence.md) · [Evaluation method →](evaluation.md)
-
-</div>
 
 Engine internals, optional backends and exact operation schemas are deliberately
 kept off this page: start with the [engine reading order](engine.md) or go

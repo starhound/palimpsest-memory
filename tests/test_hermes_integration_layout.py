@@ -176,7 +176,7 @@ class DeployedPluginLayoutTests(unittest.TestCase):
             self.assertFalse(output.exists())
             self.assertTrue(source.is_file())
 
-    def test_environment_authority_configuration_validates_without_host_package(self):
+    def test_environment_authority_configuration_requires_the_host_scope(self):
         result = _run(_STUB_HOST + r"""
 import json, os, tempfile
 from pathlib import Path
@@ -191,9 +191,9 @@ with tempfile.TemporaryDirectory(prefix='env-authority-') as tmp:
         'PALIMPSEST_WRITE_TOKEN': 'w' * 40,
     }
     os.environ.update(env)
-    settings = load_authority_settings(home)
-    assert settings.namespace == 'env-space' and settings.workspace == 'env-profile'
-    assert settings.read_token == 'r' * 40 and settings.write_token == 'w' * 40
+    # Without agent.secret_scope there is no way to attribute these to a profile,
+    # so environment configuration stays unavailable instead of being guessed.
+    assert load_authority_settings(home) is None, 'environment configuration was guessed'
     config = home / 'plugins/palimpsest/authority.json'
     config.parent.mkdir(parents=True)
     config.write_text(json.dumps({'endpoint': 'http://127.0.0.1:15303/mcp',
@@ -202,22 +202,6 @@ with tempfile.TemporaryDirectory(prefix='env-authority-') as tmp:
     config.chmod(0o600)
     assert load_authority_settings(home).namespace == 'file-space'
     config.unlink()
-    os.environ['PALIMPSEST_AUTHORITY_ENDPOINT'] = 'https://example.com/mcp'
-    try:
-        load_authority_settings(home)
-    except AuthorityConfigError as exc:
-        assert 'PALIMPSEST_AUTHORITY_ENDPOINT' in str(exc) and ('r' * 40) not in str(exc)
-    else:
-        raise AssertionError('non-loopback environment endpoint was accepted')
-    del os.environ['PALIMPSEST_READ_TOKEN']
-    os.environ['PALIMPSEST_AUTHORITY_ENDPOINT'] = 'http://127.0.0.1:15302/mcp'
-    try:
-        load_authority_settings(home)
-    except AuthorityConfigError as exc:
-        assert 'PALIMPSEST_READ_TOKEN' in str(exc)
-        assert ('r' * 40) not in str(exc)
-    else:
-        raise AssertionError('partial environment configuration was accepted')
     secret_scope = __import__('types').ModuleType('agent.secret_scope')
     secret_scope.get_secret = lambda name: {
         'PALIMPSEST_AUTHORITY_ENDPOINT': 'http://127.0.0.1:15304/mcp',
@@ -248,13 +232,19 @@ with tempfile.TemporaryDirectory(prefix='env-authority-') as tmp:
     with patch.object(client_module, 'AuthorityClient', FakeAuthorityClient):
         provider = PalimpsestProvider()
         provider.initialize('env-session', hermes_home=str(home), platform='test')
-        assert provider.is_available() and provider.unavailable_reason() == ''
-        assert provider._client.namespace == 'env-space'
-print(json.dumps({'env_only': True, 'file_precedence': True,
-                  'non_loopback_refused': True, 'partial_refused': True}))
+        # Environment alone must not configure the provider once the scoped API
+        # is gone: that is the cross-profile bind the fix removes.
+        assert not provider.is_available(), 'environment alone configured the provider'
+        sys.modules['agent.secret_scope'] = secret_scope
+        scoped = PalimpsestProvider()
+        scoped.initialize('env-session', hermes_home=str(home), platform='test')
+        assert scoped.is_available() and scoped.unavailable_reason() == ''
+        assert scoped._client.namespace == 'secret-space'
+print(json.dumps({'environment_unavailable': True, 'file_precedence': True,
+                  'scoped_provider': True}))
 """)
-        self.assertEqual(result, {"env_only": True, "file_precedence": True,
-                                  "non_loopback_refused": True, "partial_refused": True})
+        self.assertEqual(result, {"environment_unavailable": True, "file_precedence": True,
+                                  "scoped_provider": True})
 
     def test_staged_plugin_builds_its_own_client_without_sqlite_or_engine_imports(self):
         from integrations.hermes.setup import (

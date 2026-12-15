@@ -1,5 +1,7 @@
 # Agent clients
 
+For permissioned user, operational, project, agent, working and episodic scopes, see [opt-in layers](layers.md). A trusted host enforces allowlists; no profile is enrolled automatically.
+
 Pick the authority first, then connect the client to a supported transport. A
 client integration does not make SQLite and OpenSearch interchangeable.
 
@@ -32,6 +34,14 @@ Use `claude` or `opencode` in place of `codex` for those clients. Installation p
 MCP stdio inherits local filesystem trust. For shared remote use, configure an authenticated MCP HTTP or HTTP service and the client's supported credential transport. Do not put bearer tokens in a committed client configuration or URL. Check the current server entry point with `--help` before selecting bind address and port.
 
 ## Hermes provider
+
+For a new Hermes profile, install the [community memory plugin](https://github.com/NousResearch/hermes-agent/blob/main/plugin-catalog/palimpsest.yaml) from the Hermes catalog:
+
+```bash
+hermes plugins install palimpsest
+```
+
+[Configure the profile and verify recall](hermes-credentials.md#catalog-install). The catalog uses a reviewed commit, not this branch. If you already use the managed installer, keep using it for upgrades.
 
 The repository supplies `adapters/hermes.py`, a memory-provider adapter for scoped recall, explicit ingestion, document operations, and retrieval-to-outcome feedback. Install through the supported Hermes plugin/provider mechanism and select the intended scope and transport. Provider installation, remote health, and context delivery into the actual model prompt are three separate checks.
 

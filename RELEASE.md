@@ -1,5 +1,15 @@
 # Tagged release gates
 
+## 0.19.0 changes
+
+### RC.3: opt-in cognition
+
+`palimpsest-cognition` adds a private POSIX working set for 1–32 authorized sources. It supports bitemporal queries, episodic consolidation, pattern separation, procedural outcomes, counterfactuals, adaptive routing, reversible feedback, predictive prefetch and optional contextual token MaxSim. See [setup](docs/site/cognition.md) and [operations](docs/site/cognition-operations.md). No existing profile is enrolled, and the CLI does not modify source memories.
+
+Semantic discovery is experimental and disabled by default. On a reused synthetic evaluation, rejection retained 99/150 positives and returned evidence on 4/50 negatives. This missed the adoption criteria. The optional MiniLM encoder is not trained as a ColBERT model. No model weights or evaluation traces are included in the package. Keep the existing retrieval defaults. To roll back, stop using the optional CLI and explicitly erase private working sets before uninstalling; downgrading alone does not remove derived data.
+
+Includes the 0.18.0 setup CLI, recoverable launcher and client update proposals. Adds indexed managed reads, one shared fallback scan, bounded paraphrase and temporal recall, two-hop evidence, freshness hints, read-only maintenance, opt-in layers and upgrade monitoring. No schema migration, automatic sharing or automatic deletion. See [upgrade order](docs/site/updating.md) and [quality thresholds](docs/memory-quality.md). Tagging a candidate does not publish binaries.
+
 GitHub Actions runs the full release gate only for version tags. The tag-only workflow is `.github/workflows/release-gates.yml`. Separate pull-request workflows run the suite on Python 3.14, deterministic evaluation, the static release contract and the advanced-base admission gate; they can also be dispatched manually and never deploy a service or replace release image validation:
 
 - `.github/workflows/pull-request.yml` — the full suite on Python 3.14 (complete discovery, evaluation/replay suites, deterministic evaluation, the static release contract, and the final advanced-base admission gate).
@@ -20,6 +30,25 @@ PALIMPSEST_TOKEN=local-release-check docker compose config --quiet
 PALIMPSEST_TOKEN=local-release-check docker compose build
 ```
 
+## Bumping the version
+
+A release commit must update every place the version is pinned: `pyproject.toml`,
+`compose.yaml`, `integrations/hermes/plugin/plugin.yaml`,
+`integrations/hermes/plugin/dashboard/manifest.json`, and the version strings in
+this file.
+
+`requirements-ci.lock` carries a fingerprint of its inputs and `pyproject.toml`
+is one of them, so a version-only bump makes the hash-locked CI install fail with
+`CI dependency lock is stale`. Refresh the fingerprint and re-check:
+
+```sh
+python3 scripts/check_ci_dependency_lock.py --refresh-header
+python3 scripts/check_ci_dependency_lock.py
+```
+
+If dependency inputs change rather than just the version, regenerate the lock and
+its hashes instead of refreshing the fingerprint.
+
 An authorized version-tag push starts the tagged workflow; it is not itself
 authorization to publish a GitHub Release or change repository visibility. The
 workflow checks the tagged revision, runs the full venv test suite,
@@ -28,18 +57,18 @@ config/image validation, whitespace checks, and static release-contract checks.
 
 ## Release assets
 
-If `v0.17.2` is published, look for these four files in
+If `v0.19.0` is published, look for these four files in
 [GitHub Releases](https://github.com/starhound/palimpsest-memory/releases):
 
 | File | Purpose |
 | --- | --- |
-| `palimpsest_memory-0.17.2-py3-none-any.whl` | Python wheel |
-| `palimpsest_memory-0.17.2.tar.gz` | Python source distribution |
+| `palimpsest_memory-0.19.0-py3-none-any.whl` | Python wheel |
+| `palimpsest_memory-0.19.0.tar.gz` | Python source distribution |
 | `palimpsest-memory-linux-amd64.tar.gz` | Offline Docker image for Linux `amd64` |
 | `SHA256SUMS` | SHA-256 checksums for the other three files |
 
 GHCR is intended to serve the same staged Linux `amd64` image as
-`ghcr.io/starhound/palimpsest-memory:0.17.2`, without a rebuild. This release
+`ghcr.io/starhound/palimpsest-memory:0.19.0`, without a rebuild. This release
 does not publish Palimpsest to PyPI. A tag, a draft release, or a private
 Actions artifact is not a public release. If the assets are not available,
 use the [source quickstart](README.md#quickstart) from an accessible checkout.
@@ -57,16 +86,16 @@ sha256sum --check --strict SHA256SUMS
 ```sh
 python3 -m venv .venv
 . .venv/bin/activate
-python -m pip install ./palimpsest_memory-0.17.2-py3-none-any.whl
+python -m pip install ./palimpsest_memory-0.19.0-py3-none-any.whl
 DEMO_DIR="$(mktemp -d "${TMPDIR:-/tmp}/palimpsest-demo.XXXXXX")"
 palimpsest-cli --db "$DEMO_DIR/memory.sqlite3" health
 ```
 
-To install the sdist instead, use `python -m pip install ./palimpsest_memory-0.17.2.tar.gz`
+To install the sdist instead, use `python -m pip install ./palimpsest_memory-0.19.0.tar.gz`
 in a fresh virtual environment after checking the same manifest. Pip may
 fetch Python dependencies or build tools; this is not a PyPI install of
 Palimpsest itself. With either package installed, skip the source install in
-the [quickstart](README.md#quickstart) and continue at the `DEMO_DIR` command.
+the [local walkthrough](docs/site/getting-started.md#route-a-new-local-engine) and continue at the `DEMO_DIR` command.
 That SQLite walkthrough needs no extras; install the relevant extras for MCP,
 additional code grammars, or audit signing.
 
@@ -109,8 +138,8 @@ moving a Docker or systemd deployment to a new version.
 After the image is public, use the versioned registry tag:
 
 ```sh
-docker pull --platform linux/amd64 ghcr.io/starhound/palimpsest-memory:0.17.2 &&
-  IMAGE=ghcr.io/starhound/palimpsest-memory:0.17.2
+docker pull --platform linux/amd64 ghcr.io/starhound/palimpsest-memory:0.19.0 &&
+  IMAGE=ghcr.io/starhound/palimpsest-memory:0.19.0
 ```
 
 For an offline machine, download and verify the four files as above before
@@ -120,7 +149,7 @@ Do not proceed to the smoke test if the pull or load failed.
 ```sh
 sha256sum --check --strict SHA256SUMS &&
   docker image load --input ./palimpsest-memory-linux-amd64.tar.gz &&
-  IMAGE=palimpsest-memory:0.17.2
+  IMAGE=palimpsest-memory:0.19.0
 ```
 
 With either image, run a disposable SQLite health check without opening a port
@@ -142,13 +171,13 @@ vector projections are not additional authorities.
 ## Promote a verified release
 
 1. While the target repository is private, tag the exact `main` candidate
-   with an unused `v0.17.2-rc.N` tag (replace `N` with a positive integer).
+   with an unused `v0.19.0-rc.N` tag (replace `N` with a positive integer).
    Dispatch `local-ui.yml` on `main` and verify it and `Tagged release gates`
    passed for that same commit. Record both run IDs and confirm the tagged
    run's staged artifact exists and has not expired. The upload is retained
    for 14 days.
 2. Dispatch `publish-release.yml` (shown as **Promote a verified release**) on
-   `main` with `version=0.17.2` (no `v`), `release_run_id` set to that successful
+   `main` with `version=0.19.0` (no `v`), `release_run_id` set to that successful
    tagged run ID, `browser_run_id` set to the successful Local UI dispatch run
    ID, and `publish=false`. The rehearsal checks both runs' identities
    and all staged files without pushing an image or creating a release. If the
@@ -174,7 +203,7 @@ vector projections are not additional authorities.
    fail with HTTP 403 on shared runners.
 4. After explicit publication approval and a [disclosure review](docs/public-release-checklist.md)
    of the repository and its Actions history, make the same clean repository
-   public, and create `v0.17.2` at the already-verified `main` commit. Verify
+   public, and create `v0.19.0` at the already-verified `main` commit. Verify
    the tag resolves to that exact SHA. Never move a stable tag.
 5. Dispatch the same workflow on `main` using the same version and both run
    IDs, explicitly setting `publish=true`, then have a required reviewer approve
@@ -198,3 +227,16 @@ vector projections are not additional authorities.
 The checksum manifest checks file integrity; it is not native provenance
 attestation. The CI browser bundle and its signed-package fallback are
 separate from the wheel, source distribution, and Docker image.
+
+## Propose client updates (after the release exists)
+
+Before the release commit lands on `main`, regenerate the committed Claude Code plugin with `.venv/bin/python scripts/build_claude_code_plugin.py` and commit the result; `scripts/build_claude_code_plugin.py --check` (also run by `tests/test_client_updates.py`) fails on drift, and `propose` refuses a tag whose plugin differs from its sources.
+
+Publishing a release does not update any Hermes or Claude Code client. After the stable tag `vX.Y.Z` is on `main`, generate the reviewable proposals from that exact tag:
+
+```sh
+.venv/bin/python scripts/publish_client_updates.py propose --tag vX.Y.Z --output "$(mktemp -d)/proposal" \
+  --marketplace-file .claude-plugin/marketplace.json
+```
+
+The tool refuses release candidates, tags the canonical GitHub repository (`starhound/palimpsest-memory`, fixed; there is no remote option) does not confirm as a published, stable, immutable release whose tag ref, peeled through annotated tags, equals the local commit (a bare `git ls-remote` ref is not accepted; `--local-candidate` is a rehearsal that skips this, marks the output `production: false` with a "not for publication" banner, never writes a marketplace file and cannot be passed to `status`), any output path that exists and is not an empty directory (nothing in it is ever deleted or reused), tags not reachable from `origin/main`, a tag whose `pyproject.toml` version differs, a generated plugin that differs from its sources, a marketplace file it did not write, a downgrade, and a version that would move to another commit. It writes a Hermes catalog entry and a commit-pinned Claude Code marketplace file; it opens no pull request and publishes nothing. Submitting the Hermes entry to `NousResearch/hermes-agent` and merging the marketplace file here are separate human-reviewed gates. `publish_client_updates.py status --proposal <dir>` reports how far each has progressed; neither state means a user has the update. See [Hermes](integrations/hermes/README.md#catalog-updates) and [Claude Code](integrations/claude_code/README.md#marketplace-plugin-updates).

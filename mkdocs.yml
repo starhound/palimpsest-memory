@@ -55,8 +55,11 @@ markdown_extensions:
 nav:
   - Start:
       - index.md
+      - Guided installation: setup-cli.md
+      - Your first memory: first-memory.md
+      - Manual setup and existing services: getting-started.md
+      - Troubleshooting: troubleshooting.md
       - Product tour: product-tour.md
-      - Install and first memory: getting-started.md
   - Guides:
       - guides.md
       - Search in the local UI: local-ui.md
@@ -64,6 +67,7 @@ nav:
       - Capture and review: memory.md
       - Connected sources and RAG: sources.md
       - Provider setup: source-connections.md
+
       - Connect an agent: agents.md
       - Hermes credentials: hermes-credentials.md
       - Memory graph preview: brain-map.md
@@ -75,15 +79,21 @@ nav:
       - engine.md
       - Architecture: architecture.md
       - Retrieval flow: retrieval.md
+      - Opt-in cognition: cognition.md
+      - Cognition operator checks: cognition-operations.md
       - Holographic memory and Binary Spatter Codes: holographic-memory.md
       - Reviewed lexical aliases: lexical-alias-packs.md
       - Retrieval policy rollback: retrieval-policy-rollback.md
       - Techniques and algorithms: engine-techniques.md
   - Operate:
       - operations.md
+      - Review duplicates and conflicts: maintenance.md
+      - Share memory by permission: layers.md
+      - Measure recall and recovery: memory-quality.md
       - Global HTTP shutdown: global-http-shutdown.md
       - MCP HTTP shutdown: mcp-http-shutdown.md
       - Deploy a service: deployment.md
+      - Update an installation: updating.md
       - Degraded read-only mode: degraded-read-only-mode.md
       - Read overload handling: read-overload.md
       - Security and privacy: security.md
@@ -103,6 +113,7 @@ nav:
           - Vector validation: vector-validation.md
           - Explicit projection: backend-projection.md
           - Switching and parity: backend-switching.md
+          - OpenSearch to SQLite: reverse-import.md
           - OpenSearch memory authority: opensearch-memory-authority.md
           - Attribution receipt recovery: opensearch-attribution-recovery.md
           - Revision retention and sidecar recovery: opensearch-ac3-retention-recovery.md

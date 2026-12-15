@@ -1339,14 +1339,38 @@ class OpenSearchAuthority:
         row['conflict_group'] = current['_source'].get('conflict_group')
         return row
 
-    def browse(self, limit=20, offset=0):
+    def browse(self, limit=20, offset=0, *, sources=None):
         """Bounded, newest-first active library, with authoritative readback."""
         if type(limit) is not int or not 1 <= limit <= 25 or type(offset) is not int or not 0 <= offset <= 1000:
             raise ValueError('invalid browse window')
+        if sources is not None:
+            if not isinstance(sources, list) or not 1 <= len(sources) <= 2:
+                raise ValueError('invalid browse sources')
+            for source in sources:
+                _string(source, 'source', 256)
         self.verify()
-        filters = self._active_filters()
-        ranks = self._hits({'bool': {'filter': filters}}, limit + 1, offset=offset,
-                           sort=[{'updated_at': 'desc'}, {'_doc': 'asc'}])
+        query = {'bool': {'filter': self._active_filters()}}
+        sort = [{'updated_at': 'desc'}, {'_doc': 'asc'}]
+        counts = {}
+        if sources is None:
+            ranks = self._hits(query, limit + 1, offset=offset, sort=sort)
+        else:
+            # post_filter applies the indexed keyword predicate to hits but not
+            # aggregations. Count the whole active window in the same search;
+            # unrelated memories never need realtime readback or serialization.
+            body = {'query': query, 'post_filter': {'terms': {'source': sources}},
+                    'aggs': {'scope': {'filter': {'match_all': {}}}}, 'track_total_hits': True,
+                    'size': limit, 'from': offset, 'sort': sort, '_source': False, 'seq_no_primary_term': True}
+            response = self.backend._request('POST', '/_search?allow_partial_search_results=false', body)
+            ranks = self._search_ranks(response, limit)
+            total = response['hits'].get('total', {})
+            matched = total.get('value')
+            scope = response.get('aggregations', {}).get('scope', {}).get('doc_count')
+            if (total.get('relation') != 'eq' or type(matched) is not int or type(scope) is not int
+                    or not 0 <= matched <= scope or len(ranks) != min(limit, max(0, matched - offset))
+                    or len(ranks) != len(response['hits']['hits'])):
+                raise RuntimeError('incomplete source browse counts')
+            counts = {'scope_count': scope, 'matched_count': matched}
         ids = list(ranks)[:limit]
         rows = []
         for ident, doc in zip(ids, self._recall_docs(ids), strict=True):
@@ -1354,7 +1378,14 @@ class OpenSearchAuthority:
                     and ranks[ident][1:] == (doc['_seq_no'], doc['_primary_term'])):
                 rows.append(self._public(ident, doc['_source']))
         self.verify()
-        return {'results': rows, 'next_offset': offset + limit if len(ranks) > limit and offset + limit <= 1000 else None}
+        if sources is not None:
+            if len(rows) != len(ids) or any(row['source'] not in sources for row in rows):
+                raise RuntimeError('source browse changed during readback')
+            more = offset + limit < counts['matched_count']
+        else:
+            more = len(ranks) > limit
+        return {'results': rows, 'next_offset': offset + limit if more and offset + limit <= 1000 else None,
+                **counts}
 
     def _hits(self, query, size, *, offset=0, sort=None):
         body = {'size': size, '_source': False, 'seq_no_primary_term': True, 'query': query}
@@ -1362,6 +1393,9 @@ class OpenSearchAuthority:
             body.update({'from': offset, 'sort': sort})
         response = self.backend._request('POST', '/_search?allow_partial_search_results=false',
                                          body)
+        return self._search_ranks(response, size)
+
+    def _search_ranks(self, response, size):
         if not complete_search_execution(response):
             raise RuntimeError('OpenSearch recall was incomplete')
         hits = response.get('hits', {}).get('hits')

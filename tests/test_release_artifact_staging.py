@@ -96,6 +96,10 @@ class ReleaseArtifactWorkflowTests(unittest.TestCase):
         self.assertIn('org.opencontainers.image.version', command)
         self.assertIn('org.opencontainers.image.source', command)
 
+    def test_runtime_image_includes_glab_license_from_verified_source(self):
+        runtime = (WORKFLOW.parents[2] / "Dockerfile").read_text().split("FROM python:", 1)[1]
+        self.assertIn("COPY --from=glab-build /src/LICENSE /usr/share/doc/glab/copyright", runtime.splitlines())
+
     def test_compose_build_context_does_not_inherit_workspace_files(self):
         command = self.run_command("Build the release image")
         with tempfile.TemporaryDirectory() as tmp:
@@ -108,10 +112,15 @@ class ReleaseArtifactWorkflowTests(unittest.TestCase):
                       "integrations/__init__.py", "integrations/README.md",
                       "integrations/hermes/__init__.py", "integrations/hermes/data/hermes-memory-provider-store-a428f534.patch",
                       "integrations/opencode/__init__.py", "integrations/claude_code/__init__.py",
+                      "integrations/opencode/config.py", "integrations/opencode/README.md",
+                      "integrations/opencode/plugin/index.js", "integrations/opencode/plugin/package.json",
+                      "integrations/opencode/native_plugin.py",
                       "integrations/codex/__init__.py", "integrations/openclaw/__init__.py", "integrations/openclaw/setup.py",
                       "integrations/openclaw/README.md", "integrations/openclaw/index.js",
                       "integrations/openclaw/lib/plugin.js", "integrations/openclaw/openclaw.plugin.json",
                       "integrations/openclaw/package.json", "integrations/openclaw/tests/plugin.test.js",
+                      "integrations/claude_code/plugin/.claude-plugin/plugin.json",
+                      "integrations/claude_code/plugin/.claude-plugin/icon.png",
                       "evaluation/manifest.json")
             for name in inputs:
                 path = repo / name
@@ -136,6 +145,8 @@ class ReleaseArtifactWorkflowTests(unittest.TestCase):
                       [[ "$PWD" != "$WORKSPACE_FIXTURE" && ! -e .git && ! -e .env && ! -e palimpsest/.env && ! -e evaluation ]] || return 9
                       [[ "$(<README.md)" == committed && -f Dockerfile && -f compose.yaml ]] || return 9
                       [[ -f integrations/openclaw/lib/plugin.js && -f integrations/openclaw/openclaw.plugin.json && ! -e integrations/openclaw/tests ]] || return 9
+                      [[ -f integrations/opencode/__init__.py && -f integrations/opencode/config.py && -f integrations/opencode/README.md ]] || return 9
+                      [[ ! -e integrations/opencode/plugin && ! -e integrations/opencode/native_plugin.py ]] || return 9
                       [[ "$DOCKER_DEFAULT_PLATFORM" == linux/amd64 && "$PALIMPSEST_PACKAGE_VERSION" == 0.14.8 ]];;
                     'compose config --images') echo palimpsest-memory:fixture;;
                     'image inspect '*) echo "${IMAGE_PLATFORM_FIXTURE:-linux/amd64}";;
@@ -156,6 +167,16 @@ class ReleaseArtifactWorkflowTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertFalse(output.exists())
 
+            extra = "integrations/claude_code/plugin/.claude-plugin/other.png"
+            (repo / extra).write_bytes(b"unexpected")
+            subprocess.run(["git", "add", "-f", extra], cwd=repo, check=True)
+            subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                            "commit", "-qm", "unexpected plugin file"], cwd=repo, check=True)
+            result = subprocess.run(args, cwd=repo, env=env, capture_output=True, text=True, check=False)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("unsafe file in tagged Docker context", result.stderr)
+            self.assertFalse(output.exists())
+            subprocess.run(["git", "rm", "-q", extra], cwd=repo, check=True)
             subprocess.run(["git", "add", "-f", "palimpsest/.env"], cwd=repo, check=True)
             subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
                             "commit", "-qm", "tracked secret-shaped file"], cwd=repo, check=True)
@@ -163,6 +184,44 @@ class ReleaseArtifactWorkflowTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("unsafe file in tagged Docker context", result.stderr)
             self.assertFalse(output.exists())
+
+    def test_production_docker_inputs_exclude_experimental_opencode_plugin(self):
+        build = self.run_command("Build the release image")
+        start = build.index("git archive HEAD --")
+        archive = build[start:].split("\n\n", 1)[0].replace("\\\n", " ")
+        tokens = archive.split()
+        for keeper in (
+            "integrations/opencode/__init__.py",
+            "integrations/opencode/config.py",
+            "integrations/opencode/README.md",
+        ):
+            self.assertIn(keeper, tokens)
+        self.assertNotIn("integrations/opencode", tokens)
+        for excluded in ("integrations/opencode/plugin", "integrations/opencode/native_plugin.py"):
+            self.assertNotIn(excluded, tokens)
+        patterns = [
+            line.strip()
+            for line in (ROOT / ".dockerignore").read_text().splitlines()
+            if line.strip() and not line.strip().startswith("#")
+        ]
+        for experimental in (
+            "integrations/opencode/plugin",
+            "integrations/opencode/plugin/index.js",
+            "integrations/opencode/native_plugin.py",
+        ):
+            self.assertTrue(
+                any(experimental == p or experimental.startswith(p.rstrip("/") + "/") for p in patterns),
+                experimental,
+            )
+        for keeper in (
+            "integrations/opencode/__init__.py",
+            "integrations/opencode/config.py",
+            "integrations/opencode/README.md",
+        ):
+            self.assertFalse(
+                any(keeper == p or keeper.startswith(p.rstrip("/") + "/") for p in patterns),
+                keeper,
+            )
 
     def test_failed_image_save_cannot_leave_an_uploadable_archive(self):
         command = self.run_command("Export the standalone release image")

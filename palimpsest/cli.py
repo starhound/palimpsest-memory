@@ -607,6 +607,9 @@ def _validate_authority_retention_receipt(receipt, namespace, workspace, request
 
 
 def main():
+    if sys.argv[1:2] in (['setup'], ['migrate']):
+        from .installer import main as manage
+        return manage(sys.argv[1:])
     parser = build_parser()
     args = parser.parse_args()
     if args.op == "retention-receipt" and args.authority_endpoint is not None:

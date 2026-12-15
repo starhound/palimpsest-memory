@@ -1,6 +1,14 @@
 # Start with your task
 
+For a guided first install, run `bash install.sh` from a reviewed source checkout with Python 3.10+ and `venv`. [Guided setup](setup-cli.md) includes the installation paths and PowerShell commands. To move supported existing SQLite facts, follow [backend migration](backend-switching.md#move-sqlite-facts-to-opensearch); installing a client does not copy data.
+
 Choose one route. A new local engine, an agent attached to an existing service, and a dashboard are different installations. The dashboard does not create an engine; attaching an agent must not create a second database.
+
+**Fast path:** start with [Route A](#route-a-new-local-engine) if you are new. Use
+[Route B](#route-b-attach-hermes-to-an-existing-service) only when an operator
+has already provisioned the service and your scoped credential. Choose
+[Route C](#route-c-browse-the-dashboard) to inspect an existing HTTP engine;
+the viewer is not an engine installer.
 
 | Your starting point | Route | Success means |
 | --- | --- | --- |
@@ -63,6 +71,9 @@ covers the checksummed wheel, source distribution and offline Linux `amd64`
 Docker archive, plus the matching GHCR image. Palimpsest itself is not
 published to PyPI for this release. This route does not need those downloads
 or the separate [CI browser runtime](ci-browser-runtime.md).
+Use [Update an installation](updating.md) to choose the maintenance path for
+the installation method you picked.
+Once installed, [Guided setup](setup-cli.md) configures a coding client, attaches to an existing authority, and diagnoses or repairs a setup with one command.
 
 | Extra | Purpose |
 | --- | --- |

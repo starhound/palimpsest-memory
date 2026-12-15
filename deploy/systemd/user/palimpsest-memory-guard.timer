@@ -1,0 +1,10 @@
+[Unit]
+Description=Recheck Palimpsest after login and hourly
+
+[Timer]
+OnStartupSec=3min
+OnUnitInactiveSec=1h
+Unit=palimpsest-memory-guard.service
+
+[Install]
+WantedBy=timers.target
