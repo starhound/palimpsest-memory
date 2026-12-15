@@ -25,5 +25,6 @@ The wizard helps you set up local memory or connect to an existing service. It i
 - [Connect your agent](docs/site/agents.md)
 - [Ask questions about a codebase with file and line citations](docs/site/coding.md)
 - [Compare storage backends and plan a migration](docs/site/backend-switching.md)
+- [Try opt-in cognition](docs/site/cognition.md): scoped timelines, episodes, procedures, contextual token retrieval, feedback and prefetch in a private sidecar. Default recall is unchanged.
 
 [Documentation](https://starhound.github.io/palimpsest-memory/) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [MIT license](LICENSE)

@@ -170,7 +170,7 @@ class RegistrationPreviewTests(unittest.TestCase):
                 try:
                     child = popen(
                         ["/bin/sh", "-c",
-                         ': > "$1"; printf R >&"$2"; ' + program,
+                         ': > "$1"; printf R > /dev/fd/"$2"; ' + program,
                          "fixture", str(reached), str(ready_write)],
                         pass_fds=(ready_write,), **kwargs,
                     )

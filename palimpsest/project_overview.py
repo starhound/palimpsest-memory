@@ -487,9 +487,12 @@ def project_overview(tools, repository, limit=10, max_bytes=6000):
         elif 'unresolved_diagnostics' in out['graph']:
             out['graph'].pop('unresolved_diagnostics')
             out['aggregate_status'].pop('unresolved_diagnostics', None)
-        elif out['graph']['coverage_by_language_edge_kind']:
+        elif out['graph'].get('coverage_by_language_edge_kind'):
             out['graph']['coverage_by_language_edge_kind'].pop()
             out['graph']['coverage_truncated'] = True
+        elif 'coverage_by_language_edge_kind' in out['graph']:
+            out['graph'].pop('coverage_by_language_edge_kind')
+            out['aggregate_status'].pop('graph_coverage', None)
         elif out['languages']:
             out['languages'].pop()
         elif len(out['limitations']) > 1:
