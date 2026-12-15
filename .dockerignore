@@ -10,6 +10,10 @@ tests
 integrations/**/tests
 **/node_modules
 
+# Experimental native OpenCode plugin and installer are not production build inputs.
+integrations/opencode/plugin
+integrations/opencode/native_plugin.py
+
 # Runtime secrets/data are never build inputs.
 .env
 .env.*
