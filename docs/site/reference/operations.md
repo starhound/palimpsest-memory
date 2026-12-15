@@ -207,7 +207,7 @@ Consult deployed MCP discovery for tool names and JSON schemas. Required fields 
 - Permission: `write`; mutating: **true**.
 - Principal required: **true**; request replay contract: **true**.
 - Required arguments: `id`.
-- Optional arguments: `error`, `request_id`.
+- Optional arguments: `error`, `expected_revision`, `request_id`, `review_envelope_sha256`.
 
 ## `candidate_retry`
 
@@ -225,7 +225,7 @@ Consult deployed MCP discovery for tool names and JSON schemas. Required fields 
 
 ## `candidate_review_preview`
 
-- Permission: `read`; mutating: **false**.
+- Permission: `write`; mutating: **true**.
 - Principal required: **true**; request replay contract: **false**.
 - Required arguments: `id`.
 - Optional arguments: none.

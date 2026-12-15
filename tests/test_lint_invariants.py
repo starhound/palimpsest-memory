@@ -616,6 +616,25 @@ class LintInvariantTests(unittest.TestCase):
         self.assertEqual(
             upload_preview.required, frozenset({"filename", "mime_type", "content_b64"})
         )
+        self.assertEqual(
+            policy.pop("candidate_review_preview"),
+            {
+                "owner": "service",
+                "handler": "candidate_review_preview",
+                "principal_arg": None,
+                "result_key": None,
+                "audit_owner": "store",
+                "error_audit": "service",
+                "redact_audit": False,
+            },
+        )
+        preview = REGISTRY["candidate_review_preview"]
+        self.assertTrue(preview.mutating)
+        self.assertTrue(preview.principal_required)
+        self.assertFalse(preview.idempotent)
+        self.assertEqual(preview.permission, "write")
+        self.assertEqual(preview.args, frozenset({"id"}))
+        self.assertEqual(preview.required, frozenset({"id"}))
         policy["list_facts"]["principal_arg"] = None
         self.assertEqual(
             hashlib.sha256(json.dumps(policy, sort_keys=True).encode()).hexdigest(),

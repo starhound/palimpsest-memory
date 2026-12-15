@@ -758,9 +758,11 @@ def semantic_candidate_approve(id: str, source: str = None, category: str = None
         if v is not None: args[k]=v
     return get_service().dispatch("candidate_approve", args)
 @mcp.tool(annotations=_RW)
-def semantic_candidate_reject(id: str, error: str = None, request_id: str = None) -> dict:
+def semantic_candidate_reject(id: str, error: str = None, request_id: str = None, review_envelope_sha256: str = None, expected_revision: str = None) -> dict:
     args={"id":id}
-    for k,v in (("error",error),("request_id",request_id)):
+    for k,v in (("error",error),("request_id",request_id),
+                ("review_envelope_sha256",review_envelope_sha256),
+                ("expected_revision",expected_revision)):
         if v is not None: args[k]=v
     return get_service().dispatch("candidate_reject", args)
 @mcp.tool(annotations=_RW)
@@ -779,7 +781,7 @@ def candidate_propose_batch(content: str, source: str, facts: list, category: st
     if session is not None: args['session']=session
     return get_service().dispatch('candidate_propose_batch',args)
 
-@mcp.tool(annotations=_RO)
+@mcp.tool(annotations=_RW)
 def candidate_review_preview(id: str) -> dict:
     """Preview one exact immutable review envelope with its server-side revision, trusted fields and wall-clock expiry."""
     return get_service().dispatch('candidate_review_preview', {'id': id})

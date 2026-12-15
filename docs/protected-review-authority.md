@@ -16,8 +16,9 @@ Protected credentials are provisioned with `CredentialRegistry.provision_protect
   `candidate_review_preview`, `candidate_review_approve`, `candidate_reject`,
   `candidate_inspect`, `candidate_list` (project scope) and `memory_health`
   only. Approval requires the exact stored statement SHA-256 and records the
-  reviewer as the review-event actor; it creates at most one memory. The
-  reviewer must differ from the proposal principal.
+  reviewer as the review-event actor; it creates at most one memory. Rejection
+  requires the exact current reviewed envelope and records immutable reviewer
+  attribution. The reviewer must differ from the proposal principal.
 
 A principal cannot receive both capabilities. In protected mode generic
 read-write credentials (and admins outside credential management) have no
@@ -27,15 +28,19 @@ mutation or alternate promotion routes fail before handlers run.
 Capabilities are bound to the authority namespace and workspace in
 `protected_review_grants`; a credential from another workspace fails
 authentication and a grant for another project scope grants nothing. Both the
-reviewer's cached `Principal` and the live grant are checked: the decision
-write transaction re-reads the active principal, credential and grant, so a
-revocation committed after the request authenticated (or after a stale
+reviewer's cached `Principal` and the live grant are checked: the preview and
+decision write transactions re-read the active principal, credential and grant,
+so a revocation committed after the request authenticated (or after a stale
 `Principal` snapshot was loaded) wins and returns `request_denied` before any
 proposal lookup or mutation.
 
-## Exact review consent
+## Preview classification and exact review consent
 
-`candidate_review_preview` returns one immutable, server-owned review envelope:
+`candidate_review_preview` is classified as a **write** operation (mutation
+classification **true**, MCP `readOnlyHint: false`), because protected
+preparation persists the server-owned review envelope. In protected mode it
+requires the live `proposal_review` grant and returns one immutable,
+server-owned review envelope:
 
 - `version`, `candidate_id`, `revision` (server digest of reviewed proposal
   identity/metadata), `statement_sha256`, `content_hash`,
@@ -45,16 +50,47 @@ proposal lookup or mutation.
   `review_envelope_sha256`.
 
 The preview record is immutable in `candidate_review_previews` and expires
-after 300 seconds. In protected mode `candidate_review_approve` requires
-`review_envelope_sha256` (and accepts `expected_revision`). Inside the same
-serialized decision transaction it verifies the live reviewer grant, the
-preview record and digest, all trusted server-side envelope fields against the
-current proposal/source receipt, the preview and candidate `expires_at`
-against the wall clock, the confirmed statement SHA-256, and any
-reviewer-supplied `source`/`category` against the previewed metadata. Stale
-revisions, revised metadata, changed writer/source identity or scope, an
-expired preview, a wrong envelope digest, or mismatched source/category are
-refused with `conflict` and leave proposal state and durable memory unchanged.
+after 300 seconds. In protected mode `candidate_review_approve` and
+`candidate_reject` both require `review_envelope_sha256` (and accept
+`expected_revision`). Inside the same serialized decision transaction each
+verifies the live reviewer grant, the preview record and digest, all trusted
+server-side envelope fields against the current proposal/source receipt, the
+preview and candidate `expires_at` against the wall clock, and the confirmed
+statement SHA-256 (approval) or rejection transition/attribution (rejection).
+
+For approval, reviewer-supplied `source`/`category` must match the previewed
+metadata. Stale revisions, revised metadata, changed writer/source identity or
+scope, an expired preview, a wrong envelope digest, or mismatched
+source/category are refused with `conflict` and leave proposal state and
+durable memory unchanged. Approval is the only protected promotion path and
+creates at most one memory and one immutable review event.
+
+For rejection, the pending transition is allowed only under the exact current
+envelope and expiry, and records an immutable `candidate_review_rejections`
+event containing the reviewer actor, principal ID, credential ID, reviewed
+statement/envelope digest, revision and reason. The event is protected by
+immutable update/delete/replace triggers. Rejection never promotes, deletes a
+memory or rewrites source evidence. Stale, expired, missing or another
+reviewer's envelope is refused with `conflict` and leaves domain state
+unchanged.
+
+## Replay semantics
+
+Approval and protected rejection return immutable event IDs
+(`review_event.id` / `rejection_event.id`); that ID, never HTTP success or a
+response flag, is the decision identity.
+
+- An exact retry with the same `request_id` and identical payload returns the
+  cached original response. Its `replayed` field stays `false` because it is
+  the cached body, not a freshness signal; the event ID is identical and no new
+  decision, memory, promotion or event is created.
+- A fresh repeat without a matching `request_id` that observes the already
+  terminal decision returns `replayed: true` with the same immutable event ID
+  and adds no durable state.
+- A different payload under an already-used `request_id`, or a different
+  terminal reason, is refused without changing state.
+- Envelope expiry and current-revision checks run before replay, so an expired
+  reviewed envelope cannot be reused even for a retry.
 
 ## Semantic refusals
 
@@ -68,12 +104,17 @@ durable memories unchanged.
 
 ## Legacy behavior
 
-Outside protected mode the legacy shared-trust contract is unchanged: generic
-read-write credentials submit and approve proposals, `candidate_review_approve`
-continues to accept the historical candidate-id + statement-SHA contract
-without a review envelope, and `candidate_review_preview` is an additive
-read-only tool. Legacy success/replay/audit behavior and error classes remain
-as characterized by the existing non-protected tests.
+Outside protected mode the legacy shared-trust contract is otherwise unchanged:
+generic read-write credentials submit and approve proposals and
+`candidate_review_approve` continues to accept the historical candidate-id +
+statement-SHA contract without a review envelope. Because the shared operation
+`candidate_review_preview` is classified as a write operation for protected
+preparation, legacy callers require a write-capable credential; a read-only
+role is refused. Legacy preview itself is non-persisting: it computes the
+envelope in a validated read transaction and writes no preview row, schema or
+other state. Legacy `candidate_reject` keeps its historical behavior and does
+not require a review envelope. Legacy success/replay/audit behavior and error
+classes remain as characterized by the existing non-protected tests.
 
 ## Deployment boundary and separate-identity gate
 

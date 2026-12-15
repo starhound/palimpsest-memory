@@ -325,6 +325,7 @@ STORE_AUDIT = frozenset(KNOWLEDGE_ATOMIC_WRITES) | frozenset(
         "retrieval_policy_rollback_apply",
         "engine_settings_update",
         "candidate_approve",
+        "candidate_review_preview",
         "candidate_review_approve",
         "candidate_duplicate_dismiss",
         "ingest_turn",

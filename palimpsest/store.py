@@ -3667,15 +3667,23 @@ class Store:
         from .candidate_review import preview
         return preview(self, id, principal=principal)
 
-    def candidate_reject(self, id, error=None, request_id=None, principal=None):
+    def candidate_reject(self, id, error=None, request_id=None, principal=None,
+                         review_envelope_sha256=None, expected_revision=None):
         """Record one review reason for one pending candidate, atomically.
 
         ``error`` is the legacy public field name. In the review workflow its
         content is the reviewer's reason; the candidate and source evidence are
         otherwise left untouched. A repeated decision with the same reason is
         idempotent. It cannot replace a previous reason or overtake another
-        terminal decision.
+        terminal decision. Protected mode additionally requires the exact
+        current server-owned review envelope and records immutable attribution.
         """
+        if getattr(self, '_protected_review', False):
+            from .candidate_review import reject
+            return reject(self, id, error=error, request_id=request_id,
+                          principal=principal,
+                          review_envelope_sha256=review_envelope_sha256,
+                          expected_revision=expected_revision)
         validate_string(id, "id")
         validate_string(error, "error", allow_none=True)
         reason = error.strip() if error is not None else None

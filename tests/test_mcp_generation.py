@@ -42,7 +42,8 @@ class MCPGenerationTests(unittest.TestCase):
         self.assertEqual(len(tools), len(expected) + len(additions))
         self.assertEqual({t['name'] for t in tools} - {t['name'] for t in expected}, additions)
         changed_existing = {'session_import', 'memory_search', 'memory_search_hybrid',
-                            'memory_retrieval_attribution', 'candidate_review_approve'}
+                            'memory_retrieval_attribution', 'candidate_review_approve',
+                            'semantic_candidate_reject'}
         for name in ('memory_search', 'memory_search_hybrid'):
             actual = next(t for t in tools if t['name'] == name)
             before = next(t for t in expected if t['name'] == name)
@@ -70,7 +71,8 @@ class MCPGenerationTests(unittest.TestCase):
                      'memory_entity_identity_link', 'memory_entity_identity_revoke',
                      'code_untracked_index', 'code_repository_unregister',
                      'code_architecture_propose', 'memory_correction_batch',
-                     'memory_source_policy_apply', 'memory_bsc_put_association', 'memory_bsc_put_sequence', 'memory_bsc_invalidate_projection', 'memory_bsc_rebuild_projections', 'memory_bsc_purge_expired', 'memory_bsc_recover_projections'})
+                     'memory_source_policy_apply', 'memory_bsc_put_association', 'memory_bsc_put_sequence', 'memory_bsc_invalidate_projection', 'memory_bsc_rebuild_projections', 'memory_bsc_purge_expired', 'memory_bsc_recover_projections',
+                     'candidate_review_preview'})
                 if tool['name'] == 'memory_source_policy_preview':
                     self.assertTrue(tool['annotations']['readOnlyHint'])
                 if tool['name'] == 'memory_source_policy_apply':
@@ -145,8 +147,15 @@ class MCPGenerationTests(unittest.TestCase):
                 'default': None, 'title': field.replace('_', ' ').title(), 'type': 'string',
             }
         self.assertEqual(review_approve, expected_review)
+        semantic_reject = next(t for t in tools if t['name'] == 'semantic_candidate_reject')
+        expected_semantic_reject = next(t for t in expected if t['name'] == 'semantic_candidate_reject')
+        for field in ('review_envelope_sha256', 'expected_revision'):
+            expected_semantic_reject['inputSchema']['properties'][field] = {
+                'default': None, 'title': field.replace('_', ' ').title(), 'type': 'string',
+            }
+        self.assertEqual(semantic_reject, expected_semantic_reject)
         review_preview = next(t for t in tools if t['name'] == 'candidate_review_preview')
-        self.assertTrue(review_preview['annotations']['readOnlyHint'])
+        self.assertFalse(review_preview['annotations']['readOnlyHint'])
         self.assertEqual(review_preview['inputSchema']['required'], ['id'])
         self.assertEqual(set(review_preview['inputSchema']['properties']), {'id'})
         # Explicit additive resume contract; immutable baseline stays unchanged.

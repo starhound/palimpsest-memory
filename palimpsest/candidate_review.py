@@ -87,6 +87,24 @@ def initialize(store, db):
     CREATE TRIGGER IF NOT EXISTS candidate_review_previews_no_delete
         BEFORE DELETE ON candidate_review_previews BEGIN
         SELECT RAISE(ABORT, 'candidate review previews are immutable'); END;
+    CREATE TABLE IF NOT EXISTS candidate_review_rejections (
+        id TEXT PRIMARY KEY, namespace TEXT NOT NULL, workspace TEXT NOT NULL,
+        candidate_id TEXT NOT NULL UNIQUE, source_turn_id TEXT NOT NULL,
+        statement_sha256 TEXT NOT NULL, actor_json TEXT NOT NULL,
+        reviewer_principal_id TEXT NOT NULL, reviewer_credential_id TEXT NOT NULL,
+        review_envelope_sha256 TEXT NOT NULL, revision TEXT NOT NULL,
+        reason TEXT, created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')));
+    CREATE TRIGGER IF NOT EXISTS candidate_review_rejections_no_update
+        BEFORE UPDATE ON candidate_review_rejections BEGIN
+        SELECT RAISE(ABORT, 'candidate review rejections are immutable'); END;
+    CREATE TRIGGER IF NOT EXISTS candidate_review_rejections_no_delete
+        BEFORE DELETE ON candidate_review_rejections BEGIN
+        SELECT RAISE(ABORT, 'candidate review rejections are immutable'); END;
+    CREATE TRIGGER IF NOT EXISTS candidate_review_rejections_no_replace
+        BEFORE INSERT ON candidate_review_rejections
+        WHEN EXISTS (SELECT 1 FROM candidate_review_rejections
+                     WHERE id=NEW.id OR candidate_id=NEW.candidate_id)
+        BEGIN SELECT RAISE(ABORT, 'candidate review rejections are immutable'); END;
     """)
 
 
@@ -106,6 +124,24 @@ def _result(row, memory, event, replayed=False):
     out['review_event'] = {k: event[k] for k in ('id', 'source_turn_id', 'statement_sha256', 'consent_version',
                                                    'review_version', 'created_at')}
     out['review_event']['actor'] = json.loads(event['actor_json'])
+    out['replayed'] = replayed
+    return out
+
+
+def _rejection_result(row, event, replayed=False):
+    out = dict(row)
+    out['rejection_event'] = {
+        'id': event['id'],
+        'source_turn_id': event['source_turn_id'],
+        'statement_sha256': event['statement_sha256'],
+        'actor': json.loads(event['actor_json']),
+        'reviewer_principal_id': event['reviewer_principal_id'],
+        'reviewer_credential_id': event['reviewer_credential_id'],
+        'review_envelope_sha256': event['review_envelope_sha256'],
+        'revision': event['revision'],
+        'reason': event['reason'],
+        'created_at': event['created_at'],
+    }
     out['replayed'] = replayed
     return out
 
@@ -229,34 +265,60 @@ def _envelope_fields(store, target, expires_at):
 
 
 def preview(store, id, principal=None):
-    """Preview one immutable review envelope with a bounded wall-clock expiry."""
+    """Preview one immutable review envelope with a bounded wall-clock expiry.
+
+    In legacy shared-trust mode preview is a non-persisting read: it computes
+    the envelope from the current proposal inside a validated read transaction
+    and writes no preview row or schema.  In protected mode the same operation
+    persistently prepares the server-owned review envelope for later exact
+    approval/rejection; it is classified as a write operation, requires the
+    live separate reviewer capability and records an audit event.
+    """
     validate_string(id, 'id')
     protected = bool(getattr(store, '_protected_review', False))
-    if protected:
-        cached = tuple(getattr(principal, 'capabilities', ()) if principal is not None else ())
-        if ('proposal_review' not in cached or 'proposal_submit' in cached
-                or principal is None):
-            raise RequestDenied('reserved to a separate project reviewer capability')
+    if not protected:
+        with store.read_connection() as db:
+            target = _load_review_target(store, db, id, principal, False)
+            row = target['row']
+            if row['status'] != 'pending' or row['memory_id']:
+                raise ValueError('candidate cannot be previewed')
+            now = _utcnow()
+            expires_at = _iso_utc(now + timedelta(seconds=PREVIEW_TTL_SECONDS))
+            envelope = _envelope_fields(store, target, expires_at)
+            digest = _envelope_digest(envelope)
+            return {**envelope, 'review_envelope_sha256': digest}
+
+    cached = tuple(getattr(principal, 'capabilities', ()) if principal is not None else ())
+    if ('proposal_review' not in cached or 'proposal_submit' in cached
+            or principal is None):
+        raise RequestDenied('reserved to a separate project reviewer capability')
     with store.transaction() as db:
         initialize(store, db)
-        if protected:
-            from .security import require_live_protected_capability
-            require_live_protected_capability(db, store, principal, 'proposal_review')
-        target = _load_review_target(store, db, id, principal, protected)
+        from .security import require_live_protected_capability
+        require_live_protected_capability(db, store, principal, 'proposal_review')
+        target = _load_review_target(store, db, id, principal, True)
         row = target['row']
         if row['status'] != 'pending' or row['memory_id']:
-            raise (ConflictError if protected else ValueError)('candidate cannot be previewed')
+            raise ConflictError('candidate cannot be previewed')
         now = _utcnow()
         expires_at = _iso_utc(now + timedelta(seconds=PREVIEW_TTL_SECONDS))
         envelope = _envelope_fields(store, target, expires_at)
         digest = _envelope_digest(envelope)
-        db.execute(
-            'INSERT OR IGNORE INTO candidate_review_previews(envelope_sha256,namespace,workspace,'
-            'candidate_id,reviewer_principal_id,revision,envelope_json,expires_at) '
-            'VALUES(?,?,?,?,?,?,?,?)',
-            (digest, store.namespace, store.workspace, id,
-             principal.principal_id if principal is not None else '',
-             envelope['revision'], _canonical_envelope(envelope), expires_at))
+        existing = db.execute(
+            'SELECT 1 FROM candidate_review_previews WHERE envelope_sha256=?',
+            (digest,)).fetchone()
+        if existing is None:
+            db.execute(
+                'INSERT INTO candidate_review_previews(envelope_sha256,namespace,workspace,'
+                'candidate_id,reviewer_principal_id,revision,envelope_json,expires_at) '
+                'VALUES(?,?,?,?,?,?,?,?)',
+                (digest, store.namespace, store.workspace, id,
+                 principal.principal_id, envelope['revision'],
+                 _canonical_envelope(envelope), expires_at))
+        store.audit_event(None, json.dumps(target['actor']),
+                          'candidate_review_preview', id, 'ok',
+                          details={'review_envelope_sha256': digest,
+                                   'revision': envelope['revision']})
         return {**envelope, 'review_envelope_sha256': digest}
 
 
@@ -307,6 +369,100 @@ def _verify_preview_envelope(store, db, target, principal, review_envelope_sha25
     if category is not None and category != metadata.get('category'):
         raise ConflictError('reviewer category does not match the previewed envelope')
     return metadata
+
+
+def reject(store, id, error=None, request_id=None, principal=None,
+           review_envelope_sha256=None, expected_revision=None):
+    """Reject one proposal in protected mode under the exact reviewed envelope.
+
+    Runs in the same serialized write transaction as the live reviewer grant
+    check, current proposal/receipt envelope recomputation, wall-clock expiry,
+    pending transition and immutable rejection attribution.  Exact request_id
+    retries return the cached original response; a fresh repeat observes the
+    same terminal decision with replayed=True.  The immutable rejection event
+    ID is the decision identity.
+    """
+    validate_string(id, 'id')
+    validate_string(error, 'error', allow_none=True)
+    validate_string(request_id, 'request_id', allow_none=True)
+    reason = error.strip() if error is not None else None
+    if error is not None and not reason:
+        raise ValueError('rejection reason cannot be empty')
+    if reason is not None and len(reason) > 500:
+        raise ValueError('rejection reason must be at most 500 characters')
+    if expected_revision is not None and (
+            not isinstance(expected_revision, str) or not 1 <= len(expected_revision) <= 128):
+        raise ValueError('expected_revision must be bounded text from the preview')
+    with store.transaction() as db:
+        from .security import require_live_protected_capability
+        require_live_protected_capability(db, store, principal, 'proposal_review')
+        if review_envelope_sha256 is None:
+            raise ConflictError('protected review requires the exact previewed review envelope')
+        initialize(store, db)
+        target = _load_review_target(store, db, id, principal, True)
+        row = target['row']
+        _verify_preview_envelope(store, db, target, principal,
+                                 review_envelope_sha256, expected_revision,
+                                 None, None)
+        actor = target['actor']
+        revision = _candidate_revision(row)
+        payload = dict(id=id, error=reason,
+                       review_envelope_sha256=review_envelope_sha256,
+                       expected_revision=expected_revision, actor=actor,
+                       namespace=store.namespace, workspace=store.workspace)
+        idem = store._check_idempotency(db, 'candidate_reject', payload, request_id)
+        if isinstance(idem, dict):
+            return idem
+        if row['status'] == 'rejected':
+            if row['error'] != reason:
+                raise ConflictError('candidate rejection reason already recorded')
+            event = db.execute(
+                'SELECT * FROM candidate_review_rejections WHERE candidate_id=? '
+                'AND namespace=? AND workspace=?',
+                (id, store.namespace, store.workspace)).fetchone()
+            if (event is None
+                    or event['statement_sha256'] != target['stored_sha']
+                    or event['actor_json'] != json.dumps(actor)
+                    or event['reviewer_principal_id'] != principal.principal_id
+                    or event['reviewer_credential_id'] != principal.credential_id
+                    or event['review_envelope_sha256'] != review_envelope_sha256
+                    or event['revision'] != revision):
+                raise ConflictError('review rejection evidence not available')
+            result = _rejection_result(row, event, replayed=True)
+            store._save_idempotent_result(db, request_id, 'candidate_reject', idem, result)
+            return result
+        if row['status'] != 'pending' or row['memory_id']:
+            raise ConflictError('only pending candidates can be rejected')
+        changed = db.execute(
+            "UPDATE semantic_candidates SET status='rejected',error=?,"
+            "updated_at=strftime('%Y-%m-%dT%H:%M:%fZ','now') "
+            "WHERE id=? AND namespace=? AND workspace=? AND status='pending'",
+            (reason, id, store.namespace, store.workspace),
+        ).rowcount
+        if changed != 1:
+            raise ConflictError('candidate status changed during review')
+        event_id = str(uuid.uuid4())
+        db.execute(
+            'INSERT INTO candidate_review_rejections(id,namespace,workspace,'
+            'candidate_id,source_turn_id,statement_sha256,actor_json,'
+            'reviewer_principal_id,reviewer_credential_id,review_envelope_sha256,'
+            'revision,reason) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',
+            (event_id, store.namespace, store.workspace, id, target['source_id'],
+             target['stored_sha'], json.dumps(actor), principal.principal_id,
+             principal.credential_id, review_envelope_sha256, revision, reason))
+        row = db.execute(
+            'SELECT * FROM semantic_candidates WHERE id=? AND namespace=? AND workspace=?',
+            (id, store.namespace, store.workspace)).fetchone()
+        event = db.execute(
+            'SELECT * FROM candidate_review_rejections WHERE id=?', (event_id,)).fetchone()
+        result = _rejection_result(row, event, replayed=False)
+        store._save_idempotent_result(db, request_id, 'candidate_reject', idem, result)
+        store.audit_event(request_id, json.dumps(actor), 'candidate_reject', id, 'ok',
+                          details={'statement_sha256': target['stored_sha'],
+                                   'review_envelope_sha256': review_envelope_sha256,
+                                   'revision': revision,
+                                   'rejection_event': event_id})
+        return result
 
 
 def approve(store, id, confirmed_content_sha256, source=None, category=None, request_id=None,

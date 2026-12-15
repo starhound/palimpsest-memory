@@ -103,7 +103,7 @@
       "canonical": "bsc_invalidate_projection",
       "classification": "local_subsystem_non_goal",
       "handler": "Store.bsc_invalidate_projection",
-      "handler_line": 3949,
+      "handler_line": 3957,
       "handler_module": "palimpsest/store.py",
       "mcp_tools": [
         "memory_bsc_invalidate_projection"
@@ -125,7 +125,7 @@
       "canonical": "bsc_purge_expired",
       "classification": "local_subsystem_non_goal",
       "handler": "Store.bsc_purge_expired",
-      "handler_line": 4008,
+      "handler_line": 4016,
       "handler_module": "palimpsest/store.py",
       "mcp_tools": [
         "memory_bsc_purge_expired"
@@ -147,7 +147,7 @@
       "canonical": "bsc_put_association",
       "classification": "authority_equivalent",
       "handler": "Store.bsc_put_association",
-      "handler_line": 3757,
+      "handler_line": 3765,
       "handler_module": "palimpsest/store.py",
       "mcp_tools": [
         "memory_bsc_put_association"
@@ -171,7 +171,7 @@
       "canonical": "bsc_put_sequence",
       "classification": "authority_equivalent",
       "handler": "Store.bsc_put_sequence",
-      "handler_line": 3809,
+      "handler_line": 3817,
       "handler_module": "palimpsest/store.py",
       "mcp_tools": [
         "memory_bsc_put_sequence"
@@ -195,7 +195,7 @@
       "canonical": "bsc_query_association",
       "classification": "authority_equivalent",
       "handler": "Store.bsc_query_association",
-      "handler_line": 3877,
+      "handler_line": 3885,
       "handler_module": "palimpsest/store.py",
       "mcp_tools": [
         "memory_bsc_query_association"
@@ -219,7 +219,7 @@
       "canonical": "bsc_query_sequence",
       "classification": "authority_equivalent",
       "handler": "Store.bsc_query_sequence",
-      "handler_line": 3918,
+      "handler_line": 3926,
       "handler_module": "palimpsest/store.py",
       "mcp_tools": [
         "memory_bsc_query_sequence"
@@ -261,7 +261,7 @@
       "canonical": "bsc_rebuild_projections",
       "classification": "local_subsystem_non_goal",
       "handler": "Store.bsc_rebuild_projections",
-      "handler_line": 4023,
+      "handler_line": 4031,
       "handler_module": "palimpsest/store.py",
       "mcp_tools": [
         "memory_bsc_rebuild_projections"
@@ -284,7 +284,7 @@
       "canonical": "bsc_recover_projections",
       "classification": "local_subsystem_non_goal",
       "handler": "Store.bsc_recover_projections",
-      "handler_line": 3982,
+      "handler_line": 3990,
       "handler_module": "palimpsest/store.py",
       "mcp_tools": [
         "memory_bsc_recover_projections"
@@ -493,7 +493,7 @@
       "canonical": "candidate_retry",
       "classification": "local_subsystem_non_goal",
       "handler": "Store.candidate_retry",
-      "handler_line": 3716,
+      "handler_line": 3724,
       "handler_module": "palimpsest/store.py",
       "mcp_tools": [
         "semantic_candidate_retry"
