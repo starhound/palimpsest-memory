@@ -35,6 +35,14 @@ MCP stdio inherits local filesystem trust. For shared remote use, configure an a
 
 ## Hermes provider
 
+For a new Hermes profile, install the [community memory plugin](https://github.com/NousResearch/hermes-agent/blob/main/plugin-catalog/palimpsest.yaml) from the Hermes catalog:
+
+```bash
+hermes plugins install palimpsest
+```
+
+[Configure the profile and verify recall](hermes-credentials.md#catalog-install). The catalog uses a reviewed commit, not this branch. If you already use the managed installer, keep using it for upgrades.
+
 The repository supplies `adapters/hermes.py`, a memory-provider adapter for scoped recall, explicit ingestion, document operations, and retrieval-to-outcome feedback. Install through the supported Hermes plugin/provider mechanism and select the intended scope and transport. Provider installation, remote health, and context delivery into the actual model prompt are three separate checks.
 
 Verify the provider resolved by the live loader, restart/refresh through the client's supported mechanism, and test positive and negative recall from that client. A fresh subprocess does not refresh a provider cached by an existing conversation. Keep general-memory injection opt-in until unsupported claims, privacy, and negative transfer have been evaluated.

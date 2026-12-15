@@ -16,6 +16,16 @@
 
 </div>
 
+## Using Hermes Agent?
+
+Install Palimpsest from the [Hermes community plugin catalog](https://github.com/NousResearch/hermes-agent/blob/main/plugin-catalog/palimpsest.yaml):
+
+```bash
+hermes plugins install palimpsest
+```
+
+[Connect your profile](hermes-credentials.md#catalog-install) to a running OpenSearch authority on loopback. If you need a server first, follow the [authority setup guide](opensearch-memory-authority.md).
+
 ## Start with your situation
 
 | If you’re here to… | Start here | Check before continuing |

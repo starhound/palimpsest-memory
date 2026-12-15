@@ -1,10 +1,18 @@
 # Palimpsest for Hermes
 
+For a new Hermes profile, install the [community memory plugin](https://github.com/NousResearch/hermes-agent/blob/main/plugin-catalog/palimpsest.yaml) from the Hermes catalog:
+
+```bash
+hermes plugins install palimpsest
+```
+
+[Configure the profile and verify recall](../../docs/site/hermes-credentials.md#catalog-install). The catalog uses a reviewed commit, not this branch. If you already use the managed installer, keep using it for upgrades.
+
 ## 0.19.0 native provider
 
 Upgrade the authority first, then reinstall the generated plugin using the same scoped settings. Restart the host after draining active turns. Check [native selection and recovery](../../docs/memory-quality.md). Both managed targets share one scan on legacy authorities. New authorities filter by exact source without relaxing overall capacity limits. Prefetch and `palimpsest_recall` support [bounded query expansion, time and relationship evidence](../../docs/site/retrieval.md). [Layers](../../docs/layers.md) are separate opt-in host tools, not implicit cross-profile access.
 
-This directory owns the native Palimpsest memory provider and its host setup. `palimpsest install hermes` remains the supported activation entry point; it binds to an existing, scoped OpenSearch authority and verifies the selected profile. Follow the [Hermes setup and credential guide](../../docs/site/hermes-credentials.md) for the exact command and supported host revision. The optional compatibility patch is pinned and must not be applied to an arbitrary checkout.
+This directory owns the native Palimpsest memory provider and its host setup. `palimpsest install hermes` is the alternative for managed installations; it binds to an existing, scoped OpenSearch authority and verifies the selected profile. Follow the [Hermes setup and credential guide](../../docs/site/hermes-credentials.md) for the exact command and supported host revision. The optional compatibility patch is pinned and must not be applied to an arbitrary checkout.
 
 The provider is bundled in the Palimpsest wheel; this directory is not advertised as a separately published Hermes package. Never distribute profile state or credentials with provider files.
 

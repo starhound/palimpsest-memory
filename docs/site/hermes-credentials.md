@@ -27,10 +27,17 @@ silently patched.
 
 ### Catalog install
 
-The provider is also published as a catalog plugin (`palimpsest`, category
-`memory`), which needs no installer step. A catalog install reads the authority
-settings from Hermes' secret scope when the profile has no
-`.palimpsest/authority.json`:
+For new profiles on Hermes 1.0.0 or later, start with the [community catalog entry](https://github.com/NousResearch/hermes-agent/blob/main/plugin-catalog/palimpsest.yaml). Palimpsest is community-maintained, not bundled with Hermes. You need a [running OpenSearch authority](opensearch-memory-authority.md) reachable over loopback.
+
+```bash
+hermes plugins info palimpsest
+hermes plugins install palimpsest
+```
+
+Review the version, commit and permissions shown by Hermes. The catalog pins a reviewed revision; it may lag the latest Palimpsest release. Installation does not start a server, patch Hermes or transfer ownership of its built-in memory store.
+
+Configure these values in the intended profile’s secret scope, not in chat or shell history. The provider uses them when the profile has no
+`$HERMES_HOME/plugins/palimpsest/authority.json`:
 
 | Variable | Meaning |
 | --- | --- |
@@ -49,6 +56,15 @@ to the profile that launched Hermes, so a runtime that does not expose
 instead of borrowing the launching profile's endpoint and tokens. The
 committed plugin directory is generated (`scripts/build_hermes_plugin.py`) and a
 test fails the build if it drifts from source.
+
+After configuring the profile, enable the plugin if needed and select the provider:
+
+```bash
+hermes plugins enable palimpsest
+hermes config set memory.provider palimpsest
+```
+
+After active turns finish, reload the host and open a fresh session. Run `memory_health` to confirm the expected namespace and workspace, then use `palimpsest_recall` for a known, non-sensitive fact. Health alone does not prove recall. If the scope is wrong, stop and check the profile before writing anything.
 
 ### Pinned compatibility patch
 

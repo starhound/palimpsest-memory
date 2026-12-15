@@ -1,5 +1,7 @@
 # Palimpsest Memory
 
+[![Hermes Community Plugin](https://img.shields.io/badge/Hermes-Community%20Plugin-28594D)](https://github.com/NousResearch/hermes-agent/blob/main/plugin-catalog/palimpsest.yaml)
+
 **Give your AI agents a memory you can inspect, correct, and forget.**
 
 Palimpsest keeps project decisions across sessions. Ask an agent why your team chose a database, follow the answer back to its source, and correct the record when the decision changes.
@@ -7,6 +9,18 @@ Palimpsest keeps project decisions across sessions. Ask an agent why your team c
 Start locally with SQLite. No model or embedding service is required. Connect Claude Code, Codex, or OpenCode over MCP, or use the native Hermes and OpenClaw integrations with an OpenSearch authority.
 
 ## Quickstart
+
+### Hermes Agent
+
+Already running a Palimpsest OpenSearch authority? Install the community memory provider from the Hermes catalog:
+
+```bash
+hermes plugins install palimpsest
+```
+
+[Connect your Hermes profile](docs/site/hermes-credentials.md#catalog-install) to the local authority. The catalog installs the reviewed plugin, not the server.
+
+### Standalone or new server
 
 Run the **preview installer** in a Bash terminal:
 
