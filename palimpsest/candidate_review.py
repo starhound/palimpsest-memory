@@ -20,6 +20,8 @@ import json
 import re
 import uuid
 
+from contracts.operations import ConflictError, IdempotencyConflict, RequestDenied
+
 from .store import validate_string
 
 REVIEW_VERSION = 'candidate-review-v1'
@@ -66,11 +68,19 @@ def _result(row, memory, event, replayed=False):
 
 def approve(store, id, confirmed_content_sha256, source=None, category=None, request_id=None, principal=None):
     """Promote one explicit-batch proposal after independent reviewer confirmation."""
-    from contracts.operations import IdempotencyConflict
     from .candidate_capture import EXTRACTOR_VERSION
     from .capture_consent import require_id
     from .ingestion import content_hash
-    from .source_turns import approval_evidence, candidate_authorize
+    from .source_turns import actor_key, approval_evidence, candidate_authorize
+
+    protected = bool(getattr(store, '_protected_review', False))
+    review_capability = (
+        principal is not None
+        and 'proposal_review' in getattr(principal, 'capabilities', ())
+        and 'proposal_submit' not in getattr(principal, 'capabilities', ())
+    )
+    if protected and (principal is None or not review_capability):
+        raise RequestDenied('reserved to a separate project reviewer capability')
 
     validate_string(id, 'id')
     validate_string(source, 'source', allow_none=True)
@@ -82,8 +92,11 @@ def approve(store, id, confirmed_content_sha256, source=None, category=None, req
     with store.transaction() as db:
         initialize(store, db)
         if principal is not None and hasattr(principal, 'role'):
-            from .security import CredentialRegistry
-            CredentialRegistry.require(principal, 'read-write', store.workspace)
+            if not protected:
+                from .security import CredentialRegistry
+                CredentialRegistry.require(principal, 'read-write', store.workspace)
+            elif principal.workspace != store.workspace:
+                raise RequestDenied('review scope not available')
         # Same visibility fence as inspect/approve: a caller who cannot see the
         # proposal (foreign workspace, other actor's receipt) gets the same error.
         row = candidate_authorize(store, db, id, principal)
@@ -106,10 +119,12 @@ def approve(store, id, confirmed_content_sha256, source=None, category=None, req
             _, source_binding = approval_evidence(store, db, id, principal)
             owner_agent = source_binding['owner_agent']
             owner_deployment = source_binding['owner_deployment']
-            actor = source_binding['actor']
+            actor = actor_key(principal) if protected else source_binding['actor']
         else:
             owner_agent, owner_deployment = _owner_of(receipt_actor)
-            actor = receipt_actor
+            actor = actor_key(principal) if protected else receipt_actor
+        if protected and actor == receipt_actor:
+            raise RequestDenied('reviewer must be separate from the proposal principal')
         bound_agent = row['agent'] if row['agent'] is not None else 'anonymous'
         bound_deployment = row['deployment'] if row['deployment'] is not None else ''
         # Structural binding to the explicit batch path: the proposal's replay key
@@ -136,7 +151,8 @@ def approve(store, id, confirmed_content_sha256, source=None, category=None, req
         # Reviewer confirmation is of the exact stored statement, nothing else.
         stored_sha = statement_sha256(row['content'])
         if stored_sha != confirmed_content_sha256:
-            raise IdempotencyConflict('confirmed statement does not match the stored proposal')
+            raise (ConflictError if protected else IdempotencyConflict)(
+                'confirmed statement does not match the stored proposal')
         policy = require_id(store, db, id, category)
         payload = dict(id=id, confirmed_content_sha256=confirmed_content_sha256, source=source, category=category,
                        actor=actor, consent_version=policy['version'])
@@ -151,13 +167,13 @@ def approve(store, id, confirmed_content_sha256, source=None, category=None, req
                     or event['statement_sha256'] != confirmed_content_sha256
                     or event['source_turn_id'] != source_id or json.loads(event['actor_json']) != actor
                     or event['namespace'] != store.namespace or event['workspace'] != store.workspace):
-                raise PermissionError('promotion evidence not available')
+                raise (ConflictError if protected else PermissionError)('promotion evidence not available')
             memory = store._get(db, row['memory_id'], owning=True, principal=principal)
             result = _result(row, memory, event, replayed=True)
             store._save_idempotent_result(db, request_id, 'candidate_review_approve', idem, result)
             return result
         if row['status'] in {'rejected', 'expired'}:
-            raise ValueError('candidate cannot be approved')
+            raise (ConflictError if protected else ValueError)('candidate cannot be approved')
         if row['claim_type'] == 'correction':
             raise ValueError('correction candidates require correction_request target review, not promotion')
         event_id = str(uuid.uuid4())

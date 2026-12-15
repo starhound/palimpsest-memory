@@ -13,6 +13,8 @@ from contracts.operations import (
     ContractError,
     ContractPermissionError,
     IdempotencyConflict,
+    NotFoundError,
+    RequestDenied,
     validate,
 )
 
@@ -64,6 +66,16 @@ class DegradedReadOnlyError(ContractError):
 
 _RETRIEVAL_OPS = frozenset({'search', 'search_hybrid', 'search_page', 'embedding_search'})
 _MUTATION_OPS = frozenset({'remember', 'correct', 'forget', 'retention_execute'})
+_PROTECTED_PROPOSER_OPS = frozenset({
+    'candidate_propose_batch', 'candidate_inspect', 'candidate_list', 'health'
+})
+_PROTECTED_REVIEWER_OPS = frozenset({
+    'candidate_review_approve', 'candidate_reject', 'candidate_inspect',
+    'candidate_list', 'health'
+})
+_PROTECTED_ADMIN_OPS = frozenset({
+    'credential_create', 'credential_rotate', 'credential_revoke', 'credential_list'
+})
 
 
 class Service:
@@ -78,9 +90,15 @@ class Service:
         mode_path=None,
         effective_mode=None,
         mode_config=None,
+        protected_review=None,
     ):
         self.require_principal = require_principal
         self.store = store
+        if protected_review is None:
+            raw = os.environ.get("PALIMPSEST_PROTECTED_REVIEW", "")
+            protected_review = raw.strip().lower() in {"1", "true", "yes", "on"}
+        self.protected_review = bool(protected_review)
+        self.store._protected_review = self.protected_review
         from . import operator_mode
 
         configured_path = mode_path or os.environ.get("PALIMPSEST_SERVICE_MODE_FILE")
@@ -185,6 +203,7 @@ class Service:
         mode_path=None,
         initialize=True,
         force_read_only=False,
+        protected_review=None,
     ):
         """Select the admitted Store mode from private operator config before opening SQLite."""
         from . import operator_mode
@@ -226,6 +245,7 @@ class Service:
             mode_path=selected_path,
             effective_mode=effective,
             mode_config=config,
+            protected_review=protected_review,
         )
 
     def _service_metrics(self):
@@ -234,6 +254,41 @@ class Service:
             return self.research._metrics
         except Exception:
             return None
+
+    def authorize_request(self, principal, canonical, spec):
+        """Authorize one transport dispatch before the handler is selected."""
+        if self.security is None:
+            raise ContractPermissionError("credential registry required")
+        if not self.protected_review:
+            self.security.authorize(principal, spec.permission, self.store.workspace)
+            return
+        if principal is None:
+            from .security import AuthenticationError
+
+            raise AuthenticationError("unauthorized")
+        self._authorize_protected(principal, canonical, spec)
+
+    def _authorize_protected(self, principal, canonical, spec):
+        if principal.workspace != self.store.workspace:
+            raise RequestDenied("request scope not available")
+        capabilities = set(getattr(principal, "capabilities", ()))
+        if "proposal_submit" in capabilities and "proposal_review" in capabilities:
+            raise RequestDenied("separate proposal and review principals required")
+        if "proposal_submit" in capabilities:
+            if canonical in _PROTECTED_PROPOSER_OPS:
+                return
+            raise RequestDenied("proposer capability is limited to proposals and status")
+        if "proposal_review" in capabilities:
+            if canonical in _PROTECTED_REVIEWER_OPS:
+                return
+            raise RequestDenied("reviewer capability is limited to review")
+        if principal.role == "admin":
+            if canonical in _PROTECTED_ADMIN_OPS or spec.permission in {"admin", "diagnostic"} or spec.permission == "read":
+                return
+            raise RequestDenied("generic write capability is disabled in protected review mode")
+        if spec.permission == "read" or canonical == "health":
+            return
+        raise RequestDenied("generic write capability is disabled in protected review mode")
 
     def _require_current_admin(self, principal):
         """Bind mode changes to a live registry credential, not a claimed role field."""
@@ -593,6 +648,13 @@ class Service:
 
     def _dispatch_contract(self, operation, args, principal=None, observation=None):
         canonical, args, spec = validate(operation, args)
+        if (
+            self.protected_review
+            and principal is not None
+            and hasattr(principal, "role")
+            and self.security is not None
+        ):
+            self._authorize_protected(principal, canonical, spec)
         from . import operator_mode
         degraded = self.effective_mode == operator_mode.DEGRADED_READ_ONLY
         if self.mode_path is not None:
@@ -603,7 +665,7 @@ class Service:
             # refusal and physically read-only contracts stay intact.
             if self.require_principal and spec.principal_required and principal is None:
                 raise ContractPermissionError("principal required")
-            if principal is not None and hasattr(principal, 'role') and self.security is not None:
+            if not self.protected_review and principal is not None and hasattr(principal, 'role') and self.security is not None:
                 if spec.permission == 'write': self.security.require(principal, 'read-write', self.store.workspace)
                 elif spec.permission == 'admin': self.security.require(principal, 'admin', self.store.workspace)
                 else: self.security.require(principal, 'agent', self.store.workspace)
@@ -657,7 +719,7 @@ class Service:
             raise ContractPermissionError("principal required")
         if canonical in {'code_repository_unregister_preview', 'code_repository_unregister'} and principal is None:
             raise ContractPermissionError("principal required")
-        if principal is not None and hasattr(principal, 'role') and self.security is not None:
+        if not self.protected_review and principal is not None and hasattr(principal, 'role') and self.security is not None:
             if spec.permission == 'write': self.security.require(principal, 'read-write', self.store.workspace)
             elif spec.permission == 'admin': self.security.require(principal, 'admin', self.store.workspace)
             else: self.security.require(principal, 'agent', self.store.workspace)
@@ -742,8 +804,18 @@ class Service:
             # Inspection shares the request's admitted read snapshot; mutations
             # retain their existing write-transaction authorization boundary.
             connection = self.store.read_connection if canonical == 'candidate_inspect' else self.store.transaction
-            with connection() as db:
-                candidate_authorize(self.store, db, args['id'], principal)
+            try:
+                with connection() as db:
+                    candidate_authorize(self.store, db, args['id'], principal)
+            except (KeyError, PermissionError):
+                if (
+                    self.protected_review
+                    and canonical == 'candidate_inspect'
+                    and principal is not None
+                    and getattr(principal, 'capabilities', ())
+                ):
+                    raise NotFoundError('candidate not found') from None
+                raise
         if canonical == 'candidate_enqueue' and args.get('source_turn_id'):
             from .source_turns import authorize
             with self.store._connection() as db:

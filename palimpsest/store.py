@@ -3568,13 +3568,16 @@ class Store:
         limit=max(1,min(int(limit),500))
         with self._connection() as db:
             q="SELECT * FROM semantic_candidates WHERE namespace=? AND workspace=?"; params=[self.namespace,self.workspace]
-            if principal is not None:
+            review_capability = principal is not None and 'proposal_review' in getattr(principal, 'capabilities', ())
+            if principal is not None and not review_capability:
                 if principal.workspace != self.workspace:
                     raise PermissionError('source evidence not available')
                 q += " AND (source_turn_id IS NULL OR EXISTS (SELECT 1 FROM source_turn_receipts r JOIN source_turns s ON s.id=r.source_turn_id WHERE r.source_turn_id=semantic_candidates.source_turn_id AND s.namespace=semantic_candidates.namespace AND s.workspace=semantic_candidates.workspace AND r.actor_json=?))"
                 params.append(json.dumps(actor_key(principal)))
                 q += " AND (source_turn_id IS NOT NULL OR (agent=? AND deployment=? AND NOT EXISTS (SELECT 1 FROM source_turns s WHERE s.candidate_id=semantic_candidates.id)))"
                 params.extend((principal.agent, principal.deployment))
+            elif principal is not None and principal.workspace != self.workspace:
+                raise PermissionError('source evidence not available')
             if status: q += " AND status=?"; params.append(status)
             q += " ORDER BY created_at DESC LIMIT ?"; params.append(limit)
             return [dict(r) for r in db.execute(q,params).fetchall()]
@@ -3590,6 +3593,9 @@ class Store:
         validate_string(source, "source", allow_none=True)
         validate_string(category, "category", allow_none=True)
         validate_string(request_id, "request_id", allow_none=True)
+        if getattr(self, '_protected_review', False):
+            from contracts.operations import RequestDenied
+            raise RequestDenied('protected review requires candidate_review_approve')
         with self.transaction() as db:
             from .capture_consent import require_id
             from .source_turns import approval_evidence, candidate_authorize
@@ -3671,8 +3677,14 @@ class Store:
         payload={"id":id,"error":reason}
         with self._connection(write=True) as db:
             if principal is not None and hasattr(principal, "role"):
-                from .security import CredentialRegistry
-                CredentialRegistry.require(principal, "read-write", self.workspace)
+                if getattr(self, '_protected_review', False):
+                    from contracts.operations import RequestDenied
+                    capabilities = getattr(principal, 'capabilities', ())
+                    if 'proposal_review' not in capabilities or 'proposal_submit' in capabilities:
+                        raise RequestDenied('reserved to a separate project reviewer capability')
+                else:
+                    from .security import CredentialRegistry
+                    CredentialRegistry.require(principal, "read-write", self.workspace)
             from .source_turns import candidate_authorize
             row = candidate_authorize(self, db, id, principal)
             idem=self._check_idempotency(db,"candidate_reject",payload,request_id)

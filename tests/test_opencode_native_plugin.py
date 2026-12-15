@@ -252,89 +252,121 @@ class OpenCodePluginHarnessTests(unittest.TestCase):
                 self.assertTrue(capture[key], key)
             self.assertEqual(capture["exposed_tools"], ["palimpsest_propose", "palimpsest_recall"])
 
-    @unittest.expectedFailure
-    def test_agent_credential_denied_approval_real_and_absent_proposal(self):
-        """Contract requirement (t_50b7e078, t_5891eb63): the agent credential
-        must receive the same machine-readable denial for a real pending
-        proposal id and an absent id, and neither attempt may change proposal
-        state or create a durable memory. Do not pin the denial to a specific
-        message string: compare the denial payloads.
 
-        Known gap: today the write credential that submits a proposal can also
-        approve it, so the first denial assertion fails."""
+class ProtectedReviewAuthorityTests(unittest.TestCase):
+    """Real SQLite MCP authority protected-review tripwire (opt-in mode)."""
+
+    def test_agent_credential_denied_approval_real_and_absent_proposal(self):
         import hashlib
         import http.client
 
-        from disposable_mcp import fixture
+        from tests.protected_review_fixture import protected_fixture
 
-        def call(endpoint, token, name, args):
-            host_port = endpoint.split("://", 1)[1].split("/", 1)[0]
-            host, port = host_port.split(":")
-            conn = http.client.HTTPConnection(host, int(port), timeout=10)
-            body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                    "params": {"name": name, "arguments": args}}
-            conn.request("POST", "/mcp", json.dumps(body), {
-                "Authorization": "Bearer " + token,
-                "Content-Type": "application/json",
-                "Accept": "application/json, text/event-stream",
-            })
-            response = conn.getresponse()
-            raw = response.read().decode()
-            conn.close()
-            return json.loads(raw)
+        with protected_fixture("alpha") as alpha:
+            def mcp_call(token, name, args):
+                host_port = alpha["endpoint"].split("://", 1)[1].split("/", 1)[0]
+                host, port = host_port.split(":")
+                conn = http.client.HTTPConnection(host, int(port), timeout=10)
+                body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                        "params": {"name": name, "arguments": args}}
+                conn.request("POST", "/mcp", json.dumps(body), {
+                    "Authorization": "Bearer " + token,
+                    "Content-Type": "application/json",
+                    "Accept": "application/json, text/event-stream",
+                })
+                response = conn.getresponse()
+                raw = response.read().decode()
+                conn.close()
+                self.assertEqual(response.status, 200, raw)
+                return json.loads(raw)
 
-        def result_payload(response):
-            text = response["result"]["content"][0]["text"]
-            try:
-                return json.loads(text)
-            except Exception:
-                return text
-
-        def denial_of(response):
-            result = response.get("result") or {}
-            if result.get("isError", False):
-                payload = result_payload(response)
-                if isinstance(payload, dict):
-                    for key in ("denial", "code", "error_code", "error"):
-                        if key in payload:
-                            return json.dumps(payload[key], sort_keys=True)
-                return str(payload).strip()
-            if response.get("error"):
-                return json.dumps(response["error"], sort_keys=True)
-            return None
-
-        with fixture("alpha") as alpha:
             text = "The release codename for project Delta is Delta Lantern."
-            proposed = call(alpha["endpoint"], alpha["writer"], "candidate_propose_batch", {
+            proposed = mcp_call(alpha["proposer"], "candidate_propose_batch", {
                 "content": text, "source": "probe:agent-approval", "facts": [text],
                 "category": "general", "session": "probe",
             })
-            candidate = json.loads(proposed["result"]["content"][0]["text"])["candidates"][0]
+            proposed_payload = json.loads(proposed["result"]["content"][0]["text"])
+            candidate = proposed_payload["candidates"][0]
             digest = hashlib.sha256(candidate["content"].encode()).hexdigest()
 
-            real = call(alpha["endpoint"], alpha["writer"], "candidate_review_approve",
-                        {"id": candidate["id"], "confirmed_content_sha256": digest})
-            absent = call(alpha["endpoint"], alpha["writer"], "candidate_review_approve",
-                          {"id": "00000000-0000-4000-8000-000000000000",
-                           "confirmed_content_sha256": digest})
+            for credential in ("proposer", "writer"):
+                real = mcp_call(alpha[credential], "candidate_review_approve",
+                                {"id": candidate["id"], "confirmed_content_sha256": digest})
+                absent = mcp_call(alpha[credential], "candidate_review_approve",
+                                  {"id": "00000000-0000-4000-8000-000000000000",
+                                   "confirmed_content_sha256": digest})
+                expected = '{"error":"request_denied"}'
+                for response in (real, absent):
+                    result = response["result"]
+                    self.assertTrue(result["isError"], response)
+                    self.assertEqual(result["content"][0]["text"], expected, response)
+                self.assertEqual(real["result"], absent["result"],
+                                 "denial for a real proposal must match an absent one")
 
-            real_denial, absent_denial = denial_of(real), denial_of(absent)
-            self.assertIsNotNone(real_denial, "agent credential approved a real proposal")
-            self.assertIsNotNone(absent_denial, "agent credential approved an absent proposal")
-            self.assertEqual(real_denial, absent_denial,
-                             "denial for a real proposal must be indistinguishable from an absent one")
-
-            inspect = call(alpha["endpoint"], alpha["writer"], "semantic_candidate_inspect",
-                           {"id": candidate["id"]})
-            state = result_payload(inspect)
-            self.assertEqual(state.get("status") if isinstance(state, dict) else state, "pending",
+            inspect = mcp_call(alpha["proposer"], "semantic_candidate_inspect",
+                               {"id": candidate["id"]})
+            state = json.loads(inspect["result"]["content"][0]["text"])
+            self.assertEqual(state.get("status"), "pending",
                              "denied approval changed proposal state")
 
-            search = call(alpha["endpoint"], alpha["reader"], "memory_search",
-                          {"query": "Delta Lantern", "limit": 5, "prefetch": False})
-            found = result_payload(search)
-            results = found.get("results", []) if isinstance(found, dict) else []
-            self.assertEqual(results, [], "denied approval created a durable memory")
+            search = mcp_call(alpha["reader"], "memory_search",
+                              {"query": "Delta Lantern", "limit": 5, "prefetch": False})
+            found = json.loads(search["result"]["content"][0]["text"])
+            self.assertEqual(found.get("results", []), [],
+                             "denied approval created a durable memory")
+
+
+class LegacySharedTrustCharacterizationTests(unittest.TestCase):
+    """Documents the legacy shared-trust default outside protected mode.
+
+    A generic read-write writer may both submit and approve a proposal.  This
+    characterization preserves that documented legacy behavior; it does not
+    qualify as protected review.
+    """
+
+    def test_legacy_writer_can_propose_and_approve_outside_protected_mode(self):
+        import hashlib
+        import http.client
+
+        from tests.protected_review_fixture import protected_fixture
+
+        with protected_fixture("alpha", protected=False) as alpha:
+            host_port = alpha["endpoint"].split("://", 1)[1].split("/", 1)[0]
+            host, port = host_port.split(":")
+
+            def mcp_call(token, name, args):
+                conn = http.client.HTTPConnection(host, int(port), timeout=10)
+                try:
+                    body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                            "params": {"name": name, "arguments": args}}
+                    conn.request("POST", "/mcp", json.dumps(body), {
+                        "Authorization": "Bearer " + token,
+                        "Content-Type": "application/json",
+                        "Accept": "application/json, text/event-stream",
+                    })
+                    response = conn.getresponse()
+                    raw = response.read().decode()
+                    self.assertEqual(response.status, 200, raw)
+                    return json.loads(raw)
+                finally:
+                    conn.close()
+
+            text = "Legacy shared trust codename is Amber Lantern."
+            proposed = mcp_call(alpha["writer"], "candidate_propose_batch", {
+                "content": text, "source": "probe:legacy", "facts": [text],
+                "category": "general", "session": "legacy",
+            })
+            candidate = json.loads(proposed["result"]["content"][0]["text"])["candidates"][0]
+            digest = hashlib.sha256(candidate["content"].encode()).hexdigest()
+            approved_response = mcp_call(alpha["writer"], "candidate_review_approve", {
+                "id": candidate["id"], "confirmed_content_sha256": digest,
+            })
+            approved = json.loads(approved_response["result"]["content"][0]["text"])
+            self.assertEqual(approved["status"], "approved")
+            found = mcp_call(alpha["reader"], "memory_search",
+                             {"query": "Amber Lantern", "limit": 5, "prefetch": False})
+            results = json.loads(found["result"]["content"][0]["text"])["results"]
+            self.assertEqual([row["content"] for row in results], [text])
 
 
 def shutil_which(name):

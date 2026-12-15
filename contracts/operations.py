@@ -26,6 +26,18 @@ class ContractPermissionError(PermissionError):
 class AuthorizationError(PermissionError):
     code = "forbidden"
     status = 403
+class SemanticContractError(ContractError):
+    """A contract refusal transported as a structured MCP semantic error."""
+    semantic_envelope = True
+    status = 403
+class RequestDenied(SemanticContractError):
+    code = "request_denied"
+class ConflictError(SemanticContractError):
+    code = "conflict"
+    status = 409
+class NotFoundError(SemanticContractError):
+    code = "not_found"
+    status = 404
 class IdempotencyConflict(ContractError):
     code = "idempotency_conflict"
     status = 409

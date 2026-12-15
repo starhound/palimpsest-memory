@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 
 ROLES = {"agent", "read-write", "admin"}
+PROTECTED_CAPABILITIES = {"proposal_submit", "proposal_review"}
 
 @dataclass(frozen=True)
 class Principal:
@@ -17,6 +18,10 @@ class Principal:
     workspace: str
     role: str
     credential_id: str
+    capabilities: tuple = ()
+
+    def has_capability(self, capability):
+        return capability in self.capabilities
 
 class SecurityError(PermissionError):
     code = "forbidden"
@@ -53,7 +58,53 @@ class CredentialRegistry:
               rotated_at TEXT, revoked_at TEXT
             );
             CREATE INDEX IF NOT EXISTS credentials_active ON credentials(token_hash, revoked_at);
+            CREATE TABLE IF NOT EXISTS protected_review_grants (
+              principal_id TEXT NOT NULL REFERENCES principals(id),
+              namespace TEXT NOT NULL, workspace TEXT NOT NULL,
+              capability TEXT NOT NULL CHECK(capability IN ('proposal_submit','proposal_review')),
+              created_at TEXT NOT NULL,
+              PRIMARY KEY(principal_id, namespace, workspace, capability)
+            );
             """)
+
+    def grant_capability(self, principal_id, capability, namespace=None, workspace=None):
+        if capability not in PROTECTED_CAPABILITIES:
+            raise ValueError("invalid protected review capability")
+        namespace = self.store.namespace if namespace is None else namespace
+        workspace = self.store.workspace if workspace is None else workspace
+        with self.store._connection(write=True) as db:
+            row = db.execute(
+                "SELECT role,revoked_at FROM principals WHERE id=?", (principal_id,)
+            ).fetchone()
+            if row is None or row["revoked_at"] is not None or row["role"] != "agent":
+                raise ValueError("protected capability requires an active agent principal")
+            existing = [r[0] for r in db.execute(
+                "SELECT capability FROM protected_review_grants WHERE principal_id=?",
+                (principal_id,)).fetchall()]
+            if existing and capability not in existing:
+                raise ValueError("proposal and review capabilities require separate principals")
+            db.execute(
+                "INSERT OR IGNORE INTO protected_review_grants VALUES(?,?,?,?,?)",
+                (principal_id, namespace, workspace, capability, self._now()),
+            )
+        return {"principal_id": principal_id, "namespace": namespace,
+                "workspace": workspace, "capability": capability}
+
+    def revoke_capability(self, principal_id, capability, namespace=None, workspace=None):
+        if capability not in PROTECTED_CAPABILITIES:
+            raise ValueError("invalid protected review capability")
+        namespace = self.store.namespace if namespace is None else namespace
+        workspace = self.store.workspace if workspace is None else workspace
+        with self.store._connection(write=True) as db:
+            cur = db.execute(
+                "DELETE FROM protected_review_grants WHERE principal_id=? AND namespace=? "
+                "AND workspace=? AND capability=?",
+                (principal_id, namespace, workspace, capability),
+            )
+            if not cur.rowcount:
+                raise ValueError("protected capability not found")
+        return {"principal_id": principal_id, "namespace": namespace,
+                "workspace": workspace, "capability": capability, "revoked": True}
 
     @staticmethod
     def _hash(token):
@@ -62,8 +113,10 @@ class CredentialRegistry:
     def _now():
         return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
 
-    def provision(self, agent, deployment, workspace, role="agent", token=None):
+    def provision(self, agent, deployment, workspace, role="agent", token=None, capability=None):
         if role not in ROLES: raise ValueError("invalid role")
+        if capability is not None and (capability not in PROTECTED_CAPABILITIES or role != "agent"):
+            raise ValueError("invalid protected capability or role")
         for value in (agent, deployment, workspace):
             if not isinstance(value, str) or not value.strip(): raise ValueError("identity values must be non-empty")
         token = token or secrets.token_urlsafe(32)
@@ -72,8 +125,19 @@ class CredentialRegistry:
             db.execute("INSERT INTO principals VALUES(?,?,?,?,?,NULL)", (principal_id,agent,deployment,role,now))
             db.execute("INSERT INTO principal_workspaces VALUES(?,?)", (principal_id,workspace))
             db.execute("INSERT INTO credentials VALUES(?,?,?,?,NULL,NULL)", (credential_id,principal_id,self._hash(token),now))
-        return {"credential_id": credential_id, "principal_id": principal_id, "token": token,
-                "agent": agent, "deployment": deployment, "workspace": workspace, "role": role}
+            if capability is not None:
+                db.execute("INSERT INTO protected_review_grants VALUES(?,?,?,?,?)",
+                           (principal_id, self.store.namespace, workspace, capability, now))
+        result = {"credential_id": credential_id, "principal_id": principal_id, "token": token,
+                  "agent": agent, "deployment": deployment, "workspace": workspace, "role": role}
+        if capability is not None:
+            result["capability"] = capability
+        return result
+
+    def provision_protected(self, agent, deployment, workspace, capability, token=None):
+        """Provision a narrowly scoped proposal or project-review principal."""
+        return self.provision(agent, deployment, workspace, role="agent",
+                              token=token, capability=capability)
 
     def authenticate(self, token, workspace=None):
         if not isinstance(token, str) or not token: raise AuthenticationError("unauthorized")
@@ -82,8 +146,17 @@ class CredentialRegistry:
               FROM credentials c JOIN principals p ON p.id=c.principal_id
               JOIN principal_workspaces pw ON pw.principal_id=p.id
               WHERE c.token_hash=? AND c.revoked_at IS NULL AND p.revoked_at IS NULL""", (self._hash(token),)).fetchone()
-        if row is None or (workspace is not None and row["workspace"] != workspace): raise AuthenticationError("unauthorized")
-        return Principal(row["principal_id"],row["agent"],row["deployment"],row["workspace"],row["role"],row["credential_id"])
+            if row is None or (workspace is not None and row["workspace"] != workspace):
+                raise AuthenticationError("unauthorized")
+            try:
+                capabilities = tuple(r[0] for r in db.execute(
+                    "SELECT capability FROM protected_review_grants WHERE principal_id=? "
+                    "AND namespace=? AND workspace=? ORDER BY capability",
+                    (row["principal_id"], self.store.namespace, row["workspace"]),
+                ).fetchall())
+            except Exception:
+                capabilities = ()
+        return Principal(row["principal_id"],row["agent"],row["deployment"],row["workspace"],row["role"],row["credential_id"],capabilities)
 
     def rotate(self, credential_id, *, actor):
         self.require(actor, "admin")
