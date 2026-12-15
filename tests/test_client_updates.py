@@ -94,6 +94,28 @@ class ClaudePluginBuildTests(unittest.TestCase):
         self.assertEqual(files, set(claude_plugin.GENERATED))
         self.assertFalse(any(name.endswith((".mcp.json", ".sh", ".py")) for name in files))
 
+    def test_icon_is_byte_copy_of_source_and_closed(self):
+        source = claude_plugin.ROOT / claude_plugin.ICON_SOURCE
+        generated = claude_plugin.PLUGIN / ".claude-plugin/icon.png"
+        self.assertEqual(source.read_bytes(), generated.read_bytes())
+        self.assertTrue(source.read_bytes().startswith(b"\x89PNG\r\n\x1a\n"))
+        self.assertIn(".claude-plugin/icon.png", claude_plugin.GENERATED)
+        self.assertEqual(claude_plugin.expected_files(), claude_plugin.expected_files())
+
+    def test_extra_or_altered_icon_is_drift(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            out = Path(scratch) / "plugin"
+            claude_plugin.build(out)
+            self.assertEqual(claude_plugin.check(out), [])
+            (out / ".claude-plugin/icon.png").write_bytes(b"\x89PNG\r\n\x1a\nx")
+            self.assertEqual(claude_plugin.check(out), ["drift .claude-plugin/icon.png"])
+            (out / ".claude-plugin/icon.png").unlink()
+            (out / "extra.png").write_bytes(b"x")
+            self.assertEqual(
+                claude_plugin.check(out),
+                ["unexpected file extra.png", "missing .claude-plugin/icon.png"],
+            )
+
     def test_plugins_carry_no_updater_or_credentials(self):
         # Hermes catalog rule 3 forbids self-updating code; Claude pins by commit.
         blob = b"".join(
