@@ -187,3 +187,50 @@ class CredentialRegistry:
         spec = {"read": {"agent","read-write","admin"}, "write": {"read-write","admin"}, "admin": {"admin"}, "diagnostic": {"admin"}}[operation]
         if principal is None or principal.role not in spec: raise RoleError("insufficient role")
         return self.require(principal, principal.role, workspace)
+
+
+def require_live_protected_capability(db, store, principal, capability):
+    """Re-read the live grant inside the caller's serialized write transaction.
+
+    Cached ``Principal.capabilities`` is only an early hint.  Revocation or
+    credential revocation committed after that snapshot must win before any
+    proposal lookup or mutation.
+    """
+    from contracts.operations import RequestDenied
+
+    if (principal is None or not hasattr(principal, "principal_id")
+            or not hasattr(principal, "credential_id")):
+        raise RequestDenied("protected capability required")
+    cached = tuple(getattr(principal, "capabilities", ()) or ())
+    if capability not in cached:
+        raise RequestDenied("protected capability required")
+    if capability == "proposal_review" and "proposal_submit" in cached:
+        raise RequestDenied("separate proposal and review principals required")
+    if principal.workspace != store.workspace:
+        raise RequestDenied("request scope not available")
+    row = db.execute(
+        """SELECT p.id principal_id, p.agent, p.deployment, p.role,
+                  p.revoked_at principal_revoked, c.id credential_id,
+                  c.revoked_at credential_revoked
+           FROM principals p
+           JOIN credentials c ON c.principal_id = p.id
+           JOIN principal_workspaces pw ON pw.principal_id = p.id
+           WHERE p.id=? AND c.id=? AND pw.workspace=?""",
+        (principal.principal_id, principal.credential_id, store.workspace),
+    ).fetchone()
+    if (row is None or row["principal_revoked"] is not None
+            or row["credential_revoked"] is not None or row["role"] != "agent"
+            or (row["agent"], row["deployment"])
+            != (principal.agent, principal.deployment)):
+        raise RequestDenied("protected capability not available")
+    live = tuple(r[0] for r in db.execute(
+        """SELECT capability FROM protected_review_grants
+           WHERE principal_id=? AND namespace=? AND workspace=?
+           ORDER BY capability""",
+        (principal.principal_id, store.namespace, store.workspace),
+    ).fetchall())
+    if capability not in live:
+        raise RequestDenied("protected capability revoked")
+    if capability == "proposal_review" and "proposal_submit" in live:
+        raise RequestDenied("separate proposal and review principals required")
+    return live

@@ -104,6 +104,7 @@ SERVICE = KNOWLEDGE_OPERATIONS | frozenset(
         "capture_consent_set",
         "capture_consent_history",
         "candidate_approve",
+        "candidate_review_preview",
         "candidate_review_approve",
         "candidate_duplicate_dismiss",
         "forget",

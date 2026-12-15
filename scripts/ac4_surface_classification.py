@@ -199,7 +199,7 @@ NON_GOALS = {
         "tools": (
             "candidate_duplicate_groups", "candidate_explain",
             "candidate_propose_batch", "candidate_retry",
-            "candidate_review_approve",
+            "candidate_review_approve", "candidate_review_preview",
         ),
         "subsystem": "SQLite candidate review workflow (semantic_candidates/source_turns)",
         "reason": (

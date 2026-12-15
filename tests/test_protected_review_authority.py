@@ -7,12 +7,18 @@ one OS user; it demonstrates authority checks, not OS or human identity
 isolation.  Legacy shared-trust behavior is characterized separately and
 remains the default outside protected mode.
 """
+from datetime import datetime, timedelta
 import hashlib
 import http.client
 import json
 import sqlite3
 import unittest
+from unittest.mock import patch
 
+from contracts.operations import ConflictError, RequestDenied
+from palimpsest.candidate_review import approve as review_approve
+from palimpsest.service import Service
+from palimpsest.store import Store
 from tests.protected_review_fixture import protected_fixture
 
 
@@ -83,7 +89,8 @@ def _domain_state(db):
 
         return {
             "candidates": [tuple(row) for row in conn.execute(
-                "SELECT id,status,memory_id,error FROM semantic_candidates ORDER BY id")],
+                "SELECT id,status,memory_id,error,source,category,content "
+                "FROM semantic_candidates ORDER BY id")],
             "memories": count("memories"),
             "promotions": count("promotion_events"),
             "reviews": count("candidate_review_events"),
@@ -102,6 +109,26 @@ def _propose(fixture, text, source="probe:protected"):
     candidate = proposed["candidates"][0]
     digest = hashlib.sha256(candidate["content"].encode()).hexdigest()
     return candidate, digest
+
+
+def _preview(endpoint, token, candidate_id):
+    return _ok(endpoint, token, "candidate_review_preview", {"id": candidate_id})
+
+
+def _exact_approval(preview, digest, **overrides):
+    args = {
+        "id": preview["candidate_id"],
+        "confirmed_content_sha256": digest,
+        "review_envelope_sha256": preview["review_envelope_sha256"],
+        "expected_revision": preview["revision"],
+    }
+    args.update(overrides)
+    return args
+
+
+def _direct_service(alpha):
+    return Service(Store(alpha["db"], alpha["namespace"], alpha["workspace"]),
+                   require_principal=True, protected_review=True)
 
 
 class ProtectedReviewAuthorityTests(unittest.TestCase):
@@ -131,14 +158,15 @@ class ProtectedReviewAuthorityTests(unittest.TestCase):
             self.assertEqual([row["id"] for row in reviewer_list["results"]], [target_id])
 
             # Stale digest fails without touching the proposal or creating memory.
+            preview = _preview(endpoint, alpha["reviewer"], target_id)
             before = _domain_state(alpha["db"])
             _error(endpoint, alpha["reviewer"], "candidate_review_approve",
-                   {"id": target_id, "confirmed_content_sha256": "0" * 64}, "conflict")
+                   _exact_approval(preview, "0" * 64), "conflict")
             self.assertEqual(_domain_state(alpha["db"]), before)
 
+            approval = _exact_approval(preview, digest, request_id="review-once")
             approved = _ok(endpoint, alpha["reviewer"], "candidate_review_approve",
-                           {"id": target_id, "confirmed_content_sha256": digest,
-                            "request_id": "review-once"})
+                           approval)
             self.assertEqual(approved["status"], "approved")
             self.assertEqual(approved["replayed"], False)
             self.assertEqual(approved["review_event"]["actor"],
@@ -148,12 +176,11 @@ class ProtectedReviewAuthorityTests(unittest.TestCase):
 
             # Exact retry and repeated confirmation do not create another memory.
             replay = _ok(endpoint, alpha["reviewer"], "candidate_review_approve",
-                         {"id": target_id, "confirmed_content_sha256": digest,
-                          "request_id": "review-once"})
+                         approval)
             self.assertEqual((replay["memory_id"], replay["status"]),
                              (memory_id, "approved"))
             repeat = _ok(endpoint, alpha["reviewer"], "candidate_review_approve",
-                         {"id": target_id, "confirmed_content_sha256": digest})
+                         _exact_approval(preview, digest))
             self.assertEqual((repeat["memory_id"], repeat["replayed"]), (memory_id, True))
             self.assertEqual(_domain_state(alpha["db"])["memories"], 1)
 
@@ -280,6 +307,153 @@ class ProtectedReviewAuthorityTests(unittest.TestCase):
             found = _ok(endpoint, alpha["reader"], "memory_search",
                         {"query": "direct", "limit": 5, "prefetch": False})
             self.assertEqual(found["results"], [])
+
+    def test_revocation_wins_over_cached_reviewer_snapshot_inside_decision_transaction(self):
+        with protected_fixture("alpha") as alpha:
+            endpoint = alpha["endpoint"]
+            candidate, digest = _propose(alpha, "Revocation race fact 7781.")
+            target_id = candidate["id"]
+            preview = _preview(endpoint, alpha["reviewer"], target_id)
+            direct = _direct_service(alpha)
+            stale = direct.security.authenticate(alpha["reviewer"], workspace=alpha["workspace"])
+            self.assertIn("proposal_review", stale.capabilities)
+            # Commit the revocation after this Principal snapshot was loaded and
+            # immediately before the serialized decision write transaction starts.
+            direct.security.revoke_capability(
+                alpha["records"]["reviewer"]["principal_id"], "proposal_review")
+            before = _domain_state(alpha["db"])
+
+            with self.assertRaises(RequestDenied) as raised:
+                review_approve(
+                    direct.store, target_id, digest,
+                    review_envelope_sha256=preview["review_envelope_sha256"],
+                    expected_revision=preview["revision"], principal=stale)
+            self.assertEqual(getattr(raised.exception, "code", None), "request_denied")
+            self.assertEqual(_domain_state(alpha["db"]), before)
+
+            rejected = direct.security.authenticate(
+                alpha["records"]["reviewer_two"]["token"],
+                workspace=alpha["workspace"])
+            direct.security.revoke_capability(
+                alpha["records"]["reviewer_two"]["principal_id"], "proposal_review")
+            with self.assertRaises(RequestDenied) as raised:
+                direct.store.candidate_reject(target_id, error="revoked reviewer",
+                                              principal=rejected)
+            self.assertEqual(getattr(raised.exception, "code", None), "request_denied")
+            self.assertEqual(_domain_state(alpha["db"]), before)
+            found = _ok(endpoint, alpha["reader"], "memory_search",
+                        {"query": "Revocation race fact 7781.", "limit": 5,
+                         "prefetch": False})
+            self.assertEqual(found["results"], [])
+
+    def test_exact_review_envelope_rejects_stale_metadata_expiry_and_overrides(self):
+        with protected_fixture("alpha") as alpha:
+            endpoint = alpha["endpoint"]
+            text = "The exact protected review envelope names Jade Compass."
+            candidate, digest = _propose(alpha, text)
+            target_id = candidate["id"]
+            preview = _preview(endpoint, alpha["reviewer"], target_id)
+            for field in ("candidate_id", "revision", "content_hash", "statement_sha256",
+                          "receipt_content_hash", "source_turn_id", "writer",
+                          "namespace", "workspace", "scope", "metadata",
+                          "expires_at", "review_envelope_sha256"):
+                self.assertIn(field, preview)
+            self.assertEqual(preview["candidate_id"], target_id)
+            self.assertEqual(preview["namespace"], alpha["namespace"])
+            self.assertEqual(preview["workspace"], alpha["workspace"])
+            self.assertEqual(preview["statement_sha256"], digest)
+            self.assertEqual(preview["metadata"]["category"], "general")
+
+            # Non-reviewer capabilities cannot mint a reviewer preview.
+            _error(endpoint, alpha["proposer"], "candidate_review_preview",
+                   {"id": target_id}, "request_denied")
+
+            # A stale revision value or wrong envelope digest is refused without mutation.
+            before = _domain_state(alpha["db"])
+            _error(endpoint, alpha["reviewer"], "candidate_review_approve",
+                   _exact_approval(preview, digest, expected_revision="0" * 64),
+                   "conflict")
+            self.assertEqual(_domain_state(alpha["db"]), before)
+            _error(endpoint, alpha["reviewer"], "candidate_review_approve",
+                   _exact_approval(preview, digest, review_envelope_sha256="0" * 64),
+                   "conflict")
+            self.assertEqual(_domain_state(alpha["db"]), before)
+
+            # Reviewer-supplied source/category must equal the previewed values.
+            for override in ({"source": "reviewer:override"},
+                             {"category": "reviewer-override"}):
+                with self.subTest(override=override):
+                    _error(endpoint, alpha["reviewer"], "candidate_review_approve",
+                           _exact_approval(preview, digest, **override), "conflict")
+                    self.assertEqual(_domain_state(alpha["db"]), before)
+
+            # Exact current revision approves exactly once and becomes searchable.
+            approved = _ok(endpoint, alpha["reviewer"], "candidate_review_approve",
+                           _exact_approval(preview, digest,
+                                           source=preview["metadata"]["source"],
+                                           category=preview["metadata"]["category"],
+                                           request_id="exact-envelope-once"))
+            self.assertEqual((approved["status"], approved["replayed"]), ("approved", False))
+            memory_id = approved["memory_id"]
+            replay = _ok(endpoint, alpha["reviewer"], "candidate_review_approve",
+                         _exact_approval(preview, digest,
+                                         source=preview["metadata"]["source"],
+                                         category=preview["metadata"]["category"],
+                                         request_id="exact-envelope-once"))
+            self.assertEqual(replay["memory_id"], memory_id)
+            self.assertEqual(_domain_state(alpha["db"])["memories"], 1)
+            found = _ok(endpoint, alpha["reader"], "memory_search",
+                        {"query": "Jade Compass", "limit": 5, "prefetch": False})
+            self.assertEqual([row["content"] for row in found["results"]], [text])
+
+            # A changed proposal revision invalidates the old preview envelope.
+            stale_candidate, stale_digest = _propose(
+                alpha, "Stale revision envelope notes Copper Kestrel.",
+                source="probe:protected:stale")
+            stale_preview = _preview(endpoint, alpha["reviewer"], stale_candidate["id"])
+            with sqlite3.connect(alpha["db"]) as conn:
+                conn.execute("UPDATE semantic_candidates SET proposed_scope='workspace' WHERE id=?",
+                             (stale_candidate["id"],))
+            before = _domain_state(alpha["db"])
+            _error(endpoint, alpha["reviewer"], "candidate_review_approve",
+                   _exact_approval(stale_preview, stale_digest), "conflict")
+            self.assertEqual(_domain_state(alpha["db"]), before)
+
+            # Revised reviewed metadata invalidates the old preview envelope.
+            revised, revised_digest = _propose(
+                alpha, "Revised metadata envelope notes Amber Rook.",
+                source="probe:protected:revised")
+            revised_preview = _preview(endpoint, alpha["reviewer"], revised["id"])
+            with sqlite3.connect(alpha["db"]) as conn:
+                conn.execute("UPDATE semantic_candidates SET category='revised' WHERE id=?",
+                             (revised["id"],))
+            before = _domain_state(alpha["db"])
+            _error(endpoint, alpha["reviewer"], "candidate_review_approve",
+                   _exact_approval(revised_preview, revised_digest), "conflict")
+            self.assertEqual(_domain_state(alpha["db"]), before)
+
+            # An expired preview is refused by the decision-time wall clock even
+            # while the persisted proposal row is still pending.
+            expiring, expiring_digest = _propose(
+                alpha, "Expiring envelope notes Silver Meridian.",
+                source="probe:protected:expiring")
+            expiring_preview = _preview(endpoint, alpha["reviewer"], expiring["id"])
+            direct = _direct_service(alpha)
+            reviewer = direct.security.authenticate(alpha["reviewer"],
+                                                    workspace=alpha["workspace"])
+            expires = datetime.fromisoformat(
+                expiring_preview["expires_at"].replace("Z", "+00:00"))
+            before = _domain_state(alpha["db"])
+            with patch("palimpsest.candidate_review._utcnow",
+                       return_value=expires + timedelta(seconds=1)):
+                with self.assertRaises(ConflictError) as raised:
+                    review_approve(
+                        direct.store, expiring["id"], expiring_digest,
+                        review_envelope_sha256=expiring_preview["review_envelope_sha256"],
+                        expected_revision=expiring_preview["revision"],
+                        principal=reviewer)
+            self.assertEqual(getattr(raised.exception, "code", None), "conflict")
+            self.assertEqual(_domain_state(alpha["db"]), before)
 
 
 if __name__ == "__main__":

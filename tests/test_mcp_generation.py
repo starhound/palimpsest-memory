@@ -38,10 +38,11 @@ class MCPGenerationTests(unittest.TestCase):
         additions |= {'memory_correction_batch'}
         additions |= {'memory_source_policy_preview', 'memory_source_policy_apply'}
         additions |= {'memory_bsc_put_association', 'memory_bsc_query_association', 'memory_bsc_put_sequence', 'memory_bsc_query_sequence', 'memory_bsc_invalidate_projection', 'memory_bsc_rebuild_projections', 'memory_bsc_purge_expired', 'memory_bsc_recover_projections'}
+        additions |= {'candidate_review_preview'}
         self.assertEqual(len(tools), len(expected) + len(additions))
         self.assertEqual({t['name'] for t in tools} - {t['name'] for t in expected}, additions)
         changed_existing = {'session_import', 'memory_search', 'memory_search_hybrid',
-                            'memory_retrieval_attribution'}
+                            'memory_retrieval_attribution', 'candidate_review_approve'}
         for name in ('memory_search', 'memory_search_hybrid'):
             actual = next(t for t in tools if t['name'] == name)
             before = next(t for t in expected if t['name'] == name)
@@ -137,6 +138,17 @@ class MCPGenerationTests(unittest.TestCase):
             'default': None, 'title': 'Expected Preview Sha256', 'type': 'string',
         }
         self.assertEqual(handoff_import, expected_import)
+        review_approve = next(t for t in tools if t['name'] == 'candidate_review_approve')
+        expected_review = next(t for t in expected if t['name'] == 'candidate_review_approve')
+        for field in ('review_envelope_sha256', 'expected_revision'):
+            expected_review['inputSchema']['properties'][field] = {
+                'default': None, 'title': field.replace('_', ' ').title(), 'type': 'string',
+            }
+        self.assertEqual(review_approve, expected_review)
+        review_preview = next(t for t in tools if t['name'] == 'candidate_review_preview')
+        self.assertTrue(review_preview['annotations']['readOnlyHint'])
+        self.assertEqual(review_preview['inputSchema']['required'], ['id'])
+        self.assertEqual(set(review_preview['inputSchema']['properties']), {'id'})
         # Explicit additive resume contract; immutable baseline stays unchanged.
         sequence = next(t for t in tools if t['name'] == 'memory_bsc_sequence_recall')
         self.assertEqual(sequence['inputSchema'], {

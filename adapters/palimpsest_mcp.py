@@ -779,11 +779,18 @@ def candidate_propose_batch(content: str, source: str, facts: list, category: st
     if session is not None: args['session']=session
     return get_service().dispatch('candidate_propose_batch',args)
 
+@mcp.tool(annotations=_RO)
+def candidate_review_preview(id: str) -> dict:
+    """Preview one exact immutable review envelope with its server-side revision, trusted fields and wall-clock expiry."""
+    return get_service().dispatch('candidate_review_preview', {'id': id})
+
 @mcp.tool(annotations=_RW)
-def candidate_review_approve(id: str, confirmed_content_sha256: str, source: str = None, category: str = None, request_id: str = None) -> dict:
+def candidate_review_approve(id: str, confirmed_content_sha256: str, source: str = None, category: str = None, request_id: str = None, review_envelope_sha256: str = None, expected_revision: str = None) -> dict:
     """Promote one candidate_propose_batch proposal after the reviewer re-states its exact SHA-256; records an immutable review event, never widens the receipt."""
     args={'id':id,'confirmed_content_sha256':confirmed_content_sha256}
-    for k,v in (('source',source),('category',category),('request_id',request_id)):
+    for k,v in (('source',source),('category',category),('request_id',request_id),
+                ('review_envelope_sha256',review_envelope_sha256),
+                ('expected_revision',expected_revision)):
         if v is not None: args[k]=v
     return get_service().dispatch('candidate_review_approve',args)
 

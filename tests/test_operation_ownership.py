@@ -280,6 +280,14 @@ class OperationOwnershipTests(unittest.TestCase):
                      'query', 'relationship_policy', 'resolve', 'typo_policy'],
             'required': ['query'], 'mutating': False,
             'principal_required': True, 'idempotent': False, 'permission': 'read'})
+        self.assertEqual(now.pop('candidate_review_preview'), {
+            'args': ['id'], 'required': ['id'], 'mutating': False,
+            'principal_required': True, 'idempotent': False, 'permission': 'read'})
+        # Reviewed additive exact-consent envelope fields on the existing op.
+        for field in ('review_envelope_sha256', 'expected_revision'):
+            self.assertIn(field, now['candidate_review_approve']['args'])
+            self.assertNotIn(field, now['candidate_review_approve']['required'])
+            now['candidate_review_approve']['args'].remove(field)
         self.assertEqual(hashlib.sha256(json.dumps(now,sort_keys=True).encode()).hexdigest(),'1e803af41c086ba405e4f210a4d079250f5b4b413fd9ef3a8098afa37787acb7')
 
     def test_new_operation_without_reviewed_execution_policy_is_refused(self):

@@ -70,8 +70,8 @@ _PROTECTED_PROPOSER_OPS = frozenset({
     'candidate_propose_batch', 'candidate_inspect', 'candidate_list', 'health'
 })
 _PROTECTED_REVIEWER_OPS = frozenset({
-    'candidate_review_approve', 'candidate_reject', 'candidate_inspect',
-    'candidate_list', 'health'
+    'candidate_review_preview', 'candidate_review_approve', 'candidate_reject',
+    'candidate_inspect', 'candidate_list', 'health'
 })
 _PROTECTED_ADMIN_OPS = frozenset({
     'credential_create', 'credential_rotate', 'credential_revoke', 'credential_list'
@@ -786,6 +786,11 @@ class Service:
             # Approval owns authorization, consent, replay, promotion and audit
             # in one Store transaction, including direct authenticated callers.
             return self.store.candidate_approve(**args, principal=principal)
+        if canonical == 'candidate_review_preview':
+            # Preview records the exact immutable envelope with a bounded expiry
+            # inside one Store-owned transaction; no proposal mutation.
+            from .candidate_review import preview
+            return preview(self.store, **args, principal=principal)
         if canonical == 'candidate_review_approve':
             # Reviewed promotion of an explicit-batch sibling: one Store-owned
             # transaction for authorization, consent, replay, review event and audit.

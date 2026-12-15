@@ -3654,9 +3654,18 @@ class Store:
                                  details={'content_sha256': evidence['content_hash']})
             return result
 
-    def candidate_review_approve(self, id, confirmed_content_sha256, source=None, category=None, request_id=None, principal=None):
+    def candidate_review_approve(self, id, confirmed_content_sha256, source=None, category=None,
+                                 request_id=None, principal=None, review_envelope_sha256=None,
+                                 expected_revision=None):
         from .candidate_review import approve
-        return approve(self, id, confirmed_content_sha256, source=source, category=category, request_id=request_id, principal=principal)
+        return approve(self, id, confirmed_content_sha256, source=source, category=category,
+                       request_id=request_id, principal=principal,
+                       review_envelope_sha256=review_envelope_sha256,
+                       expected_revision=expected_revision)
+
+    def candidate_review_preview(self, id, principal=None):
+        from .candidate_review import preview
+        return preview(self, id, principal=principal)
 
     def candidate_reject(self, id, error=None, request_id=None, principal=None):
         """Record one review reason for one pending candidate, atomically.
@@ -3676,15 +3685,12 @@ class Store:
             raise ValueError("rejection reason must be at most 500 characters")
         payload={"id":id,"error":reason}
         with self._connection(write=True) as db:
-            if principal is not None and hasattr(principal, "role"):
-                if getattr(self, '_protected_review', False):
-                    from contracts.operations import RequestDenied
-                    capabilities = getattr(principal, 'capabilities', ())
-                    if 'proposal_review' not in capabilities or 'proposal_submit' in capabilities:
-                        raise RequestDenied('reserved to a separate project reviewer capability')
-                else:
-                    from .security import CredentialRegistry
-                    CredentialRegistry.require(principal, "read-write", self.workspace)
+            if getattr(self, '_protected_review', False):
+                from .security import require_live_protected_capability
+                require_live_protected_capability(db, self, principal, "proposal_review")
+            elif principal is not None and hasattr(principal, "role"):
+                from .security import CredentialRegistry
+                CredentialRegistry.require(principal, "read-write", self.workspace)
             from .source_turns import candidate_authorize
             row = candidate_authorize(self, db, id, principal)
             idem=self._check_idempotency(db,"candidate_reject",payload,request_id)
