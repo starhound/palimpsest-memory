@@ -112,6 +112,9 @@ class ReleaseArtifactWorkflowTests(unittest.TestCase):
                       "integrations/__init__.py", "integrations/README.md",
                       "integrations/hermes/__init__.py", "integrations/hermes/data/hermes-memory-provider-store-a428f534.patch",
                       "integrations/opencode/__init__.py", "integrations/claude_code/__init__.py",
+                      "integrations/opencode/config.py", "integrations/opencode/README.md",
+                      "integrations/opencode/plugin/index.js", "integrations/opencode/plugin/package.json",
+                      "integrations/opencode/native_plugin.py",
                       "integrations/codex/__init__.py", "integrations/openclaw/__init__.py", "integrations/openclaw/setup.py",
                       "integrations/openclaw/README.md", "integrations/openclaw/index.js",
                       "integrations/openclaw/lib/plugin.js", "integrations/openclaw/openclaw.plugin.json",
@@ -142,6 +145,8 @@ class ReleaseArtifactWorkflowTests(unittest.TestCase):
                       [[ "$PWD" != "$WORKSPACE_FIXTURE" && ! -e .git && ! -e .env && ! -e palimpsest/.env && ! -e evaluation ]] || return 9
                       [[ "$(<README.md)" == committed && -f Dockerfile && -f compose.yaml ]] || return 9
                       [[ -f integrations/openclaw/lib/plugin.js && -f integrations/openclaw/openclaw.plugin.json && ! -e integrations/openclaw/tests ]] || return 9
+                      [[ -f integrations/opencode/__init__.py && -f integrations/opencode/config.py && -f integrations/opencode/README.md ]] || return 9
+                      [[ ! -e integrations/opencode/plugin && ! -e integrations/opencode/native_plugin.py ]] || return 9
                       [[ "$DOCKER_DEFAULT_PLATFORM" == linux/amd64 && "$PALIMPSEST_PACKAGE_VERSION" == 0.14.8 ]];;
                     'compose config --images') echo palimpsest-memory:fixture;;
                     'image inspect '*) echo "${IMAGE_PLATFORM_FIXTURE:-linux/amd64}";;
@@ -179,6 +184,44 @@ class ReleaseArtifactWorkflowTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("unsafe file in tagged Docker context", result.stderr)
             self.assertFalse(output.exists())
+
+    def test_production_docker_inputs_exclude_experimental_opencode_plugin(self):
+        build = self.run_command("Build the release image")
+        start = build.index("git archive HEAD --")
+        archive = build[start:].split("\n\n", 1)[0].replace("\\\n", " ")
+        tokens = archive.split()
+        for keeper in (
+            "integrations/opencode/__init__.py",
+            "integrations/opencode/config.py",
+            "integrations/opencode/README.md",
+        ):
+            self.assertIn(keeper, tokens)
+        self.assertNotIn("integrations/opencode", tokens)
+        for excluded in ("integrations/opencode/plugin", "integrations/opencode/native_plugin.py"):
+            self.assertNotIn(excluded, tokens)
+        patterns = [
+            line.strip()
+            for line in (ROOT / ".dockerignore").read_text().splitlines()
+            if line.strip() and not line.strip().startswith("#")
+        ]
+        for experimental in (
+            "integrations/opencode/plugin",
+            "integrations/opencode/plugin/index.js",
+            "integrations/opencode/native_plugin.py",
+        ):
+            self.assertTrue(
+                any(experimental == p or experimental.startswith(p.rstrip("/") + "/") for p in patterns),
+                experimental,
+            )
+        for keeper in (
+            "integrations/opencode/__init__.py",
+            "integrations/opencode/config.py",
+            "integrations/opencode/README.md",
+        ):
+            self.assertFalse(
+                any(keeper == p or keeper.startswith(p.rstrip("/") + "/") for p in patterns),
+                keeper,
+            )
 
     def test_failed_image_save_cannot_leave_an_uploadable_archive(self):
         command = self.run_command("Export the standalone release image")
