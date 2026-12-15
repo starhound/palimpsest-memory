@@ -6,6 +6,7 @@
 [![Engine smoke checks](https://github.com/starhound/palimpsest-memory/actions/workflows/engine-smoke.yml/badge.svg?branch=main)](https://github.com/starhound/palimpsest-memory/actions/workflows/engine-smoke.yml)
 [![Read the docs](https://img.shields.io/badge/docs-read%20online-326787)](https://starhound.github.io/palimpsest-memory/)
 [![MIT license](https://img.shields.io/badge/license-MIT-28594D)](LICENSE)
+[![Palimpsest Memory on Glama](https://glama.ai/mcp/servers/starhound/palimpsest-memory/badges/score.svg)](https://glama.ai/mcp/servers/starhound/palimpsest-memory)
 [![Hermes Community Plugin](https://img.shields.io/badge/Hermes-Community%20Plugin-28594D)](https://github.com/NousResearch/hermes-agent/blob/main/plugin-catalog/palimpsest.yaml)
 
 **Why did we choose SQLite?** Ask your agent next week, follow the answer back to the original decision, and correct the record when your team changes course.
