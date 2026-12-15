@@ -39,15 +39,18 @@ def protected_fixture(workspace="alpha", *, protected=True,
             "reader": registry.provision("reader", "synthetic", workspace, role="agent"),
             "writer": registry.provision("writer", "synthetic", workspace, role="read-write"),
             "admin": registry.provision("admin", "synthetic", workspace, role="admin"),
-            "proposer": registry.provision_protected(
-                "proposer", "synthetic", workspace, "proposal_submit"),
-            "proposer_two": registry.provision_protected(
-                "proposer-two", "synthetic", workspace, "proposal_submit"),
-            "reviewer": registry.provision_protected(
-                "reviewer", "synthetic", workspace, "proposal_review"),
-            "reviewer_two": registry.provision_protected(
-                "reviewer-two", "synthetic", workspace, "proposal_review"),
         }
+        if protected:
+            records.update({
+                "proposer": registry.provision_protected(
+                    "proposer", "synthetic", workspace, "proposal_submit"),
+                "proposer_two": registry.provision_protected(
+                    "proposer-two", "synthetic", workspace, "proposal_submit"),
+                "reviewer": registry.provision_protected(
+                    "reviewer", "synthetic", workspace, "proposal_review"),
+                "reviewer_two": registry.provision_protected(
+                    "reviewer-two", "synthetic", workspace, "proposal_review"),
+            })
         port = _free_port()
         env = {"HOME": root, "PATH": "/usr/bin:/bin", "TMPDIR": root,
                "PYTHONNOUSERSITE": "1"}
