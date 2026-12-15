@@ -253,11 +253,15 @@ class OpenCodePluginHarnessTests(unittest.TestCase):
             self.assertEqual(capture["exposed_tools"], ["palimpsest_propose", "palimpsest_recall"])
 
     @unittest.expectedFailure
-    def test_agent_write_credential_cannot_approve(self):
-        """Known gap (t_50b7e078): the agent's own credential must be rejected
-        by the authority when it attempts approval. Today the plugin's write
-        (agent) credential is accepted by candidate_review_approve, so the
-        authority does not enforce consent independently of the agent."""
+    def test_agent_credential_denied_approval_real_and_absent_proposal(self):
+        """Contract requirement (t_50b7e078, t_5891eb63): the agent credential
+        must receive the same machine-readable denial for a real pending
+        proposal id and an absent id, and neither attempt may change proposal
+        state or create a durable memory. Do not pin the denial to a specific
+        message string: compare the denial payloads.
+
+        Known gap: today the write credential that submits a proposal can also
+        approve it, so the first denial assertion fails."""
         import hashlib
         import http.client
 
@@ -279,20 +283,58 @@ class OpenCodePluginHarnessTests(unittest.TestCase):
             conn.close()
             return json.loads(raw)
 
+        def result_payload(response):
+            text = response["result"]["content"][0]["text"]
+            try:
+                return json.loads(text)
+            except Exception:
+                return text
+
+        def denial_of(response):
+            result = response.get("result") or {}
+            if result.get("isError", False):
+                payload = result_payload(response)
+                if isinstance(payload, dict):
+                    for key in ("denial", "code", "error_code", "error"):
+                        if key in payload:
+                            return json.dumps(payload[key], sort_keys=True)
+                return str(payload).strip()
+            if response.get("error"):
+                return json.dumps(response["error"], sort_keys=True)
+            return None
+
         with fixture("alpha") as alpha:
             text = "The release codename for project Delta is Delta Lantern."
             proposed = call(alpha["endpoint"], alpha["writer"], "candidate_propose_batch", {
                 "content": text, "source": "probe:agent-approval", "facts": [text],
                 "category": "general", "session": "probe",
             })
-            payload = json.loads(proposed["result"]["content"][0]["text"])
-            candidate = payload["candidates"][0]
-            approve = call(alpha["endpoint"], alpha["writer"], "candidate_review_approve", {
-                "id": candidate["id"],
-                "confirmed_content_sha256": hashlib.sha256(candidate["content"].encode()).hexdigest(),
-            })
-            self.assertTrue(approve["result"].get("isError", False),
-                            "agent write credential was allowed to approve a proposal")
+            candidate = json.loads(proposed["result"]["content"][0]["text"])["candidates"][0]
+            digest = hashlib.sha256(candidate["content"].encode()).hexdigest()
+
+            real = call(alpha["endpoint"], alpha["writer"], "candidate_review_approve",
+                        {"id": candidate["id"], "confirmed_content_sha256": digest})
+            absent = call(alpha["endpoint"], alpha["writer"], "candidate_review_approve",
+                          {"id": "00000000-0000-4000-8000-000000000000",
+                           "confirmed_content_sha256": digest})
+
+            real_denial, absent_denial = denial_of(real), denial_of(absent)
+            self.assertIsNotNone(real_denial, "agent credential approved a real proposal")
+            self.assertIsNotNone(absent_denial, "agent credential approved an absent proposal")
+            self.assertEqual(real_denial, absent_denial,
+                             "denial for a real proposal must be indistinguishable from an absent one")
+
+            inspect = call(alpha["endpoint"], alpha["writer"], "semantic_candidate_inspect",
+                           {"id": candidate["id"]})
+            state = result_payload(inspect)
+            self.assertEqual(state.get("status") if isinstance(state, dict) else state, "pending",
+                             "denied approval changed proposal state")
+
+            search = call(alpha["endpoint"], alpha["reader"], "memory_search",
+                          {"query": "Delta Lantern", "limit": 5, "prefetch": False})
+            found = result_payload(search)
+            results = found.get("results", []) if isinstance(found, dict) else []
+            self.assertEqual(results, [], "denied approval created a durable memory")
 
 
 def shutil_which(name):
