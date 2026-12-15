@@ -113,6 +113,7 @@ class ReleaseArtifactWorkflowTests(unittest.TestCase):
                       "integrations/openclaw/lib/plugin.js", "integrations/openclaw/openclaw.plugin.json",
                       "integrations/openclaw/package.json", "integrations/openclaw/tests/plugin.test.js",
                       "integrations/claude_code/plugin/.claude-plugin/plugin.json",
+                      "integrations/claude_code/plugin/.claude-plugin/icon.png",
                       "evaluation/manifest.json")
             for name in inputs:
                 path = repo / name
@@ -157,6 +158,16 @@ class ReleaseArtifactWorkflowTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
             self.assertFalse(output.exists())
 
+            extra = "integrations/claude_code/plugin/.claude-plugin/other.png"
+            (repo / extra).write_bytes(b"unexpected")
+            subprocess.run(["git", "add", "-f", extra], cwd=repo, check=True)
+            subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                            "commit", "-qm", "unexpected plugin file"], cwd=repo, check=True)
+            result = subprocess.run(args, cwd=repo, env=env, capture_output=True, text=True, check=False)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("unsafe file in tagged Docker context", result.stderr)
+            self.assertFalse(output.exists())
+            subprocess.run(["git", "rm", "-q", extra], cwd=repo, check=True)
             subprocess.run(["git", "add", "-f", "palimpsest/.env"], cwd=repo, check=True)
             subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
                             "commit", "-qm", "tracked secret-shaped file"], cwd=repo, check=True)
