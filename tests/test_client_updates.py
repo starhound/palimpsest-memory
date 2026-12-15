@@ -419,6 +419,13 @@ class RealTreeTests(Scratch):
         publish.extract_commit(ROOT, sha, tree)
         return tree
 
+    def test_catalog_image_is_pinned_to_the_release_tree(self):
+        tree = self._extract_head()
+        sha = publish._git(ROOT, "rev-parse", "HEAD")
+        entry = publish.hermes_entry("0.19.0", sha, tree)
+        self.assertEqual(entry["image"], f"https://raw.githubusercontent.com/starhound/palimpsest-memory/{sha}/docs/site/assets/hermes-catalog.png")
+        self.assertNotIn("image", publish.hermes_entry("0.19.0", sha, self.tmp))
+
     def test_real_nested_plugin_layout_verifies(self):
         tree = self._extract_head()
         publish.verify_tree(tree, claude_plugin.project_version(tree))

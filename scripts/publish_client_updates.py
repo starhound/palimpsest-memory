@@ -157,8 +157,13 @@ def verify_tree(root: Path, version: str) -> None:
         raise ReleaseError("Claude Code plugin does not match its release build: " + "; ".join(problems))
 
 
-def hermes_entry(version: str, sha: str) -> dict:
+def hermes_entry(version: str, sha: str, tree: Path | None = None) -> dict:
+    image = "docs/site/assets/hermes-catalog.png"
+    artwork = {}
+    if tree is not None and (tree / image).is_file():
+        artwork["image"] = f"https://raw.githubusercontent.com/starhound/palimpsest-memory/{sha}/{image}"
     return {
+        **artwork,
         "name": "palimpsest",
         "repo": REPOSITORY,
         "sha": sha,
@@ -373,12 +378,12 @@ def propose(
         verify_tree(tree, version)
         hermes_files = _hermes_expected(tree)
         claude_files = claude_plugin.expected_files(tree)
+        catalog = render_catalog_yaml(hermes_entry(version, sha, tree)).encode()
     proposed = marketplace_document(version, sha, tag, clone_url)
     existing = None
     if marketplace_file is not None and marketplace_file.exists():
         existing = marketplace_file.read_text(encoding="utf-8")
     reconcile_marketplace(existing, proposed)
-    catalog = render_catalog_yaml(hermes_entry(version, sha)).encode()
     marketplace = (json.dumps(proposed, indent=2) + "\n").encode()
     _write_new(output / "hermes-catalog" / "palimpsest.yaml", catalog)
     if not local_candidate:
