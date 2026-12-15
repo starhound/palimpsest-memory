@@ -4,4 +4,7 @@ Version 0.19.0. A content-only plugin: one skill, no MCP server, no hooks, no co
 
 The plugin cannot replace its own files; versions arrive only through the marketplace entry pinned to a release commit.
 
-Install: `/plugin install palimpsest --marketplace starhound/palimpsest-memory`
+Install: not yet available as a one-line command. The marketplace entry
+that would serve this plugin has not been published, and no install command
+is advertised until a clean-environment install has passed. The tools
+themselves are configured by `palimpsest install claude`.
