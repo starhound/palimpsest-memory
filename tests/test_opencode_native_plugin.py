@@ -244,15 +244,13 @@ class OpenCodePluginHarnessTests(unittest.TestCase):
             self.assertLessEqual(timing["timing"]["stalled"]["enabled_max_ms"], 600)
 
             capture = self.run_harness("capture", (alpha, beta))
-            for key in ("propose_review_required", "propose_exact_values",
+            for key in ("confirm_tool_absent", "no_approval_tool_exposed",
+                        "propose_review_required", "propose_exact_values",
                         "propose_no_user_confirmed", "unconfirmed_excluded",
-                        "confirm_wrong_content_refused", "confirm_wrong_scope_refused",
-                        "confirm_stale_revision_refused", "confirm_ok", "confirm_no_retry_flag",
-                        "confirmed_searchable_immediately", "confirmed_searchable_fresh_session",
-                        "lost_response_verified_by_readback", "lost_response_write_response_lost",
-                        "lost_response_no_blind_retry"):
+                        "direct_approval_ok", "approved_searchable_immediately",
+                        "approved_searchable_fresh_session"):
                 self.assertTrue(capture[key], key)
-            self.assertEqual(capture["lost_response_approve_requests"], 1)
+            self.assertEqual(capture["exposed_tools"], ["palimpsest_propose", "palimpsest_recall"])
 
 
 def shutil_which(name):

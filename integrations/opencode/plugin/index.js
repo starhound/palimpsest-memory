@@ -436,157 +436,6 @@ async function propose(config, input, sessionID) {
   };
 }
 
-function confirmedResult(current, extra) {
-  return {
-    status: "confirmed",
-    memory_id: current.memory_id,
-    candidate_id: current.id,
-    content: current.content,
-    statement_sha256: sha256Hex(current.content),
-    namespace: current.namespace,
-    workspace: current.workspace,
-    scope: `${current.namespace}/${current.workspace}`,
-    review_event: current.review_event || null,
-    replayed: current.replayed === true,
-    retried: false,
-    ...extra,
-  };
-}
-
-async function inspectCandidate(config, candidateID, timeoutMs) {
-  return callTool(
-    config,
-    config.writeToken,
-    "semantic_candidate_inspect",
-    { id: candidateID },
-    timeoutMs
-  );
-}
-
-function confirmationMismatch(current, input) {
-  if (!current || typeof current !== "object") return true;
-  if (current.namespace !== input.namespace || current.workspace !== input.workspace) return true;
-  if (current.content !== input.content) return true;
-  if (sha256Hex(current.content) !== input.statement_sha256) return true;
-  if (!isNonEmptyString(input.revision)) return true;
-  if (current.updated_at !== input.revision) return true;
-  return false;
-}
-
-async function confirm(config, input) {
-  if (!configReady(config, "write")) {
-    return { status: "error", error: configError(config, "write") };
-  }
-  const fields = ["candidate_id", "content", "statement_sha256", "namespace", "workspace", "revision"];
-  for (const field of fields) {
-    if (!isNonEmptyString(input && input[field])) {
-      return { status: "error", error: `missing_${field}` };
-    }
-  }
-  if (
-    input.namespace !== config.namespace ||
-    input.workspace !== config.workspace ||
-    sha256Hex(input.content) !== input.statement_sha256
-  ) {
-    return { status: "reconfirmation_required", reason: "scope_or_content_mismatch" };
-  }
-  let current;
-  try {
-    current = await inspectCandidate(config, input.candidate_id, CAPTURE_TIMEOUT_MS);
-  } catch {
-    return { status: "confirmation_unknown", error: "inspect_failed", retried: false };
-  }
-  if (confirmationMismatch(current, input)) {
-    return {
-      status: "reconfirmation_required",
-      reason: "candidate_changed",
-      current: {
-        candidate_id: current.id,
-        content: current.content,
-        statement_sha256: isNonEmptyString(current.content) ? sha256Hex(current.content) : null,
-        namespace: current.namespace,
-        workspace: current.workspace,
-        scope: `${current.namespace}/${current.workspace}`,
-        revision: current.updated_at || current.created_at || null,
-        candidate_status: current.status,
-      },
-    };
-  }
-  if (current.status === "approved" && isNonEmptyString(current.memory_id)) {
-    return confirmedResult(current, { verified_by_readback: true });
-  }
-  if (current.status !== "pending") {
-    return {
-      status: "reconfirmation_required",
-      reason: "candidate_not_pending",
-      candidate_status: current.status,
-    };
-  }
-  let approveResponse = null;
-  let approveFailed = false;
-  try {
-    approveResponse = await callTool(
-      config,
-      config.writeToken,
-      "candidate_review_approve",
-      { id: input.candidate_id, confirmed_content_sha256: input.statement_sha256 },
-      CAPTURE_TIMEOUT_MS
-    );
-  } catch {
-    approveFailed = true;
-  }
-  if (!approveFailed && approveResponse) {
-    if (
-      approveResponse.status === "approved" &&
-      isNonEmptyString(approveResponse.memory_id) &&
-      approveResponse.content === input.content &&
-      approveResponse.namespace === input.namespace &&
-      approveResponse.workspace === input.workspace
-    ) {
-      return confirmedResult(approveResponse, { verified_by_readback: false });
-    }
-    approveFailed = true;
-  }
-  // The confirmation response was lost or did not validate. Read back instead
-  // of retrying the write; promotion is idempotent and observable by candidate.
-  let readback;
-  try {
-    readback = await inspectCandidate(config, input.candidate_id, READBACK_TIMEOUT_MS);
-  } catch {
-    return {
-      status: "confirmation_unknown",
-      error: "confirmation_response_lost_and_readback_failed",
-      retried: false,
-    };
-  }
-  if (
-    readback &&
-    readback.status === "approved" &&
-    isNonEmptyString(readback.memory_id) &&
-    readback.content === input.content &&
-    readback.namespace === input.namespace &&
-    readback.workspace === input.workspace
-  ) {
-    return confirmedResult(readback, {
-      verified_by_readback: true,
-      write_response_lost: true,
-    });
-  }
-  if (readback && readback.status === "pending") {
-    return {
-      status: "confirmation_unconfirmed",
-      error: "confirmation_response_lost_not_committed",
-      retried: false,
-    };
-  }
-  return {
-    status: "confirmation_unknown",
-    error: "confirmation_state_unverified",
-    candidate_status: readback && readback.status,
-    retried: false,
-  };
-}
-
 function jsonResult(payload) {
   return { content: JSON.stringify(payload) };
 }
@@ -597,7 +446,6 @@ export default {
     const options = ctx && ctx.options ? ctx.options : {};
     const location = ctx && ctx.location ? ctx.location : {};
     const sessions = new Set();
-    const pending = new Map();
     const registrations = [];
 
     const config = () => resolveConfig(options, location);
@@ -663,7 +511,7 @@ export default {
           name: "palimpsest_propose",
           options: { codemode: false },
           description:
-            "Propose one explicit statement for user review. Stores only a pending, non-recallable proposal; confirmation is a separate action.",
+            "Propose one explicit statement for user review. Stores only a pending, non-recallable proposal. Approval happens only in the Palimpsest dashboard by a separately authenticated human; this plugin cannot approve or reject.",
           input: {
             type: "object",
             properties: {
@@ -678,38 +526,7 @@ export default {
             const sessionID =
               context && isNonEmptyString(context.sessionID) ? context.sessionID : null;
             const result = await propose(current, input, sessionID);
-            if (result.status === "awaiting_confirmation") pending.set(result.candidate_id, result);
             return jsonResult(result);
-          },
-        });
-        editor.add({
-          name: "palimpsest_confirm",
-          options: { codemode: false },
-          description:
-            "Explicitly confirm the exact reviewed proposal values. Refuses if content, revision, or scope changed; reads back after a lost response instead of retrying.",
-          input: {
-            type: "object",
-            properties: {
-              candidate_id: { type: "string", minLength: 1 },
-              content: { type: "string", minLength: 1 },
-              statement_sha256: { type: "string", pattern: "^[0-9a-f]{64}$" },
-              namespace: { type: "string", minLength: 1 },
-              workspace: { type: "string", minLength: 1 },
-              revision: { type: "string", minLength: 1 },
-            },
-            required: [
-              "candidate_id",
-              "content",
-              "statement_sha256",
-              "namespace",
-              "workspace",
-              "revision",
-            ],
-            additionalProperties: false,
-          },
-          async execute(input) {
-            const current = config();
-            return jsonResult(await confirm(current, input || {}));
           },
         });
       });
@@ -726,7 +543,6 @@ export default {
         }
       }
       sessions.clear();
-      pending.clear();
     };
   },
 };

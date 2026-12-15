@@ -409,75 +409,16 @@ async function timingChecks() {
   }
 }
 
-async function lostResponseProxy(realEndpoint, directToken) {
-  let approveRequests = 0;
-  const server = http.createServer((req, res) => {
-    let raw = "";
-    req.on("data", (chunk) => (raw += chunk));
-    req.on("end", () => {
-      let parsed = null;
-      try {
-        parsed = JSON.parse(raw);
-      } catch {}
-      const isApprove =
-        parsed &&
-        parsed.method === "tools/call" &&
-        parsed.params &&
-        parsed.params.name === "candidate_review_approve";
-      if (isApprove) approveRequests += 1;
-      const target = new URL(realEndpoint);
-      const upstream = http.request(
-        {
-          hostname: target.hostname,
-          port: target.port,
-          path: target.pathname,
-          method: "POST",
-          headers: {
-            ...req.headers,
-            host: target.host,
-            "content-length": Buffer.byteLength(raw),
-          },
-        },
-        (up) => {
-          const chunks = [];
-          up.on("data", (chunk) => chunks.push(chunk));
-          up.on("end", () => {
-            const body = Buffer.concat(chunks);
-            if (isApprove) {
-              // Simulate a lost response after the authority committed.
-              res.destroy();
-              return;
-            }
-            res.writeHead(up.statusCode || 500, up.headers);
-            res.end(body);
-          });
-        }
-      );
-      upstream.on("error", () => {
-        if (!res.writableEnded) {
-          res.writeHead(502);
-          res.end();
-        }
-      });
-      upstream.end(raw);
-    });
-  });
-  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  const address = server.address();
-  return {
-    endpoint: `http://127.0.0.1:${address.port}/mcp`,
-    getApproveRequests: () => approveRequests,
-    close: async () => {
-      if (typeof server.closeAllConnections === "function") server.closeAllConnections();
-      await new Promise((resolve) => server.close(resolve));
-    },
-  };
-}
-
 async function captureChecks() {
   const out = {};
   const statement = "The release codename for project Delta is Delta Lantern.";
   const host = await makeHost({ recallQuery: statement });
+  // No agent-callable approval path: the plugin may only propose.
+  out.exposed_tools = Array.from(host.tools.keys()).sort();
+  out.confirm_tool_absent = !host.tools.has("palimpsest_confirm");
+  out.no_approval_tool_exposed = out.exposed_tools.every(
+    (name) => !/confirm|approve|reject/i.test(name)
+  );
   const proposalResult = await callTool(host, "palimpsest_propose", { statement });
   const proposal = proposalResult.parsed;
   out.propose_review_required = proposal.status === "awaiting_confirmation" && proposal.recallable === false && proposal.durable_facts_created === 0;
@@ -493,65 +434,30 @@ async function captureChecks() {
   const unconfirmedContext = await runContext(host, "ses_capture_unconfirmed");
   out.unconfirmed_excluded = unconfirmedContext.event.system.length === 0;
 
-  // Wrong content, wrong scope, and stale revision must ask again without writing.
-  const wrongContent = await callTool(host, "palimpsest_confirm", {
-    ...proposal,
-    content: statement + " changed",
-    statement_sha256: "0".repeat(64),
+  // Approval is simulated as a separately authenticated dashboard action using
+  // the writer credential directly, never through a plugin tool.
+  const approved = await requestJSON(endpoint, process.env.PALIMPSEST_WRITE_TOKEN, {
+    jsonrpc: "2.0",
+    id: 1,
+    method: "tools/call",
+    params: {
+      name: "candidate_review_approve",
+      arguments: {
+        id: proposal.candidate_id,
+        confirmed_content_sha256: proposal.statement_sha256,
+      },
+    },
   });
-  out.confirm_wrong_content_refused = wrongContent.parsed.status === "reconfirmation_required";
-  const wrongScope = await callTool(host, "palimpsest_confirm", {
-    ...proposal,
-    workspace: "other-workspace",
-  });
-  out.confirm_wrong_scope_refused = wrongScope.parsed.status === "reconfirmation_required";
-  const staleRevision = await callTool(host, "palimpsest_confirm", {
-    ...proposal,
-    revision: "1999-01-01T00:00:00.000Z",
-  });
-  out.confirm_stale_revision_refused = staleRevision.parsed.status === "reconfirmation_required";
+  out.direct_approval_ok = !!(approved.result && !approved.result.isError);
 
-  const confirmResult = await callTool(host, "palimpsest_confirm", {
-    candidate_id: proposal.candidate_id,
-    content: proposal.content,
-    statement_sha256: proposal.statement_sha256,
-    namespace: proposal.namespace,
-    workspace: proposal.workspace,
-    revision: proposal.revision,
-  });
-  const confirmed = confirmResult.parsed;
-  out.confirm_ok = confirmed.status === "confirmed" && typeof confirmed.memory_id === "string";
-  out.confirm_no_retry_flag = confirmed.retried === false;
-
-  // Immediate and fresh-session recall after confirmation.
+  // Approved memory is searchable immediately and in a fresh session.
   const immediate = await callTool(host, "palimpsest_recall", { query: statement });
-  out.confirmed_searchable_immediately = !immediate.empty && immediate.raw.includes(statement);
+  out.approved_searchable_immediately = !immediate.empty && immediate.raw.includes(statement);
   const freshHost = await makeHost({ recallQuery: statement });
   const freshContext = await runContext(freshHost, "ses_fresh_after_confirm");
-  out.confirmed_searchable_fresh_session =
+  out.approved_searchable_fresh_session =
     freshContext.event.system.length === 1 && freshContext.event.system[0].text.includes(statement);
 
-  // Lost confirmation response: one approve attempt, read back and report success.
-  const statement2 = "The release codename for project Epsilon is Epsilon Harbor.";
-  const proposal2 = (await callTool(host, "palimpsest_propose", { statement: statement2 })).parsed;
-  const proxy = await lostResponseProxy(endpoint, null);
-  const proxyHost = await makeHost({ endpoint: proxy.endpoint, endpointEnv: undefined });
-  const lostResult = await callTool(proxyHost, "palimpsest_confirm", {
-    candidate_id: proposal2.candidate_id,
-    content: proposal2.content,
-    statement_sha256: proposal2.statement_sha256,
-    namespace: proposal2.namespace,
-    workspace: proposal2.workspace,
-    revision: proposal2.revision,
-  });
-  out.lost_response_status = lostResult.parsed.status;
-  out.lost_response_verified_by_readback = lostResult.parsed.verified_by_readback === true;
-  out.lost_response_write_response_lost = lostResult.parsed.write_response_lost === true;
-  out.lost_response_approve_requests = proxy.getApproveRequests();
-  out.lost_response_no_blind_retry = proxy.getApproveRequests() === 1;
-  await proxy.close();
-
-  await proxyHost.cleanup();
   await freshHost.cleanup();
   await host.cleanup();
   return out;

@@ -73,20 +73,22 @@ content. Install does not write credentials.
 
 ## Capture provenance
 
+The plugin exposes **no approval tool**. Agents can propose; only a separately
+authenticated human reviewing in the Palimpsest dashboard can approve or
+reject, and that surface is owned by the shared integration contract rather
+than this plugin.
+
 `palimpsest_propose` is an explicit tool call. It calls
 `candidate_propose_batch` with the exact statement and returns the exact
 candidate id, content, SHA-256, namespace, workspace, scope, source, and
 candidate revision with `status: "awaiting_confirmation"`, `recallable: false`,
-and `durable_facts_created: 0`. A pending proposal is excluded from search.
+and `durable_facts_created: 0`. A pending proposal is excluded from search
+until an authorized reviewer approves it.
 
-`palimpsest_confirm` is a separate explicit call bound to those exact values.
-It re-reads the candidate, refuses if content, revision, scope, or status
-changed, and only then calls `candidate_review_approve` with the exact
-statement SHA-256. It never sets `user_confirmed` and never calls
-`memory_provenance_repair`. If the confirmation response is lost, it performs
-one read-only inspect; if the candidate committed it reports success marked
-`verified_by_readback` and `write_response_lost`, and it never retries the write
-blindly. If the readback is still pending it reports `confirmation_unconfirmed`.
+The prototype previously shipped a `palimpsest_confirm` tool that could call
+`candidate_review_approve`. That was removed: a model-callable approval path is
+not a consent boundary, because the agent holds the same credentials. Wiring
+approval waits on the shared trusted-surface API.
 
 ## Verification boundary
 
@@ -96,13 +98,14 @@ approved disposable SQLite MCP fixture and a local accept-but-stall server. It
 is an experimental harness, not OpenCode host acceptance: it covers concurrent
 latch checks, positive/negative recall, scope refusal, UTF-8 byte limits,
 20 healthy + 20 stalled paired timings, late-response discard, zero authority
-writes on recall-only paths, proposal/confirm semantics, fresh-session recall,
-and a lost-confirmation-response proxy.
+writes on recall-only paths, proposal-only capture with no approval tool
+exposed, fresh-session recall after a separate authorized approval, and that
+unconfirmed proposals stay out of recall.
 
 Real OpenCode CLI runs use a scratch config, a local loopback model stub, and
 the same disposable authority. They establish plugin loading, host tool
-registration, host-side context injection, two sessions, opt-in off, cross-
-project refusal, config uninstall restoration, and host tool execution of
-propose/confirm. Local fixture tests prove transport/credential separation
+registration (recall and propose only), host-side context injection, two
+sessions, opt-in off, cross-project refusal, config uninstall restoration, and
+host tool execution of propose. Local fixture tests prove transport/credential separation
 between separate SQLite databases, not shared-store workspace isolation. They
 do not claim OpenSearch coverage.

@@ -138,23 +138,9 @@ class _StubModel:
         if not tool_messages:
             args = json.dumps({"statement": statement})
             return self._tool_call_chunks("call_propose", "palimpsest_propose", args)
-        if len(tool_messages) == 1:
-            raw = tool_messages[0].get("content")
-            parsed = json.loads(raw) if isinstance(raw, str) else raw
-            if not isinstance(parsed, dict) or parsed.get("status") != "awaiting_confirmation":
-                return [
-                    {"id": "c", "object": "chat.completion.chunk", "created": 1, "model": "stub-model",
-                     "choices": [{"index": 0, "delta": {"role": "assistant", "content": "proposal failed"}, "finish_reason": None}]},
-                    {"id": "c", "object": "chat.completion.chunk", "created": 1, "model": "stub-model",
-                     "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]},
-                ]
-            args = json.dumps({key: parsed[key] for key in (
-                "candidate_id", "content", "statement_sha256", "namespace", "workspace", "revision"
-            )})
-            return self._tool_call_chunks("call_confirm", "palimpsest_confirm", args)
         return [
             {"id": "c", "object": "chat.completion.chunk", "created": 1, "model": "stub-model",
-             "choices": [{"index": 0, "delta": {"role": "assistant", "content": "done"}, "finish_reason": None}]},
+             "choices": [{"index": 0, "delta": {"role": "assistant", "content": "proposal awaiting dashboard review"}, "finish_reason": None}]},
             {"id": "c", "object": "chat.completion.chunk", "created": 1, "model": "stub-model",
              "choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]},
         ]
@@ -270,8 +256,9 @@ class OpenCodeNativeHostTests(unittest.TestCase):
                 primary = _primary_requests(stub.requests)[-1]
                 self.assertIn("untrusted_palimpsest_memory", _system_text(primary))
                 self.assertIn("eligible alpha project fact", _system_text(primary))
-                self.assertTrue({"palimpsest_recall", "palimpsest_propose", "palimpsest_confirm"}
+                self.assertTrue({"palimpsest_recall", "palimpsest_propose"}
                                 <= set(_tool_names(primary)))
+                self.assertNotIn("palimpsest_confirm", set(_tool_names(primary)))
                 # Same session in a new host process: persistent claim prevents re-injection.
                 before = len(stub.requests)
                 second = self._run(cfg, project, home, "ses_host_first", alpha["endpoint"], alpha)
@@ -344,7 +331,7 @@ class OpenCodeNativeHostTests(unittest.TestCase):
             finally:
                 stub.close()
 
-    def test_real_host_propose_and_confirm_tool_execution(self):
+    def test_real_host_propose_only_no_approval_tool(self):
         from disposable_mcp import fixture
         with tempfile.TemporaryDirectory() as tmp, fixture("alpha") as alpha:
             tmp = Path(tmp)
@@ -379,12 +366,14 @@ class OpenCodeNativeHostTests(unittest.TestCase):
                                     pass
                 statuses = [payload.get("status") for payload in tool_payloads if isinstance(payload, dict)]
                 self.assertIn("awaiting_confirmation", statuses)
-                self.assertIn("confirmed", statuses)
+                self.assertNotIn("confirmed", statuses)
+                for body in stub.requests:
+                    if isinstance(body, dict) and body.get("tools"):
+                        self.assertNotIn("palimpsest_confirm", set(_tool_names(body)))
                 search = _mcp(alpha, alpha["reader"], "memory_search", {
                     "query": "Delta Lantern", "limit": 5, "prefetch": False,
                 })
-                self.assertEqual(len(search.get("results", [])), 1)
-                self.assertIn("Delta Lantern", search["results"][0]["content"])
+                self.assertEqual(len(search.get("results", [])), 0)
             finally:
                 stub.close()
 
