@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Assemble the Claude Code marketplace plugin from canonical sources.
 
-The plugin is a content-only package: a manifest and one skill. It declares no
+The plugin is a content-only package: a manifest, an icon copied byte for byte from
+`integrations/claude_code/icon.png`, and one skill. It declares no
 MCP server and carries no engine code, credentials or self-update path. Claude
 Code fetches it from a marketplace entry pinned to an exact commit, and the
 host, not this package, decides when a newer pinned entry is installed.
@@ -21,7 +22,9 @@ GENERATED = (
     ".claude-plugin/plugin.json",
     "skills/palimpsest-memory/SKILL.md",
     "README.md",
+    ".claude-plugin/icon.png",
 )
+ICON_SOURCE = "integrations/claude_code/icon.png"
 REPOSITORY = "https://github.com/starhound/palimpsest-memory"
 NAME = "palimpsest"
 
@@ -36,6 +39,17 @@ def project_version(root: Path = ROOT) -> str:
         import tomli as tomllib
     with project.open("rb") as handle:
         return tomllib.load(handle)["project"]["version"]
+
+
+def _icon(root: Path = ROOT) -> bytes:
+    """Bytes of the committed icon source, which must be a real PNG."""
+    source = root / ICON_SOURCE
+    if source.is_symlink() or not source.is_file():
+        raise FileNotFoundError(f"Required source is missing: {source}")
+    data = source.read_bytes()
+    if not data.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise ValueError(f"{ICON_SOURCE} is not a PNG file")
+    return data
 
 
 def _json(data: dict) -> bytes:
@@ -95,7 +109,10 @@ def _readme(version: str) -> bytes:
         "setup command, not implied by the plugin version.\n\n"
         "The plugin cannot replace its own files; versions arrive only through the "
         "marketplace entry pinned to a release commit.\n\n"
-        "Install: `/plugin install palimpsest --marketplace starhound/palimpsest-memory`\n"
+        "Install: not yet available as a one-line command. The marketplace entry\n"
+        "that would serve this plugin has not been published, and no install command\n"
+        "is advertised until a clean-environment install has passed. The tools\n"
+        "themselves are configured by `palimpsest install claude`.\n"
     ).encode("utf-8")
 
 
@@ -106,6 +123,7 @@ def expected_files(root: Path = ROOT) -> dict[str, bytes]:
         ".claude-plugin/plugin.json": _manifest(version),
         "skills/palimpsest-memory/SKILL.md": _skill(),
         "README.md": _readme(version),
+        ".claude-plugin/icon.png": _icon(root),
     }
 
 

@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 IDENTITY = ("Fixture Maintainer", "fixture@example.invalid")
 SHARED = (
     "pyproject.toml",
+    "integrations/claude_code/icon.png",
     "integrations/hermes/authority.py",
     "integrations/hermes/authority_store.py",
     "palimpsest/authority_client.py",

@@ -23,6 +23,7 @@ COPY adapters ./adapters
 COPY contracts ./contracts
 COPY integrations ./integrations
 COPY --from=glab-build /out/glab /usr/local/bin/glab
+COPY --from=glab-build /src/LICENSE /usr/share/doc/glab/copyright
 
 ARG PALIMPSEST_EXTRAS="documents"
 ARG PALIMPSEST_SOURCE_COMMIT="unknown"
