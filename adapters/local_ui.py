@@ -1049,6 +1049,6 @@ def main():
             cognition_store=Store(a.cognition_db.expanduser().resolve(),
                                   os.environ.get('PALIMPSEST_NAMESPACE','cloud-hermes/default'),
                                   os.environ.get('PALIMPSEST_WORKSPACE','global'), initialize=False)
-    with Viewer(a.port,backend,a.code_file,listen=a.listen,cert=a.cert,key=a.key,admin_backend=admin_backend,admin_code_file=a.admin_code_file,projects=projects,oidc=oidc,public_origin=a.public_origin,public_cert=a.public_cert,public_key=a.public_key,public_oidc=public_oidc,oidc_only=a.oidc_only,trusted_proxies=a.trusted_proxy or None,client_ip_header=a.client_ip_header,cognition_store=cognition_store) as server:server.serve_forever()
+    with Viewer(a.port,backend,a.code_file,listen=a.listen,cert=a.cert,key=a.key,admin_backend=admin_backend,admin_code_file=a.admin_code_file,projects=projects,oidc=oidc,public_origin=a.public_origin,public_cert=a.public_cert,public_key=a.public_key,public_oidc=public_oidc,trusted_proxies=a.trusted_proxy or None,client_ip_header=a.client_ip_header,cognition_store=cognition_store) as server:server.serve_forever()
 
 if __name__=='__main__':main()

@@ -244,13 +244,10 @@ class CognitionSurfaces(unittest.TestCase):
 
 
 class HermesCognitionDiscovery(unittest.TestCase):
+    @unittest.skipUnless(os.environ.get('PALIMPSEST_CAPTURE_HERMES_SOURCE'),
+                         'requires the prepared Hermes native fixture, not the context-hook checkout')
     def test_native_discovery_does_not_admit_source_access_from_tool_args(self):
-        try:
-            from integrations.hermes.authority import PalimpsestProvider
-        except ModuleNotFoundError as exc:
-            if exc.name not in ('agent', 'agent.memory_provider'):
-                raise
-            self.skipTest('Hermes MemoryProvider base is unavailable')
+        from integrations.hermes.authority import PalimpsestProvider
         provider = PalimpsestProvider()
         with (patch.dict(os.environ, {'PALIMPSEST_COGNITION': '1'}),
               patch.object(provider, '_authority', side_effect=AssertionError('must not resolve credentials'))):

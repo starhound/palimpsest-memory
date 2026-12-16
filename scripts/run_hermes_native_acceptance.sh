@@ -78,7 +78,8 @@ import unittest
 # inherit this path and loads the plugin solely from its synthetic profile.
 sys.path.insert(0, sys.argv[1])
 for name in ('tests.test_hermes_authority_provider', 'tests.test_hermes_turn_capture_runtime',
-             'tests.test_hermes_managed_browse', 'tests.test_hermes_reasoned_recall'):
+             'tests.test_hermes_managed_browse', 'tests.test_hermes_reasoned_recall',
+             'tests.test_cognition_surfaces.HermesCognitionDiscovery'):
     suite = unittest.defaultTestLoader.loadTestsFromName(name)
     result = unittest.TextTestRunner(verbosity=2).run(suite)
     if not result.wasSuccessful() or result.skipped or not result.testsRun:

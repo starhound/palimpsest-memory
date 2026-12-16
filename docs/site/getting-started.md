@@ -66,8 +66,8 @@ python -m pip install '.[all]'
 `[all]` is the union of all eight extras (documents, ui-sso, mongodb, audit, mcp,
 opensearch-json, code, semantic); `semantic` is the CPU MiniLM runtime (numpy,
 onnxruntime, tokenizers) on platforms that have wheels for it, and never
-downloads model weights: see [cog_token](../cog_token.md) for the confirmed
-download and staged reindex. The managed installer (`install.sh`, `install.ps1`)
+downloads model weights: see the [cognition workspace](cognition.md#dashboard-and-hermes-access)
+for the confirmed download and staged reindex. The managed installer (`install.sh`, `install.ps1`)
 uses it by default in its own dedicated venv, never in a shared one. A plain
 `pip install .` still installs the base package only. To opt out
 explicitly, use `install.sh --minimal` (PowerShell: `-Minimal`), or `pip install
