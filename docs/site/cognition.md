@@ -44,6 +44,33 @@ def release_set(store, credential, ids, directory):
 
 `run(db, source, op, payload, *, confirm=False, session=None)` returns a dict. Start an explicit transaction, check status before committing, and roll back the batch on any unwanted result. A failed call rolls back its own savepoint; it does not commit earlier calls. Only trusted application code chooses the adapter, directory, confirmation and session. Never forward untrusted confirmation, credential, provider, clock, scope, ranking or `records` fields. Low-level `cog_*` modules are implementation libraries, **not** authorization boundaries.
 
+## Bounded read-only selection
+
+An explicit, opt-in selector replaces manual 1–32 ID entry without adding a default index, automatic recall or a second authorization path:
+
+```python
+selection = source.select('release paper', {'max_ids': 8, 'max_bytes': 2048})
+# selection["refs"] -> ordered [{id, revision, reason}] (at most 32, explicit budget)
+# selection["digest"] -> deterministic selection digest over query/budget/scope/filters/refs
+```
+
+`select(query, budget, principal=None)` is read-only and never opens, creates or binds a sidecar. `principal` optionally supplies the bearer token for a Native adapter; an Authority adapter uses its bound read credential. The selector reuses the existing store search candidate path and the exact snapshot authorization and eligibility checks: `CredentialRegistry.authenticate` plus `authorize(read, workspace)`, `_candidate_scope_sql`, `_candidate_policy_stages`, active status, temporal validity, capture consent, stale/conflict gates, support and freshness. It never uses semantic discovery or a cached index.
+
+Budget is a strict object: `max_ids` defaults to 32 (maximum 32); at least one of `max_bytes` (UTF-8 bytes of selected memory content) or `max_chars` (characters) is required. Ordering uses only visible candidate fields (`reason.lexical_match_score`, `reason.support_score`) and a stable `id` tie-break, so adding a hidden unauthorized record does not change returned IDs, order or digest. Each ref's `reason` includes a bounded `code`, rank, rank inputs and visible content sizes. The result also lists the query, applied scope and filters, and a digest reproducible from those fields. No hidden counts, timings or IDs are returned.
+
+For a hook-facing caller pass `hook=True` (CLI `--hook`): the same selection is additionally bounded by an absolute 500 ms deadline with no retry and a 2,048-byte UTF-8 JSON envelope; failures return only `{"status":"unavailable"}`. Hook mode caps both content bytes and the serialized selection to the envelope.
+
+Selection never binds state. Binding remains the explicit `bind` operation with its existing confirmation gate (`confirm=True`/`--confirm`), 1–32 distinct IDs and owner scope digest. A confirmed bind may include `selection` from the same source adapter:
+
+```python
+cog.run(db, source, 'bind', {'ids': [r['id'] for r in selection['refs']],
+                            'selection': selection}, confirm=True)
+```
+
+The selection digest, scope, backend, namespace/workspace and exact revisions are revalidated against a fresh snapshot at the sidecar persistence boundary. A selected record that changed revision, was revoked, expired or became ineligible rejects the whole bind with the existing generic `{"status":"unavailable"}` response (or `PermissionError` for a different selection scope) before any sidecar table is written. The CLI prevalidates a selection-bound bind before creating a fresh sidecar directory; a stale refusal leaves no directory/database artifact. Existing IDs-only bind behavior is unchanged.
+
+`revalidate_selection(source, selection)` classifies a previously selected set without returning refs, counts, digests or per-record comparisons: `{"status":"ok"}`, `{"status":"selection_changed"}` (every record still readable but at least one revision differs) or `{"status":"selection_unavailable"}` (any record is inaccessible/revoked or the selection is invalid). Non-ok outcomes require a new explicit `select` call and confirmation; selection never silently substitutes or re-selects. Pinned working-set operations keep the existing invalidation contract: subset operations rebuild from remaining readable pinned refs, aggregate operations stay invalidated.
+
 ## Operations
 
 - **Bitemporal timeline.** `timeline.put` (**write**) stores a key and source `ref` over half-open `valid_from` / optional `valid_to`. Use timezone-aware ISO timestamps. Omit `expected_revision` initially; pass the last integer write revision for corrections. `timeline.query` takes `valid_at` and optional `known_at`; `timeline.range` takes `valid_from`, `valid_to`, `known_from`, `known_to`. `timeline.retract` (**write**, `key`) closes current knowledge. Historical queries cannot bypass present access.
