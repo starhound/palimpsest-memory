@@ -11,7 +11,8 @@ SQLite; legacy startup does not create its grants table.
 
 **From 0.19.0:** use the [side-by-side upgrade and rollback procedure](docs/site/updating.md).
 The old updater rejects changed optional requirements. The bootstrap pin below
-is still a preview, not a 0.20.0 installation source.
+selects versioned source, not a published wheel. Verify the release gates before
+promoting the installers.
 
 ## Release checks
 
@@ -256,8 +257,13 @@ The tool refuses release candidates, tags the canonical GitHub repository (`star
 
 Both bootstraps pin one source `revision` and SHA-256 `digest`. Keep the site
 copy `docs/site/install.sh` byte-identical to `get.sh`. This integration uses
-preview source `6a907af540b22aa5fa297e5ac78a2c9245e12aaa`, not a release.
-Do not promote the preview until the gates below pass. The previous
+the merged `main` source `7dbec4b57056df4579cb3381a210b377cfdb2113` (PR #36,
+version metadata 0.20.0). This pin does not establish release status.
+The digest covers the `codeload` tarball
+(gzip-compressed tar, single `palimpsest-memory-<revision>/` top directory),
+not any release asset. Do not promote the preview until the gates below
+pass. The superseded preview-branch pin was
+`6a907af540b22aa5fa297e5ac78a2c9245e12aaa`; the older
 pin `f1d24f62503c12cde576289832e7903a936ad6c4` predates the install-profile
 contract: its `install.sh` installs only `[mcp,code,audit]`, its `all` extra is
 incomplete and it has no `minimal` extra. A profile guard after digest verification
