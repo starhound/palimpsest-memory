@@ -1,14 +1,19 @@
 # Tagged release gates
 
-## 0.19.0 changes
+## 0.20.0 changes
 
-### RC.3: opt-in cognition
+Managed installations default to the full dependency set, with an explicit
+minimal option. Direct wheel installs still default to the base package.
+Installing the CPU runtime does not download model weights or enable sharing.
+Scoped [cognition](docs/site/cognition.md) requires confirmation of the working
+set, separate from approving proposed memories. Protected review is opt-in on
+SQLite; legacy startup does not create its grants table.
 
-`palimpsest-cognition` adds a private POSIX working set for 1–32 authorized sources. It supports bitemporal queries, episodic consolidation, pattern separation, procedural outcomes, counterfactuals, adaptive routing, reversible feedback, predictive prefetch and optional contextual token MaxSim. See [setup](docs/site/cognition.md) and [operations](docs/site/cognition-operations.md). No existing profile is enrolled, and the CLI does not modify source memories.
+**From 0.19.0:** use the [side-by-side upgrade and rollback procedure](docs/site/updating.md).
+The old updater rejects changed optional requirements. The bootstrap pin below
+is still a preview, not a 0.20.0 installation source.
 
-Semantic discovery is experimental and disabled by default. On a reused synthetic evaluation, rejection retained 99/150 positives and returned evidence on 4/50 negatives. This missed the adoption criteria. The optional MiniLM encoder is not trained as a ColBERT model. No model weights or evaluation traces are included in the package. Keep the existing retrieval defaults. To roll back, stop using the optional CLI and explicitly erase private working sets before uninstalling; downgrading alone does not remove derived data.
-
-Includes the 0.18.0 setup CLI, recoverable launcher and client update proposals. Adds indexed managed reads, one shared fallback scan, bounded paraphrase and temporal recall, two-hop evidence, freshness hints, read-only maintenance, opt-in layers and upgrade monitoring. No schema migration, automatic sharing or automatic deletion. See [upgrade order](docs/site/updating.md) and [quality thresholds](docs/memory-quality.md). Tagging a candidate does not publish binaries.
+## Release checks
 
 GitHub Actions runs the full release gate only for version tags. The tag-only workflow is `.github/workflows/release-gates.yml`. Separate pull-request workflows run the suite on Python 3.14, deterministic evaluation, the static release contract and the advanced-base admission gate; they can also be dispatched manually and never deploy a service or replace release image validation:
 
@@ -57,18 +62,18 @@ config/image validation, whitespace checks, and static release-contract checks.
 
 ## Release assets
 
-If `v0.19.0` is published, look for these four files in
+If `v0.20.0` is published, look for these four files in
 [GitHub Releases](https://github.com/starhound/palimpsest-memory/releases):
 
 | File | Purpose |
 | --- | --- |
-| `palimpsest_memory-0.19.0-py3-none-any.whl` | Python wheel |
-| `palimpsest_memory-0.19.0.tar.gz` | Python source distribution |
+| `palimpsest_memory-0.20.0-py3-none-any.whl` | Python wheel |
+| `palimpsest_memory-0.20.0.tar.gz` | Python source distribution |
 | `palimpsest-memory-linux-amd64.tar.gz` | Offline Docker image for Linux `amd64` |
 | `SHA256SUMS` | SHA-256 checksums for the other three files |
 
 GHCR is intended to serve the same staged Linux `amd64` image as
-`ghcr.io/starhound/palimpsest-memory:0.19.0`, without a rebuild. This release
+`ghcr.io/starhound/palimpsest-memory:0.20.0`, without a rebuild. This release
 does not publish Palimpsest to PyPI. A tag, a draft release, or a private
 Actions artifact is not a public release. If the assets are not available,
 use the [source quickstart](README.md#quickstart) from an accessible checkout.
@@ -86,22 +91,22 @@ sha256sum --check --strict SHA256SUMS
 ```sh
 python3 -m venv .venv
 . .venv/bin/activate
-python -m pip install ./palimpsest_memory-0.19.0-py3-none-any.whl
+python -m pip install ./palimpsest_memory-0.20.0-py3-none-any.whl
 DEMO_DIR="$(mktemp -d "${TMPDIR:-/tmp}/palimpsest-demo.XXXXXX")"
 palimpsest-cli --db "$DEMO_DIR/memory.sqlite3" health
 ```
 
-To install the sdist instead, use `python -m pip install ./palimpsest_memory-0.19.0.tar.gz`
+To install the sdist instead, use `python -m pip install ./palimpsest_memory-0.20.0.tar.gz`
 in a fresh virtual environment after checking the same manifest. Pip may
 fetch Python dependencies or build tools; this is not a PyPI install of
 Palimpsest itself. With either package installed, skip the source install in
 the [local walkthrough](docs/site/getting-started.md#route-a-new-local-engine) and continue at the `DEMO_DIR` command.
-That SQLite walkthrough needs no extras; install the relevant extras for MCP,
-additional code grammars, or audit signing.
+That SQLite walkthrough needs no extras. For the full dependency set in a
+dedicated environment use `python -m pip install './palimpsest_memory-0.20.0-py3-none-any.whl[all]'`.
 
 ### Update an existing installation
 
-With the wheel-installed virtual environment active, check the published stable
+For compatible updates only (not 0.19.0 → 0.20.0), check the published stable
 release, or apply the update explicitly:
 
 ```sh
@@ -138,8 +143,8 @@ moving a Docker or systemd deployment to a new version.
 After the image is public, use the versioned registry tag:
 
 ```sh
-docker pull --platform linux/amd64 ghcr.io/starhound/palimpsest-memory:0.19.0 &&
-  IMAGE=ghcr.io/starhound/palimpsest-memory:0.19.0
+docker pull --platform linux/amd64 ghcr.io/starhound/palimpsest-memory:0.20.0 &&
+  IMAGE=ghcr.io/starhound/palimpsest-memory:0.20.0
 ```
 
 For an offline machine, download and verify the four files as above before
@@ -149,7 +154,7 @@ Do not proceed to the smoke test if the pull or load failed.
 ```sh
 sha256sum --check --strict SHA256SUMS &&
   docker image load --input ./palimpsest-memory-linux-amd64.tar.gz &&
-  IMAGE=palimpsest-memory:0.19.0
+  IMAGE=palimpsest-memory:0.20.0
 ```
 
 With either image, run a disposable SQLite health check without opening a port
@@ -170,14 +175,17 @@ vector projections are not additional authorities.
 
 ## Promote a verified release
 
-1. While the target repository is private, tag the exact `main` candidate
-   with an unused `v0.19.0-rc.N` tag (replace `N` with a positive integer).
+1. This repository is already public. Leave its visibility unchanged. Before
+   pushing a candidate tag, review the exact source, history, packaging inputs
+   and expected Actions output for disclosure risks. Treat tags, logs and
+   artifacts as public; stop if any finding is unresolved. Tag the exact `main` candidate
+   with an unused `v0.20.0-rc.N` tag (replace `N` with a positive integer).
    Dispatch `local-ui.yml` on `main` and verify it and `Tagged release gates`
    passed for that same commit. Record both run IDs and confirm the tagged
    run's staged artifact exists and has not expired. The upload is retained
    for 14 days.
 2. Dispatch `publish-release.yml` (shown as **Promote a verified release**) on
-   `main` with `version=0.19.0` (no `v`), `release_run_id` set to that successful
+   `main` with `version=0.20.0` (no `v`), `release_run_id` set to that successful
    tagged run ID, `browser_run_id` set to the successful Local UI dispatch run
    ID, and `publish=false`. The rehearsal checks both runs' identities
    and all staged files without pushing an image or creating a release. If the
@@ -201,10 +209,13 @@ vector projections are not additional authorities.
    through the authenticated Actions approvals API; they no longer read the
    anonymous environment settings endpoints, which are IP-quota-limited and
    fail with HTTP 403 on shared runners.
-4. After explicit publication approval and a [disclosure review](docs/public-release-checklist.md)
-   of the repository and its Actions history, make the same clean repository
-   public, and create `v0.19.0` at the already-verified `main` commit. Verify
-   the tag resolves to that exact SHA. Never move a stable tag.
+4. Complete the [disclosure review](docs/public-release-checklist.md) of the
+   repository, Actions history, logs and staged release artifacts, including
+   the image layers. Resolve all findings and obtain explicit publication
+   approval. Verify the repository is still public and `main` still points to
+   the rehearsed SHA. Stop on any mismatch. Create `v0.20.0` at that commit
+   and verify the tag resolves to that exact SHA. Never move a stable tag.
+   This step does not replace the separate `public-release` reviewer gate.
 5. Dispatch the same workflow on `main` using the same version and both run
    IDs, explicitly setting `publish=true`, then have a required reviewer approve
    the job. It loads the staged image and pushes it to GHCR without rebuilding.
@@ -260,8 +271,12 @@ extra. Bash also requires that the delegated `install.sh` records
   PowerShell records `legacy-subset`, never `full`; the legacy `install.sh` records no profile.
 - A profile-aware archive receives its arguments and environment unchanged.
 
-For a production pin all of the following must hold. Update the scripts and exact
-pin assertions together in one reviewed commit:
+First land the versioned source on `main`. Use its actual merged SHA, not the
+preview branch or a predicted merge SHA. In a second reviewed commit change all
+three bootstrap copies and exact pin assertions together. Verify that only the
+pin and related tests/docs differ from the pinned source. Freeze the resulting
+`main` tip for the RC, Local UI and rehearsal gates, not the earlier source SHA.
+For a production pin all of the following must hold:
 
 1. The new revision is reachable from `origin/main` and contains the profile-aware
    `install.sh` and `pyproject.toml` (`minimal` extra, complete `all`).

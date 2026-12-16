@@ -42,8 +42,8 @@ Configure these values in the intended profile’s secret scope, not in chat or 
 | Variable | Meaning |
 | --- | --- |
 | `PALIMPSEST_AUTHORITY_ENDPOINT` | `http://<loopback>:<port>/mcp` — loopback HTTP only |
-| `PALIMPSEST_AUTHORITY_NAMESPACE` | Authority namespace, e.g. `hermes-vm/default` |
-| `PALIMPSEST_AUTHORITY_WORKSPACE` | Authority workspace, e.g. `vm-local` |
+| `PALIMPSEST_AUTHORITY_NAMESPACE` | Authority namespace, e.g. `example-team/default` |
+| `PALIMPSEST_AUTHORITY_WORKSPACE` | Authority workspace, e.g. `example-project` |
 | `PALIMPSEST_READ_TOKEN` | Scoped read credential |
 | `PALIMPSEST_WRITE_TOKEN` | Scoped write credential (optional) |
 

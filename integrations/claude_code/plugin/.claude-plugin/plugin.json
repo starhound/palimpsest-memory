@@ -1,6 +1,6 @@
 {
   "name": "palimpsest",
-  "version": "0.19.0",
+  "version": "0.20.0",
   "description": "Usage guidance for the Palimpsest memory tools that `palimpsest install claude` configures. Declares no server.",
   "author": {
     "name": "Wesley Reid"

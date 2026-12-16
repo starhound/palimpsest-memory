@@ -1,5 +1,36 @@
 # Update an installation
 
+## Upgrading from 0.19.0 to 0.20.0
+
+Use a **new sibling environment**. The installed 0.19.0 updater rejects even
+optional dependency changes. Do not force an in-place replacement.
+
+1. Drain writers. Make and verify a consistent off-host backup of the database,
+   configuration, credentials and client receipts. Keep the old environment and
+   launch paths. Record scoped IDs, correction history and capture consent.
+2. After publication, check the wheel against the immutable release digest and
+   `SHA256SUMS`. From the download directory, use a new path:
+
+    ```sh
+    python3 -m venv cli-next
+    cli-next/bin/python -m pip install './palimpsest_memory-0.20.0-py3-none-any.whl[all]'
+    cli-next/bin/python -m pip check
+    ```
+
+    For an explicit minimal install substitute `[minimal]`. Direct pip does not
+    record a managed profile. Keep existing opt-outs; do not enable capture,
+    download models or grant review access as part of the upgrade.
+3. Test the replacement on a restored copy first. Compare health, scoped recall,
+   `correction_history` and `capture-consent-inspect`. Start in legacy mode;
+   protected SQLite review is a separate opt-in that creates a grants table.
+   Switch the authority path only after checks pass, then refresh clients and
+   verify a new session. Do not run two writers.
+4. On interruption, stop the replacement. Check integrity and compare the
+   recorded state before returning to the old path. If schema compatibility is
+   uncertain, test the old version on the verified pre-upgrade copy. Preserve
+   and reconcile any newer writes before restoring. Retry in a clean sibling
+   and repeat the checks; never assume a killed pip process rolled back.
+
 ## Upgrading from 0.18.0 to 0.19.0
 
 Keep a verified off-node backup, previous service directory, plugin receipt and configuration. No index migration is required. Upgrade the authority before reinstalling the native provider. Check `memory_health`, then `memory_browse` with both managed sources. Drain and restart long-lived hosts; verify native selection and [measure recall](evaluation.md). If checks fail, restore the previous provider and service paths, restart and verify access. Do not overwrite newer data. Sharing and maintenance are opt-in.
@@ -29,8 +60,8 @@ palimpsest update
   release without writing to the update cache or changing the installation.
 - `--stage-only` downloads and verifies the newer wheel without installing it.
 - With no flag, the updater replaces the published wheel in the active
-  virtual environment. It refuses custom builds and dependency changes rather
-  than modifying them in place. It does not restart a service, update an agent
+  virtual environment. The 0.20 updater refuses custom builds and changed base
+  requirements. It does not install new extras, restart a service, update an agent
   plugin, change settings or migrate data.
 
 The updater checks the wheel against the public release's asset digest and
