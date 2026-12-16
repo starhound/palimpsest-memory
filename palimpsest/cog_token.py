@@ -30,6 +30,7 @@ import json
 import math
 import os
 import re
+import stat
 import struct
 import sys
 import time
@@ -242,14 +243,16 @@ class OnnxMiniLMEncoder(Encoder):
 
     def __init__(self, model_dir: str | None = None):
         _ensure_deps_path()
-        model_dir = model_dir or os.environ.get("COG_TOKEN_MODEL_DIR")
-        if not model_dir:
-            raise EncoderUnavailable("COG_TOKEN_MODEL_DIR is not set")
+        model_dir = (
+            model_dir or os.environ.get("COG_TOKEN_MODEL_DIR") or default_model_dir()
+        )
         model_path = os.path.join(model_dir, "model.onnx")
         tok_path = os.path.join(model_dir, "tokenizer.json")
         for p in (model_path, tok_path):
             if not os.path.isfile(p):
-                raise EncoderUnavailable(f"missing model file: {os.path.basename(p)}")
+                raise EncoderUnavailable(
+                    f"model not installed: missing {os.path.basename(p)}"
+                )
         try:
             import numpy  # noqa: F401
             import onnxruntime
@@ -1633,6 +1636,555 @@ def dispatch(db, scope, op, payload) -> dict:
     return out
 
 
+# --------------------------------------------------------------------------
+# Managed MiniLM runtime, pinned model location and safe index activation
+# --------------------------------------------------------------------------
+#
+# Installing Palimpsest never downloads weights: the ``semantic`` extra (part of
+# ``all``) only supplies numpy, onnxruntime and tokenizers.  The weights are
+# fetched by :func:`install_model` after a human confirms, into a private
+# per-user directory, and are only ever used after both files match the pinned
+# SHA-256 values.  :func:`stage_reindex` then rebuilds the index of the
+# explicitly bound, still authorized sources into a separate staging database
+# and swaps it in atomically, so a failure at any point leaves the prior index
+# untouched.  None of this needs an environment variable; ``COG_TOKEN_MODEL_DIR``
+# and ``COG_TOKEN_DEPS`` remain optional operator overrides.
+
+MINILM_MODEL_BYTES = 90405214  # size of the pinned onnx/model.onnx
+MINILM_TOKENIZER_BYTES = 466247  # size of the pinned tokenizer.json
+MINILM_FILES = (
+    ("model.onnx", "onnx/model.onnx", MINILM_MODEL_SHA256, MINILM_MODEL_BYTES),
+    ("tokenizer.json", "tokenizer.json", MINILM_TOKENIZER_SHA256, MINILM_TOKENIZER_BYTES),
+)
+MODEL_FREE_MARGIN = 64 * 1024 * 1024  # bytes that must remain free after a download
+REINDEX_DOC_BYTES = 128 * (384 + 4 + 64)  # conservative bytes per indexed document
+REINDEX_FREE_MARGIN = 16 * 1024 * 1024
+RUNTIME_PACKAGES = ("numpy", "onnxruntime", "tokenizers")
+_TABLES = (TABLE_DOC, TABLE_VEC, TABLE_TERM, TABLE_SEM, TABLE_SEMMETA)
+
+
+def data_root() -> str:
+    """Per-user Palimpsest data directory (same root as the default database)."""
+    return os.path.join(os.path.expanduser("~"), ".local", "share", "palimpsest")
+
+
+def default_model_dir(root: str | None = None) -> str:
+    """Pinned per-user model location: ``<data>/models/<encoder>/<revision[:12]>``."""
+    return os.path.join(
+        root or data_root(), "models", OnnxMiniLMEncoder.name, MINILM_REVISION[:12]
+    )
+
+
+def _private_dir(path: str) -> None:
+    """Create ``path`` (and missing parents) private to the user and check it."""
+    old = os.umask(0o077)
+    try:
+        os.makedirs(path, mode=0o700, exist_ok=True)
+    finally:
+        os.umask(old)
+    info = os.lstat(path)
+    if not stat.S_ISDIR(info.st_mode) or (
+        hasattr(os, "geteuid") and info.st_uid != os.geteuid()
+    ):
+        raise OSError("model location must be a directory owned by the current user")
+    if stat.S_IMODE(info.st_mode) & 0o022:
+        raise OSError("model location must not be group or world writable")
+
+
+def _platform_supported() -> bool:
+    import platform
+
+    machine = platform.machine()
+    if machine not in ("x86_64", "AMD64", "aarch64", "arm64", "ARM64"):
+        return False
+    return sys.platform != "darwin" or machine == "arm64"
+
+
+def runtime_state() -> dict:
+    """State of the CPU runtime packages, without importing or loading them."""
+    import importlib.metadata
+    import importlib.util
+
+    _ensure_deps_path()
+    packages, missing = {}, []
+    for name in RUNTIME_PACKAGES:
+        try:
+            found = importlib.util.find_spec(name) is not None
+        except (ImportError, ValueError):
+            found = False
+        version = None
+        if found:
+            try:
+                version = importlib.metadata.version(name)
+            except importlib.metadata.PackageNotFoundError:
+                pass
+        packages[name] = version if found else None
+        if not found:
+            missing.append(name)
+    if not _platform_supported():
+        state = "unsupported_platform"
+    else:
+        state = "missing_dependencies" if missing else "ready"
+    return {
+        "state": state,
+        "packages": packages,
+        "missing": missing,
+        "provider": "CPUExecutionProvider",
+    }
+
+
+def model_state(model_dir: str | None = None) -> dict:
+    """Verify the pinned files; never loads them and never creates anything."""
+    path = model_dir or os.environ.get("COG_TOKEN_MODEL_DIR") or default_model_dir()
+    files, missing, bad = {}, 0, False
+    for name, _remote, sha, size in MINILM_FILES:
+        target = os.path.join(path, name)
+        try:
+            info = os.lstat(target)
+        except OSError:
+            files[name] = "missing"
+            missing += 1
+            continue
+        if not stat.S_ISREG(info.st_mode):
+            files[name], bad = "unsafe", True
+        elif info.st_size != size:
+            files[name], bad = "corrupt", True
+        else:
+            try:
+                ok = _sha256_file(target) == sha
+            except OSError:
+                ok = False
+            files[name] = "verified" if ok else "corrupt"
+            bad = bad or not ok
+    if missing == len(MINILM_FILES):
+        state = "absent"
+    elif bad:
+        state = "corrupt"
+    elif missing:
+        state = "incomplete"
+    else:
+        state = "verified"
+    return {
+        "state": state,
+        "path": path,
+        "files": files,
+        "repo": MINILM_REPO,
+        "revision": MINILM_REVISION,
+        "encoder": OnnxMiniLMEncoder.name,
+    }
+
+
+def _fp_prefix() -> str:
+    return (
+        f"{OnnxMiniLMEncoder.name}|rev={MINILM_REVISION[:12]}"
+        f"|model={MINILM_MODEL_SHA256[:16]}|tok={MINILM_TOKENIZER_SHA256[:16]}|"
+    )
+
+
+def index_state(db, scope) -> dict:
+    """Which model fingerprints the stored index of ``scope`` was built with."""
+    scope = _check_scope(scope)
+    has = db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (TABLE_DOC,)
+    ).fetchone()
+    rows = (
+        db.execute(
+            f"SELECT fingerprint, COUNT(*) FROM {TABLE_DOC}"
+            " WHERE namespace=? AND workspace=? AND principal=? GROUP BY fingerprint",
+            scope,
+        ).fetchall()
+        if has
+        else []
+    )
+    pinned = [r for r in rows if r[0].startswith(_fp_prefix())]
+    if not rows:
+        state = "empty"
+    elif len(rows) > 1:
+        state = "mixed"
+    elif pinned:
+        state = "current"
+    else:
+        state = "needs_rebuild"
+    return {
+        "state": state,
+        "documents": sum(r[1] for r in rows),
+        "fingerprints": [{"fingerprint": r[0], "documents": r[1]} for r in rows],
+    }
+
+
+def report(db=None, scope=None, model_dir: str | None = None) -> dict:
+    """Runtime, model and index states in one JSON-able dict (read-only)."""
+    out = {
+        "runtime": runtime_state(),
+        "model": model_state(model_dir),
+        "encoder_active": OnnxMiniLMEncoder.name in _ENCODERS,
+    }
+    if db is not None and scope is not None:
+        out["index"] = index_state(db, scope)
+    return out
+
+
+def _https_fetch(url: str, dest: str, max_bytes: int) -> None:
+    """Default downloader: https to huggingface.co only, size-capped data bytes."""
+    import urllib.parse
+    import urllib.request
+
+    parts = urllib.parse.urlsplit(url)
+    if parts.scheme != "https" or parts.hostname != "huggingface.co":
+        raise OSError("refusing a non-pinned download location")
+    with urllib.request.urlopen(url, timeout=60) as response, open(dest, "wb") as out:  # noqa: S310
+        total = 0
+        while True:
+            chunk = response.read(1 << 20)
+            if not chunk:
+                return
+            total += len(chunk)
+            if total > max_bytes:
+                raise OSError("download exceeds the pinned size")
+            out.write(chunk)
+
+
+def _fail(error: str, message: str, **extra) -> dict:
+    return {"ok": False, "error": error, "message": message, **extra}
+
+
+def install_model(
+    model_dir: str | None = None, *, confirmed: bool = False, fetch=None, disk_usage=None
+) -> dict:
+    """Fetch and verify the pinned weights into the private model directory.
+
+    Downloads nothing unless ``confirmed is True``.  Files are staged in a
+    sibling directory, checked against the pinned size and SHA-256, and moved
+    into place only when both verify; any failure removes the staging area and
+    leaves an existing directory untouched.  ``fetch(url, dest, max_bytes)`` and
+    ``disk_usage(path)`` are injectable for tests.
+    """
+    import shutil
+    import tempfile
+
+    target = model_dir or default_model_dir()
+    state = model_state(target)
+    needed = sum(f[3] for f in MINILM_FILES)
+    plan = {
+        "files": [{"name": n, "bytes": s, "sha256": h} for n, _r, h, s in MINILM_FILES],
+        "repo": MINILM_REPO,
+        "revision": MINILM_REVISION,
+        "destination": target,
+        "download_bytes": needed,
+    }
+    if state["state"] == "verified":
+        return {"ok": True, "downloaded": False, "model": state}
+    if confirmed is not True:
+        return _fail(
+            "confirmation_required",
+            "a human must confirm the model download",
+            plan=plan,
+            model=state,
+        )
+    parent = os.path.dirname(os.path.abspath(target))
+    stage = None
+    try:
+        _private_dir(parent)
+        free = (disk_usage or shutil.disk_usage)(parent).free
+        if free < needed + MODEL_FREE_MARGIN:
+            return _fail(
+                "insufficient_space",
+                "not enough free disk space for the model",
+                free_bytes=free,
+                required_bytes=needed + MODEL_FREE_MARGIN,
+                plan=plan,
+            )
+        stage = tempfile.mkdtemp(prefix=".staging-", dir=parent)
+        os.chmod(stage, 0o700)
+        get = fetch or _https_fetch
+        base = f"https://huggingface.co/{MINILM_REPO}/resolve/{MINILM_REVISION}/"
+        for name, remote, sha, size in MINILM_FILES:
+            dest = os.path.join(stage, name)
+            get(base + remote, dest, size)
+            if os.lstat(dest).st_size != size or _sha256_file(dest) != sha:
+                return _fail(
+                    "verification_failed", f"{name} does not match the pinned value"
+                )
+            os.chmod(dest, 0o600)
+        aside = None
+        if os.path.lexists(target):
+            aside = tempfile.mkdtemp(prefix=".old-", dir=parent)
+            os.rmdir(aside)
+            os.replace(target, aside)
+        try:
+            os.replace(stage, target)
+        except OSError:
+            if aside:
+                os.replace(aside, target)
+            raise
+        stage = None
+        if aside:
+            shutil.rmtree(aside, ignore_errors=True)
+        return {"ok": True, "downloaded": True, "model": model_state(target)}
+    except (OSError, ValueError) as exc:
+        return _fail("download_failed", f"model install failed: {type(exc).__name__}")
+    finally:
+        if stage:
+            shutil.rmtree(stage, ignore_errors=True)
+
+
+def activate_encoder(model_dir: str | None = None) -> dict:
+    """Verify the weights and make ``onnx-minilm-l6-v2`` usable in this process.
+
+    Fails closed (and forgets any cached instance) when the runtime is missing
+    or the files do not verify; it never falls back to another encoder.
+    """
+    name = OnnxMiniLMEncoder.name
+    try:
+        enc = OnnxMiniLMEncoder(model_dir)
+    except EncoderUnavailable as exc:
+        _ENCODERS.pop(name, None)
+        return _fail(
+            "encoder_unavailable",
+            str(exc),
+            runtime=runtime_state(),
+            model=model_state(model_dir),
+        )
+    _ENCODERS[name] = enc
+    return {"ok": True, "encoder": name, "fingerprint": _full_fp(enc), "dim": enc.dim}
+
+
+def _stage_rows(sdb, scope: tuple) -> dict:
+    return {
+        t: sdb.execute(
+            f"SELECT * FROM {t} WHERE namespace=? AND workspace=? AND principal=?", scope
+        ).fetchall()
+        for t in _TABLES
+    }
+
+
+def _db_dir(db) -> str | None:
+    for _seq, name, path in db.execute("PRAGMA database_list"):
+        if name == "main" and path:
+            return os.path.dirname(os.path.abspath(path))
+    return None
+
+
+def _signature(records: list) -> list:
+    return sorted((r["id"], r["revision"], _content_sha(r["content"])) for r in records)
+
+
+def _authorized(snapshot, ids: list, scope: tuple) -> list:
+    got_scope, records = snapshot(list(ids))
+    if tuple(got_scope) != scope:
+        raise CogTokenError("scope_mismatch", "source snapshot belongs to a different scope")
+    bound = set(ids)
+    return [r for r in records if r["id"] in bound]
+
+
+def stage_reindex(
+    db,
+    scope,
+    *,
+    bound_ids,
+    snapshot,
+    confirmed: bool = False,
+    model_dir: str | None = None,
+    fetch=None,
+    disk_usage=None,
+    semantic: bool | None = None,
+) -> dict:
+    """Rebuild the index of explicitly bound, still authorized sources with real MiniLM.
+
+    ``snapshot(ids) -> (scope, [{"id", "revision", "content"}, ...])`` is the
+    caller's authorization oracle and returns only records that are still
+    authorized (the Hermes bridge passes ``lambda ids: source.snapshot(ids,
+    partial=True)``).  Nothing is downloaded or rebuilt unless ``confirmed is
+    True`` (the human accepted the model download and the rebuild); otherwise
+    the call returns the plan and the current states.  The new index is built in
+    a separate private staging database; the live one changes only in one
+    savepoint that consults ``snapshot`` again before and after the write.  Any
+    change, revocation, corruption, low disk or error rolls back and keeps the
+    prior index.  The swap replaces every row of ``scope``, so one fingerprint
+    only.  Commits only when the caller has no open transaction.
+    """
+    import shutil
+    import sqlite3
+    import tempfile
+
+    scope = _check_scope(scope)
+    ids = list(bound_ids) if isinstance(bound_ids, (list, tuple)) else None
+    if (
+        not ids
+        or len(ids) > MAX_RECORDS_PER_CALL
+        or len(set(ids)) != len(ids)
+        or not all(isinstance(i, str) and 0 < len(i) <= MAX_ID_CHARS for i in ids)
+    ):
+        return _fail("invalid_argument", "bound_ids must be a bounded list of distinct ids")
+    before = report(db, scope, model_dir)
+    if confirmed is not True:
+        return _fail(
+            "confirmation_required",
+            "confirm the model download and the index rebuild to proceed",
+            plan={
+                "download_model": before["model"]["state"] != "verified",
+                "rebuild_bound_sources": len(ids),
+                "replaces_documents": before["index"]["documents"],
+            },
+            before=before,
+        )
+    if before["runtime"]["state"] != "ready":
+        return _fail("runtime_unavailable", "the CPU runtime is not installed", before=before)
+    if before["model"]["state"] != "verified":
+        got = install_model(model_dir, confirmed=True, fetch=fetch, disk_usage=disk_usage)
+        if not got["ok"]:
+            return {**got, "before": before}
+    activated = activate_encoder(model_dir)
+    if not activated["ok"]:
+        return {**activated, "before": before}
+    enc = _ENCODERS[OnnxMiniLMEncoder.name]
+    fp = _full_fp(enc)
+
+    workdir = None
+    try:
+        records = _authorized(snapshot, ids, scope)
+        if not records:
+            return _fail(
+                "no_authorized_sources", "no bound source is still authorized", before=before
+            )
+        ensure_schema(db)
+        if semantic is None:
+            semantic = (
+                db.execute(
+                    f"SELECT 1 FROM {TABLE_SEMMETA} WHERE namespace=? AND workspace=?"
+                    " AND principal=?",
+                    scope,
+                ).fetchone()
+                is not None
+            )
+        need = 2 * len(records) * REINDEX_DOC_BYTES + REINDEX_FREE_MARGIN
+        home = _db_dir(db) or tempfile.gettempdir()
+        free = (disk_usage or shutil.disk_usage)(home).free
+        if free < need:
+            return _fail(
+                "insufficient_space",
+                "not enough free disk space to stage the index",
+                free_bytes=free,
+                required_bytes=need,
+                before=before,
+            )
+        workdir = tempfile.mkdtemp(prefix=".cog-token-stage-", dir=home)
+        os.chmod(workdir, 0o700)
+        sdb = sqlite3.connect(os.path.join(workdir, "stage.sqlite3"))
+        try:
+            staged = dispatch(
+                sdb,
+                scope,
+                "index",
+                {
+                    "records": records,
+                    "encoder": OnnxMiniLMEncoder.name,
+                    "semantic": bool(semantic),
+                    "max_docs": min(HARD_MAX_DOCS, max(len(records), 1)),
+                },
+            )
+            if not staged["ok"]:
+                return _fail(
+                    "stage_failed",
+                    staged.get("message", "staging failed"),
+                    stage_error=staged.get("error"),
+                    before=before,
+                )
+            if not staged["indexed"] or staged["evicted_count"]:
+                return _fail(
+                    "stage_failed", "staging did not index the authorized sources", before=before
+                )
+            fps = {r[0] for r in sdb.execute(f"SELECT DISTINCT fingerprint FROM {TABLE_DOC}")}
+            if fps != {fp}:
+                return _fail(
+                    "fingerprint_mixed", "staged index is not a single fingerprint", before=before
+                )
+            rows = _stage_rows(sdb, scope)
+        finally:
+            sdb.close()
+        expect = {(r["id"], r["revision"]) for r in records}
+        if not {(r[3], r[4]) for r in rows[TABLE_DOC]} <= expect:
+            return _fail(
+                "stage_failed", "staged documents differ from the authorized set", before=before
+            )
+
+        db.execute("SAVEPOINT cog_token_swap")
+        try:
+
+            def unchanged(when: str) -> None:
+                if _signature(_authorized(snapshot, ids, scope)) != _signature(records):
+                    raise CogTokenError(
+                        "source_changed",
+                        f"a bound source was revoked or changed ({when}); prior index kept",
+                    )
+
+            unchanged("before the swap")
+            for t in _TABLES:
+                db.execute(
+                    f"DELETE FROM {t} WHERE namespace=? AND workspace=? AND principal=?",
+                    scope,
+                )
+            for t, data in rows.items():
+                if data:
+                    marks = ",".join("?" * len(data[0]))
+                    db.executemany(f"INSERT INTO {t} VALUES ({marks})", data)
+            unchanged("during the swap")
+            live = index_state(db, scope)
+            if (
+                live["state"] != "current"
+                or [f["fingerprint"] for f in live["fingerprints"]] != [fp]
+                or live["documents"] != len(rows[TABLE_DOC])
+            ):
+                raise CogTokenError(
+                    "swap_verification_failed", "swapped index failed verification"
+                )
+            db.execute("RELEASE cog_token_swap")
+        except BaseException:
+            db.execute("ROLLBACK TO cog_token_swap")
+            db.execute("RELEASE cog_token_swap")
+            raise
+        return {
+            "ok": True,
+            "swapped": True,
+            "fingerprint": fp,
+            "documents": len(rows[TABLE_DOC]),
+            "rejected_count": staged["rejected_count"],
+            "before": before,
+            "after": report(db, scope, model_dir),
+        }
+    except CogTokenError as exc:
+        return _fail(exc.code, exc.message, rolled_back=True, before=before)
+    except Exception as exc:  # a failing snapshot or disk also fails closed
+        return _fail(
+            "reindex_failed", f"{type(exc).__name__}: prior index kept", rolled_back=True,
+            before=before,
+        )
+    finally:
+        if workdir:
+            shutil.rmtree(workdir, ignore_errors=True)
+
+
+HERMES_HELPERS = {
+    "report": report,
+    "install_model": install_model,
+    "activate_encoder": activate_encoder,
+    "stage_reindex": stage_reindex,
+}
+
+
+def helper_signatures() -> dict:
+    """JSON-able name -> signature/summary map for the Hermes bridge."""
+    import inspect
+
+    return {
+        name: {
+            "signature": f"{name}{inspect.signature(fn, eval_str=True)}",
+            "summary": (fn.__doc__ or "").strip().splitlines()[0],
+        }
+        for name, fn in HERMES_HELPERS.items()
+    }
+
+
 __all__: list = [
     "CogTokenError",
     "Encoder",
@@ -1640,10 +2192,19 @@ __all__: list = [
     "HashContextEncoder",
     "OnnxMiniLMEncoder",
     "TokenEncoding",
+    "activate_encoder",
     "bounded_search",
+    "default_model_dir",
     "dispatch",
     "ensure_schema",
     "get_encoder",
+    "helper_signatures",
+    "index_state",
+    "install_model",
     "maxsim",
+    "model_state",
     "register_encoder",
+    "report",
+    "runtime_state",
+    "stage_reindex",
 ]

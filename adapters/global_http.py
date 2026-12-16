@@ -156,6 +156,8 @@ class APIHandler(BaseHTTPRequestHandler):
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(raw)))
+        if self.path == "/v1/cognition":
+            self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(raw)
 
@@ -222,7 +224,7 @@ class APIHandler(BaseHTTPRequestHandler):
             raise BodyAdmissionError()
         if length > self.server.max_body_bytes:
             raise BodyTooLarge()
-        if self.path in ("/v1/graph-activity", "/v1/collection-activity") and length > 16384:
+        if self.path in ("/v1/graph-activity", "/v1/collection-activity", "/v1/cognition") and length > 16384:
             raise BodyTooLarge()
         deadline = time.monotonic() + self.server.body_timeout
         previous_timeout = self.connection.gettimeout()
@@ -252,7 +254,7 @@ class APIHandler(BaseHTTPRequestHandler):
         from adapters.source_auth_transport import SECRET_PATHS, handle_api_secret
         if self.path in SECRET_PATHS:
             return handle_api_secret(self)
-        if self.path not in ("/v1/dispatch", "/v1/graph-activity", "/v1/collection-activity"):
+        if self.path not in ("/v1/dispatch", "/v1/graph-activity", "/v1/collection-activity", "/v1/cognition"):
             self._json(404, {"error": {"code": "not_found", "message": "not found"}})
             return
         if not self._authorized():
@@ -273,6 +275,11 @@ class APIHandler(BaseHTTPRequestHandler):
                                              "message": "activity endpoints are unavailable in read-only mode"}})
                 return
             body = self._read_json_body()
+            if self.path == "/v1/cognition":
+                from adapters.cognition_http import authority_request
+
+                with self.server.dispatch_slot("health"):
+                    return self._json(200, {"result": authority_request(self, body)})
             response_metadata = self.headers.get(_SEARCH_SCOPE_METADATA_HEADER)
             if response_metadata is not None and self.path != "/v1/dispatch":
                 raise ContractError(
@@ -421,7 +428,7 @@ class APIHandler(BaseHTTPRequestHandler):
                 error = {"code": "invalid_request", "message": str(exc)}
             else:
                 error = {"code": "internal_error", "message": "internal server error"}
-            if (self.service.writes_enabled() and not request_observation_attempted
+            if (self.path != "/v1/cognition" and self.service.writes_enabled() and not request_observation_attempted
                     and not isinstance(exc, (DispatchOverloaded, BodyAdmissionError))):
                 request_observation_attempted = True
                 try:
@@ -487,6 +494,9 @@ def serve(
     from palimpsest.graph_activity import GraphActivitySubscriptions
 
     srv.graph_activity = GraphActivitySubscriptions(service)
+    from palimpsest.cognition_bridge import Bridge, default_sidecar
+
+    srv.cognition = Bridge(default_sidecar(store))
     return srv
 
 

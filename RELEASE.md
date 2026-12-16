@@ -240,3 +240,32 @@ Publishing a release does not update any Hermes or Claude Code client. After the
 ```
 
 The tool refuses release candidates, tags the canonical GitHub repository (`starhound/palimpsest-memory`, fixed; there is no remote option) does not confirm as a published, stable, immutable release whose tag ref, peeled through annotated tags, equals the local commit (a bare `git ls-remote` ref is not accepted; `--local-candidate` is a rehearsal that skips this, marks the output `production: false` with a "not for publication" banner, never writes a marketplace file and cannot be passed to `status`), any output path that exists and is not an empty directory (nothing in it is ever deleted or reused), tags not reachable from `origin/main`, a tag whose `pyproject.toml` version differs, a generated plugin that differs from its sources, a marketplace file it did not write, a downgrade, and a version that would move to another commit. It writes a Hermes catalog entry and a commit-pinned Claude Code marketplace file; it opens no pull request and publishes nothing. Submitting the Hermes entry to `NousResearch/hermes-agent` and merging the marketplace file here are separate human-reviewed gates. `publish_client_updates.py status --proposal <dir>` reports how far each has progressed; neither state means a user has the update. See [Hermes](integrations/hermes/README.md#catalog-updates) and [Claude Code](integrations/claude_code/README.md#marketplace-plugin-updates).
+
+## Bootstrap pin refresh gate (`get.sh`, `docs/site/install.ps1`)
+
+Both bootstraps pin one source `revision` and SHA-256 `digest`. The currently
+reviewed pin `f1d24f62503c12cde576289832e7903a936ad6c4` predates the install-profile
+contract: its `install.sh` installs only `[mcp,code,audit]`, its `all` extra is
+incomplete and it has no `minimal` extra. Until the pin is refreshed, a profile guard
+(after the digest check, before anything is installed) treats the archive as legacy
+unless its `pyproject.toml` defines the `minimal` extra **and** its `install.sh` records
+`palimpsest-install-profile`:
+
+- `--minimal`, `-Minimal` or `PALIMPSEST_INSTALL_PROFILE=minimal` is refused, never dropped.
+- The default (full) is refused unless `PALIMPSEST_ACCEPT_LEGACY_SUBSET=1` (bash) or
+  `-AcceptLegacySubset` (PowerShell). The accepted install is announced as not full;
+  PowerShell records `legacy-subset`, never `full`; the legacy `install.sh` records no profile.
+- A profile-aware archive receives its arguments and environment unchanged.
+
+Refresh the pin only when all of the following hold, then edit `revision` and `digest`
+in `get.sh` and `install.ps1` together in one reviewed commit:
+
+1. The new revision is reachable from `origin/main` and contains the profile-aware
+   `install.sh` and `pyproject.toml` (`minimal` extra, complete `all`).
+2. `digest` is the SHA-256 of the exact `codeload.github.com/.../tar.gz/<revision>` bytes,
+   computed from a fresh download and cross-checked by a second reviewer.
+3. `python -m unittest tests.test_bootstrap_profile_guard tests.test_windows_installer tests.test_full_install`
+   passes, and a real run against the new archive shows the profile-aware branch
+   (default records `full`, `--minimal`/`-Minimal` records `minimal`).
+4. Real Windows PowerShell runs `-Minimal` and the default once (`RUN_WINDOWS_INSTALL=1`);
+   offline tests only cover the archive probe and, when PowerShell is installed, the legacy refusals.

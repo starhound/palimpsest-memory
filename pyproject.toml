@@ -13,10 +13,15 @@ mongodb = ["pymongo>=4.6,<5"]
 audit = ["cryptography>=41"]
 mcp = ["mcp>=1.12,<2"]
 opensearch-json = ["starlette>=0.49.1,<2", "anyio>=4,<5", "httpx>=0.28,<1"]
+semantic = ["numpy>=1.26,<3; platform_machine in 'x86_64 AMD64 aarch64 arm64 ARM64' and (sys_platform != 'darwin' or platform_machine == 'arm64')", "onnxruntime>=1.20,<2; platform_machine in 'x86_64 AMD64 aarch64 arm64 ARM64' and (sys_platform != 'darwin' or platform_machine == 'arm64')", "tokenizers>=0.21,<1; platform_machine in 'x86_64 AMD64 aarch64 arm64 ARM64' and (sys_platform != 'darwin' or platform_machine == 'arm64')"]
 code = ["tree-sitter>=0.25,<0.27", "tree-sitter-javascript>=0.23,<0.26", "tree-sitter-typescript>=0.23,<0.24", "tree-sitter-go>=0.23,<0.26", "tree-sitter-rust>=0.23,<0.25", "tree-sitter-java>=0.23,<0.24"]
+# `semantic` is the CPU MiniLM runtime (numpy, onnxruntime, tokenizers) on platforms with prebuilt wheels; weights are never
+# part of an install (see palimpsest/cog_token.py). `minimal` is the explicit empty opt-out. `all` is the union of every other extra;
+# scripts/build_release_python.py enforces that against the built wheel/sdist metadata.
+minimal = []
 # The former optional upstream-engine extras were retired in 0.6.0: every
 # capability is native (see docs/native-engine.md).
-all = ["pypdf>=6.21.4,<7", "PyJWT[crypto]>=2.10,<3", "mcp>=1.12,<2", "tree-sitter>=0.25,<0.27", "tree-sitter-javascript>=0.23,<0.26", "tree-sitter-typescript>=0.23,<0.24", "tree-sitter-go>=0.23,<0.26", "tree-sitter-rust>=0.23,<0.25", "tree-sitter-java>=0.23,<0.24", "cryptography>=41"]
+all = ["pypdf>=6.21.4,<7", "PyJWT[crypto]>=2.10,<3", "pymongo>=4.6,<5", "cryptography>=41", "mcp>=1.12,<2", "starlette>=0.49.1,<2", "anyio>=4,<5", "httpx>=0.28,<1", "tree-sitter>=0.25,<0.27", "tree-sitter-javascript>=0.23,<0.26", "tree-sitter-typescript>=0.23,<0.24", "tree-sitter-go>=0.23,<0.26", "tree-sitter-rust>=0.23,<0.25", "tree-sitter-java>=0.23,<0.24", "numpy>=1.26,<3; platform_machine in 'x86_64 AMD64 aarch64 arm64 ARM64' and (sys_platform != 'darwin' or platform_machine == 'arm64')", "onnxruntime>=1.20,<2; platform_machine in 'x86_64 AMD64 aarch64 arm64 ARM64' and (sys_platform != 'darwin' or platform_machine == 'arm64')", "tokenizers>=0.21,<1; platform_machine in 'x86_64 AMD64 aarch64 arm64 ARM64' and (sys_platform != 'darwin' or platform_machine == 'arm64')"]
 
 [project.scripts]
 palimpsest = "palimpsest.installer:main"
@@ -50,4 +55,4 @@ integrations = ["README.md"]
 "integrations.claude_code" = ["README.md"]
 "integrations.codex" = ["README.md"]
 "integrations.openclaw" = ["README.md", "index.js", "lib/*.js", "openclaw.plugin.json", "package.json"]
-adapters = ["mcp_presentation.json", "local_ui.html", "local_ui.js", "local_ui_assets/*.js", "local_ui_assets/*.css", "local_ui_assets/*.txt", "local_ui_assets/map/*.svg", "local_ui_assets/providers/*.svg", "local_ui_assets/providers/*.png", "local_ui_assets/fonts/*.woff2", "local_ui_assets/fonts/*.txt"]
+adapters = ["protected_review_ui/index.html", "protected_review_ui/app.js", "protected_review_ui/style.css", "mcp_presentation.json", "local_ui.html", "cognition_ui.html", "local_ui.js", "local_ui_assets/*.js", "local_ui_assets/*.css", "local_ui_assets/*.txt", "local_ui_assets/map/*.svg", "local_ui_assets/providers/*.svg", "local_ui_assets/providers/*.png", "local_ui_assets/fonts/*.woff2", "local_ui_assets/fonts/*.txt"]

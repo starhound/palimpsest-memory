@@ -128,3 +128,47 @@ def _project(value, shape):
 
 def public_result(operation, result):
     return _project(result, _PUBLIC[operation])
+
+
+# Host responses intentionally omit raw procedure contexts, attempt and
+# branch IDs, token matches, administrative evidence and hidden diagnostics.
+_HOST_OBSERVATION = _fields('kind outcome', refs=[_REF])
+_HOST = {
+    'timeline.query': _fields(facts=[_FACT]),
+    'timeline.range': _fields(facts=[_FACT]),
+    'episodes.recall': _fields(units=[_fields(
+        'level state started_at ended_at summary summary_truncated', citations=[_REF],
+    )]),
+    'episodes.separate': _fields(pairs=[_fields('relation similarity merge_safe', a=_REF, b=_REF)]),
+    'practice.get_procedure': _fields('status code', procedure=_fields(
+        refs=[_REF], steps=[_fields('text')], alternatives=[_fields(steps=[_fields('text')])],
+    )),
+    'practice.get_outcome': _fields('status code', observation=_HOST_OBSERVATION),
+    'practice.assess': _fields('status code preconditions_met assessment_basis', branches=[_fields(
+        'kind retry_warning_count', observations=[_HOST_OBSERVATION],
+        score=_fields('support successes failures success_rate failure_rate'),
+    )]),
+    'retrieve': _fields('query_class timed_out', **_ITEMS, routes=[None],
+                        weights=_fields(_CHANNELS), evidence=dict.fromkeys(_CHANNELS.split(), [_REF])),
+    'prefetch': _ITEMS,
+    'token.search': _fields('abstained', results=[_fields('score', ref=_REF)]),
+}
+
+
+def bridge_result(operation, value, expected):
+    """Whitelist the projection and withhold any result with an unpinned ref."""
+    result = _project(value, _HOST[operation])
+
+    def verify(node):
+        if isinstance(node, dict):
+            if 'id' in node or 'revision' in node and 'key' not in node:
+                if {k: node.get(k) for k in ('id', 'revision')} not in expected:
+                    raise ValueError('unbound evidence')
+            for child in node.values():
+                verify(child)
+        elif isinstance(node, list):
+            for child in node:
+                verify(child)
+
+    verify(result)
+    return result

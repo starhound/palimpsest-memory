@@ -137,6 +137,45 @@ replaced by re-indexing.
   `register_encoder(name, instance_or_factory)`. Raise `EncoderUnavailable` from
   a factory when deps are missing.
 
+### Managed runtime, pinned model location and safe activation (0.20)
+
+The managed installer's dedicated venv (`palimpsest-memory[all]`) now includes
+the `semantic` extra: `numpy`, `onnxruntime` (CPU provider) and `tokenizers`, on
+platforms that publish wheels (Linux/Windows x86_64 and arm64, macOS arm64). It
+is absent from `--minimal` and from a plain `pip install`. **No weights are
+downloaded at install time and no environment variable is needed.**
+
+The pinned files live in a private (0700) per-user directory,
+`~/.local/share/palimpsest/models/onnx-minilm-l6-v2/1110a243fdf4/`. They are
+fetched only after a human confirms, from the pinned HuggingFace revision, are
+checked for size and SHA-256 before the directory is moved into place, and
+are re-verified when the encoder loads. `COG_TOKEN_MODEL_DIR`/`COG_TOKEN_DEPS`
+remain optional operator overrides. There is no hash-encoder fallback: without a
+verified model, `onnx-minilm-l6-v2` operations return `encoder_unavailable`.
+
+Helpers for the Hermes bridge (`cog_token.helper_signatures()` returns these
+signatures as JSON):
+
+| Helper | Purpose |
+| --- | --- |
+| `report(db=None, scope=None, model_dir=None)` | Read-only states. `runtime.state`: `ready`, `missing_dependencies`, `unsupported_platform`. `model.state`: `absent`, `incomplete`, `corrupt`, `verified`. `index.state`: `empty`, `needs_rebuild` (other fingerprint), `mixed`, `current`. |
+| `install_model(model_dir=None, *, confirmed=False, fetch=None, disk_usage=None)` | Download + verify. Does nothing unless `confirmed is True`; checks free space first; failure leaves any existing directory unchanged. |
+| `activate_encoder(model_dir=None)` | Verify and enable the encoder in this process; fails closed. |
+| `stage_reindex(db, scope, *, bound_ids, snapshot, confirmed=False, model_dir=None, fetch=None, disk_usage=None, semantic=None)` | Confirmed download + rebuild of the explicitly bound ids that `snapshot(ids)` still authorizes. |
+
+`stage_reindex` builds the new index in a private staging database, then swaps it
+in one SAVEPOINT that asks `snapshot` again before and after the write. Any
+revocation or change, corrupt or unverifiable weights, low disk space, encoder or
+snapshot error rolls everything back, so the prior working index is unchanged and
+the swap never leaves rows of two fingerprints. Without `confirmed=True` it
+returns the plan (`confirmation_required`) and changes nothing. It commits only
+when the caller has no open transaction.
+
+Tests: `python -m unittest tests.test_cog_token_runtime -v`. The real-model cases
+reuse a verified local fixture (`COG_TOKEN_FIXTURE_MODEL`, `COG_TOKEN_FIXTURE_DEPS`;
+default `~/.local/share/palimpsest-cogtoken/`) and download nothing; they skip when
+it is absent unless `COG_TOKEN_REQUIRE_REAL=1`.
+
 ### Setting up the real model (isolated, outside the repo)
 
 ```bash

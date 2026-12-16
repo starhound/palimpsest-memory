@@ -1,0 +1,499 @@
+import json
+import os
+from pathlib import Path
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from palimpsest import cognition as c
+from palimpsest.security import AuthenticationError, CredentialRegistry
+from palimpsest.store import Store
+
+
+class SelectorIntegration(unittest.TestCase):
+    def setUp(self):
+        from palimpsest import cog_episodes
+
+        fixed = cog_episodes._as_of({"as_of": "2026-03-10T00:00:00Z"})
+        clock = patch.object(cog_episodes, "_as_of", return_value=fixed)
+        clock.start()
+        self.addCleanup(clock.stop)
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.store = Store(self.root / "store.db", "demo", "desk")
+        self.ids = [
+            self.remember(f"Paper label release version {i}.")
+            for i in (1, 2)
+        ]
+        self.registry = CredentialRegistry(self.store)
+        self.actor = self.registry.provision("one", "test", "desk")
+        self.source = c.Native(self.store, self.actor["token"])
+
+    def remember(self, content, *, visibility="global", owner_agent=None,
+                 owner_deployment=None, category="general", t_valid=None):
+        row = self.store.remember(
+            content,
+            "user",
+            category=category,
+            t_valid=t_valid,
+            visibility=visibility,
+            owner_agent=owner_agent,
+            owner_deployment=owner_deployment,
+        )
+        self.store.provenance_repair(row["id"], source_ref="tests/test_cognition_selector.py")
+        return row["id"]
+
+    def select(self, query="paper", budget=None, **kwargs):
+        return self.source.select(
+            query, budget or {"max_ids": 32, "max_bytes": 4096}, **kwargs
+        )
+
+    def open_sidecar(self, name="sidecar"):
+        db = c.sidecar(self.root / name)
+        self.addCleanup(db.close)
+        db.execute("BEGIN IMMEDIATE")
+        return db
+
+    def call(self, db, op, **args):
+        return c.run(db, self.source, op, args, confirm=True, session="one")
+
+    def test_read_only_selection_does_not_create_sidecar_state(self):
+        db = self.open_sidecar()
+        before = (self.root / "sidecar" / "cognition.db").read_bytes()
+        result = self.select()
+        self.assertEqual(result["version"], "cognition-selection-v1")
+        self.assertEqual(result["query"], "paper")
+        self.assertFalse(result["filters"]["semantic"])
+        self.assertEqual(
+            [item["id"] for item in result["refs"]], sorted(self.ids)
+        )
+        self.assertEqual([item["reason"]["rank"] for item in result["refs"]], [1, 2])
+        self.assertNotIn("count", json.dumps(result))
+        self.assertNotIn("timing", json.dumps(result))
+        self.assertEqual(db.execute(
+            "SELECT name FROM sqlite_master WHERE name GLOB 'cog_*'"
+        ).fetchall(), [])
+        self.assertEqual(
+            (self.root / "sidecar" / "cognition.db").read_bytes(), before
+        )
+        fresh = self.root / "not-opened"
+        self.assertFalse(fresh.exists())
+        self.select()
+        self.assertFalse(fresh.exists())
+
+    def test_zero_candidates_and_hidden_record_invariance(self):
+        visible = self.select("paper")
+        hidden = self.remember(
+            "Paper label release hidden.",
+            visibility="private",
+            owner_agent="two",
+            owner_deployment="test",
+        )
+        unchanged = self.select("paper")
+        self.assertEqual(unchanged, visible)
+        self.assertNotIn(hidden, json.dumps(unchanged))
+        foreign = self.remember("Other foreignzone record.", visibility="global")
+        with self.store.transaction() as db:
+            db.execute(
+                "UPDATE memories SET workspace='foreign' WHERE id=?", (foreign,)
+            )
+        self.assertEqual(self.select("foreignzone")["refs"], [])
+        self.assertEqual(self.select("zzzz-unmatched")["refs"], [])
+        self.assertEqual(self.select("the and of")["refs"], [])
+        empty = self.select("the and of")
+        self.assertEqual(empty["digest"], self.select("the and of")["digest"])
+
+    def test_ineligible_categories_temporal_stale_conflict_are_excluded(self):
+        eligible = self.remember("Cedar eligible record.")
+        future = self.remember(
+            "Cedar future record.", t_valid="2099-01-01T00:00:00Z"
+        )
+        expired = self.remember("Cedar expired record.")
+        stale = self.remember("Cedar stale record.")
+        conflict = self.remember("Cedar conflict record.")
+        secret = self.remember("Cedar secret record.", category="secret")
+        private = self.remember(
+            "Cedar private record.",
+            visibility="private",
+            owner_agent="two",
+            owner_deployment="test",
+        )
+        with self.store.transaction() as db:
+            db.execute(
+                "UPDATE memories SET t_invalid='2000-01-01T00:00:00Z' WHERE id=?",
+                (expired,),
+            )
+            db.execute(
+                "UPDATE memories SET stale_status='unverifiable' WHERE id=?",
+                (stale,),
+            )
+            db.execute(
+                "UPDATE memories SET conflict_status='unresolved' WHERE id=?",
+                (conflict,),
+            )
+        result = self.select("Cedar cedar", {"max_ids": 32, "max_bytes": 8192})
+        selected = [item["id"] for item in result["refs"]]
+        self.assertIn(eligible, selected)
+        for hidden in (future, expired, stale, conflict, secret, private):
+            self.assertNotIn(hidden, selected)
+            self.assertNotIn(hidden, json.dumps(result))
+        # A revoked member is dropped from a fresh explicit selection.
+        self.store.forget(eligible)
+        after = self.select("Cedar", {"max_ids": 32, "max_bytes": 8192})
+        self.assertNotIn(eligible, [item["id"] for item in after["refs"]])
+        # A revoked caller credential is denied before any candidate is read.
+        admin = self.registry.provision("root", "test", "desk", "admin")
+        self.registry.revoke(
+            self.actor["credential_id"],
+            actor=self.registry.authenticate(admin["token"]),
+        )
+        with self.assertRaises(AuthenticationError):
+            self.select("Cedar")
+
+    def test_deterministic_order_and_stable_tie_break(self):
+        first = self.select("paper")
+        second = self.select("paper")
+        self.assertEqual(first["digest"], second["digest"])
+        self.assertEqual(
+            [item["id"] for item in first["refs"]],
+            [item["id"] for item in second["refs"]],
+        )
+        self.assertEqual(
+            [item["id"] for item in first["refs"]],
+            sorted([item["id"] for item in first["refs"]]),
+        )
+        self.assertEqual(
+            first["refs"][0]["reason"]["lexical_match_score"],
+            first["refs"][1]["reason"]["lexical_match_score"],
+        )
+        self.assertEqual(
+            first["refs"][0]["reason"]["support_score"],
+            first["refs"][1]["reason"]["support_score"],
+        )
+
+    def test_explicit_confirmation_and_bind_compatibility(self):
+        selection = self.select()
+        db = self.open_sidecar()
+        with self.assertRaises(PermissionError):
+            c.run(
+                db,
+                self.source,
+                "bind",
+                {"ids": self.ids, "selection": selection},
+            )
+        self.assertEqual(db.execute(
+            "SELECT name FROM sqlite_master WHERE name GLOB 'cog_*'"
+        ).fetchall(), [])
+        bound = self.call(db, "bind", ids=self.ids, selection=selection)
+        self.assertEqual(
+            [ref["id"] for ref in bound["refs"]], self.ids
+        )
+        self.assertEqual(
+            {ref["id"]: ref["revision"] for ref in bound["refs"]},
+            {item["id"]: item["revision"] for item in selection["refs"]},
+        )
+        # Legacy ids-only bind remains unchanged in a fresh sidecar.
+        old_db = self.open_sidecar("legacy")
+        legacy = self.call(old_db, "bind", ids=self.ids[:1])
+        self.assertEqual([ref["id"] for ref in legacy["refs"]], self.ids[:1])
+
+    def test_selection_bound_bind_rejects_stale_revision_without_artifact(self):
+        selection = self.select("paper")
+        with self.store.transaction() as db:
+            db.execute(
+                "UPDATE memories SET content=? WHERE id=?",
+                ("Paper label release changed.", self.ids[0]),
+            )
+            db.execute(
+                "UPDATE memory_fts SET content=? WHERE rowid=(SELECT rowid FROM memories WHERE id=?)",
+                ("Paper label release changed.", self.ids[0]),
+            )
+        db = self.open_sidecar("stale")
+        before = (self.root / "stale" / "cognition.db").read_bytes()
+        before_files = sorted(p.name for p in (self.root / "stale").iterdir())
+        self.assertEqual(
+            c.run(
+                db,
+                self.source,
+                "bind",
+                {"ids": [self.ids[0]], "selection": selection},
+                confirm=True,
+            ),
+            {"status": "unavailable"},
+        )
+        self.assertEqual(db.execute(
+            "SELECT name FROM sqlite_master WHERE name GLOB 'cog_*'"
+        ).fetchall(), [])
+        self.assertEqual((self.root / "stale" / "cognition.db").read_bytes(), before)
+        self.assertEqual(
+            sorted(p.name for p in (self.root / "stale").iterdir()), before_files
+        )
+        # A fresh target is validated before sidecar creation.
+        fresh = self.root / "fresh-after-stale"
+        with self.assertRaises(c._Unavailable):
+            c.validate_bind_selection(self.source, [self.ids[0]], selection)
+        self.assertFalse(fresh.exists())
+        # The explicit refresh is a distinct selection and permits a new bind.
+        refreshed = self.select("paper")
+        self.assertNotEqual(refreshed["digest"], selection["digest"])
+        refreshed_item = next(
+            item for item in refreshed["refs"] if item["id"] == self.ids[0]
+        )
+        old_item = next(
+            item for item in selection["refs"] if item["id"] == self.ids[0]
+        )
+        self.assertNotEqual(
+            refreshed_item["revision"], old_item["revision"]
+        )
+        valid_db = self.open_sidecar("fresh-after-refresh")
+        bound = self.call(
+            valid_db, "bind", ids=[self.ids[0]], selection=refreshed
+        )
+        self.assertEqual(bound["refs"][0]["id"], self.ids[0])
+
+    def test_end_to_end_revoke_invalidates_without_substitution(self):
+        selection = self.select("paper")
+        db = self.open_sidecar()
+        bound = self.call(db, "bind", ids=self.ids, selection=selection)
+        a, b = bound["refs"]
+        self.call(
+            db,
+            "timeline.put",
+            key="release",
+            ref=a,
+            valid_from="2025-01-01T00:00:00Z",
+        )
+        self.call(
+            db,
+            "episodes.event_append",
+            events=[
+                dict(
+                    episode_key="one",
+                    project_key="p1",
+                    occurred_at="2025-01-01T00:00:00Z",
+                    ref=a,
+                ),
+                dict(
+                    episode_key="two",
+                    project_key="p2",
+                    occurred_at="2025-02-01T00:00:00Z",
+                    ref=b,
+                ),
+            ],
+        )
+        self.call(db, "episodes.rebuild")
+        self.assertEqual(
+            [item["id"] for item in self.call(db, "retrieve", query="paper")["refs"]],
+            self.ids,
+        )
+        self.store.forget(self.ids[0])
+        self.assertEqual(
+            self.call(db, "retrieve", query="paper"),
+            {"status": "unavailable"},
+        )
+        # Pinned refs remain the original exact set; nothing was substituted.
+        stored = json.loads(
+            db.execute("SELECT refs FROM cog_binding").fetchone()[0]
+        )
+        self.assertEqual(stored, bound["refs"])
+        # Subset recall rebuilds from the remaining readable member, not a reselect.
+        units = self.call(db, "episodes.recall")["units"]
+        self.assertTrue(units)
+        blob = json.dumps(units)
+        self.assertNotIn(self.ids[0], blob)
+        self.assertIn(self.ids[1], blob)
+        # Re-selection is a separate explicit read and returns only live members.
+        fresh = self.select("paper")
+        self.assertEqual([item["id"] for item in fresh["refs"]], self.ids[1:])
+        self.assertNotEqual(fresh["digest"], selection["digest"])
+
+    def test_budget_caps_ids_bytes_and_chars(self):
+        for index in range(4):
+            self.remember(f"Paper extra record number {index} " + "x" * (index * 8) + ".")
+        result = self.select("paper", {"max_ids": 3, "max_bytes": 100000})
+        self.assertLessEqual(len(result["refs"]), 3)
+        self.assertEqual(len(result["refs"]), 3)
+        total = sum(item["reason"]["content_bytes"] for item in result["refs"])
+        self.assertLessEqual(total, 100000)
+        tight = self.select("paper", {"max_ids": 32, "max_bytes": 45})
+        self.assertLessEqual(
+            sum(item["reason"]["content_bytes"] for item in tight["refs"]), 45
+        )
+        self.assertTrue(tight["refs"])
+        chars = self.select("paper", {"max_ids": 32, "max_chars": 45})
+        self.assertLessEqual(
+            sum(item["reason"]["content_chars"] for item in chars["refs"]), 45
+        )
+        with self.assertRaises(ValueError):
+            self.select("paper", {"max_ids": 33, "max_bytes": 100})
+        with self.assertRaises(ValueError):
+            self.select("paper", {"max_ids": 2})
+        with self.assertRaises(ValueError):
+            self.select("paper", {"max_ids": 2, "max_bytes": 0})
+        with self.assertRaises(ValueError):
+            self.select("paper", {"max_bytes": 100, "unexpected": True})
+        # Oversized top-ranked memory is skipped rather than truncated.
+        self.remember("Paper " + "y" * 500 + ".")
+        skip = self.select("paper", {"max_ids": 1, "max_bytes": 60})
+        self.assertEqual(len(skip["refs"]), 1)
+        self.assertLessEqual(skip["refs"][0]["reason"]["content_bytes"], 60)
+
+    def test_hook_envelope_deadline_and_no_retry(self):
+        result = self.select(
+            "paper", {"max_ids": 32, "max_bytes": 100000}, hook=True
+        )
+        encoded = json.dumps(
+            result, sort_keys=True, separators=(",", ":"), allow_nan=False
+        ).encode("utf-8")
+        self.assertLessEqual(len(encoded), c.HOOK_ENVELOPE_BYTES)
+        self.assertEqual(c.HOOK_DEADLINE_MS, 500)
+        self.assertLessEqual(
+            sum(item["reason"]["content_bytes"] for item in result["refs"]),
+            c.HOOK_ENVELOPE_BYTES,
+        )
+        self.assertEqual(result["budget"]["max_bytes"], c.HOOK_ENVELOPE_BYTES)
+        self.assertEqual(
+            result["digest"], c._digest(c._selection_core(result))
+        )
+        real_search = type(self.source._store).search
+        calls = []
+        def interrupted(store, *args, **kwargs):
+            calls.append(1)
+            raise sqlite3.OperationalError("interrupted")
+        with patch.object(type(self.source._store), "search", interrupted):
+            self.assertEqual(
+                self.source.select("paper", {"max_bytes": 100}, hook=True),
+                {"status": "unavailable"},
+            )
+        self.assertEqual(len(calls), 1)
+        self.assertIs(type(self.source._store).search, real_search)
+
+    def test_revalidate_selection_status_and_mixed_set(self):
+        selection = self.select("paper")
+        self.assertEqual(
+            c.revalidate_selection(self.source, selection), {"status": "ok"}
+        )
+        with self.store.transaction() as db:
+            db.execute(
+                "UPDATE memories SET content=? WHERE id=?",
+                ("Paper label release changed.", self.ids[1]),
+            )
+            db.execute(
+                "UPDATE memory_fts SET content=? WHERE rowid=(SELECT rowid FROM memories WHERE id=?)",
+                ("Paper label release changed.", self.ids[1]),
+            )
+        changed = c.revalidate_selection(self.source, selection)
+        self.assertEqual(changed, {"status": "selection_changed"})
+        self.assertNotIn(self.ids[0], json.dumps(changed))
+        self.assertNotIn(selection["digest"], json.dumps(changed))
+        # Mixed changed + revoked is unavailable for the entire set, with no
+        # refs, count, digest or per-record classification in the response.
+        self.store.forget(self.ids[0])
+        mixed = c.revalidate_selection(self.source, selection)
+        self.assertEqual(mixed, {"status": "selection_unavailable"})
+        blob = json.dumps(mixed)
+        for value in (self.ids[0], self.ids[1], selection["digest"], "count", "changed"):
+            self.assertNotIn(value, blob)
+        self.assertEqual(
+            c.revalidate_selection(self.source, {"version": "bad"}),
+            {"status": "selection_unavailable"},
+        )
+
+    def test_protected_scope_filter_never_reports_hidden_counts(self):
+        visible = self.remember("Cedar visible record.")
+        with self.store.transaction() as db:
+            db.execute(
+                "UPDATE memories SET visibility='private',owner_agent='one',owner_deployment='test' WHERE id=?",
+                (visible,),
+            )
+        hidden = self.remember(
+            "Cedar protected record.",
+            visibility="private",
+            owner_agent="two",
+            owner_deployment="test",
+        )
+        result = self.select("Cedar", {"max_ids": 32, "max_bytes": 4096})
+        blob = json.dumps(result, sort_keys=True)
+        self.assertIn(visible, blob)
+        self.assertNotIn(hidden, blob)
+        for key in ("count", "total", "hidden", "timing", "elapsed"):
+            self.assertNotIn(key, blob)
+        # The same query for another principal sees only its own records.
+        other = self.registry.provision("two", "test", "desk")
+        other_source = c.Native(self.store, other["token"])
+        other_result = other_source.select(
+            "Cedar", {"max_ids": 32, "max_bytes": 4096}
+        )
+        self.assertEqual(
+            [item["id"] for item in other_result["refs"]], [hidden]
+        )
+        self.assertNotIn(visible, json.dumps(other_result))
+
+    def test_cli_select_and_prevalidated_stale_bind(self):
+        def invoke(op, data, *flags, sidecar=None):
+            argv = [
+                sys.executable,
+                "-m",
+                "palimpsest.cognition",
+                op,
+                "--native",
+                str(self.root / "store.db"),
+                "--namespace",
+                "demo",
+                "--workspace",
+                "desk",
+                *flags,
+            ]
+            if sidecar is not None:
+                argv += ["--sidecar", str(sidecar)]
+            return subprocess.run(
+                argv,
+                text=True,
+                input=json.dumps(data),
+                capture_output=True,
+                check=False,
+                env=dict(os.environ, PALIMPSEST_COGNITION_TOKEN=self.actor["token"]),
+            )
+
+        selected = invoke(
+            "select", {"query": "paper", "budget": {"max_ids": 2, "max_bytes": 200}}
+        )
+        self.assertEqual(selected.returncode, 0, selected.stderr)
+        selection = json.loads(selected.stdout)
+        with self.store.transaction() as db:
+            db.execute(
+                "UPDATE memories SET content=? WHERE id=?",
+                ("Paper label release changed.", self.ids[0]),
+            )
+            db.execute(
+                "UPDATE memory_fts SET content=? WHERE rowid=(SELECT rowid FROM memories WHERE id=?)",
+                ("Paper label release changed.", self.ids[0]),
+            )
+        fresh = self.root / "cli-fresh"
+        stale = invoke(
+            "bind",
+            {"ids": [self.ids[0]], "selection": selection},
+            "--confirm",
+            sidecar=fresh,
+        )
+        self.assertNotEqual(stale.returncode, 0)
+        self.assertFalse(fresh.exists())
+        refreshed = invoke(
+            "select", {"query": "paper", "budget": {"max_ids": 2, "max_bytes": 200}}
+        )
+        good = invoke(
+            "bind",
+            {"ids": [self.ids[0]], "selection": json.loads(refreshed.stdout)},
+            "--confirm",
+            sidecar=fresh,
+        )
+        self.assertEqual(good.returncode, 0, good.stderr)
+        self.assertTrue((fresh / "cognition.db").exists())
+
+
+if __name__ == "__main__":
+    unittest.main()

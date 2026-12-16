@@ -34,6 +34,8 @@ Get-Content .\install.ps1
 .\install.ps1
 ```
 
+The pinned bootstrap source may predate install profiles. In that case `-Minimal` is refused and the default is refused unless you pass `-AcceptLegacySubset`, which installs only the legacy MCP, code and audit extras and records `legacy-subset` (never `full`). `get.sh` behaves the same way with `--minimal` and `PALIMPSEST_ACCEPT_LEGACY_SUBSET=1`. See the pin refresh gate in `RELEASE.md`.
+
 Use `-Doctor` for noninteractive diagnostics on a fresh installation. The preview's managed local MCP launcher and repair require POSIX; use Bash in WSL for that workflow, keeping the database on the Linux filesystem. The PowerShell bootstrap alone does not provide a Windows-native replacement for that launcher.
 
 For manual installation with the Python launcher, from a trusted checkout:
@@ -43,7 +45,7 @@ $dir = Join-Path $env:LOCALAPPDATA 'Palimpsest\cli'
 if (Test-Path $dir) { throw 'Use the existing installation or choose a new directory' }
 py -3 -m venv $dir
 if ($LASTEXITCODE) { throw 'Virtual environment creation failed' }
-& "$dir\Scripts\python.exe" -m pip install '.[mcp,code,audit]'
+& "$dir\Scripts\python.exe" -m pip install '.[all]'
 if ($LASTEXITCODE) { throw 'Installation failed' }
 & "$dir\Scripts\palimpsest.exe" setup
 ```

@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cognition · Palimpsest</title>
+<style>
+:root{color-scheme:dark light;font:16px/1.55 system-ui}main{max-width:58rem;margin:auto;padding:1rem}fieldset{margin:1rem 0;padding:1rem;border:1px solid GrayText;border-radius:.5rem}input,select,textarea,button{font:inherit;margin:.3rem 0;padding:.35rem}input,textarea{box-sizing:border-box;width:100%}pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:1rem;border:1px solid GrayText;border-radius:.5rem}li{overflow-wrap:anywhere}button{margin-right:.5rem}:focus-visible{outline:2px solid Highlight;outline-offset:3px}
+</style>
+<script defer src="/local_ui_assets/cognition.js"></script>
+<main>
+<nav aria-label="Workspace"><a href="/">Memory dashboard</a></nav>
+<h1>Cognition</h1>
+<p>Preview a bounded set of source revisions. Nothing is captured, sent to a model, or saved when you preview or inspect it.</p>
+<p id="state" role="status">Checking availability…</p>
+<form id="preview">
+<fieldset><legend>Working-set preview</legend>
+<label for="query">Recall query</label><input id="query" maxlength="512" required>
+<button id="preview-button" disabled>Preview exact revisions</button>
+</fieldset>
+</form>
+<section id="review" hidden aria-labelledby="selection-heading">
+<h2 id="selection-heading">Selected source revisions</h2><ol id="refs"></ol>
+<button id="review-sources" type="button">Review source text</button>
+<button id="bind" type="button" hidden disabled>Save this exact working set</button>
+<form id="operation"><fieldset><legend>Inspect the working set</legend>
+<label for="view-kind">Operation</label>
+<select id="view-kind">
+<option value="timeline.query">Timeline at a point in time</option><option value="timeline.range">Timeline range</option>
+<option value="episodes.recall">Episodes</option><option value="episodes.separate">Compare episodes</option>
+<option value="practice.get_procedure">Practice procedure</option><option value="practice.get_outcome">Prior outcome</option>
+<option value="practice.assess">Practice assessment</option><option value="retrieve">Routing</option>
+<option value="prefetch">Prefetch (explicit read)</option><option value="token.search">Contextual token search</option>
+</select>
+<label for="options">Operation options (JSON)</label>
+<textarea id="options" rows="3" maxlength="2500" required></textarea>
+<button>Read selected evidence</button>
+</fieldset></form>
+<section id="operator" hidden aria-label="Local management">
+<form id="transition" hidden><fieldset><legend>Record a transition for this browser session</legend>
+<label for="transition-from">From source</label><select id="transition-from" required></select>
+<label for="transition-to">To source</label><select id="transition-to" required></select>
+<button>Record this transition</button></fieldset></form>
+<div id="feedback" hidden>
+<p id="feedback-target"></p>
+<button id="helpful" type="button">Record helpful</button>
+<button id="unhelpful" type="button">Record not helpful</button>
+</div>
+<button id="model-plan" type="button">Review model and rebuild requirements</button>
+<button id="model-rebuild" type="button" hidden>Download if needed and rebuild this index</button>
+</section>
+</section>
+<p id="notice" role="status" aria-live="polite"></p>
+<pre id="result" hidden aria-label="Cognition result"></pre>
+</main>
+</html>

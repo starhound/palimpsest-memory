@@ -317,7 +317,7 @@ class SuitePreflightTests(unittest.TestCase):
             "      - name: Install full-suite test prerequisites\n", 1
         )[1].split("      - name:", 1)[0]
         self.assertIn(
-            "scripts/install_ci_dependencies.py --extras mcp,audit,code,documents,ui-sso",
+            "scripts/install_ci_dependencies.py --extras mcp,audit,code,documents,ui-sso,semantic",
             install,
         )
         self.assertIn("requirements-ci.lock", workflow)
@@ -333,6 +333,6 @@ class SuitePreflightTests(unittest.TestCase):
             "      - name: Install the project in the release venv\n", 1
         )[1].split("      - name:", 1)[0]
         self.assertIn(
-            "scripts/install_ci_dependencies.py --extras mcp,audit,code,documents,ui-sso",
+            "scripts/install_ci_dependencies.py --extras mcp,audit,code,documents,ui-sso,semantic",
             install,
         )

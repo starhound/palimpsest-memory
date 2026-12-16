@@ -137,7 +137,10 @@ class TypoFallbackTests(unittest.TestCase):
         for perturb in (False, True):
             with patch.object(Store, 'search', wrapped(original_search, perturb)), \
                     patch.object(Store, 'search_hybrid', wrapped(original_hybrid, perturb)):
-                report = run_negative_query_evaluation()
+                # Evaluation data belongs to the test checkout, not the installed runtime.
+                from pathlib import Path
+                corpus = Path(__file__).resolve().parents[1] / "evaluation/negative_queries_v1.json"
+                report = run_negative_query_evaluation(corpus_path=corpus)
             self.assertTrue(report['passed'], report)
             self.assertEqual(report['dataset_sha256'], '4d1ce5a373c6963dffeefae5b7c9473a90c2ca65c7ce57023048f8decb7ff20f')
             for result in report['interfaces'].values():

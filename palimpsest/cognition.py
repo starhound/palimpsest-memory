@@ -5,16 +5,18 @@ from __future__ import annotations
 import hashlib
 from datetime import datetime, timezone
 import json
+import math
 import os
 from pathlib import Path
 import re
 import sqlite3
 import stat
+from time import monotonic
 
 from . import capture_consent
 from .cognition_output import public_result
 from .authority_client import AuthorityClient, AuthorityClientError
-from .retrieval import support_decision
+from .retrieval import query_support_tokens, support_decision
 from .security import AuthenticationError, CredentialRegistry
 from .temporal import instant_value
 from .store import Store
@@ -42,6 +44,288 @@ def _ref(row):
     return {"id": row["id"], "revision": row["revision"]}
 
 
+_SELECTION_VERSION = "cognition-selection-v1"
+SELECTION_MAX_IDS = 32
+HOOK_DEADLINE_MS = 500
+HOOK_ENVELOPE_BYTES = 2048
+_SELECTION_KEYS = frozenset(("version", "query", "budget", "scope", "filters", "refs", "digest"))
+_SELECTION_FILTER_STAGES = ("state", "temporal", "category", "preference", "source", "prefetch")
+
+
+def _finite_float(value):
+    if isinstance(value, bool):
+        return 0.0
+    try:
+        result = float(value)
+    except (TypeError, ValueError):
+        return 0.0
+    return round(result, 12) if math.isfinite(result) else 0.0
+
+
+def _validate_budget(budget, *, hook=False):
+    if not isinstance(budget, dict) or any(
+        key not in {"max_ids", "max_bytes", "max_chars"} for key in budget
+    ):
+        raise ValueError("budget must contain max_ids, max_bytes or max_chars only")
+    max_ids = budget.get("max_ids", SELECTION_MAX_IDS)
+    if type(max_ids) is not int or not 1 <= max_ids <= SELECTION_MAX_IDS:
+        raise ValueError("max_ids must be an integer between 1 and 32")
+    limits = {}
+    for name in ("max_bytes", "max_chars"):
+        value = budget.get(name)
+        if value is not None and (type(value) is not int or value < 1):
+            raise ValueError(f"{name} must be a positive integer")
+        limits[name] = value
+    if limits["max_bytes"] is None and limits["max_chars"] is None:
+        raise ValueError("an explicit max_bytes or max_chars budget is required")
+    if hook:
+        limits["max_bytes"] = min(
+            limits["max_bytes"] if limits["max_bytes"] is not None else HOOK_ENVELOPE_BYTES,
+            HOOK_ENVELOPE_BYTES,
+        )
+        limits["max_chars"] = min(
+            limits["max_chars"] if limits["max_chars"] is not None else HOOK_ENVELOPE_BYTES,
+            HOOK_ENVELOPE_BYTES,
+        )
+    normalized = {
+        "max_ids": max_ids,
+        "max_bytes": limits["max_bytes"],
+        "max_chars": limits["max_chars"],
+    }
+    return max_ids, limits["max_bytes"], limits["max_chars"], normalized
+
+
+def _scope_info(source, scope):
+    if isinstance(source, Native):
+        namespace, workspace = source._store.namespace, source._store.workspace
+        backend = "native"
+    elif isinstance(source, Authority):
+        namespace, workspace = source._client.namespace, source._client.workspace
+        backend = "authority"
+    else:
+        raise TypeError("trusted source adapter required")
+    return {
+        "backend": backend,
+        "namespace": namespace,
+        "workspace": workspace,
+        "digest": _digest(scope),
+    }
+
+
+def _native_filters(store, consent_present):
+    return {
+        "scope": "candidate_scope_sql(principal)",
+        "policy_stages": list(_SELECTION_FILTER_STAGES),
+        "state": "active",
+        "temporal": "eligible_at_read_time",
+        "stale_status": ["current", "revalidated"],
+        "conflict_status": [None, "resolved_winner"],
+        "support_threshold_version": store.threshold_version,
+        "freshness_policy_version": store.freshness_policy.version,
+        "capture_consent": "checked" if consent_present else "absent",
+        "prefetch": False,
+        "semantic": False,
+        "order": ["lexical_match_score:desc", "support_score:desc", "id:asc"],
+        "automatic_recall": False,
+        "selection_scope": "caller_readable_only",
+    }
+
+
+def _authority_filters():
+    return {
+        "scope": "authority_health_scope",
+        "search": "memory_search_hybrid",
+        "revision_check": "memory_inspect+memory_select_retained_revision",
+        "state": "active",
+        "temporal": "eligible_at_read_time",
+        "conflict_status": [None, "resolved_winner"],
+        "category": ["general", "user_pref", "fact", "procedure", "preference"],
+        "source_not": ["canary"],
+        "prefetch": False,
+        "semantic": False,
+        "order": ["lexical_match_score:desc", "support_score:desc", "id:asc"],
+        "automatic_recall": False,
+        "selection_scope": "caller_readable_only",
+    }
+
+
+def _selection_core(result):
+    return {key: result[key] for key in ("version", "query", "budget", "scope", "filters", "refs")}
+
+
+def _select_candidates(query, budget, scope_info, filters, candidates, *, hook=False):
+    max_ids, max_bytes, max_chars, normalized = _validate_budget(budget, hook=hook)
+    # Rank only on visible candidate fields plus the stable id tie-break; raw
+    # FTS/BM25 statistics include rows outside the caller's scope.
+    ordered = sorted(
+        candidates,
+        key=lambda candidate: (
+            -_finite_float(candidate.get("lexical_match_score")),
+            -_finite_float(candidate.get("support_score")),
+            candidate["id"],
+        ),
+    )
+    refs = []
+    used_bytes = used_chars = 0
+    for index, candidate in enumerate(ordered):
+        if len(refs) >= max_ids:
+            break
+        content = candidate["content"]
+        content_bytes = len(content.encode("utf-8"))
+        content_chars = len(content)
+        if max_bytes is not None and used_bytes + content_bytes > max_bytes:
+            continue
+        if max_chars is not None and used_chars + content_chars > max_chars:
+            continue
+        refs.append(
+            {
+                "id": candidate["id"],
+                "revision": candidate["revision"],
+                "reason": {
+                    "code": "lexical_match_policy_eligible",
+                    "rank": len(refs) + 1,
+                    "search_rank": index + 1,
+                    "lexical_match_score": _finite_float(candidate.get("lexical_match_score")),
+                    "support_score": _finite_float(candidate.get("support_score")),
+                    "content_bytes": content_bytes,
+                    "content_chars": content_chars,
+                },
+            }
+        )
+        used_bytes += content_bytes
+        used_chars += content_chars
+    result = {
+        "version": _SELECTION_VERSION,
+        "query": query,
+        "budget": normalized,
+        "scope": scope_info,
+        "filters": filters,
+        "refs": refs,
+    }
+    result["digest"] = _digest(_selection_core(result))
+    if hook:
+        while True:
+            encoded = json.dumps(
+                result, sort_keys=True, separators=(",", ":"), allow_nan=False
+            ).encode("utf-8")
+            if len(encoded) <= HOOK_ENVELOPE_BYTES:
+                return result
+            if not result["refs"]:
+                return {"status": "unavailable"}
+            result["refs"] = result["refs"][:-1]
+            result["digest"] = _digest(_selection_core(result))
+    return result
+
+
+def _validate_bind_ids(ids):
+    if (
+        not isinstance(ids, list)
+        or not 1 <= len(ids) <= 32
+        or not all(isinstance(i, str) and 0 < len(i) <= 256 for i in ids)
+        or len(set(ids)) != len(ids)
+    ):
+        raise ValueError("provide 1–32 distinct source IDs")
+    return ids
+
+
+def _verify_selection(selection, source, scope, records, ids):
+    if not isinstance(selection, dict) or set(selection) != _SELECTION_KEYS:
+        raise ValueError("invalid selection")
+    if (
+        selection["version"] != _SELECTION_VERSION
+        or not isinstance(selection["query"], str)
+        or not isinstance(selection["budget"], dict)
+        or not isinstance(selection["filters"], dict)
+        or not isinstance(selection["scope"], dict)
+        or not isinstance(selection["refs"], list)
+        or not isinstance(selection["digest"], str)
+        or len(selection["refs"]) > SELECTION_MAX_IDS
+    ):
+        raise ValueError("invalid selection")
+    if selection["scope"] != _scope_info(source, scope):
+        raise PermissionError("different selection scope")
+    if selection["digest"] != _digest(_selection_core(selection)):
+        raise ValueError("invalid selection digest")
+    by_id = {}
+    for item in selection["refs"]:
+        if (
+            not isinstance(item, dict)
+            or set(item) != {"id", "revision", "reason"}
+            or not isinstance(item["id"], str)
+            or not isinstance(item["revision"], str)
+            or not isinstance(item["reason"], dict)
+            or item["id"] in by_id
+        ):
+            raise ValueError("invalid selection item")
+        by_id[item["id"]] = item
+    revisions = {row["id"]: row["revision"] for row in records}
+    for ident in ids:
+        item = by_id.get(ident)
+        if item is None:
+            raise ValueError("requested id not selected")
+        if item["revision"] != revisions[ident]:
+            raise _Unavailable
+
+
+def validate_bind_selection(source, ids, selection):
+    """Validate an exact selection against a fresh authorized snapshot without a sidecar."""
+    if type(source) not in (Native, Authority):
+        raise TypeError("trusted source adapter required")
+    _validate_bind_ids(ids)
+    scope, records = source.snapshot(ids)
+    _verify_selection(selection, source, scope, records, ids)
+    return scope, records
+
+
+def revalidate_selection(source, selection):
+    """Classify a selected set with no refs, counts, digest or comparison leaked.
+
+    Shared bridge contract: ``ok`` only when every selected record is still
+    authorized and exact; ``selection_changed`` only when every record remains
+    readable but at least one revision differs; otherwise ``selection_unavailable``.
+    An explicit new select is required in both non-ok outcomes.
+    """
+    if type(source) not in (Native, Authority):
+        raise TypeError("trusted source adapter required")
+    try:
+        if (
+            not isinstance(selection, dict)
+            or set(selection) != _SELECTION_KEYS
+            or selection.get("version") != _SELECTION_VERSION
+            or selection.get("digest") != _digest(_selection_core(selection))
+            or not isinstance(selection.get("refs"), list)
+            or not 1 <= len(selection["refs"]) <= SELECTION_MAX_IDS
+        ):
+            return {"status": "selection_unavailable"}
+        refs = selection["refs"]
+        ids = []
+        revisions = {}
+        for item in refs:
+            if (
+                not isinstance(item, dict)
+                or set(item) != {"id", "revision", "reason"}
+                or not isinstance(item["id"], str)
+                or not isinstance(item["revision"], str)
+                or not isinstance(item["reason"], dict)
+                or item["id"] in revisions
+            ):
+                return {"status": "selection_unavailable"}
+            ids.append(item["id"])
+            revisions[item["id"]] = item["revision"]
+        scope, records = source.snapshot(ids, partial=True)
+        if selection["scope"] != _scope_info(source, scope):
+            return {"status": "selection_unavailable"}
+        live = {row["id"]: row["revision"] for row in records}
+        if len(live) != len(ids):
+            return {"status": "selection_unavailable"}
+        if any(live[ident] != revisions[ident] for ident in ids):
+            return {"status": "selection_changed"}
+        return {"status": "ok"}
+    except (AuthenticationError, PermissionError, AuthorityClientError, _Unavailable,
+            TypeError, ValueError, KeyError):
+        return {"status": "selection_unavailable"}
+
+
 class Native:
     """Reauthenticate on each fresh read-only Store snapshot, never a caller's pinned transaction."""
 
@@ -59,103 +343,202 @@ class Native:
         self._store.support_threshold = store.support_threshold
         self._store.threshold_version = store.threshold_version
 
+    def _snapshot_rows(self, db, store, actor, ids, *, partial=False):
+        consent = None
+        if db.execute(
+            "SELECT 1 FROM sqlite_master WHERE name='capture_consent_events'"
+        ).fetchone():
+            consent = capture_consent.inspect(
+                store, db, capture_consent.owner_key(store, actor)
+            )
+        identity = db.execute(
+            "SELECT value FROM schema_meta WHERE key='database_id'"
+        ).fetchone()
+        if not identity or not identity[0]:
+            raise _Unavailable
+        scope = (
+            store.namespace,
+            store.workspace,
+            _digest("native", identity[0], vars(actor)),
+        )
+        visibility, params = store._candidate_scope_sql(actor)
+        stages = store._candidate_policy_stages(
+            "m.status='active'", store._temporal_eligibility_sql()
+        )
+        policy = " AND ".join(expr for _, expr in stages)
+        now = store.clock(db)
+        result = []
+        for ident in ids:
+            row = db.execute(
+                f"""SELECT m.* FROM memories m WHERE m.id=? AND m.workspace=?
+                AND {visibility} AND {policy} AND m.stale_status IN ('current','revalidated')
+                AND (m.conflict_status IS NULL OR m.conflict_status='resolved_winner')""",
+                (ident, store.workspace, *params, now, now, now, 1),
+            ).fetchone()
+            if not row or (
+                consent
+                and capture_consent.reason(consent, category=row["category"])
+            ):
+                if partial:
+                    continue
+                raise _Unavailable
+            if not support_decision(
+                dict(row),
+                threshold=store.support_threshold,
+                threshold_version=store.threshold_version,
+                applicable_revision=True,
+            ).supported:
+                if partial:
+                    continue
+                raise _Unavailable
+            if store.freshness_policy.assess(dict(row), as_of=now)[
+                "freshness_suppressed"
+            ]:
+                if partial:
+                    continue
+                raise _Unavailable
+            revision = _digest(
+                scope,
+                *(
+                    row[k]
+                    for k in (
+                        "id",
+                        "content",
+                        "source",
+                        "category",
+                        "created_at",
+                        "t_valid",
+                        "t_invalid",
+                        "provenance_ref",
+                        "provenance_version",
+                        "provenance_hash",
+                        "stale_source_version",
+                        "stale_source_hash",
+                        "visibility",
+                        "owner_agent",
+                        "owner_deployment",
+                    )
+                ),
+            )
+            result.append(dict(id=ident, revision=revision, content=row["content"]))
+        return scope, result
+
     def snapshot(self, ids, *, partial=False):
         store = self._store
         with store.read_session(), store.read_connection() as db:
             credentials = CredentialRegistry(store)
             actor = credentials.authenticate(self._token, store.workspace)
             credentials.authorize(actor, "read", store.workspace)
-            consent = None
-            if db.execute(
-                "SELECT 1 FROM sqlite_master WHERE name='capture_consent_events'"
-            ).fetchone():
-                consent = capture_consent.inspect(
-                    store, db, capture_consent.owner_key(store, actor)
-                )
-            identity = db.execute(
-                "SELECT value FROM schema_meta WHERE key='database_id'"
-            ).fetchone()
-            if not identity or not identity[0]:
-                raise _Unavailable
-            scope = (
-                store.namespace,
-                store.workspace,
-                _digest("native", identity[0], vars(actor)),
-            )
-            visibility, params = store._candidate_scope_sql(actor)
-            stages = store._candidate_policy_stages(
-                "m.status='active'", store._temporal_eligibility_sql()
-            )
-            policy = " AND ".join(expr for _, expr in stages)
-            now = store.clock(db)
-            result = []
-            for ident in ids:
-                row = db.execute(
-                    f"""SELECT m.* FROM memories m WHERE m.id=? AND m.workspace=?
-                    AND {visibility} AND {policy} AND m.stale_status IN ('current','revalidated')
-                    AND (m.conflict_status IS NULL OR m.conflict_status='resolved_winner')""",
-                    (ident, store.workspace, *params, now, now, now, 1),
-                ).fetchone()
-                if not row or (
-                    consent
-                    and capture_consent.reason(consent, category=row["category"])
-                ):
-                    if partial:
-                        continue
-                    raise _Unavailable
-                if not support_decision(
-                    dict(row),
-                    threshold=store.support_threshold,
-                    threshold_version=store.threshold_version,
-                    applicable_revision=True,
-                ).supported:
-                    if partial:
-                        continue
-                    raise _Unavailable
-                if store.freshness_policy.assess(dict(row), as_of=now)[
-                    "freshness_suppressed"
-                ]:
-                    if partial:
-                        continue
-                    raise _Unavailable
-                revision = _digest(
-                    scope,
-                    *(
-                        row[k]
-                        for k in (
-                            "id",
-                            "content",
-                            "source",
-                            "category",
-                            "created_at",
-                            "t_valid",
-                            "t_invalid",
-                            "provenance_ref",
-                            "provenance_version",
-                            "provenance_hash",
-                            "stale_source_version",
-                            "stale_source_hash",
-                            "visibility",
-                            "owner_agent",
-                            "owner_deployment",
+            return self._snapshot_rows(db, store, actor, ids, partial=partial)
+
+    def select(self, query, budget, principal=None, *, hook=False):
+        """Read-only ordered selection; never touches a sidecar or binds state."""
+        store = self._store
+        token = self._token if principal is None else principal
+        max_ids, _, _, _ = _validate_budget(budget, hook=hook)
+        deadline = monotonic() + HOOK_DEADLINE_MS / 1000 if hook else None
+        try:
+            with store.read_session():
+                credentials = CredentialRegistry(store)
+                actor = credentials.authenticate(token, store.workspace)
+                credentials.authorize(actor, "read", store.workspace)
+                if deadline is not None and monotonic() >= deadline:
+                    raise TimeoutError
+                with store.read_connection() as db:
+                    if deadline is not None:
+                        def progress():
+                            return 1 if monotonic() >= deadline else 0
+
+                        db.set_progress_handler(progress, 1000)
+                    try:
+                        candidate_limit = min(1000, max(64, max_ids * 4))
+                        rows = store.search(
+                            query,
+                            limit=candidate_limit,
+                            principal=actor,
+                            prefetch=False,
                         )
-                    ),
-                )
-                result.append(dict(id=ident, revision=revision, content=row["content"]))
-            return scope, result
+                        if deadline is not None and monotonic() >= deadline:
+                            raise TimeoutError
+                        ids = [row["id"] for row in rows]
+                        scope, records = self._snapshot_rows(
+                            db, store, actor, ids, partial=True
+                        )
+                        if deadline is not None and monotonic() >= deadline:
+                            raise TimeoutError
+                        by_id = {row["id"]: row for row in records}
+                        candidates = []
+                        for row in rows:
+                            if deadline is not None and monotonic() >= deadline:
+                                raise TimeoutError
+                            record = by_id.get(row["id"])
+                            if record is None:
+                                continue
+                            candidates.append(
+                                {
+                                    "id": record["id"],
+                                    "revision": record["revision"],
+                                    "content": record["content"],
+                                    "score": row.get("score"),
+                                    "lexical_match_score": row.get("lexical_match_score"),
+                                    "support_score": row.get("support_score"),
+                                }
+                            )
+                        consent_present = db.execute(
+                            "SELECT 1 FROM sqlite_master WHERE name='capture_consent_events'"
+                        ).fetchone() is not None
+                        return _select_candidates(
+                            query,
+                            budget,
+                            _scope_info(self, scope),
+                            _native_filters(store, consent_present),
+                            candidates,
+                            hook=hook,
+                        )
+                    finally:
+                        if deadline is not None:
+                            db.set_progress_handler(None, 0)
+        except Exception:
+            if hook:
+                return {"status": "unavailable"}
+            raise
+
+
+class ExactMetadataUnavailable(AuthorityClientError):
+    """Bridge capability or concrete authority identity could not be established."""
 
 
 class Authority:
     """Read-role MCP only. Inspect supplies scope and content, not temporal eligibility."""
 
-    def __init__(self, endpoint, namespace, workspace, read_token):
+    def __init__(self, endpoint, namespace, workspace, read_token, *, exact_bridge=False):
+        from threading import Lock
+
         self._client = AuthorityClient(endpoint, namespace, workspace, read_token)
         self._scope = (namespace, workspace, _digest("authority", endpoint, read_token))
+        self._exact_bridge = exact_bridge
+        self._identity = None
+        self._identity_lock = Lock()
+
+    def _preflight(self):
+        if not self._exact_bridge:
+            self._client.health()
+            return
+        identity = self._client.cognition_identity()
+        if identity is None:
+            raise ExactMetadataUnavailable('exact metadata unavailable')
+        with self._identity_lock:
+            if self._identity is None:
+                self._identity = identity
+                self._scope = (*self._scope[:2], _digest(self._scope, identity))
+            elif self._identity != identity:
+                raise ExactMetadataUnavailable('authority identity changed')
 
     def snapshot(self, ids, *, partial=False):
         client = self._client
-        client.health()
+        self._preflight()
         rows = []
+        windows = []
         for ident in ids:
             row = client.inspect(ident)
             # Only explicit negative evidence can be skipped. RPC refusals,
@@ -228,7 +611,75 @@ class Authority:
                     content=row["content"],
                 )
             )
+            windows.append((start, end))
+        if self._exact_bridge:
+            self._preflight()
+            # One final temporal observation after sequential metadata reads.
+            # It does not turn the remote reads into an atomic index snapshot.
+            cutoff = instant_value(datetime.now(timezone.utc).isoformat())
+            current = [row for row, (start, end) in zip(rows, windows, strict=True)
+                       if start <= cutoff and (end is None or end > cutoff)]
+            if not partial and len(current) != len(rows):
+                raise _Unavailable
+            rows = current
         return self._scope, rows
+
+    def select(self, query, budget, principal=None, *, hook=False):
+        """Read-only ordered selection over the authority read credential."""
+        if principal is not None:
+            raise ValueError("authority selection uses its bound read credential")
+        client = self._client
+        max_ids, _, _, _ = _validate_budget(budget, hook=hook)
+        try:
+            self._preflight()
+            response = client.search_hybrid(
+                query, limit=min(20, max_ids), prefetch=False
+            )
+            rows = response.get("results") if isinstance(response, dict) else None
+            if not isinstance(rows, list):
+                raise _Unavailable
+            ids = list(
+                dict.fromkeys(
+                    row["id"]
+                    for row in rows
+                    if isinstance(row, dict) and isinstance(row.get("id"), str)
+                )
+            )
+            scope, records = self.snapshot(ids, partial=True)
+            by_id = {row["id"]: row for row in records}
+            candidates = []
+            query_terms = set(query_support_tokens(query))
+            for ident in ids:
+                record = by_id.get(ident)
+                if record is None:
+                    continue
+                content_terms = set(query_support_tokens(record["content"]))
+                lexical_score = (
+                    len(query_terms & content_terms) / max(1, len(query_terms))
+                    if query_terms
+                    else 0.0
+                )
+                candidates.append(
+                    {
+                        "id": record["id"],
+                        "revision": record["revision"],
+                        "content": record["content"],
+                        "lexical_match_score": lexical_score,
+                        "support_score": 1.0,
+                    }
+                )
+            return _select_candidates(
+                query,
+                budget,
+                _scope_info(self, scope),
+                _authority_filters(),
+                candidates,
+                hook=hook,
+            )
+        except Exception:
+            if hook:
+                return {"status": "unavailable"}
+            raise
 
 
 def sidecar(directory):
@@ -287,15 +738,12 @@ def _dispatch(db, source, op, data, session):
     if op == "bind":
         if tables:
             raise ValueError("forget existing working set before binding")
-        ids = data["ids"]
-        if (
-            not isinstance(ids, list)
-            or not 1 <= len(ids) <= 32
-            or not all(isinstance(i, str) and 0 < len(i) <= 256 for i in ids)
-            or len(set(ids)) != len(ids)
-        ):
-            raise ValueError("provide 1–32 distinct source IDs")
-        scope, records = source.snapshot(ids)
+        ids = _validate_bind_ids(data["ids"])
+        selection = data.get("selection")
+        if selection is not None:
+            scope, records = validate_bind_selection(source, ids, selection)
+        else:
+            scope, records = source.snapshot(ids)
         refs = list(map(_ref, records))
         db.execute("CREATE TABLE cog_binding(owner TEXT NOT NULL,refs TEXT NOT NULL)")
         db.execute(
@@ -378,7 +826,7 @@ def _prune_tokens(db, scope, records):
 _SEMANTIC_TAU = 0.6808
 _OPTIONS = "query valid_at known_at semantic plan"
 _FIELDS = {
-    "bind": "ids",
+    "bind": "ids selection",
     "refs": "",
     "forget": "",
     "timeline.put": "key ref valid_from valid_to expected_revision",
@@ -621,6 +1069,17 @@ def run(db, source, op, payload, *, confirm=False, session=None):
         db.execute("RELEASE cognition_call")
 
 
+def _cleanup_fresh_sidecar(target):
+    for suffix in ("", "-journal", "-wal", "-shm"):
+        artifact = Path(str(target / "cognition.db") + suffix)
+        if artifact.exists():
+            artifact.unlink()
+    try:
+        target.rmdir()
+    except OSError:
+        pass
+
+
 def main(argv=None):
     import argparse
     from contextlib import closing
@@ -630,19 +1089,24 @@ def main(argv=None):
         description="Opt-in private working set. Supply a JSON object on stdin and PALIMPSEST_COGNITION_TOKEN in the environment.",
         allow_abbrev=False,
     )
-    parser.add_argument("operation", choices=sorted(_FIELDS))
+    parser.add_argument("operation", choices=sorted(list(_FIELDS) + ["select"]))
     source = parser.add_mutually_exclusive_group(required=True)
     source.add_argument("--native", metavar="DB")
     source.add_argument("--authority", metavar="LOOPBACK_MCP_URL")
     parser.add_argument("--namespace", required=True)
     parser.add_argument("--workspace", required=True)
-    parser.add_argument("--sidecar", required=True, metavar="PRIVATE_DIR")
+    parser.add_argument("--sidecar", metavar="PRIVATE_DIR")
     parser.add_argument(
         "--session",
         help="Operator-assigned session identifier for transition and prefetch",
     )
     parser.add_argument(
         "--confirm", action="store_true", help="Approve this one sidecar mutation"
+    )
+    parser.add_argument(
+        "--hook",
+        action="store_true",
+        help="Use the bounded 500 ms no-retry, 2048-byte hook selection envelope",
     )
     args = parser.parse_args(argv)
     try:
@@ -662,17 +1126,55 @@ def main(argv=None):
             adapter = Native(store, token)
         else:
             adapter = Authority(args.authority, args.namespace, args.workspace, token)
-        with closing(sidecar(args.sidecar)) as db, db:
-            db.execute("BEGIN IMMEDIATE")
-            result = run(
-                db,
-                adapter,
-                args.operation,
-                payload,
-                confirm=args.confirm,
-                session=args.session,
+        if args.operation == "select":
+            if args.sidecar or args.confirm:
+                raise ValueError("select is read-only and takes no sidecar or confirmation")
+            if not isinstance(payload, dict) or set(payload) != {"query", "budget"}:
+                raise ValueError("select expects query and budget")
+            result = adapter.select(
+                payload["query"], payload["budget"], hook=args.hook
             )
             output = json.dumps(result, allow_nan=False)
+        else:
+            if args.hook:
+                raise ValueError("hook mode is only available for select")
+            if not args.sidecar:
+                raise ValueError("--sidecar is required")
+            selection_bind = (
+                args.operation == "bind"
+                and isinstance(payload, dict)
+                and "selection" in payload
+            )
+            if selection_bind:
+                if args.confirm is not True:
+                    raise PermissionError("explicit confirmation required")
+                validate_bind_selection(
+                    adapter, payload.get("ids"), payload["selection"]
+                )
+            target = Path(args.sidecar)
+            fresh = not target.exists()
+            created_fresh = False
+            try:
+                with closing(sidecar(target)) as db, db:
+                    created_fresh = fresh
+                    db.execute("BEGIN IMMEDIATE")
+                    result = run(
+                        db,
+                        adapter,
+                        args.operation,
+                        payload,
+                        confirm=args.confirm,
+                        session=args.session,
+                    )
+                    if selection_bind and "refs" not in result:
+                        db.rollback()
+                    output = json.dumps(result, allow_nan=False)
+            except BaseException:
+                if selection_bind and fresh:
+                    _cleanup_fresh_sidecar(target)
+                raise
+            if selection_bind and created_fresh and "refs" not in result:
+                _cleanup_fresh_sidecar(target)
     except Exception:
         # Authority failures, paths and rejected inputs may contain private data.
         print(

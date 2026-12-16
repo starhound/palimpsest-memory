@@ -116,6 +116,9 @@ class Backend:
     def collection_activity(self, body):
         return self._request('/v1/collection-activity', body)
 
+    def cognition(self, body):
+        return self._request('/v1/cognition', body)
+
     def graph_activity(self, body):
         return self._request('/v1/graph-activity', body)
 
@@ -264,11 +267,21 @@ class LoginLane:
 
 class Viewer(BoundedHTTPServer):
     daemon_threads = True
-    def __init__(self, port, backend, code_file, *, listen='127.0.0.1', cert=None, key=None, admin_backend=None, admin_code_file=None, projects=None, oidc=None, public_origin=None, public_cert=None, public_key=None, public_oidc=None, oidc_only=False, trusted_proxies=None, client_ip_header=None):
+    def __init__(self, port, backend, code_file, *, listen='127.0.0.1', cert=None, key=None, admin_backend=None, admin_code_file=None, projects=None, oidc=None, public_origin=None, public_cert=None, public_key=None, public_oidc=None, oidc_only=False, trusted_proxies=None, client_ip_header=None, cognition_store=None):
         import ipaddress
         address = ipaddress.ip_address(listen)
         if address.version != 4 or address.is_unspecified or address.is_multicast:
             raise ValueError('explicit IPv4 host address required')
+        if cognition_store is not None and (listen != '127.0.0.1' or public_origin
+                                             or oidc or public_oidc or oidc_only or not admin_backend):
+            raise ValueError('cognition management requires a private local dashboard and separate management login')
+        from palimpsest.cognition_bridge import Bridge, default_sidecar
+
+        self.lock=threading.RLock()
+        self.cognition = (Bridge(default_sidecar(cognition_store), writer_store=cognition_store,
+                                 publication_guard=lambda: self.lock)
+                          if cognition_store is not None else None)
+        self.cognition_audience_key = secrets.token_bytes(32)
         if bool(cert) != bool(key) or (not address.is_loopback and not cert):
             raise ValueError('non-loopback listeners require a TLS certificate and key')
         context = None
@@ -348,7 +361,6 @@ class Viewer(BoundedHTTPServer):
             try:self.project_identities[name]=directory_identity(path)
             except (OSError,ValueError):self.project_identities[name]=None
         self.code_file=Path(code_file)
-        self.lock=threading.Lock()
         self.slots=threading.BoundedSemaphore(4)
         self.stream_slots=threading.BoundedSemaphore(4)
         self.sessions={}
@@ -603,6 +615,9 @@ class Handler(BaseHTTPRequestHandler):
             finally:self.server.slots.release()
         if not self.provenance():return self.send(403,{'error':'origin refused'})
         if self.path=='/':return self.send(200,Path(__file__).with_name('local_ui.html').read_bytes())
+        if self.path=='/cognition':
+            if not self.authorized():return self.send(303,{}, {'Location':'/'})
+            return self.send(200,Path(__file__).with_name('cognition_ui.html').read_bytes())
         if self.path.startswith('/local_ui_assets/'):
             name=self.path.removeprefix('/local_ui_assets/')
             provider_assets={'providers/google-drive.png':'image/png',
@@ -685,6 +700,9 @@ class Handler(BaseHTTPRequestHandler):
             return self.send(200,{'ok':True},{'Set-Cookie':'pm_session='+sid+'; HttpOnly; SameSite=Strict; Path=/; Max-Age=3600'+('; Secure' if self.server.tls else '')})
         if not self.authorized():return self.send(401,{'error':'login required'})
         request_backend,request_inventory=self.select_backend()
+        if self.path=='/api/cognition':
+            from adapters.cognition_http import dashboard_request
+            return dashboard_request(self,body)
         if self.path in ('/api/source-oauth-configure','/api/source-authorization-complete'):
             from adapters.local_ui_source_auth import dispatch as source_secret
             return source_secret(self,body)
@@ -1004,6 +1022,7 @@ def main():
     ap.add_argument('--client-ip-header',choices=['CF-Connecting-IP','X-Forwarded-For'],help='Single client-IP header honored only when the immediate peer matches --trusted-proxy')
     ap.add_argument('--code-file',type=Path,default=Path.home()/'.local/state/palimpsest-ui/login-code')
     ap.add_argument('--admin-code-file',type=Path,help='Explicit separate admin capability; also requires server-side PALIMPSEST_UI_ADMIN_TOKEN')
+    ap.add_argument('--cognition-db',type=Path,help='Existing personal SQLite authority for explicitly authorized local cognition management')
     ap.add_argument('--repository', action='append', default=[], metavar='NAME=/absolute/path', help='Allow read-only inspection of an already indexed repository; repeat up to 50 times')
     a=ap.parse_args()
     try:
@@ -1022,6 +1041,14 @@ def main():
     if a.public_oidc_config:
         from adapters.local_ui_oidc import OIDC, load_config
         public_oidc=OIDC(load_config(a.public_oidc_config))
-    with Viewer(a.port,backend,a.code_file,listen=a.listen,cert=a.cert,key=a.key,admin_backend=admin_backend,admin_code_file=a.admin_code_file,projects=projects,oidc=oidc,public_origin=a.public_origin,public_cert=a.public_cert,public_key=a.public_key,public_oidc=public_oidc,trusted_proxies=a.trusted_proxy or None,client_ip_header=a.client_ip_header) as server:server.serve_forever()
+    cognition_store=None
+    if a.cognition_db:
+        from palimpsest.cognition_bridge import enabled
+        from palimpsest.store import Store
+        if enabled():
+            cognition_store=Store(a.cognition_db.expanduser().resolve(),
+                                  os.environ.get('PALIMPSEST_NAMESPACE','cloud-hermes/default'),
+                                  os.environ.get('PALIMPSEST_WORKSPACE','global'), initialize=False)
+    with Viewer(a.port,backend,a.code_file,listen=a.listen,cert=a.cert,key=a.key,admin_backend=admin_backend,admin_code_file=a.admin_code_file,projects=projects,oidc=oidc,public_origin=a.public_origin,public_cert=a.public_cert,public_key=a.public_key,public_oidc=public_oidc,oidc_only=a.oidc_only,trusted_proxies=a.trusted_proxy or None,client_ip_header=a.client_ip_header,cognition_store=cognition_store) as server:server.serve_forever()
 
 if __name__=='__main__':main()

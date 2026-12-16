@@ -25,6 +25,9 @@ PACKAGE_MODULE = re.compile(r"(?:adapters|contracts|palimpsest)/[A-Za-z_][A-Za-z
 FIXED_SOURCE = frozenset({
     "LICENSE", "README.md", "pyproject.toml",
     "adapters/local_ui.html", "adapters/local_ui.js", "adapters/mcp_presentation.json",
+    "adapters/cognition_ui.html", "adapters/local_ui_assets/cognition.js",
+    "adapters/protected_review_ui/index.html", "adapters/protected_review_ui/app.js",
+    "adapters/protected_review_ui/style.css",
     "adapters/local_ui_assets/app.min.css",
     "adapters/local_ui_assets/app.min.js",
     "adapters/local_ui_assets/app.min.js.LEGAL.txt",
@@ -105,6 +108,43 @@ def check_members(actual: list[str], expected: set[str]) -> None:
         raise ValueError(f"unexpected or duplicate archive members: {sorted(unexpected)}; missing: {sorted(missing)}")
 
 
+_EXTRA_CLAUSE = re.compile(r'''(?:^|\s+and\s+|\(\s*)?extra\s*==\s*["']([^"']+)["']\s*\)?(?:\s+and\s+|$)?''')
+
+
+def extra_requirements(metadata) -> dict[str, set[str]]:
+    """Map each ``Provides-Extra`` to its requirements, read from built package metadata."""
+    from packaging.requirements import Requirement
+
+    found: dict[str, set[str]] = {name: set() for name in metadata.get_all("Provides-Extra", [])}
+    for raw in metadata.get_all("Requires-Dist", []):
+        requirement = Requirement(raw)
+        marker = str(requirement.marker) if requirement.marker else ""
+        match = _EXTRA_CLAUSE.search(marker)
+        if not match:
+            continue
+        remainder = (marker[:match.start()] + " " + marker[match.end():]).strip(" ()")
+        key = f"{requirement.name}{sorted(requirement.extras) or ''}{requirement.specifier}"
+        found.setdefault(match.group(1), set()).add(f"{key};{remainder}" if remainder else key)
+    return found
+
+
+def verify_extras_union(raw: bytes) -> None:
+    """Fail when an extra is not covered by ``all`` or ``minimal`` is not an empty extra.
+
+    Runs on the METADATA/PKG-INFO of the built wheel and sdist, so drift between
+    pyproject.toml and what pip would actually resolve cannot ship.
+    """
+    extras = extra_requirements(BytesParser().parsebytes(raw))
+    if "all" not in extras or "minimal" not in extras or extras["minimal"]:
+        raise ValueError("package metadata must declare an empty 'minimal' extra and an 'all' extra")
+    for name, requirements in extras.items():
+        if name == "all":
+            continue
+        uncovered = sorted(requirements - extras["all"])
+        if uncovered:
+            raise ValueError(f"extra {name!r} is not covered by 'all': {uncovered}")
+
+
 def verify_metadata(raw: bytes, project: dict) -> None:
     from packaging.requirements import Requirement
 
@@ -124,6 +164,7 @@ def verify_metadata(raw: bytes, project: dict) -> None:
     actual = [Requirement(req) for req in metadata.get_all("Requires-Dist", [])]
     if sorted(map(str, actual)) != sorted(map(str, expected)):
         raise ValueError("package metadata dependencies differ from pyproject.toml")
+    verify_extras_union(raw)
 
 
 def verify_sdist(path: Path, source: dict[str, bytes], project: dict) -> None:

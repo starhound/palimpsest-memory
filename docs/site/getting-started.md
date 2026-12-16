@@ -60,8 +60,33 @@ git clone https://github.com/starhound/palimpsest-memory.git
 cd palimpsest-memory
 python3 -m venv .venv
 . .venv/bin/activate
-python -m pip install '.[mcp,code,audit]'
+python -m pip install '.[all]'
 ```
+
+`[all]` is the union of all eight extras (documents, ui-sso, mongodb, audit, mcp,
+opensearch-json, code, semantic); `semantic` is the CPU MiniLM runtime (numpy,
+onnxruntime, tokenizers) on platforms that have wheels for it, and never
+downloads model weights: see [cog_token](../cog_token.md) for the confirmed
+download and staged reindex. The managed installer (`install.sh`, `install.ps1`)
+uses it by default in its own dedicated venv, never in a shared one. A plain
+`pip install .` still installs the base package only. To opt out
+explicitly, use `install.sh --minimal` (PowerShell: `-Minimal`), or `pip install
+'.[minimal]'` from a checkout. Only the managed installers record the choice
+in `<venv>/palimpsest-install-profile` for later upgrades. Native dependencies
+(cryptography, pymongo, numpy, onnxruntime, tokenizers, tree-sitter) must come as prebuilt wheels: on a platform
+without one the managed install stops, removes only the venv it just created and
+prints the exact pip command and the `--minimal` alternative. `palimpsest update`
+never fetches dependencies; it reports any missing `[all]` packages and the
+command to install them after a successful update. Review that command and
+run it in the same virtual environment only if you want those dependencies.
+
+The original 0.19.0 updater refuses a change to *any* dependency, including
+extras. For that transition use `palimpsest update --stage-only` once a newer
+release is published. Verify the staged wheel against the release checksums,
+then explicitly install `python -m pip install '/absolute/path/to/verified.whl[all]'`
+with the actual wheel filename (or `[minimal]` to keep the opt-out). Check
+`python -m pip check`. Installing an extra does not remove existing packages.
+Pinned bootstraps install the revision they name, not the current checkout.
 
 This walkthrough installs current source. For a pinned source install, check
 out a published release tag before installing and use its matching
