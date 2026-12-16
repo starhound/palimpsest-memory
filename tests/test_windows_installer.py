@@ -75,12 +75,37 @@ class WindowsInstallerTests(unittest.TestCase):
         self.assertIn('checksum mismatch', result.stdout)
         self.assertFalse(self.dest.exists())
 
+    def test_failed_replacement_keeps_original(self):
+        self.dest.mkdir(parents=True)
+        marker = self.dest / 'marker'
+        marker.write_text('original')
+        result = self.run_script('-Command', '''
+            function Invoke-WebRequest { param($OutFile) Set-Content -LiteralPath $OutFile -Value corrupt }
+            & $env:INSTALL_SCRIPT -SideBySide -Doctor
+        ''')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('checksum mismatch', result.stdout)
+        self.assertEqual(marker.read_text(), 'original')
+        self.assertFalse(self.dest.with_name('cli-next').exists())
+
+    @unittest.skipUnless(os.getenv('RUN_WINDOWS_INSTALL') == '1', 'requires GitHub and PyPI')
+    def test_real_minimal_install(self):
+        result = self.run_script('-File', str(SCRIPT), '-Doctor', '-Minimal')
+        self.assertEqual(result.returncode, 0, result.stdout)
+        self.assertIn('"action": "doctor"', result.stdout)
+        self.assertEqual((self.dest / 'palimpsest-install-profile').read_text().strip(), 'minimal')
+        python = self.dest / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
+        subprocess.run([python, '-I', '-c', 'import importlib.util, palimpsest; '
+                        'assert not any(map(importlib.util.find_spec, ("mcp", "onnxruntime", "tree_sitter")))'],
+                       cwd=self.home, check=True)
+
     @unittest.skipUnless(os.getenv('RUN_WINDOWS_INSTALL') == '1', 'requires GitHub and PyPI')
     def test_real_install(self):
         result = self.run_script('-File', str(SCRIPT), '-Doctor')
         self.assertEqual(result.returncode, 0, result.stdout)
         self.assertIn('"action": "doctor"', result.stdout)
         self.assertFalse(list(self.dest.glob('*.tar.gz')))
+        self.assertEqual((self.dest / 'palimpsest-install-profile').read_text().strip(), 'full')
         python = self.dest / ('Scripts/python.exe' if os.name == 'nt' else 'bin/python')
         subprocess.run([python, '-I', '-c', 'import palimpsest, mcp, tree_sitter, cryptography'],
                        cwd=self.home, check=True)

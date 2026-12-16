@@ -379,6 +379,14 @@ def _authority_client_module():
     raise AuthorityConfigError("the Palimpsest authority client module is not installed correctly")
 
 
+def native_cognition_status():
+    """Discovery only: a profile-scoped memory provider is not conversation admission."""
+    module = _authority_client_module()
+    if not module.cognition_access_enabled():
+        return module.cognition_status('disabled')
+    return module.cognition_status('needs_configuration', 'host_admission_unavailable')
+
+
 def build_authority_client(settings: AuthoritySettings):
     """Build the shared client for one profile: validates the endpoint and reads tokens.
 

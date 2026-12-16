@@ -31,6 +31,7 @@ def load_provider():
     store_module.authority_config_path = lambda home: home
     store_module.build_authority_client = lambda settings: None
     store_module.load_authority_settings = lambda home: None
+    store_module.native_cognition_status = lambda: {'state': 'disabled'}
     path = Path(__file__).parents[1] / "integrations" / "hermes" / "authority.py"
     spec = importlib.util.spec_from_file_location("turn_capture_provider_test", path)
     assert spec is not None and spec.loader is not None

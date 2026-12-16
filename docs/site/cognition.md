@@ -2,6 +2,60 @@
 
 Use `palimpsest-cognition` to work with **1–32 specific, currently readable memories**. For example, pin a release decision and a failed attempt, group them into an episode, then check whether a retry warning still has evidence. This is a private POSIX sidecar, not a new default index. It never runs commands from memory, captures conversations, synchronizes data or writes back to a source.
 
+## Dashboard and Hermes access
+
+The Palimpsest local dashboard has a **Cognition workspace** at `/cognition`. It
+uses the existing login and scoped backend; a fresh dashboard can preview
+sources and inspect them without provisioning a sidecar. A preview is capped
+at eight sources and expires in two minutes. It is scoped to the validating
+browser login, underlying credential, workspace, and exact ordered revisions.
+Previewing or opening the workspace does not download anything. Set
+`PALIMPSEST_COGNITION=0` in the relevant server or provider environment to turn
+off the new host surfaces without changing ordinary recall or the explicit CLI.
+
+The dashboard can show timeline facts, episodes, procedures, observed prior
+outcomes, routing, explicit prefetch and contextual token results where the
+required inputs exist. An unbound preview does not invent observations or
+materialize episodes. The read API does not write feedback, transitions, a
+binding or a token index. An existing SQLite binding must match the exact
+selection before its derived state is read; unsafe, hot or oversized sidecars
+are not repaired by a read. Independently reviewed proposal approval remains
+on its own dashboard and cannot be granted by cognition access.
+
+For **personal SQLite only**, the loopback local dashboard can open an existing
+database with `--cognition-db /absolute/path/to/existing.db`, using the same
+namespace/workspace environment as the engine. This enables management through
+the dashboard's separate admin login and a matching source admin credential.
+It is not an isolation boundary against peers with raw access to your account
+or files. Use **Preview exact revisions → Review source text → Save this exact
+working set**. The first successful save creates the private adjacent
+`<database>.cognition` sidecar; no manual sidecar creation is required, and an
+existing binding is not overwritten. If all sources remain readable but a
+revision changed, make a new preview. A missing or revoked source makes the
+entire selection unavailable. Feedback and transition observations require
+explicit browser actions; prefetch is a read of same-login transition evidence,
+not background retrieval or a push into model context. Use the CLI to populate
+and maintain timeline, episode and procedure materializations.
+
+The local manager can review the pinned MiniLM revision, download size and
+free-space estimate, then explicitly request a model download and rebuild of
+the still-authorized bound records. No memory text is sent with the model
+download. A verified matching index plus a successful contextual query makes
+the encoder fingerprint visible; a hash index or verified files alone do not.
+Without the runtime, model or index, contextual tokens need configuration;
+ordinary recall remains independent.
+
+A single-owner OpenSearch dashboard can perform a **read-only** preview when
+the scoped read role verifies the concrete authority identity and advertises
+`memory_select_retained_revision` (the authority's explicit exact-metadata
+option). Missing or withdrawn metadata never falls back to inspect-only recall.
+OpenSearch requests recheck current evidence, but do not provide a cross-record
+transaction or remote durable bind. Hermes exposes `palimpsest_cognition_status`
+and a status indicator; its current provider interface does not provide a
+trusted owner/conversation admission, so **no cognition sources, handles or
+writes are shared with a native conversation**. General Hermes recall is
+unchanged.
+
 ## Start from existing sources
 
 Use a trusted local terminal and a dedicated directory under a parent you control. Supply `PALIMPSEST_COGNITION_TOKEN` via your secret manager, not on the command line. Use an existing native Store registry credential or a dedicated **read** credential for a loopback OpenSearch MCP authority. Do not pass raw OpenSearch credentials. Namespace and workspace are exact, with no workspace fallback.

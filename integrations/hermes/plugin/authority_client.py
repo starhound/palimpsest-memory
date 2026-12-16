@@ -4,6 +4,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import math
+import os
 import re
 import secrets
 from datetime import datetime, timezone
@@ -468,6 +469,15 @@ def _credential(value: str) -> str:
     return value
 
 
+def cognition_access_enabled() -> bool:
+    """A shared local switch; absent is on, invalid or explicit off stays off."""
+    return os.environ.get('PALIMPSEST_COGNITION', '1') in ('1', 'true', 'on')
+
+
+def cognition_status(state, reason=None):
+    return {'state': state, **({'reason': reason} if reason else {})}
+
+
 class AuthorityClient:
     def __init__(self, endpoint: str, namespace: str, workspace: str, read_token: str,
                  write_token: str | None = None, *, timeout: float = 4.):
@@ -499,6 +509,33 @@ class AuthorityClient:
         if status.get('credential_role') != ('write' if write else 'read'):
             raise AuthorityClientError('The server did not confirm the dedicated credential role.')
         return status
+
+    def cognition_identity(self) -> str | None:
+        """Read-role scope and exact-metadata discovery; never inspect a record."""
+        state = self.health()
+        ident = state.get('cognition_authority_id')
+        if not isinstance(ident, str) or re.fullmatch('[0-9a-f]{64}', ident) is None:
+            return None
+        payload = self._request('tools/list', {}, self._read_token)
+        tools = payload.get('tools') if isinstance(payload, dict) else None
+        if not isinstance(tools, list) or payload.get('nextCursor') is not None:
+            return None
+        exact = [tool for tool in tools if isinstance(tool, dict)
+                 and tool.get('name') == 'memory_select_retained_revision']
+        if len(exact) != 1:
+            return None
+        schema = exact[0].get('inputSchema')
+        fields = schema.get('properties') if isinstance(schema, dict) else None
+        revision = fields.get('revision') if isinstance(fields, dict) else None
+        record = fields.get('id') if isinstance(fields, dict) else None
+        required = schema.get('required') if isinstance(schema, dict) else None
+        if (not isinstance(revision, dict) or revision.get('type') != 'integer'
+                or type(revision.get('minimum')) is not int or revision['minimum'] != 1
+                or not isinstance(record, dict) or record.get('type') != 'string'
+                or not isinstance(required, list) or len(required) != 2
+                or not all(isinstance(k, str) for k in required) or set(required) != {'id', 'revision'}):
+            return None
+        return ident
 
     def call(self, tool: str, arguments: dict) -> dict:
         if not isinstance(arguments, dict):

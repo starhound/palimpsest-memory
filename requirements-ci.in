@@ -15,6 +15,9 @@ tree-sitter-typescript>=0.23,<0.24
 tree-sitter-go>=0.23,<0.26
 tree-sitter-rust>=0.23,<0.25
 tree-sitter-java>=0.23,<0.24
+numpy>=1.26,<3; platform_machine in 'x86_64 AMD64 aarch64 arm64 ARM64' and (sys_platform != 'darwin' or platform_machine == 'arm64')
+onnxruntime>=1.20,<2; platform_machine in 'x86_64 AMD64 aarch64 arm64 ARM64' and (sys_platform != 'darwin' or platform_machine == 'arm64')
+tokenizers>=0.21,<1; platform_machine in 'x86_64 AMD64 aarch64 arm64 ARM64' and (sys_platform != 'darwin' or platform_machine == 'arm64')
 ruff==0.14.3
 PyYAML==6.0.3
 mkdocs==1.6.1

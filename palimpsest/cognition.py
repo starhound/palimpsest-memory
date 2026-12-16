@@ -504,17 +504,41 @@ class Native:
             raise
 
 
+class ExactMetadataUnavailable(AuthorityClientError):
+    """Bridge capability or concrete authority identity could not be established."""
+
+
 class Authority:
     """Read-role MCP only. Inspect supplies scope and content, not temporal eligibility."""
 
-    def __init__(self, endpoint, namespace, workspace, read_token):
+    def __init__(self, endpoint, namespace, workspace, read_token, *, exact_bridge=False):
+        from threading import Lock
+
         self._client = AuthorityClient(endpoint, namespace, workspace, read_token)
         self._scope = (namespace, workspace, _digest("authority", endpoint, read_token))
+        self._exact_bridge = exact_bridge
+        self._identity = None
+        self._identity_lock = Lock()
+
+    def _preflight(self):
+        if not self._exact_bridge:
+            self._client.health()
+            return
+        identity = self._client.cognition_identity()
+        if identity is None:
+            raise ExactMetadataUnavailable('exact metadata unavailable')
+        with self._identity_lock:
+            if self._identity is None:
+                self._identity = identity
+                self._scope = (*self._scope[:2], _digest(self._scope, identity))
+            elif self._identity != identity:
+                raise ExactMetadataUnavailable('authority identity changed')
 
     def snapshot(self, ids, *, partial=False):
         client = self._client
-        client.health()
+        self._preflight()
         rows = []
+        windows = []
         for ident in ids:
             row = client.inspect(ident)
             # Only explicit negative evidence can be skipped. RPC refusals,
@@ -587,6 +611,17 @@ class Authority:
                     content=row["content"],
                 )
             )
+            windows.append((start, end))
+        if self._exact_bridge:
+            self._preflight()
+            # One final temporal observation after sequential metadata reads.
+            # It does not turn the remote reads into an atomic index snapshot.
+            cutoff = instant_value(datetime.now(timezone.utc).isoformat())
+            current = [row for row, (start, end) in zip(rows, windows, strict=True)
+                       if start <= cutoff and (end is None or end > cutoff)]
+            if not partial and len(current) != len(rows):
+                raise _Unavailable
+            rows = current
         return self._scope, rows
 
     def select(self, query, budget, principal=None, *, hook=False):
@@ -596,7 +631,7 @@ class Authority:
         client = self._client
         max_ids, _, _, _ = _validate_budget(budget, hook=hook)
         try:
-            client.health()
+            self._preflight()
             response = client.search_hybrid(
                 query, limit=min(20, max_ids), prefetch=False
             )

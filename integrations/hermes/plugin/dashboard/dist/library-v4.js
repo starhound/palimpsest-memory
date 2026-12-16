@@ -30,6 +30,7 @@
     const [query, setQuery] = R.useState('');
     const [view, setView] = R.useState({kind:'browse', rows:[], next:null, offset:0, pending:true});
     const [health, setHealth] = R.useState(null);
+    const [cognition, setCognition] = R.useState(null);
     const request = R.useRef(0);
     async function load(kind='browse', offset=0, term='') {
       const id = ++request.current;
@@ -48,12 +49,14 @@
       }
     }
     R.useEffect(() => { let live = true; load(); sdk.fetchJSON(`${api}/health`).then(x => {if(live) setHealth(x);}).catch(() => {if(live) setHealth(false);});
+      sdk.fetchJSON(`${api}/cognition/status`).then(x => {if(live) setCognition(x?.state==='disabled'?'Disabled':'Needs configuration');}).catch(() => {if(live) setCognition('Unavailable');});
       return () => {live = false; ++request.current;}; }, []);
     return h('section',{className:'pm-shelf'},
       h('header',{className:'pm-head'},h('div',null,h('p',{className:'pm-label'},'MEMORY LIBRARY'),h('h1',null,'Palimpsest'),
         h('p',{className:'pm-muted'},'Browse and search the durable memories indexed for this Hermes VM.')),
         h('span',{className:'pm-badge'},health ? `OpenSearch · ${health.embedding_dimension}D` : health === false ? 'Backend unavailable' : 'Checking backend…')),
       h(Usage),
+      h('p',{className:'pm-muted','aria-live':'polite'},`Cognition in Hermes: ${cognition || 'Checking…'}`),
       h('form',{className:'pm-controls',onSubmit:e=>{e.preventDefault();const q=query.trim(); if(q) load('search',0,q); else load();}},
         h('input',{'aria-label':'Search memories',placeholder:'Search memories by topic or meaning…',value:query,maxLength:512,onChange:e=>setQuery(e.target.value)}),
         h('button',{type:'submit'},'Search'), h('button',{type:'button',onClick:()=>{setQuery('');load();}},'Browse all')),

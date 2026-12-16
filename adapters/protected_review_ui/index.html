@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>Protected proposal review</title>
+  <link rel="stylesheet" href="style.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <main class="shell">
+    <header><p class="eyebrow">PALIMPSEST · AUTHORIZED REVIEW</p><h1>Review proposal</h1>
+      <p>Inspect the exact submitted text and source before making a decision.</p></header>
+    <section class="panel" id="access" aria-labelledby="access-title">
+      <h2 id="access-title">Reviewer access</h2>
+      <form id="login-form"><label for="review-code">Review code</label>
+        <input id="review-code" type="password" autocomplete="off" required>
+        <button type="submit">Start secure session</button></form>
+    </section>
+    <section class="panel" aria-labelledby="proposal-title">
+      <h2 id="proposal-title">Find a proposal</h2>
+      <form id="lookup-form"><label for="proposal-id">Proposal ID</label>
+        <input id="proposal-id" autocomplete="off" maxlength="128" required>
+        <button type="submit" id="preview-button" disabled>Preview proposal</button>
+        <button type="button" class="secondary" id="receipt-button" disabled>Read decision receipt</button></form>
+      <p id="status" role="status" aria-live="polite" tabindex="-1">Enter your review code to begin.</p>
+    </section>
+    <section id="preview" class="panel" hidden aria-labelledby="preview-title">
+      <h2 id="preview-title" tabindex="-1">Proposal preview</h2>
+      <p id="stale" class="stale" hidden>This preview is stale. Fetch a fresh preview before deciding.</p>
+      <dl id="details"></dl>
+      <h3>Submitted text (exact)</h3><pre id="proposal-content" dir="auto"></pre>
+      <h3>Source</h3><pre id="proposal-source" dir="auto"></pre>
+      <details><summary>Show escaped text and source</summary>
+        <p>Spaces and line endings are preserved above. This view makes controls and direction markers visible.</p>
+        <h3>Escaped text</h3><pre id="escaped-content" dir="ltr"></pre>
+        <h3>Escaped source</h3><pre id="escaped-source" dir="ltr"></pre></details>
+      <div class="actions"><button id="approve" disabled>Approve</button>
+        <button id="reject" class="secondary" disabled>Reject</button></div>
+    </section>
+  </main>
+</body></html>

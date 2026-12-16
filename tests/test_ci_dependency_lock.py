@@ -59,7 +59,7 @@ class DependencyLockTests(unittest.TestCase):
         # The only dependency install is the lock installer; no unpinned pip
         # resolution, explicit floating pins or ad-hoc requirement files.
         self.assertIn("scripts/install_ci_dependencies.py", workflow)
-        self.assertIn("--extras mcp,audit,code,documents,ui-sso", workflow)
+        self.assertIn("--extras mcp,audit,code,documents,ui-sso,semantic", workflow)
         self.assertIn("--cache-result", workflow)
         self.assertNotIn("pip install", workflow)
         self.assertNotIn("mcp==1.30.0", workflow)

@@ -250,7 +250,7 @@ jobs:
           python-version: ${{ matrix.python }}
       - name: Install the hash-locked CI dependencies
         run: >-
-          python scripts/install_ci_dependencies.py --extras mcp,audit,code,documents,ui-sso
+          python scripts/install_ci_dependencies.py --extras mcp,audit,code,documents,ui-sso,semantic
           --cache-result "${{ vars.PALIMPSEST_CI_CACHE_RESULT || 'unknown' }}"
       - name: Reproduce the benchmark matrix
         run: python -m unittest tests.test_benchmark_reproducibility -v
@@ -325,7 +325,7 @@ jobs:
         env:
           PIP_CACHE_DIR: ${{ runner.temp }}/palimpsest-pip-cache
         run: >-
-          python scripts/install_ci_dependencies.py --extras mcp,audit,code,documents,ui-sso
+          python scripts/install_ci_dependencies.py --extras mcp,audit,code,documents,ui-sso,semantic
           --cache-result ${{ steps.pip-cache.outputs.cache-hit == 'true' && 'hit' || 'miss' }}
       - name: Verify the pinned Hermes prerequisites
         run: python -c "import mcp, httpx"

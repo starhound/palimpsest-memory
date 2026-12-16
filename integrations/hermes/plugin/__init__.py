@@ -65,6 +65,7 @@ if not __package__:  # Historical bare-module load (no sibling package on sys.pa
         authority_config_path,
         build_authority_client,
         load_authority_settings,
+        native_cognition_status,
     )
 else:
     try:  # Source package: ``integrations.hermes.authority_store``.
@@ -75,6 +76,7 @@ else:
             authority_config_path,
             build_authority_client,
             load_authority_settings,
+            native_cognition_status,
         )
     except ModuleNotFoundError as _missing:  # Deployed plugin: this file is ``__init__.py``
         if getattr(_missing, 'name', '') != f'{__package__}.authority_store':
@@ -88,6 +90,7 @@ else:
             authority_config_path,
             build_authority_client,
             load_authority_settings,
+            native_cognition_status,
         )
 
 log = logging.getLogger(__name__)
@@ -106,6 +109,7 @@ else:
 
 PROVIDER_NAME = "palimpsest"
 RECALL_TOOL = "palimpsest_recall"
+COGNITION_STATUS_TOOL = "palimpsest_cognition_status"
 RECALL_LIMIT = 5
 MAX_RECALL_ROWS = 8
 MAX_RECALL_CHARS = 1800
@@ -852,6 +856,12 @@ class PalimpsestProvider(MemoryProvider):
         """Expose the authority's read-only health, inspection and recall surfaces."""
         schemas = [
             {
+                "name": COGNITION_STATUS_TOOL,
+                "description": "Check whether the native host can admit a cognition working set. Does not read memory.",
+                "parameters": {"type": "object", "properties": {}, "required": [],
+                               "additionalProperties": False},
+            },
+            {
                 "name": "memory_health",
                 "description": "Check the scoped Palimpsest authority health.",
                 "parameters": {"type": "object", "properties": {}, "required": [],
@@ -908,6 +918,9 @@ class PalimpsestProvider(MemoryProvider):
         return schemas
 
     def handle_tool_call(self, tool_name: str, args: dict[str, Any], **kwargs) -> str:
+        if tool_name == COGNITION_STATUS_TOOL:
+            return json.dumps(native_cognition_status() if type(args) is dict and not args
+                              else {"status": "selection_unavailable"})
         authority_tools = {"memory_health", "memory_inspect", "memory_search_hybrid"}
         if tool_name in authority_tools:
             with self._capture_lock:

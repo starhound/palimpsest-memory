@@ -100,6 +100,15 @@ def health(response: Response):
     return _read("memory_health", {}, response)
 
 
+@router.get("/cognition/status")
+def cognition_status(response: Response):
+    """No authority contact or new permissions on dashboard discovery."""
+    response.headers["Cache-Control"] = "no-store"
+    if _active_home() is None:
+        return {"state": "needs_configuration", "reason": "host_admission_unavailable"}
+    return _settings_module().native_cognition_status()
+
+
 @router.get("/usage")
 def usage(response: Response):
     return _read("memory_usage", {}, response)

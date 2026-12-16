@@ -27,7 +27,7 @@ jobs:
           PIP_CACHE_DIR: ${{ runner.temp }}/palimpsest-pip-cache
         run: >-
           python scripts/install_ci_dependencies.py
-          --extras mcp,audit,code,documents,ui-sso
+          --extras mcp,audit,code,documents,ui-sso,semantic
           --cache-result ${{ steps.pip-cache.outputs.cache-hit == 'true' && 'hit' || 'miss' }}
       - name: Verify engine and transport
         run: >-

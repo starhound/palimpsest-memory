@@ -43,7 +43,7 @@ jobs:
       - name: Install the project in the release venv
         run: |
           .venv-release/bin/python scripts/install_ci_dependencies.py --lint-only
-          .venv-release/bin/python scripts/install_ci_dependencies.py --extras mcp,audit,code,documents,ui-sso
+          .venv-release/bin/python scripts/install_ci_dependencies.py --extras mcp,audit,code,documents,ui-sso,semantic
       - name: Verify the pinned Hermes prerequisites
         run: .venv-release/bin/python -c "import mcp, httpx"
       - name: Show the pinned release linter

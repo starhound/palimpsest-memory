@@ -1,5 +1,6 @@
 """Read-only bridge from the standalone viewer to native OpenSearch MCP."""
 import argparse
+import hmac
 import json
 from pathlib import Path
 import urllib.request
@@ -9,8 +10,20 @@ from adapters.local_ui_oidc import OIDC, load_config
 
 
 class AuthorityBackend:
-    def __init__(self, call):
+    def __init__(self, call, *, source=None, credential_current=None):
+        from palimpsest.cognition_bridge import Bridge
+
         self.call = call
+        self._source = source
+        self._credential_current = credential_current
+        self._cognition_bridge = Bridge(None)
+
+    def scoped_cognition(self, audience, action, args, admitted):
+        def current():
+            return admitted() and (action == 'status' or self._credential_current is None
+                                   or self._credential_current())
+
+        return self._cognition_bridge.call(self._source, audience, action, args, current)
 
     def read(self, operation, args):
         if operation == 'health':
@@ -46,16 +59,26 @@ class AuthorityBackend:
         raise ValueError('operation unavailable in read-only authority viewer')
 
 
-def mcp_read(token_file):
-    token = Path(token_file).read_text().strip()
-    if not token or any(c.isspace() for c in token):
+MCP_ENDPOINT = 'http://127.0.0.1:15302/mcp'
+
+
+def _read_token(token_file):
+    with Path(token_file).open('r', encoding='utf-8') as stream:
+        raw = stream.read(8193)
+    token = raw.strip()
+    if len(raw) > 8192 or not token or any(c.isspace() for c in token):
         raise ValueError('invalid read credential')
+    return token
+
+
+def mcp_read(token_file, *, token=None):
+    token = _read_token(token_file) if token is None else token
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), NoRedirect())
 
     def call(tool, args):
         payload = {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call',
                    'params': {'name': tool, 'arguments': args}}
-        request = urllib.request.Request('http://127.0.0.1:15302/mcp', data=json.dumps(payload).encode(),
+        request = urllib.request.Request(MCP_ENDPOINT, data=json.dumps(payload).encode(),
                                          headers={'Authorization': 'Bearer ' + token,
                                                   'Content-Type': 'application/json',
                                                   'Accept': 'application/json, text/event-stream'})
@@ -92,10 +115,22 @@ def main():
     parser.add_argument('--trusted-proxy', action='append')
     parser.add_argument('--client-ip-header', choices=('CF-Connecting-IP', 'X-Forwarded-For'))
     args = parser.parse_args()
-    backend = AuthorityBackend(mcp_read(args.read_token))
-    backend.read('health', {})
     config = load_config(Path(args.oidc))
     require_workspace_owner(config)
+    token = _read_token(args.read_token)
+    call = mcp_read(args.read_token, token=token)
+    backend = AuthorityBackend(call)
+    health = backend.read('health', {})
+    # Exactly one OIDC subject, one existing read credential and one fixed
+    # scope. No automatic discovery I/O beyond the viewer's existing health
+    # check. A different credential file invalidates this process's binding.
+    from palimpsest.cognition import Authority
+
+    if health.get('credential_role') == 'read' and all(
+            isinstance(health.get(k), str) and health[k] for k in ('namespace', 'workspace')):
+        source = Authority(MCP_ENDPOINT, health['namespace'], health['workspace'], token, exact_bridge=True)
+        backend = AuthorityBackend(call, source=source,
+                                   credential_current=lambda: hmac.compare_digest(token, _read_token(args.read_token)))
     oidc = OIDC(config)
     with Viewer(args.port, backend, args.code_file, listen=args.listen, cert=args.cert, key=args.key,
                 public_origin=oidc.origin, public_oidc=oidc, oidc_only=True,

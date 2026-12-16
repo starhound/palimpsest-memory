@@ -843,6 +843,30 @@ def _requirements_changed(previous, current) -> bool:
     return old != new
 
 
+def _base_requirements_changed(previous, current) -> bool:
+    """Compare only the requirements every install gets (those not gated on an extra).
+
+    Extras changes (for example the 0.20 ``all`` union) do not alter what an offline
+    ``--no-deps`` wheel replacement needs; the new defaults are reported by
+    ``install_profile.upgrade_report`` instead of being fetched silently.
+    """
+    def base(items):
+        for item in items or ():
+            marker = str(item).partition(";")[2].strip()
+            if re.search(r"\bextra\s*==", marker):
+                try:
+                    try:
+                        from packaging.markers import Marker
+                    except ImportError:
+                        from pip._vendor.packaging.markers import Marker
+                    if not Marker(marker).evaluate({"extra": ""}):
+                        continue
+                except Exception:
+                    pass  # Unknown or invalid marker: retain the offline safety check.
+            yield item
+    return _requirements_changed(base(previous), base(current))
+
+
 # ---------------------------------------------------------------------------
 # Staging and cache locking
 # ---------------------------------------------------------------------------
@@ -1372,7 +1396,7 @@ def _run_update(*, check: bool, stage_only: bool, cache_dir) -> dict:
             _http_json(f"{API_ROOT}/repos/{REPOSITORY}/releases/{release.id}/assets"
                        f"?per_page={MAX_ASSETS}"), release)
         staged = _stage_release(release, assets, cache, rollback=False)
-        if _requirements_changed(distribution.requires or [], staged.info.requires):
+        if _base_requirements_changed(distribution.requires or [], staged.info.requires):
             raise UpdateError("Refusing to update: the wheel changes dependency requirements, "
                               "which cannot be satisfied by an offline no-dependencies install. "
                               "Use --stage-only and install dependencies deliberately.")
@@ -1396,6 +1420,8 @@ def _run_update(*, check: bool, stage_only: bool, cache_dir) -> dict:
                       new_sha256=staged.sha256, previous_wheel=previous.path,
                       previous_sha256=previous.sha256, target_version=latest,
                       previous_version=installed, scratch_dir=cache)
+    from palimpsest import install_profile  # report only: nothing is fetched or installed
+
     return {
         "ok": True,
         "updated": True,
@@ -1406,6 +1432,8 @@ def _run_update(*, check: bool, stage_only: bool, cache_dir) -> dict:
         "rollback_wheel": str(previous.path),
         "staged_wheel": str(staged.path),
         "message": f"Palimpsest was updated from {installed} to {latest}.",
+        **install_profile.upgrade_report(install_profile.read_profile(_venv_prefix()),
+                                         staged.info.requires, latest, wheel=staged.path),
     }
 
 

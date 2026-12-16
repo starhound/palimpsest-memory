@@ -366,10 +366,18 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
                 usage.record(operation, outcome, int((time.monotonic()-start)*1000))
 
     def check_health():
-        store.verify()
+        if enable_exact_revision_metadata:
+            pin = store.identity()
+        else:
+            store.verify()
+            pin = None
         status = {'status': 'ok', 'engine': 'Palimpsest', 'memory_backend': 'opensearch',
                   'authoritative': True, 'schema': SCHEMA, **store.scope, 'embedding_dimension': store.backend.dimension}
         status['browse_sources'] = True
+        if pin is not None:
+            status['cognition_authority_id'] = hashlib.sha256(json.dumps([
+                'palimpsest-cognition-authority-v1', pin['cluster_uuid'], pin['index_uuid'],
+            ], separators=(',', ':')).encode()).hexdigest()
         if paging_enabled:
             status['search_hybrid_page_prefetch'] = True
         if attribution_service is not None:
