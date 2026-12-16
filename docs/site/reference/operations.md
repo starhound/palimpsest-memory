@@ -4,7 +4,7 @@ Generated from `contracts.operations.REGISTRY`. These are Service operation name
 
 Consult deployed MCP discovery for tool names and JSON schemas. Required fields and permissions are only the entry contract; eligibility and state-dependent refusals still apply.
 
-**220 current operations.**
+**221 current operations.**
 
 ## `attribution_feedback`
 
@@ -207,7 +207,7 @@ Consult deployed MCP discovery for tool names and JSON schemas. Required fields 
 - Permission: `write`; mutating: **true**.
 - Principal required: **true**; request replay contract: **true**.
 - Required arguments: `id`.
-- Optional arguments: `error`, `request_id`.
+- Optional arguments: `error`, `expected_revision`, `request_id`, `review_envelope_sha256`.
 
 ## `candidate_retry`
 
@@ -221,7 +221,14 @@ Consult deployed MCP discovery for tool names and JSON schemas. Required fields 
 - Permission: `write`; mutating: **true**.
 - Principal required: **true**; request replay contract: **false**.
 - Required arguments: `confirmed_content_sha256`, `id`.
-- Optional arguments: `category`, `request_id`, `source`.
+- Optional arguments: `category`, `expected_revision`, `request_id`, `review_envelope_sha256`, `source`.
+
+## `candidate_review_preview`
+
+- Permission: `write`; mutating: **true**.
+- Principal required: **true**; request replay contract: **false**.
+- Required arguments: `id`.
+- Optional arguments: none.
 
 ## `candidate_worker_run`
 
