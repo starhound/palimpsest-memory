@@ -245,7 +245,7 @@ The tool refuses release candidates, tags the canonical GitHub repository (`star
 
 Both bootstraps pin one source `revision` and SHA-256 `digest`. Keep the site
 copy `docs/site/install.sh` byte-identical to `get.sh`. This integration uses
-preview source `f86bd6d69308a83212785413b18d2f253b4e8b71`, not a release.
+preview source `6a907af540b22aa5fa297e5ac78a2c9245e12aaa`, not a release.
 Do not promote the preview until the gates below pass. The previous
 pin `f1d24f62503c12cde576289832e7903a936ad6c4` predates the install-profile
 contract: its `install.sh` installs only `[mcp,code,audit]`, its `all` extra is

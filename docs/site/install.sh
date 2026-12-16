@@ -5,8 +5,8 @@ palimpsest_bootstrap() (
     set -euo pipefail
     umask 077
     unset PYTHONPATH PYTHONHOME
-    revision=f86bd6d69308a83212785413b18d2f253b4e8b71
-    digest=e34bffcecc950032ca75672b1e0194e203081f1e154d097d08a969103e2e3e6c
+    revision=6a907af540b22aa5fa297e5ac78a2c9245e12aaa
+    digest=c0d15aaf68b79a04ef2a291d955805f059e57d09df646331b7e4662882536977
     py=${PYTHON:-python3}
     "$py" -c 'import sys; sys.exit(0 if sys.version_info >= (3,10) else "Python 3.10+ required")'
     if [[ $# == 0 ]]; then
