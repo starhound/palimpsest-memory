@@ -175,7 +175,10 @@ vector projections are not additional authorities.
 
 ## Promote a verified release
 
-1. While the target repository is private, tag the exact `main` candidate
+1. This repository is already public. Leave its visibility unchanged. Before
+   pushing a candidate tag, review the exact source, history, packaging inputs
+   and expected Actions output for disclosure risks. Treat tags, logs and
+   artifacts as public; stop if any finding is unresolved. Tag the exact `main` candidate
    with an unused `v0.20.0-rc.N` tag (replace `N` with a positive integer).
    Dispatch `local-ui.yml` on `main` and verify it and `Tagged release gates`
    passed for that same commit. Record both run IDs and confirm the tagged
@@ -206,10 +209,13 @@ vector projections are not additional authorities.
    through the authenticated Actions approvals API; they no longer read the
    anonymous environment settings endpoints, which are IP-quota-limited and
    fail with HTTP 403 on shared runners.
-4. After explicit publication approval and a [disclosure review](docs/public-release-checklist.md)
-   of the repository and its Actions history, make the same clean repository
-   public, and create `v0.20.0` at the already-verified `main` commit. Verify
-   the tag resolves to that exact SHA. Never move a stable tag.
+4. Complete the [disclosure review](docs/public-release-checklist.md) of the
+   repository, Actions history, logs and staged release artifacts, including
+   the image layers. Resolve all findings and obtain explicit publication
+   approval. Verify the repository is still public and `main` still points to
+   the rehearsed SHA. Stop on any mismatch. Create `v0.20.0` at that commit
+   and verify the tag resolves to that exact SHA. Never move a stable tag.
+   This step does not replace the separate `public-release` reviewer gate.
 5. Dispatch the same workflow on `main` using the same version and both run
    IDs, explicitly setting `publish=true`, then have a required reviewer approve
    the job. It loads the staged image and pushes it to GHCR without rebuilding.
