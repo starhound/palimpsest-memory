@@ -103,7 +103,7 @@
       "canonical": "bsc_invalidate_projection",
       "classification": "local_subsystem_non_goal",
       "handler": "Store.bsc_invalidate_projection",
-      "handler_line": 3931,
+      "handler_line": 3957,
       "handler_module": "palimpsest/store.py",
       "mcp_tools": [
         "memory_bsc_invalidate_projection"
@@ -125,7 +125,7 @@
       "canonical": "bsc_purge_expired",
       "classification": "local_subsystem_non_goal",
       "handler": "Store.bsc_purge_expired",
-      "handler_line": 3990,
+      "handler_line": 4016,
       "handler_module": "palimpsest/store.py",
       "mcp_tools": [
         "memory_bsc_purge_expired"
@@ -147,7 +147,7 @@
       "canonical": "bsc_put_association",
       "classification": "authority_equivalent",
       "handler": "Store.bsc_put_association",
-      "handler_line": 3739,
+      "handler_line": 3765,
       "handler_module": "palimpsest/store.py",
       "mcp_tools": [
         "memory_bsc_put_association"
@@ -171,7 +171,7 @@
       "canonical": "bsc_put_sequence",
       "classification": "authority_equivalent",
       "handler": "Store.bsc_put_sequence",
-      "handler_line": 3791,
+      "handler_line": 3817,
       "handler_module": "palimpsest/store.py",
       "mcp_tools": [
         "memory_bsc_put_sequence"
@@ -195,7 +195,7 @@
       "canonical": "bsc_query_association",
       "classification": "authority_equivalent",
       "handler": "Store.bsc_query_association",
-      "handler_line": 3859,
+      "handler_line": 3885,
       "handler_module": "palimpsest/store.py",
       "mcp_tools": [
         "memory_bsc_query_association"
@@ -219,7 +219,7 @@
       "canonical": "bsc_query_sequence",
       "classification": "authority_equivalent",
       "handler": "Store.bsc_query_sequence",
-      "handler_line": 3900,
+      "handler_line": 3926,
       "handler_module": "palimpsest/store.py",
       "mcp_tools": [
         "memory_bsc_query_sequence"
@@ -261,7 +261,7 @@
       "canonical": "bsc_rebuild_projections",
       "classification": "local_subsystem_non_goal",
       "handler": "Store.bsc_rebuild_projections",
-      "handler_line": 4005,
+      "handler_line": 4031,
       "handler_module": "palimpsest/store.py",
       "mcp_tools": [
         "memory_bsc_rebuild_projections"
@@ -284,7 +284,7 @@
       "canonical": "bsc_recover_projections",
       "classification": "local_subsystem_non_goal",
       "handler": "Store.bsc_recover_projections",
-      "handler_line": 3964,
+      "handler_line": 3990,
       "handler_module": "palimpsest/store.py",
       "mcp_tools": [
         "memory_bsc_recover_projections"
@@ -308,7 +308,7 @@
       "canonical": "candidate_approve",
       "classification": "authority_equivalent",
       "handler": "Store.candidate_approve",
-      "handler_line": 3588,
+      "handler_line": 3591,
       "handler_module": "palimpsest/store.py",
       "mcp_tools": [
         "semantic_candidate_approve"
@@ -321,6 +321,7 @@
       ],
       "subsystem": null,
       "tables": [
+        "contracts",
         "fires",
         "promotion_events",
         "semantic_candidates"
@@ -398,7 +399,7 @@
       "canonical": "candidate_inspect",
       "classification": "authority_equivalent",
       "handler": "Store.candidate_inspect",
-      "handler_line": 3582,
+      "handler_line": 3585,
       "handler_module": "palimpsest/store.py",
       "mcp_tools": [
         "semantic_candidate_inspect"
@@ -470,7 +471,7 @@
       "canonical": "candidate_reject",
       "classification": "authority_equivalent",
       "handler": "Store.candidate_reject",
-      "handler_line": 3655,
+      "handler_line": 3670,
       "handler_module": "palimpsest/store.py",
       "mcp_tools": [
         "semantic_candidate_reject"
@@ -492,7 +493,7 @@
       "canonical": "candidate_retry",
       "classification": "local_subsystem_non_goal",
       "handler": "Store.candidate_retry",
-      "handler_line": 3698,
+      "handler_line": 3724,
       "handler_module": "palimpsest/store.py",
       "mcp_tools": [
         "semantic_candidate_retry"
@@ -514,7 +515,7 @@
       "canonical": "candidate_review_approve",
       "classification": "local_subsystem_non_goal",
       "handler": "Store.candidate_review_approve",
-      "handler_line": 3651,
+      "handler_line": 3657,
       "handler_module": "palimpsest/store.py",
       "mcp_tools": [
         "candidate_review_approve"
@@ -522,6 +523,26 @@
       "owner": "service",
       "reason": "Batch proposal, duplicate grouping, explanation, retry and reviewer approval are SQLite review-workflow operations; the authority candidate service exposes capture/inspect/list/approve/reject/recover.",
       "registry_handler": "candidate_review_approve",
+      "resolution": [
+        "direct"
+      ],
+      "subsystem": "SQLite candidate review workflow (semantic_candidates/source_turns)",
+      "tables": []
+    },
+    {
+      "authority_tools": [],
+      "authority_via": null,
+      "canonical": "candidate_review_preview",
+      "classification": "local_subsystem_non_goal",
+      "handler": "Store.candidate_review_preview",
+      "handler_line": 3666,
+      "handler_module": "palimpsest/store.py",
+      "mcp_tools": [
+        "candidate_review_preview"
+      ],
+      "owner": "service",
+      "reason": "Batch proposal, duplicate grouping, explanation, retry and reviewer approval are SQLite review-workflow operations; the authority candidate service exposes capture/inspect/list/approve/reject/recover.",
+      "registry_handler": "candidate_review_preview",
       "resolution": [
         "direct"
       ],
@@ -3318,7 +3339,7 @@
       "canonical": "trace_status",
       "classification": "local_subsystem_non_goal",
       "handler": "palimpsest.service.Service._dispatch",
-      "handler_line": 825,
+      "handler_line": 902,
       "handler_module": "palimpsest/service.py",
       "mcp_tools": [
         "trace_status"
@@ -3454,13 +3475,13 @@
   "schema_version": 1,
   "surface": {
     "basis": "public MCP registrations absent from both default and opt-in authority registrations",
-    "canonical_operations": 154,
+    "canonical_operations": 155,
     "counts_by_classification": {
       "authority_conditional": 2,
       "authority_equivalent": 17,
       "authority_substitute": 5,
-      "local_subsystem_non_goal": 130
+      "local_subsystem_non_goal": 131
     },
-    "public_only_registrations": 155
+    "public_only_registrations": 156
   }
 }

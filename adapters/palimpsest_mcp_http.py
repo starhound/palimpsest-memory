@@ -54,7 +54,8 @@ class RequestAuthorizedService:
             with service.engine_settings.lock:
                 principal = service.security.authenticate(token, workspace=service.store.workspace)
                 canonical, args, spec = validate(operation, args)
-                service.security.authorize(principal, spec.permission, service.store.workspace)
+                if not service.protected_review:
+                    service.security.authorize(principal, spec.permission, service.store.workspace)
                 return service.dispatch(canonical, args, principal=principal)
         # Recheck even after middleware: revocation/role changes between calls
         # must not inherit a cached Principal, including multi-dispatch tools.
@@ -62,7 +63,8 @@ class RequestAuthorizedService:
         with service.store.read_session():
             principal = service.security.authenticate(token, workspace=service.store.workspace)
             canonical, args, spec = validate(operation, args)
-            service.security.authorize(principal, spec.permission, service.store.workspace)
+            if not service.protected_review:
+                service.security.authorize(principal, spec.permission, service.store.workspace)
             return service.dispatch(canonical, args, principal=principal)
 
 
@@ -533,6 +535,8 @@ def main():
                     help="explicitly create/verify the OpenSearch authority index and exit")
     ap.add_argument("--namespace", default="cloud-hermes/default")
     ap.add_argument("--workspace", default="global")
+    ap.add_argument("--protected-review", action="store_true",
+                    help="enable opt-in protected proposal/reviewer separation")
     ap.add_argument("--host", "--bind", dest="host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=15300)
     ap.add_argument("--max-requests", type=int, default=32,
@@ -970,8 +974,10 @@ def main():
                                         enable_native_typo_recall=args.authority_typo_recall,
                                         drain_on_exit=args.drain_on_exit, drain_timeout_ms=args.drain_timeout_ms, **kwargs)
     else:
+        open_options = {"protected_review": True} if args.protected_review else {}
         service = Service.open_database(args.db, namespace=args.namespace,
-                                        workspace=args.workspace, require_principal=True)
+                                        workspace=args.workspace,
+                                        require_principal=True, **open_options)
         def app_factory(**kwargs):
             return create_app(service, drain_on_exit=args.drain_on_exit,
                               drain_timeout_ms=args.drain_timeout_ms, **kwargs)

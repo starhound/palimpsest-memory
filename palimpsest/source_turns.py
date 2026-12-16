@@ -63,6 +63,10 @@ def authorize(store, db, source_id, principal):
         return
     row = db.execute('SELECT r.actor_json FROM source_turn_receipts r JOIN source_turns s ON s.id=r.source_turn_id WHERE s.id=? AND s.namespace=? AND s.workspace=?',
                      (source_id, store.namespace, store.workspace)).fetchone()
+    if 'proposal_review' in getattr(principal, 'capabilities', ()):
+        if principal.workspace != store.workspace or row is None:
+            raise PermissionError('source evidence not available')
+        return
     if (principal.workspace != store.workspace or row is None
             or json.loads(row[0]) != actor_key(principal)):
         raise PermissionError('source evidence not available')
@@ -78,8 +82,12 @@ def candidate_authorize(store, db, candidate_id, principal):
     original = db.execute('SELECT id FROM source_turns WHERE candidate_id=?', (candidate_id,)).fetchone()
     if original is not None and original['id'] != row['source_turn_id']:
         raise PermissionError('candidate evidence not available')
+    review_capability = 'proposal_review' in getattr(principal, 'capabilities', ()) if principal is not None else False
     if row['source_turn_id']:
         authorize(store, db, row['source_turn_id'], principal)
+    elif review_capability:
+        if principal.workspace != store.workspace:
+            raise PermissionError('candidate evidence not available')
     elif principal is not None and (principal.workspace != store.workspace or
             (row['agent'], row['deployment']) != (principal.agent, principal.deployment)):
         raise PermissionError('candidate evidence not available')

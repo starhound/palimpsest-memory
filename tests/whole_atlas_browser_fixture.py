@@ -1,5 +1,5 @@
 """Real inventory >two transport batches; no invented graph response."""
-import json,os,sys,tempfile,threading
+import errno,gc,json,os,sys,tempfile,threading,time
 from pathlib import Path
 from unittest.mock import patch
 from adapters.global_http import APIHandler,ThreadingHTTPServer
@@ -8,8 +8,16 @@ from palimpsest.store import Store
 from palimpsest.service import Service
 from tests.retention_fixtures import remember_verified
 
+class _RetryingTemporaryDirectory(tempfile.TemporaryDirectory):
+ def cleanup(self):
+  for attempt in range(10):
+   try:super().cleanup();return
+   except OSError as exc:
+    if exc.errno==errno.ENOTEMPTY and attempt<9:time.sleep(0.1);continue
+    raise
+
 def main():
- with tempfile.TemporaryDirectory() as tmp,patch.dict(os.environ,{k:os.environ[k] for k in ('LD_LIBRARY_PATH',) if k in os.environ},clear=True):
+ with _RetryingTemporaryDirectory() as tmp,patch.dict(os.environ,{k:os.environ[k] for k in ('LD_LIBRARY_PATH',) if k in os.environ},clear=True):
   store=Store(Path(tmp)/'memory.db',namespace='fixture',workspace='fixture');service=Service(store,require_principal=True);service.security.provision('alice','browser','fixture','agent',token='synthetic-atlas')
   reviewed='--reviewed' in sys.argv
   sphere_issues='--sphere-issues' in sys.argv
@@ -51,4 +59,12 @@ def main():
   finally:
    for srv in (viewer,engine):srv.shutdown();srv.server_close()
    for t in threads:t.join(3)
+   # ThreadingHTTPServer request threads are daemons; wait for any in-flight
+   # request before the temporary directory is removed.
+   deadline=time.monotonic()+5
+   for thread in threading.enumerate():
+    if thread is threading.current_thread() or thread in threads:continue
+    thread.join(max(0.0,deadline-time.monotonic()))
+   del engine,viewer,service,store
+   gc.collect()
 if __name__=='__main__':main()

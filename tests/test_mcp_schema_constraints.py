@@ -164,6 +164,7 @@ class McpAnnotationFixedTests(unittest.TestCase):
             'memory_bsc_put_sequence', 'memory_bsc_query_sequence',
             'memory_bsc_invalidate_projection', 'memory_bsc_rebuild_projections',
             'memory_bsc_purge_expired', 'memory_bsc_recover_projections',
+            'candidate_review_preview',
         }
         self.assertTrue(additive_tools <= {tool.name for tool in self.tools})
         self.assertEqual(len(self.tools) - len(additive_tools), 130)

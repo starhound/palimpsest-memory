@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Palimpsest MCP server: explicit memory tools over the tested Store/Service core."""
 import argparse
+import json
 import sys
 from pathlib import Path
 from typing import Annotated, Literal
@@ -143,7 +144,12 @@ class StrictFastMCP(FastMCP):
             # Refusal-only fields deliberately reach the existing wrapper refusal,
             # not policy admission. Contextual/server validation remains authoritative.
             return await super().call_tool(name, arguments)
-        except ToolError:
+        except ToolError as exc:
+            cause = exc.__cause__
+            while cause is not None:
+                if getattr(cause, "semantic_envelope", False):
+                    raise ToolError(json.dumps({"error": cause.code}, separators=(",", ":"))) from None
+                cause = cause.__cause__
             if name in ('memory_engine_settings_read', 'memory_engine_settings_update'):
                 raise ToolError('engine settings refused; reload this process state and check admin capability') from None
             if name == 'memory_retrieval_diagnostics':
@@ -752,9 +758,11 @@ def semantic_candidate_approve(id: str, source: str = None, category: str = None
         if v is not None: args[k]=v
     return get_service().dispatch("candidate_approve", args)
 @mcp.tool(annotations=_RW)
-def semantic_candidate_reject(id: str, error: str = None, request_id: str = None) -> dict:
+def semantic_candidate_reject(id: str, error: str = None, request_id: str = None, review_envelope_sha256: str = None, expected_revision: str = None) -> dict:
     args={"id":id}
-    for k,v in (("error",error),("request_id",request_id)):
+    for k,v in (("error",error),("request_id",request_id),
+                ("review_envelope_sha256",review_envelope_sha256),
+                ("expected_revision",expected_revision)):
         if v is not None: args[k]=v
     return get_service().dispatch("candidate_reject", args)
 @mcp.tool(annotations=_RW)
@@ -774,10 +782,17 @@ def candidate_propose_batch(content: str, source: str, facts: list, category: st
     return get_service().dispatch('candidate_propose_batch',args)
 
 @mcp.tool(annotations=_RW)
-def candidate_review_approve(id: str, confirmed_content_sha256: str, source: str = None, category: str = None, request_id: str = None) -> dict:
+def candidate_review_preview(id: str) -> dict:
+    """Preview one exact immutable review envelope with its server-side revision, trusted fields and wall-clock expiry."""
+    return get_service().dispatch('candidate_review_preview', {'id': id})
+
+@mcp.tool(annotations=_RW)
+def candidate_review_approve(id: str, confirmed_content_sha256: str, source: str = None, category: str = None, request_id: str = None, review_envelope_sha256: str = None, expected_revision: str = None) -> dict:
     """Promote one candidate_propose_batch proposal after the reviewer re-states its exact SHA-256; records an immutable review event, never widens the receipt."""
     args={'id':id,'confirmed_content_sha256':confirmed_content_sha256}
-    for k,v in (('source',source),('category',category),('request_id',request_id)):
+    for k,v in (('source',source),('category',category),('request_id',request_id),
+                ('review_envelope_sha256',review_envelope_sha256),
+                ('expected_revision',expected_revision)):
         if v is not None: args[k]=v
     return get_service().dispatch('candidate_review_approve',args)
 
