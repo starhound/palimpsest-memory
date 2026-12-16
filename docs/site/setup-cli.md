@@ -6,7 +6,7 @@
 curl -fsSL https://starhound.github.io/palimpsest-memory/install.sh | bash
 ```
 
-This runs a [public Bash script](install.sh). It downloads preview `f1d24f6`, checks its archive digest before extraction, and uses the terminal for prompts. It requires `curl`, `tar` and Python 3.10+ with `venv`. For diagnostics without prompting, replace `bash` after the pipe with `bash -s -- --non-interactive doctor`.
+The [Bash script](install.sh) in this revision downloads preview `f86bd6d`, checks its archive digest before extraction, and uses the terminal for prompts. The published site may lag this checkout. It requires `curl`, `tar` and Python 3.10+ with `venv`. For diagnostics without prompting, replace `bash` after the pipe with `bash -s -- --non-interactive doctor`.
 
 To inspect the exact script you will run, download it first in a new directory:
 
@@ -20,7 +20,7 @@ bash bootstrap.sh
 
 If you used the one-command installer, **skip the second install**. Choose [your first memory](first-memory.md) or [connect an agent](agents.md). For a failed or partial install, use [troubleshooting](troubleshooting.md).
 
-With Git, Python 3.10+ and `venv`, open a terminal in the repository root. Use `bash install.sh` on Linux or macOS. It creates `~/.local/share/palimpsest/cli` and installs the checkout with MCP, code and audit extras. Set `PYTHON` to a Python executable or `PALIMPSEST_INSTALL_DIR` to a new absolute directory to override defaults. The script refuses existing destinations. If interrupted, inspect the partial environment before selecting another path. For unattended diagnostics use `bash install.sh --non-interactive doctor` on a new installation.
+With Git, Python 3.10+ and `venv`, open a terminal in the repository root. Use `bash install.sh` on Linux or macOS. It creates `~/.local/share/palimpsest/cli` and installs all supported extras by default. Set `PYTHON` to a Python executable or `PALIMPSEST_INSTALL_DIR` to a new absolute directory to override defaults. The script refuses existing destinations. If interrupted, inspect the partial environment before selecting another path. For unattended diagnostics use `bash install.sh --non-interactive doctor` on a new installation.
 
 To return, run `~/.local/share/palimpsest/cli/bin/palimpsest setup` or substitute your chosen directory. The application environment is not the memory database. No global PATH changes are made.
 
@@ -34,7 +34,15 @@ Get-Content .\install.ps1
 .\install.ps1
 ```
 
-The pinned bootstrap source may predate install profiles. In that case `-Minimal` is refused and the default is refused unless you pass `-AcceptLegacySubset`, which installs only the legacy MCP, code and audit extras and records `legacy-subset` (never `full`). `get.sh` behaves the same way with `--minimal` and `PALIMPSEST_ACCEPT_LEGACY_SUBSET=1`. See the pin refresh gate in `RELEASE.md`.
+For a **side-by-side CLI upgrade** from 0.19, keep the working environment. Run the reviewed candidate scripts, not an older published copy:
+
+```bash
+PALIMPSEST_INSTALL_DIR="$HOME/.local/share/palimpsest/cli-next" bash get.sh --non-interactive doctor
+```
+
+On PowerShell run `.\install.ps1 -SideBySide -Doctor` to create `Palimpsest\cli-next` under `LOCALAPPDATA`. Both commands default to full. To keep a minimal install, explicitly add `--minimal` or `-Minimal` on each replacement. Neither script overwrites an existing destination or switches clients. After diagnostics pass, use the new CLI by its absolute path; revert to the old path if a check fails. Do not rename a venv. Client repair, data migration and the stable wheel updater are separate. This preview still reports package version 0.19.0; identify it by source revision and profile.
+
+If a legacy source is pinned, `-Minimal` is refused and the default is refused unless you pass `-AcceptLegacySubset`, which installs only the legacy MCP, code and audit extras and records `legacy-subset` (never `full`). `get.sh` uses `--minimal` and `PALIMPSEST_ACCEPT_LEGACY_SUBSET=1` and the legacy shell installer writes no marker.
 
 Use `-Doctor` for noninteractive diagnostics on a fresh installation. The preview's managed local MCP launcher and repair require POSIX; use Bash in WSL for that workflow, keeping the database on the Linux filesystem. The PowerShell bootstrap alone does not provide a Windows-native replacement for that launcher.
 

@@ -43,8 +43,8 @@ def build_archive(path: Path, pyproject: str, aware: bool, revision: str = REVIS
 class PinTests(unittest.TestCase):
     def test_reviewed_pins_are_unchanged(self):
         self.assertEqual(GET_SH.read_bytes(), (ROOT / 'docs/site/install.sh').read_bytes())
-        self.assertEqual(REVISION, "f1d24f62503c12cde576289832e7903a936ad6c4")
-        self.assertEqual(DIGEST, "8b8c0f557b3bb2cebceac465b22f23cc7a1b0bf34dd22ef9ad224046c5283b16")
+        self.assertEqual(REVISION, "f86bd6d69308a83212785413b18d2f253b4e8b71")
+        self.assertEqual(DIGEST, "e34bffcecc950032ca75672b1e0194e203081f1e154d097d08a969103e2e3e6c")
         ps = PS1.read_text()
         self.assertIn(f"'{REVISION}'", ps)
         self.assertIn(f"'{DIGEST}'", ps)

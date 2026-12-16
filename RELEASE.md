@@ -243,12 +243,15 @@ The tool refuses release candidates, tags the canonical GitHub repository (`star
 
 ## Bootstrap pin refresh gate (`get.sh`, `docs/site/install.ps1`)
 
-Both bootstraps pin one source `revision` and SHA-256 `digest`. The currently
-reviewed pin `f1d24f62503c12cde576289832e7903a936ad6c4` predates the install-profile
+Both bootstraps pin one source `revision` and SHA-256 `digest`. Keep the site
+copy `docs/site/install.sh` byte-identical to `get.sh`. This integration uses
+preview source `f86bd6d69308a83212785413b18d2f253b4e8b71`, not a release.
+Do not promote the preview until the gates below pass. The previous
+pin `f1d24f62503c12cde576289832e7903a936ad6c4` predates the install-profile
 contract: its `install.sh` installs only `[mcp,code,audit]`, its `all` extra is
-incomplete and it has no `minimal` extra. Until the pin is refreshed, a profile guard
-(after the digest check, before anything is installed) treats the archive as legacy
-unless its `pyproject.toml` defines the `minimal` extra **and** its `install.sh` records
+incomplete and it has no `minimal` extra. A profile guard after digest verification
+treats the archive as legacy unless its `pyproject.toml` defines the `minimal`
+extra. Bash also requires that the delegated `install.sh` records
 `palimpsest-install-profile`:
 
 - `--minimal`, `-Minimal` or `PALIMPSEST_INSTALL_PROFILE=minimal` is refused, never dropped.
@@ -257,8 +260,8 @@ unless its `pyproject.toml` defines the `minimal` extra **and** its `install.sh`
   PowerShell records `legacy-subset`, never `full`; the legacy `install.sh` records no profile.
 - A profile-aware archive receives its arguments and environment unchanged.
 
-Refresh the pin only when all of the following hold, then edit `revision` and `digest`
-in `get.sh` and `install.ps1` together in one reviewed commit:
+For a production pin all of the following must hold. Update the scripts and exact
+pin assertions together in one reviewed commit:
 
 1. The new revision is reachable from `origin/main` and contains the profile-aware
    `install.sh` and `pyproject.toml` (`minimal` extra, complete `all`).
