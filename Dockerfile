@@ -9,6 +9,20 @@ RUN wget -q -O /tmp/glab-source.tar.gz https://gitlab.com/gitlab-org/cli/-/relea
     && if [ "$TARGETARCH" = "arm" ]; then export GOARM="${TARGETVARIANT#v}"; fi \
     && GOMAXPROCS=2 CGO_ENABLED=0 GOOS=linux GOARCH="$TARGETARCH" go build -p=2 -trimpath -ldflags='-s -w -X main.version=v1.128.0 -X main.commit=519ea19f7d3e9c701a4063f277ae27254bbafdad' -o /out/glab ./cmd/glab
 
+# Retain vetted notice filenames from the verified vendor tree, including nested
+# attributions. Keep module paths and cover every target without copying source.
+RUN umask 022 \
+    && mkdir -p "/out/notices" \
+    && find vendor -type f \( \
+        -name LICENSE -o -name LICENSE.txt -o -name LICENSE.md -o -name LICENSE-MIT \
+        -o -name LICENSE.libyaml -o -name NOTICE -o -name NOTICE.txt \
+        -o -name COPYING -o -name AUTHORS -o -name PATENTS \) \
+        -exec sh -ec 'for file do \
+            dest="/out/notices/${file#vendor/}"; \
+            mkdir -p "${dest%/*}"; \
+            install -m 0644 "$file" "$dest"; \
+        done' sh {} +
+
 FROM python:3.14-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -24,6 +38,7 @@ COPY contracts ./contracts
 COPY integrations ./integrations
 COPY --from=glab-build /out/glab /usr/local/bin/glab
 COPY --from=glab-build /src/LICENSE /usr/share/doc/glab/copyright
+COPY --from=glab-build /out/notices/ /usr/share/doc/glab/third-party/
 
 ARG PALIMPSEST_EXTRAS="documents"
 ARG PALIMPSEST_SOURCE_COMMIT="unknown"

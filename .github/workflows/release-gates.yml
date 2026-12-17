@@ -93,7 +93,8 @@ jobs:
           PALIMPSEST_PACKAGE_VERSION=$(.venv-release/bin/python -c 'import pathlib,tomllib; print(tomllib.loads(pathlib.Path("pyproject.toml").read_text())["project"]["version"])')
           export PALIMPSEST_PACKAGE_VERSION
           context=$(mktemp -d)
-          trap 'rm -rf -- "$context"' EXIT
+          trap 'rm -rf -- "$context"; if [[ -n "${build_log:-}" ]]; then rm -f -- "$build_log"; fi' EXIT
+          build_log=$(mktemp)
           # Never send the runner checkout, Hermes checkout, build products, or runtime state to Docker.
           git archive HEAD -- Dockerfile .dockerignore compose.yaml pyproject.toml README.md LICENSE \
             palimpsest adapters contracts \
@@ -118,7 +119,21 @@ jobs:
             exit 1
           fi
           cd "$context"
-          docker compose build palimpsest
+          # Retry only the observed Docker Hub token endpoint rate limit.
+          for delay in 15 30 0; do
+            if docker compose build palimpsest 2>&1 | tee "$build_log"; then
+              break
+            else
+              statuses=("${PIPESTATUS[@]}")
+              status=${statuses[0]}
+              if (( status == 0 || statuses[1] != 0 )); then exit 1; fi
+              if (( delay == 0 )) || ! grep -E 'https://auth\.docker\.io/token([?][^[:space:]]*)?: 429([[:space:]]|$)' "$build_log" >/dev/null; then
+                exit "$status"
+              fi
+              printf 'Docker Hub token rate limit; retrying in %s seconds\n' "$delay" >&2
+              sleep "$delay"
+            fi
+          done
           image=$(docker compose config --images)
           [[ "$image" =~ ^palimpsest-memory:[a-zA-Z0-9_][a-zA-Z0-9_.-]*$ ]]
           [[ "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$image")" == linux/amd64 ]]
