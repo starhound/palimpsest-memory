@@ -11,16 +11,16 @@
         "source": "git-subdir",
         "url": "https://github.com/starhound/palimpsest-memory.git",
         "path": "integrations/claude_code/plugin",
-        "ref": "v0.19.0",
-        "sha": "2e82743ca0a1aa216f2c37b23a6d72c955331bf0"
+        "ref": "v0.20.0",
+        "sha": "f5cd46f60208def8cf497d86649e249b78d938f9"
       },
       "description": "Palimpsest memory over MCP for Claude Code.",
-      "version": "0.19.0",
+      "version": "0.20.0",
       "category": "memory",
       "metadata": {
         "generator": "palimpsest-client-updates",
-        "release_tag": "v0.19.0",
-        "release_sha": "2e82743ca0a1aa216f2c37b23a6d72c955331bf0"
+        "release_tag": "v0.20.0",
+        "release_sha": "f5cd46f60208def8cf497d86649e249b78d938f9"
       }
     }
   ]
