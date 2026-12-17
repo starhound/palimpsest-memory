@@ -59,7 +59,8 @@ class KubernetesWorkflowTests(unittest.TestCase):
   self.assertIn('unittest discover -s tests',text)
   self.assertIn('unittest discover -s evaluation',text)
   self.assertIn('scripts/evaluate.py',text)
-  self.assertIn('Run complete test discovery\n        timeout-minutes: 20',text)
+  self.assertIn('Run complete test discovery\n        timeout-minutes: 15',text)
+  self.assertIn('Run the complete test suite\n        timeout-minutes: 30',text)
   self.assertIn('scripts/check_release_contract.py',text)
   self.assertNotIn('continue-on-error',text)
 

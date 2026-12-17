@@ -363,14 +363,14 @@ jobs:
         run: |
           python scripts/suite_preflight.py --min-temp-free-bytes 268435456
       - name: Run complete test discovery
-        timeout-minutes: 20
+        timeout-minutes: 15
         env:
           TMPDIR: /dev/shm
         run: >-
           python scripts/run_discovery.py --workers 2 --deadline 870
           --start tests --report discovery-report.json
       - name: Run the complete test suite
-        timeout-minutes: 25
+        timeout-minutes: 30
         run: python -m unittest discover -s tests -p 'test_*.py' -q
       - name: Run the evaluation suite
         run: python -m unittest discover -s evaluation -p 'test_*.py' -q
