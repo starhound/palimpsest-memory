@@ -294,13 +294,15 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
     def authenticate_principal(token):
         return reauthenticate(credentials.authenticate_principal, token, store.workspace)
 
-    async def run(method, *args, write=False, operation=None, report_role=False, correction_actor=False):
+    async def run(method, *args, write=False, operation=None, report_role=False, correction_actor=False,
+                  bind_actor=False):
         context = _request_authorization.get()
         if context is None or context[0] is not service:
             raise ToolError('unauthorized')
         audit_write = write and operation not in (None, 'candidate_inspect', 'evidence_read', 'evidence_verify')
         principal = credentials.writer_label
-        if (correction_actor or (audit_write and audit_chain is not None)) and hasattr(credentials, 'authenticate_principal'):
+        if ((correction_actor or bind_actor or (audit_write and audit_chain is not None))
+                and hasattr(credentials, 'authenticate_principal')):
             actor = await anyio.to_thread.run_sync(authenticate_principal, context[1], limiter=limiter)
             principal = actor.principal_id
             role = 'write' if actor.role in ('admin', 'read-write') else 'read'
@@ -308,7 +310,7 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
             role = await anyio.to_thread.run_sync(authenticate_role, context[1], limiter=limiter)
         if write and role != 'write':
             raise ToolError('write credential required')
-        if correction_actor:
+        if correction_actor or bind_actor:
             method = partial(method, actor=principal)
         start = time.monotonic()
         outcome = 'error'
@@ -551,9 +553,11 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
                          write=True, operation='correct', correction_actor=True)
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=False))
-    async def memory_forget(id: str, expected_revision: StrictInt) -> dict:
-        """Tombstone the current version and remove its searchable content and vector."""
-        return await run(store.forget, id, expected_revision, write=True, operation='forget')
+    async def memory_forget(id: str, expected_revision: StrictInt,
+                            request_id: str | None = None) -> dict:
+        """Tombstone the current version; an optional request_id binds a replayable receipt."""
+        return await run(partial(store.forget, request_id=request_id), id, expected_revision,
+                         write=True, operation='forget', bind_actor=True)
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=False))
     async def memory_set_retention(id: str, expires_at: str, expected_revision: StrictInt) -> dict:

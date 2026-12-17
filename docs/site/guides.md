@@ -49,9 +49,12 @@ SQLite operation catalog. See [OpenSearch authority](opensearch-memory-authority
 4. Inspect the exact record before writing. `memory_correct` takes `id`,
    `content`, `source` and `expected_revision`; it replaces the current
    content and vector. `memory_forget` takes `id` and `expected_revision`; it
-   leaves a tombstone without searchable content or vector. Read back the
-   target, or verify its absence after forget. On stale revision or unknown
-   outcome, inspect before retrying.
+   leaves a tombstone without searchable content or vector. Supply a stable
+   `request_id` to bind a content-free operation receipt atomically with that
+   tombstone; after an unknown outcome, replay the exact authorized request
+   rather than inventing a new ID or blindly retrying. Read back the target, or
+   verify its absence after forget. On stale revision or unknown outcome,
+   inspect before retrying.
 
 Do not use this mode for SQLite's candidate review, historical lineage,
 retention preview, connected sources, code indexing or session operations.

@@ -412,7 +412,7 @@ not an OpenSearch `DELETE`.
 | `memory_temporal_normalize` | read | Read-only explicit period/transition proposal with the same arguments and output as the SQLite tool. Proposes `start`/`end`/`kind`; never changes validity. Date ranges require an IANA timezone and ambiguous prose stays unresolved. Performs no index read, so a degraded cluster still answers; `now` is typed as a string, so omit it rather than sending an explicit null |
 | `memory_remember` | write | Content ≤ 4096 chars; source ≤ 256 chars; category must be supported; stable `request_id` makes creation retryable |
 | `memory_correct` | write | Requires `expected_revision`; compare-and-swap; increments revision |
-| `memory_forget` | write | Requires `expected_revision`; writes a payload-free tombstone; increments revision |
+| `memory_forget` | write | Requires `expected_revision`; writes a payload-free tombstone; increments revision. Optional `request_id` commits a content-free operation receipt atomically with the tombstone so an authorized identical replay after restart confirms once without another mutation |
 | `memory_correction_history` | read | Retained correction edges, actor and `field_diff` excerpts for one record |
 | `memory_conflict_explain` | read | Compares two exact scoped claims, reports any recorded decision, and never selects a winner |
 | `memory_conflict_review` | read | Bounded nomination of similar current claims for review; records nothing |
@@ -460,10 +460,19 @@ Lifecycle in this mode is deliberately small:
    Revisions overwritten by older versions cannot be reconstructed. Corrections
    that would exceed the 48 KiB per-record history budget are refused rather
    than silently dropping an older revision; forgetting remains available.
-3. `memory_forget` performs the same compare-and-swap but writes only scope,
-   `state: forgotten`, `revision` and `updated_at`. The payload-free tombstone
-   prevents ordinary recall and inspection. It is **not** proof of erasure from
-   OpenSearch segments, replicas, snapshots or backups.
+3. `memory_forget` performs the same compare-and-swap and writes a payload-free
+   tombstone (scope, `state: forgotten`, `revision` and `updated_at`). With an
+   optional `request_id`, the same document write also stores a content-free
+   operation receipt bound to the authenticated actor, operation, scope, target,
+   inspected revision and resulting revision. There is no separate receipt
+   write or crash window. An authorized matching replay after restart returns
+   the same confirmation without a second mutation; mismatched payloads,
+   actors, scopes, newer revisions or unrelated tombstones refuse with the same
+   generic error. On an older authority index, run `--initialize-authority`
+   explicitly to add the forget receipt mapping fields before starting the
+   updated service. The tombstone prevents ordinary recall and inspection. It
+   is **not** proof of erasure from OpenSearch segments, replicas, snapshots or
+   backups.
 4. `memory_browse` and search filter to `state: active` and the current model,
    reread current documents with realtime `_mget`, and reject stale versions.
 
@@ -480,7 +489,12 @@ refuse incomplete realtime readback. A partial response is not success.
 ID. Replaying the same ID with the same content/source/category returns the
 original revision-1 record. Reusing it with different content, or after the
 record has moved past revision 1, refuses. Use a new request ID only for a new
-intended creation.
+intended creation. For `memory_forget`, an optional `request_id` is instead
+hashed into the tombstone's operation receipt together with actor, operation,
+scope, target and revisions. Replaying the exact authorized request confirms
+the original deletion once; reusing that ID for another target or with any
+changed binding refuses. Callers without a request ID keep the legacy
+tombstone shape and cannot reconcile an ambiguous response this way.
 
 ## Retrieval behavior
 

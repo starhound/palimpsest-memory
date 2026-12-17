@@ -19,8 +19,8 @@
       "tool": "memory_forget",
       "kind": "authority_required_optimistic_revision",
       "public_contract": "id, optional request_id replay identity",
-      "authority_contract": "id, required expected_revision, no request_id",
-      "resolution": "The authority tombstone is bound to the inspected revision so a concurrent correction cannot be forgotten under an older handle; the server requires expected_revision. Authority forget has no request-id replay surface; a retry must inspect the tombstoned record instead. The typed client exposes only the revision-guarded form, so a caller cannot obtain unguarded delete behavior.",
+      "authority_contract": "id, required expected_revision, optional request_id operation receipt",
+      "resolution": "The authority tombstone is bound to the inspected revision so a concurrent correction cannot be forgotten under an older handle; the server requires expected_revision. An optional request_id is committed atomically with the payload-free tombstone as a content-free operation receipt bound to the authenticated actor, operation, scope, target and revision. Only an authorized identical replay confirms the committed operation once; mismatches, newer revisions and unrelated tombstones refuse without another mutation. The typed client exposes the revision-guarded form and omits request_id when absent for older-authority compatibility.",
       "client_method": "AuthorityClient.forget",
       "evidence": [
         "palimpsest/opensearch_authority.py:OpenSearchAuthority.forget",

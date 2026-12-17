@@ -6,6 +6,7 @@ bounded core, not an emulation of the larger SQLite Store API.
 """
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import re
@@ -66,6 +67,11 @@ _QUERY_CHUNK_SIZE = 1024
 _MAX_QUERY_SIZE = 4096  # At most five chunks, each non-final cut consuming at least 819 characters.
 _MIN_COSINE = 0.70
 _RETENTION_VERSION = 'opensearch-retention-v1'
+_FORGET_VERSION = 'opensearch-forget-v1'
+_FORGET_RECEIPT_FIELDS = frozenset({'contract_version', 'operation', 'scope', 'target',
+                                    'expected_revision', 'revision', 'actor', 'digest'})
+_FORGET_TOMBSTONE_FIELDS = frozenset({'namespace', 'workspace', 'state', 'revision',
+                                      'updated_at', 'forget_request_id', 'forget_receipt'})
 _REVISION_RETENTION_VERSION = 'opensearch-revision-retention-v1'
 _REVISION_RETENTION_SCHEMA = 'palimpsest-authority-revision-retention-v1'
 _RETENTION_BATCH_MAX = 100
@@ -251,6 +257,8 @@ class OpenSearchAuthority:
         fields.update(content={'type': 'text'}, revision={'type': 'integer'},
                       expires_at={'type': 'date'}, retention_request_id={'type': 'keyword'},
                       retention_receipt={'type': 'object', 'enabled': False},
+                      forget_request_id={'type': 'keyword'},
+                      forget_receipt={'type': 'object', 'enabled': False},
                       revision_retention={'type': 'object', 'enabled': False},
                       revision_expiry={'type': 'date'},
                       revision_retention_request={'type': 'keyword'},
@@ -300,8 +308,9 @@ class OpenSearchAuthority:
             history_field['properties'] = history_properties
             fields['temporal_history'] = history_field
         upgradeable = ('history', 'temporal_history', 'valid_from', 'valid_to', 'expires_at',
-                       'retention_request_id', 'retention_receipt', 'correction_events',
-                       'revision_retention', 'revision_expiry', 'revision_retention_request')
+                       'retention_request_id', 'retention_receipt', 'forget_request_id',
+                       'forget_receipt', 'correction_events', 'revision_retention',
+                       'revision_expiry', 'revision_retention_request')
         expected_nested = expected['properties']['temporal_history']['properties']
         actual_nested = fields.get('temporal_history', {}).get('properties', {})
         nested_missing = ({key for key in ('redacted', 'content_sha256')
@@ -392,6 +401,7 @@ class OpenSearchAuthority:
                     properties = {key: self._mapping()['properties'][key]
                                   for key in ('history', 'temporal_history', 'valid_from', 'valid_to',
                                               'expires_at', 'retention_request_id', 'retention_receipt',
+                                              'forget_request_id', 'forget_receipt',
                                               'correction_events', 'revision_retention', 'revision_expiry',
                                               'revision_retention_request')
                                   if key not in existing_fields}
@@ -902,11 +912,111 @@ class OpenSearchAuthority:
         self._write(ident, row, current)
         return self._public(ident, row)
 
-    def forget(self, ident, expected_revision):
-        current = self._at_revision(ident, expected_revision)
-        row = {**self.scope, 'state': 'forgotten', 'revision': expected_revision + 1, 'updated_at': _now()}
-        self._write(ident, row, current)
-        return {'id': ident, 'status': 'deleted', 'revision': row['revision']}
+    def _forget_digest(self, ident, expected_revision, actor, token):
+        return _digest(_FORGET_VERSION, 'forget', self.namespace, self.workspace, ident,
+                       expected_revision, expected_revision + 1, actor, token)
+
+    def _forget_receipt(self, ident, expected_revision, actor, token):
+        return {'contract_version': _FORGET_VERSION, 'operation': 'forget',
+                'scope': dict(self.scope), 'target': ident,
+                'expected_revision': expected_revision, 'revision': expected_revision + 1,
+                'actor': actor, 'digest': self._forget_digest(ident, expected_revision, actor, token)}
+
+    @staticmethod
+    def _forget_result(ident, request_id, receipt):
+        return {'id': ident, 'status': 'deleted', 'revision': receipt['revision'],
+                'request_id': request_id, 'receipt': copy.deepcopy(receipt)}
+
+    def _forget_request_token(self, request_id):
+        return _digest(self.namespace, self.workspace,
+                       _string(request_id, 'request id', 256))
+
+    def _forget_token_targets(self, token):
+        response = self.backend._request('POST', '/_search?allow_partial_search_results=false', {
+            'size': 2, '_source': False, 'track_total_hits': False,
+            'query': {'bool': {'filter': [
+                {'term': {'namespace': self.namespace}},
+                {'term': {'workspace': self.workspace}},
+                {'term': {'forget_request_id': token}}]}},
+        })
+        if not complete_search_execution(response):
+            raise RuntimeError('OpenSearch forget receipt search was incomplete')
+        hits = response.get('hits', {}).get('hits') if isinstance(response, dict) else None
+        if not isinstance(hits, list) or len(hits) > 1:
+            raise RuntimeError('OpenSearch forget receipt search was ambiguous or incomplete')
+        targets = []
+        for hit in hits:
+            if (not isinstance(hit, dict) or hit.get('_index') != self.backend.index
+                    or not isinstance(hit.get('_id'), str) or not _ID.fullmatch(hit['_id'])):
+                raise RuntimeError('invalid OpenSearch forget receipt search hit')
+            targets.append(hit['_id'])
+        return targets
+
+    def _replay_forget(self, ident, expected_revision, request_id, actor, token, current):
+        row = current['_source']
+        receipt = row.get('forget_receipt')
+        if (set(row) != _FORGET_TOMBSTONE_FIELDS
+                or row.get('state') != 'forgotten' or not self._current(current, ident, active_only=False)
+                or row.get('forget_request_id') != token
+                or not isinstance(receipt, dict) or set(receipt) != _FORGET_RECEIPT_FIELDS
+                or receipt.get('contract_version') != _FORGET_VERSION
+                or receipt.get('operation') != 'forget'
+                or receipt.get('scope') != self.scope
+                or receipt.get('target') != ident
+                or type(receipt.get('expected_revision')) is not int
+                or receipt.get('expected_revision') != expected_revision
+                or type(receipt.get('revision')) is not int
+                or receipt.get('revision') != row.get('revision')
+                or row.get('revision') != expected_revision + 1
+                or 'actor' not in receipt or receipt.get('actor') != actor
+                or receipt.get('digest') != self._forget_digest(ident, expected_revision, actor, token)):
+            raise ValueError('memory not available')
+        return self._forget_result(ident, request_id, receipt)
+
+    def forget(self, ident, expected_revision, request_id=None, *, actor=None):
+        """Tombstone a revision, optionally binding a replayable operation receipt."""
+        if type(expected_revision) is not int or expected_revision < 1:
+            raise ValueError('expected_revision must be a positive integer')
+        if actor is not None:
+            _string(actor, 'actor', 256)
+        if request_id is None:
+            current = self._at_revision(ident, expected_revision)
+            row = {**self.scope, 'state': 'forgotten', 'revision': expected_revision + 1,
+                   'updated_at': _now()}
+            self._write(ident, row, current)
+            return {'id': ident, 'status': 'deleted', 'revision': row['revision']}
+        token = self._forget_request_token(request_id)
+        self.verify()
+        current = self._read(ident)
+        if current is not None and current['_source'].get('state') == 'forgotten':
+            return self._replay_forget(ident, expected_revision, request_id, actor, token, current)
+        if current is None or not self._current(current, ident):
+            raise ValueError('memory not available')
+        if current['_source']['revision'] != expected_revision:
+            raise WriteConflict('memory revision changed; inspect before retrying')
+        targets = self._forget_token_targets(token)
+        if targets:
+            if targets != [ident]:
+                raise ValueError('memory not available')
+            latest = self._read(ident)
+            if latest is None or latest['_source'].get('state') != 'forgotten':
+                raise ValueError('memory not available')
+            return self._replay_forget(ident, expected_revision, request_id, actor, token, latest)
+        receipt = self._forget_receipt(ident, expected_revision, actor, token)
+        row = {**self.scope, 'state': 'forgotten', 'revision': expected_revision + 1,
+               'updated_at': _now(), 'forget_request_id': token, 'forget_receipt': receipt}
+        try:
+            self._write(ident, row, current)
+        except WriteConflict as conflict:
+            latest = self._read(ident)
+            if latest is not None and latest['_source'].get('state') == 'forgotten':
+                try:
+                    return self._replay_forget(ident, expected_revision, request_id, actor,
+                                               token, latest)
+                except ValueError:
+                    pass
+            raise conflict
+        return self._forget_result(ident, request_id, receipt)
 
     def set_retention(self, ident, expires_at, *, expected_revision):
         """Set soft expiry; recall suppression is distinct from payload erasure."""

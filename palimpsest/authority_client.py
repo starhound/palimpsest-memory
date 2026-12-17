@@ -1257,9 +1257,19 @@ class AuthorityClient:
             'expected_revision': expected_revision, 't_valid': t_valid, 'request_id': request_id,
         })
 
-    def forget(self, ident: str, *, expected_revision: int) -> dict:
-        """Tombstone a memory only if its current revision matches."""
-        return self.call('memory_forget', {'id': ident, 'expected_revision': expected_revision})
+    def forget(self, ident: str, *, expected_revision: int,
+               request_id: str | None = None) -> dict:
+        """Tombstone a memory only if its current revision matches.
+
+        Supplying ``request_id`` binds a durable receipt to the tombstone so an
+        authorized identical replay confirms the committed operation without a
+        second mutation. Older authorities receive the legacy payload when no
+        request ID is supplied.
+        """
+        arguments = {'id': ident, 'expected_revision': expected_revision}
+        if request_id is not None:
+            arguments['request_id'] = request_id
+        return self.call('memory_forget', arguments)
 
     def set_retention(self, ident: str, *, expires_at: str, expected_revision: int) -> dict:
         """Set soft expiry on the exact current revision."""
