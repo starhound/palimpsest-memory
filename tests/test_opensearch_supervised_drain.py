@@ -29,7 +29,12 @@ LIVE_PORT = os.environ.get('PALIMPSEST_TEST_OPENSEARCH_PORT')
 
 def install_fixture():
     """Install the fake OpenSearch transport in the subprocess, not the lifecycle."""
+    import logging
     import sqlite3
+
+    # FastMCP otherwise selects Rich when installed and wraps stderr records.
+    # Keep each audit and drain message intact for the exact assertions below.
+    logging.basicConfig(level=logging.INFO, format='%(message)s', force=True)
 
     import uvicorn
 
