@@ -51,10 +51,13 @@ SQLite operation catalog. See [OpenSearch authority](opensearch-memory-authority
    content and vector. `memory_forget` takes `id` and `expected_revision`; it
    leaves a tombstone without searchable content or vector. Supply a stable
    `request_id` to bind a content-free operation receipt atomically with that
-   tombstone; after an unknown outcome, replay the exact authorized request
-   rather than inventing a new ID or blindly retrying. Read back the target, or
-   verify its absence after forget. On stale revision or unknown outcome,
-   inspect before retrying.
+   tombstone. After an unknown outcome, call the read-only
+   `memory_forget_receipt` with the original `id`, `expected_revision` and
+   `request_id` (or read back the target): it never tombstones on a missing or
+   invalid receipt and appends no second mutation audit event. Do not invent a
+   new ID or blindly retry; an older authority that does not advertise that
+   read-only capability stays unconfirmed. On stale revision or unknown
+   outcome, inspect before retrying.
 
 Do not use this mode for SQLite's candidate review, historical lineage,
 retention preview, connected sources, code indexing or session operations.

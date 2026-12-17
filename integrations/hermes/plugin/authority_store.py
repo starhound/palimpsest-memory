@@ -735,11 +735,8 @@ class PalimpsestMemoryStore(MemoryStore):
                     or written.get("content") != added[0]):
                 raise ValueError("memory correction was not confirmed")
             return
-        written = client.call("memory_forget", {
-            "id": row["id"], "expected_revision": row["revision"]})
-        if (not isinstance(written, dict) or written.get("id") != row["id"]
-                or written.get("status") != "deleted"):
-            raise ValueError("memory forget was not confirmed")
+        client.forget_with_receipt(row["id"], expected_revision=row["revision"],
+                                   request_id=uuid.uuid4().hex)
 
 
 def _snapshot_safe(entry: str) -> str:

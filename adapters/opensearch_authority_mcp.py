@@ -295,7 +295,7 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
         return reauthenticate(credentials.authenticate_principal, token, store.workspace)
 
     async def run(method, *args, write=False, operation=None, report_role=False, correction_actor=False,
-                  bind_actor=False):
+                  bind_actor=False, require_write=False):
         context = _request_authorization.get()
         if context is None or context[0] is not service:
             raise ToolError('unauthorized')
@@ -308,7 +308,7 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
             role = 'write' if actor.role in ('admin', 'read-write') else 'read'
         else:
             role = await anyio.to_thread.run_sync(authenticate_role, context[1], limiter=limiter)
-        if write and role != 'write':
+        if (write or require_write) and role != 'write':
             raise ToolError('write credential required')
         if correction_actor or bind_actor:
             method = partial(method, actor=principal)
@@ -558,6 +558,16 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
         """Tombstone the current version; an optional request_id binds a replayable receipt."""
         return await run(partial(store.forget, request_id=request_id), id, expected_revision,
                          write=True, operation='forget', bind_actor=True)
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
+    async def memory_forget_receipt(id: str, expected_revision: StrictInt, request_id: str) -> dict:
+        """Read an exact actor-bound forget receipt without changing memory.
+
+        Missing, legacy, malformed or mismatched receipts are refused; this
+        never tombstones memory and never appends a mutation audit event.
+        """
+        return await run(store.forget_receipt, id, expected_revision, request_id,
+                         require_write=True, operation='forget_receipt', bind_actor=True)
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=False))
     async def memory_set_retention(id: str, expires_at: str, expected_revision: StrictInt) -> dict:
