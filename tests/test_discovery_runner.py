@@ -157,7 +157,7 @@ class DiscoveryRunnerTests(unittest.TestCase):
         )
         self.assertIn("unittest discover -s evaluation -p 'test_*.py' -q", workflow)
         self.assertIn(
-            "Run complete test discovery\n        timeout-minutes: 20", workflow
+            "Run complete test discovery\n        timeout-minutes: 15", workflow
         )
         self.assertNotIn("continue-on-error", workflow)
         release = (ROOT / ".github/workflows/release-gates.yml").read_text()
