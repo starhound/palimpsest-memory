@@ -359,6 +359,9 @@ deterministic id; ambiguous state reports `conflict`/unconfirmed.
 
 ## Hermes paths
 
+These paths require a separately patched Hermes host. Stock Hermes does not
+support protected writes; installing the plugin alone is insufficient.
+
 Both Hermes memory origins (foreground native `memory` tool calls and the
 unattended background-review write path) use `PalimpsestMemoryStore` in
 `integrations/hermes/plugin/authority_store.py`.  When `memory_health` reports
