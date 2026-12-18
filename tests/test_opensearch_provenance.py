@@ -4,10 +4,11 @@ import threading
 import unittest
 import uuid
 from concurrent.futures import ThreadPoolExecutor
+from functools import partial
 from unittest.mock import patch
 
 from palimpsest.native_search_backends import NativeOpenSearchVectorStore
-from palimpsest.opensearch_aggregate import AggregateConflict
+from palimpsest.opensearch_aggregate import AggregateConflict, OpenSearchAggregate
 from palimpsest.opensearch_provenance import OpenSearchProvenanceService
 from tests.test_opensearch_aggregate import Fixture
 
@@ -36,6 +37,31 @@ class ProvenanceTests(unittest.TestCase):
         self.backend = SearchFixture()
         self.repo = OpenSearchProvenanceService(self.backend, "synthetic-ns", "synthetic-ws")
         self.repo.initialize()
+
+    def test_append_returns_confirmed_evidence_in_both_lookup_layouts(self):
+        for legacy in (False, True):
+            with self.subTest(legacy=legacy):
+                backend = SearchFixture()
+                repo = OpenSearchProvenanceService(backend, "synthetic-ns", "synthetic-ws")
+                if legacy:
+                    OpenSearchAggregate(backend, repo.namespace, repo.workspace).initialize()
+                repo.initialize()
+                mapping = copy.deepcopy(backend.mapping)
+                append = partial(repo.append, "ev-1", content="synthetic evidence",
+                                 source="doc://fixture", source_id="memory-1", request_id="append-1")
+                first = append()
+                self.assertEqual((first["id"], first["revision"]), ("ev-1", 1))
+                self.assertTrue(first["digest_verified"])
+                persisted = copy.deepcopy(next(iter(backend.docs.values())))
+                row = persisted["_source"]
+                self.assertEqual(row["payload"]["source_id"], "memory-1")
+                if legacy:
+                    self.assertNotIn("evidence_source_id", row)
+                else:
+                    self.assertEqual(row["evidence_source_id"], "memory-1")
+                self.assertEqual(append(), first)
+                self.assertEqual(list(backend.docs.values()), [persisted])
+                self.assertEqual(backend.mapping, mapping)
 
     def test_append_is_idempotent_and_binds_exact_versioned_source(self):
         with patch("sqlite3.connect", side_effect=AssertionError("SQLite forbidden")):

@@ -21,7 +21,14 @@ from tests.test_opensearch_protected_proposals import ProposalEnvironment
 from palimpsest import opensearch_proposal_review as proposals
 
 ROOT = Path(__file__).resolve().parents[1]
-HOST = Path(os.environ.get('PALIMPSEST_HERMES_SOURCE', ROOT / '.ci-hermes-source')).resolve()
+PROTECTED_SOURCE = os.environ.get('PALIMPSEST_PROTECTED_HERMES_SOURCE')
+HOST = Path(PROTECTED_SOURCE or os.environ.get('PALIMPSEST_HERMES_SOURCE', ROOT / '.ci-hermes-source')).resolve()
+# The stock CI pin eb8421ba predates inline executors. A requested protected
+# fixture must run all host cases, even if misconfigured (fail rather than skip).
+STOCK = (PROTECTED_SOURCE is None and (HOST / 'run_agent.py').is_file()
+         and subprocess.run(['git', '-C', str(HOST), 'rev-parse', 'HEAD'],
+                            capture_output=True, text=True).stdout.strip()
+         == 'eb8421ba9864cd58b0cf246cdffc6d45f6949372')
 
 
 class Loopback:
@@ -80,8 +87,33 @@ class Loopback:
         self.server.server_close()
 
 
-@unittest.skipUnless((HOST / 'run_agent.py').is_file(), 'Exact Hermes host checkout required')
+@unittest.skipUnless(STOCK, 'Stock Hermes eb8421ba compatibility check only')
+class StockHostTests(unittest.TestCase):
+    def test_stock_host_has_no_inline_executor_and_direct_write_is_denied(self):
+        self.assertFalse((HOST / 'agent/inline_tool_executors.py').exists())
+        self.assertTrue((HOST / 'agent/background_review.py').is_file())
+        env = ProposalEnvironment()
+        before = env.report()
+        with TestClient(env.app, base_url='http://127.0.0.1:15311', client=('127.0.0.1', 12345)) as client:
+            response = client.post('/mcp', headers={
+                'Authorization': 'Bearer ' + env.tokens['writer'],
+                'Accept': 'application/json, text/event-stream'}, json={
+                    'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call',
+                    'params': {'name': 'memory_remember', 'arguments': {'content': 'direct', 'source': 'probe'}}})
+            self.assertTrue(response.json()['result']['isError'])
+        self.assertEqual(env.report(), before)
+
+
+@unittest.skipIf(STOCK, 'Stock eb8421ba lacks inline executors; separate patched-host qualification required')
+@unittest.skipUnless(PROTECTED_SOURCE is not None or (HOST / 'run_agent.py').is_file(), 'Exact Hermes host checkout required')
 class ProtectedHostTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        if not PROTECTED_SOURCE and PROTECTED_SOURCE is not None:
+            raise RuntimeError('Empty protected Hermes source')
+        if not (HOST / 'agent/inline_tool_executors.py').is_file():
+            raise RuntimeError('Protected Hermes source requires inline_tool_executors')
+
     def setUp(self):
         self.env = ProposalEnvironment()
         self.tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))

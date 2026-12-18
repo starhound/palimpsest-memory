@@ -217,6 +217,7 @@ class LiveNativeProtectedProposalTests(unittest.TestCase):
         prop = _PORT or ""
         if not prop.isascii() or not prop.isdecimal() or not 1 <= int(prop) <= 65535:
             self.fail("PALIMPSEST_TEST_OPENSEARCH_PORT must be a TCP port")
+        self.addCleanup(logging.disable, logging.root.manager.disable)
         logging.disable(logging.CRITICAL)
         self.sqlite = patch("sqlite3.connect",
                             side_effect=AssertionError("SQLite forbidden"))
