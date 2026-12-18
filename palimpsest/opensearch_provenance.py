@@ -77,12 +77,12 @@ class _EvidenceAggregate(OpenSearchAggregate):
             raise RuntimeError("evidence index is not verified")
         return self._pin[1].startswith("legacy:")
 
-    def _write(self, resource_id: str, row: dict[str, Any], previous: dict[str, Any] | None) -> None:
+    def _write(self, resource_id: str, row: dict[str, Any], previous: dict[str, Any] | None):
         # create/_mutate have already pinned the layout. The base write
         # re-verifies it before sending the CAS and checking its readback.
         if not self.legacy:
             row = {**row, _SOURCE_ID_FIELD: row["payload"].get("source_id")}
-        super()._write(resource_id, row, previous)
+        return super()._write(resource_id, row, previous)
 
 
 class OpenSearchProvenanceService:
