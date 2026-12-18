@@ -4,7 +4,9 @@ Version 0.20.0. A content-only plugin: one skill, no MCP server, no hooks, no co
 
 The plugin cannot replace its own files; versions arrive only through the marketplace entry pinned to a release commit.
 
-Install: not yet available as a one-line command. The marketplace entry
-that would serve this plugin has not been published, and no install command
-is advertised until a clean-environment install has passed. The tools
-themselves are configured by `palimpsest install claude`.
+Install:
+
+    claude plugin marketplace add starhound/palimpsest-memory
+    claude plugin install palimpsest@palimpsest
+
+The plugin only gives guidance. Configure the tools with `palimpsest install claude`.
