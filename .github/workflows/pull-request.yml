@@ -135,6 +135,7 @@ jobs:
             tests.test_opensearch_forget_receipts_live.LiveForgetReceiptTests.test_foreground_lost_ack_reconciles_in_fresh_authority_process \
             tests.test_opensearch_forget_receipts_live.LiveForgetReceiptTests.test_background_lost_ack_reconciles_in_fresh_authority_process \
             tests.test_opensearch_forget_receipts_live.LiveForgetReceiptTests.test_concurrent_cross_target_reuse_allows_only_one_mutation \
+            tests.test_opensearch_protected_proposals_live \
             tests.test_opensearch_authority_live tests.test_current_canary_eligibility \
             tests.test_opensearch_authority_temporal tests.test_temporal_result_parity tests.test_temporal_normalize_parity tests.test_conflict_resolution_parity tests.test_opensearch_aggregate_live \
             tests.test_opensearch_candidates tests.test_opensearch_hms_live \
