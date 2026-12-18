@@ -109,10 +109,11 @@ def _readme(version: str) -> bytes:
         "setup command, not implied by the plugin version.\n\n"
         "The plugin cannot replace its own files; versions arrive only through the "
         "marketplace entry pinned to a release commit.\n\n"
-        "Install: not yet available as a one-line command. The marketplace entry\n"
-        "that would serve this plugin has not been published, and no install command\n"
-        "is advertised until a clean-environment install has passed. The tools\n"
-        "themselves are configured by `palimpsest install claude`.\n"
+        "Install:\n\n"
+        "    claude plugin marketplace add starhound/palimpsest-memory\n"
+        "    claude plugin install palimpsest@palimpsest\n\n"
+        "The plugin only gives guidance. Configure the tools with "
+        "`palimpsest install claude`.\n"
     ).encode("utf-8")
 
 
