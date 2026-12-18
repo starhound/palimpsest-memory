@@ -1,6 +1,7 @@
 """Bounded loopback MCP client for the Palimpsest OpenSearch authority."""
 from __future__ import annotations
 
+import hashlib
 import ipaddress
 import json
 import math
@@ -8,7 +9,7 @@ import os
 import re
 import secrets
 from datetime import datetime, timezone
-from http.client import HTTPException
+from http.client import HTTPException, IncompleteRead
 from typing import Literal, TypedDict, cast
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
@@ -30,6 +31,10 @@ else:  # Historical bare-module load of the vendored Hermes assets.
 
 class AuthorityClientError(RuntimeError):
     """Authority could not be identified or the requested operation did not complete."""
+
+
+class _ForgetResponseInterrupted(AuthorityClientError):
+    """A guarded forget lost its response body after HTTP admission."""
 
 
 class AuthorityCursorError(AuthorityClientError):
@@ -238,6 +243,8 @@ _WRITE_TOOLS = frozenset({'memory_remember', 'memory_correct', 'memory_forget',
                           'memory_attribution_feedback', 'memory_conflict_resolve',
                           'candidate_inspect', 'candidate_list', 'candidate_approve',
                           'candidate_reject', 'candidate_recover',
+                          'candidate_review_preview', 'candidate_review_approve',
+                          'memory_proposal_submit',
                           'capture_consent_inspect', 'capture_consent_history',
                           'capture_consent_set'})
 # Authority tools without a typed client method. Each needs a principal-bound
@@ -265,7 +272,7 @@ TYPED_AUTHORITY_TOOLS = frozenset({
     'memory_bsc_sequence_recall', 'memory_conflict_explain', 'memory_conflict_history',
     'memory_conflict_resolve', 'memory_conflict_review',
     'memory_correct', 'memory_correction_history', 'memory_evidence_list',
-    'memory_evidence_verify', 'memory_forget', 'memory_health', 'memory_inspect',
+    'memory_evidence_verify', 'memory_forget', 'memory_forget_receipt', 'memory_health', 'memory_inspect',
     'memory_remember', 'memory_retention_execute', 'memory_retention_preview',
     'memory_retention_receipt', 'memory_retrieve_with_attribution',
     'memory_search_hybrid', 'memory_search_hybrid_page', 'memory_temporal_normalize',
@@ -545,7 +552,13 @@ class AuthorityClient:
         if tool in _WRITE_TOOLS:
             if self._write_token is None:
                 raise AuthorityClientError('This client has no authority write credential.')
-            self.health(write=True)  # No mutation is sent until this credential sees the exact authority.
+            health = self.health(write=True)  # Confirm scope with the credential that sends the mutation.
+            protected = health.get('protected_review') is True
+            if (tool == 'memory_proposal_submit' and
+                    (not protected or health.get('proposal_contract') != 'opensearch-memory-proposal-v1')):
+                raise AuthorityClientError('The authority did not confirm the protected memory proposal contract.')
+            if protected and tool in {'memory_remember', 'memory_correct', 'memory_forget'}:
+                raise AuthorityClientError('Direct memory mutations are unavailable in protected review.')
             return self._rpc(tool, arguments, self._write_token)
         if tool == 'memory_search_hybrid_page':
             arguments = dict(arguments)
@@ -954,7 +967,8 @@ class AuthorityClient:
         return self.call('candidate_list', {'state': state, 'limit': limit, 'after': after})
 
     def candidate_approve(self, candidate_id: str, confirmed_content_sha256: str,
-                          *, request_id: str) -> dict:
+                          *, request_id: str, review_envelope_sha256: str | None = None,
+                          expected_revision: int | None = None) -> dict:
         """Approve only the exact content confirmed by its SHA-256 digest."""
         if not isinstance(candidate_id, str) or not candidate_id:
             raise ValueError('invalid candidate id')
@@ -962,22 +976,79 @@ class AuthorityClient:
             raise ValueError('invalid confirmed content digest')
         if not isinstance(request_id, str) or not request_id:
             raise ValueError('request_id is required')
-        return self.call('candidate_approve', {
+        arguments = {'candidate_id': candidate_id,
+                     'confirmed_content_sha256': confirmed_content_sha256,
+                     'request_id': request_id}
+        if review_envelope_sha256 is not None:
+            if not _matches(_SYNC_DIGEST, review_envelope_sha256):
+                raise ValueError('invalid review envelope digest')
+            arguments['review_envelope_sha256'] = review_envelope_sha256
+        if expected_revision is not None:
+            if type(expected_revision) is not int or expected_revision < 1:
+                raise ValueError('expected_revision must be a positive integer')
+            arguments['expected_revision'] = expected_revision
+        return self.call('candidate_approve', arguments)
+
+    def candidate_review_preview(self, candidate_id: str, *,
+                                 operation: str = 'candidate_review_approve') -> dict:
+        """Persist one exact protected-review envelope for a later decision."""
+        if not isinstance(candidate_id, str) or not candidate_id:
+            raise ValueError('invalid candidate id')
+        if operation not in ('candidate_review_approve', 'candidate_review_reject',
+                             'approve', 'reject'):
+            raise ValueError('invalid review operation')
+        return self.call('candidate_review_preview', {
+            'candidate_id': candidate_id, 'operation': operation,
+        })
+
+    def candidate_review_approve(self, candidate_id: str, confirmed_content_sha256: str,
+                                 *, request_id: str, review_envelope_sha256: str,
+                                 expected_revision: int) -> dict:
+        """Approve one exact previewed candidate after independent review."""
+        if not isinstance(candidate_id, str) or not candidate_id:
+            raise ValueError('invalid candidate id')
+        if not _matches(_SYNC_DIGEST, confirmed_content_sha256):
+            raise ValueError('invalid confirmed content digest')
+        if not _matches(_SYNC_DIGEST, review_envelope_sha256):
+            raise ValueError('invalid review envelope digest')
+        if type(expected_revision) is not int or expected_revision < 1:
+            raise ValueError('expected_revision must be a positive integer')
+        if not isinstance(request_id, str) or not request_id:
+            raise ValueError('request_id is required')
+        return self.call('candidate_review_approve', {
             'candidate_id': candidate_id,
             'confirmed_content_sha256': confirmed_content_sha256,
+            'review_envelope_sha256': review_envelope_sha256,
+            'expected_revision': expected_revision,
             'request_id': request_id,
         })
 
-    def candidate_reject(self, candidate_id: str, *, request_id: str) -> dict:
+    def candidate_reject(self, candidate_id: str, *, request_id: str,
+                         review_envelope_sha256: str | None = None,
+                         expected_revision: int | None = None, reason: str | None = None) -> dict:
         """Reject one pending candidate without promoting it into recall."""
         if not isinstance(candidate_id, str) or not candidate_id:
             raise ValueError('invalid candidate id')
         if not isinstance(request_id, str) or not request_id:
             raise ValueError('request_id is required')
-        return self.call('candidate_reject', {'candidate_id': candidate_id, 'request_id': request_id})
+        arguments = {'candidate_id': candidate_id, 'request_id': request_id}
+        if review_envelope_sha256 is not None:
+            if not _matches(_SYNC_DIGEST, review_envelope_sha256):
+                raise ValueError('invalid review envelope digest')
+            arguments['review_envelope_sha256'] = review_envelope_sha256
+        if expected_revision is not None:
+            if type(expected_revision) is not int or expected_revision < 1:
+                raise ValueError('expected_revision must be a positive integer')
+            arguments['expected_revision'] = expected_revision
+        if reason is not None:
+            if not isinstance(reason, str):
+                raise ValueError('invalid rejection reason')
+            arguments['reason'] = reason
+        return self.call('candidate_reject', arguments)
 
     def candidate_recover(self, candidate_id: str, confirmed_content_sha256: str,
-                          *, request_id: str) -> dict:
+                          *, request_id: str, review_envelope_sha256: str | None = None,
+                          expected_revision: int | None = None) -> dict:
         """Resume an uncertain promotion using its original review request id."""
         if not isinstance(candidate_id, str) or not candidate_id:
             raise ValueError('invalid candidate id')
@@ -985,11 +1056,18 @@ class AuthorityClient:
             raise ValueError('invalid confirmed content digest')
         if not isinstance(request_id, str) or not request_id:
             raise ValueError('request_id is required')
-        return self.call('candidate_recover', {
-            'candidate_id': candidate_id,
-            'confirmed_content_sha256': confirmed_content_sha256,
-            'request_id': request_id,
-        })
+        arguments = {'candidate_id': candidate_id,
+                     'confirmed_content_sha256': confirmed_content_sha256,
+                     'request_id': request_id}
+        if review_envelope_sha256 is not None:
+            if not _matches(_SYNC_DIGEST, review_envelope_sha256):
+                raise ValueError('invalid review envelope digest')
+            arguments['review_envelope_sha256'] = review_envelope_sha256
+        if expected_revision is not None:
+            if type(expected_revision) is not int or expected_revision < 1:
+                raise ValueError('expected_revision must be a positive integer')
+            arguments['expected_revision'] = expected_revision
+        return self.call('candidate_recover', arguments)
 
     def capture_consent_inspect(self) -> dict:
         """Inspect capture policy for the configured reviewer identity."""
@@ -1241,6 +1319,28 @@ class AuthorityClient:
         """Read committed correction events for a retained memory."""
         return self.call('memory_correction_history', {'id': ident, 'limit': limit})
 
+    def submit_memory_proposal(self, *, operation: str, intent: str, request_id: str,
+                               target: str | None = None, expected_revision: int | None = None,
+                               content: str | None = None, source: str | None = None,
+                               category: str | None = None) -> dict:
+        """Submit one exact add/edit/forget proposal for independent protected review.
+
+        Uses the write (proposer) credential; the authority authenticates actor and
+        scope from that credential and refuses direct memory mutations.
+        """
+        if operation not in ('add', 'edit', 'forget'):
+            raise ValueError('operation must be add, edit or forget')
+        if not isinstance(intent, str) or not intent.strip() or len(intent) > 1000 or '\x00' in intent:
+            raise ValueError('intent must be non-empty bounded text')
+        if not isinstance(request_id, str) or not request_id.strip() or len(request_id) > 256 or '\x00' in request_id:
+            raise ValueError('request_id must be non-empty bounded text')
+        arguments = {
+            'operation': operation, 'intent': intent, 'request_id': request_id,
+            'target': target, 'expected_revision': expected_revision,
+            'content': content, 'source': source, 'category': category,
+        }
+        return self.call('memory_proposal_submit', arguments)
+
     def remember(self, content: str, source: str, *, category: str = 'general',
                  request_id: str | None = None, t_valid: str | None = None) -> dict:
         """Commit a memory to the configured authority."""
@@ -1257,9 +1357,128 @@ class AuthorityClient:
             'expected_revision': expected_revision, 't_valid': t_valid, 'request_id': request_id,
         })
 
-    def forget(self, ident: str, *, expected_revision: int) -> dict:
-        """Tombstone a memory only if its current revision matches."""
-        return self.call('memory_forget', {'id': ident, 'expected_revision': expected_revision})
+    def forget(self, ident: str, *, expected_revision: int,
+               request_id: str | None = None) -> dict:
+        """Tombstone a memory only if its current revision matches.
+
+        Supplying ``request_id`` binds a durable receipt to the tombstone so an
+        authorized identical replay confirms the committed operation without a
+        second mutation. Older authorities receive the legacy payload when no
+        request ID is supplied.
+        """
+        arguments = {'id': ident, 'expected_revision': expected_revision}
+        if request_id is not None:
+            arguments['request_id'] = request_id
+        return self.call('memory_forget', arguments)
+
+    def forget_with_receipt(self, ident: str, *, expected_revision: int, request_id: str) -> dict:
+        """Confirm one Hermes forget; recover an interrupted response read-only."""
+        if (not _matches(_MEMORY_ID, ident) or type(expected_revision) is not int or expected_revision < 1
+                or not isinstance(request_id, str) or not re.fullmatch('[0-9a-f]{32}', request_id)):
+            raise AuthorityClientError('Invalid receipt-bearing forget identity.')
+        token = self._write_token
+        if token is None:
+            raise AuthorityClientError('This client has no authority write credential.')
+        arguments = {'id': ident, 'expected_revision': expected_revision, 'request_id': request_id}
+
+        def discover():
+            if self.health(write=True).get('protected_review') is True:
+                raise AuthorityClientError('Direct memory mutations are unavailable in protected review.')
+            listing = self._request('tools/list', {}, token)
+            tools = listing.get('tools') if isinstance(listing, dict) else None
+            candidates = ([t for t in tools if isinstance(t, dict) and t.get('name') == 'memory_forget']
+                          if isinstance(tools, list) else [])
+            schema = candidates[0].get('inputSchema') if len(candidates) == 1 else None
+            fields = schema.get('properties') if isinstance(schema, dict) else None
+            required = schema.get('required') if isinstance(schema, dict) else None
+            if (not isinstance(listing, dict) or listing.get('nextCursor') is not None
+                    or not isinstance(fields, dict)
+                    or not isinstance(required, list) or len(required) != 2
+                    or sorted(map(str, required)) != ['expected_revision', 'id']
+                    or fields.keys() != {'id', 'expected_revision', 'request_id'}
+                    or not isinstance(fields['request_id'], dict)
+                    or fields['request_id'].get('anyOf') != [{'type': 'string'}, {'type': 'null'}]):
+                raise AuthorityClientError('Authority did not advertise receipt-bearing forget.')
+            reconciliations = ([t for t in tools if isinstance(t, dict)
+                                and t.get('name') == 'memory_forget_receipt']
+                               if isinstance(tools, list) else [])
+            reconcile = reconciliations[0] if len(reconciliations) == 1 else None
+            annotations = reconcile.get('annotations') if isinstance(reconcile, dict) else None
+            rschema = reconcile.get('inputSchema') if isinstance(reconcile, dict) else None
+            rfields = rschema.get('properties') if isinstance(rschema, dict) else None
+            rrequired = rschema.get('required') if isinstance(rschema, dict) else None
+            if (not isinstance(annotations, dict) or annotations.get('readOnlyHint') is not True
+                    or not isinstance(rschema, dict)
+                    or rschema.get('additionalProperties') is not False
+                    or not isinstance(rfields, dict)
+                    or rfields.keys() != {'id', 'expected_revision', 'request_id'}
+                    or not isinstance(rrequired, list) or len(rrequired) != 3
+                    or sorted(map(str, rrequired)) != ['expected_revision', 'id', 'request_id']
+                    or not isinstance(rfields['id'], dict) or rfields['id'].get('type') != 'string'
+                    or not isinstance(rfields['expected_revision'], dict)
+                    or rfields['expected_revision'].get('type') != 'integer'
+                    or not isinstance(rfields['request_id'], dict)
+                    or rfields['request_id'].get('type') != 'string'):
+                raise AuthorityClientError(
+                    'Authority did not advertise read-only forget receipt reconciliation.')
+
+        def forget_once():
+            # Both capabilities and the write role must be confirmed before the single mutation.
+            discover()
+            return self._rpc('memory_forget', arguments, token)
+
+        def reconcile_once():
+            # Read-only: never sends a second memory_forget or any other mutation.
+            discover()
+            return self._rpc('memory_forget_receipt', arguments, token)
+
+        try:
+            result = forget_once()
+        except _ForgetResponseInterrupted:
+            # No re-plan by text, revision refresh, newly generated ID or second
+            # mutating RPC. A missing/invalid receipt remains unconfirmed.
+            result = reconcile_once()
+
+        error = 'Authority did not confirm the matching forget receipt.'
+        revision = expected_revision + 1
+        if (result.keys() != {'id', 'status', 'revision', 'request_id', 'receipt'}
+                or result['id'] != ident or result['status'] != 'deleted'
+                or type(result['revision']) is not int or result['revision'] != revision
+                or result['request_id'] != request_id):
+            raise AuthorityClientError(error)
+        receipt = result['receipt']
+        actor = receipt.get('actor') if isinstance(receipt, dict) else None
+        if not isinstance(actor, str) or not actor.strip() or len(actor) > 256 or '\x00' in actor:
+            raise AuthorityClientError(error)
+
+        def digest(*fields):
+            return hashlib.sha256(json.dumps(fields, ensure_ascii=True, separators=(',', ':')).encode()).hexdigest()
+
+        version = 'opensearch-forget-v1'
+        request_token = digest(self.namespace, self.workspace, request_id)
+        expected = {'contract_version': version, 'operation': 'forget',
+                    'scope': {'namespace': self.namespace, 'workspace': self.workspace},
+                    'target': ident, 'expected_revision': expected_revision, 'revision': revision,
+                    'actor': actor, 'digest': digest(version, 'forget', self.namespace, self.workspace,
+                                                    ident, expected_revision, revision, actor, request_token)}
+        if (receipt != expected or type(receipt['expected_revision']) is not int
+                or type(receipt['revision']) is not int):
+            raise AuthorityClientError(error)
+        return result
+
+    def forget_receipt(self, ident: str, *, expected_revision: int, request_id: str) -> dict:
+        """Read an exact actor-bound forget receipt without mutating the authority."""
+        if (not _matches(_MEMORY_ID, ident) or type(expected_revision) is not int or expected_revision < 1
+                or not isinstance(request_id, str) or not request_id.strip()
+                or len(request_id) > 256 or '\x00' in request_id):
+            raise AuthorityClientError('Invalid forget receipt identity.')
+        token = self._write_token
+        if token is None:
+            raise AuthorityClientError('This client has no authority write credential.')
+        self.health(write=True)
+        return self._rpc('memory_forget_receipt', {
+            'id': ident, 'expected_revision': expected_revision, 'request_id': request_id,
+        }, token)
 
     def set_retention(self, ident: str, *, expires_at: str, expected_revision: int) -> dict:
         """Set soft expiry on the exact current revision."""
@@ -1346,7 +1565,20 @@ class AuthorityClient:
             with self._opener.open(request, timeout=self._timeout) as response:
                 if response.status != 200 or response.headers.get_content_type() != 'application/json':
                     raise ValueError('unexpected transport response')
-                raw = response.read(_MAX_RESPONSE_BYTES + 1)
+                receipt_forget = (method == 'tools/call' and params.get('name') == 'memory_forget'
+                                  and isinstance(params.get('arguments', {}).get('request_id'), str))
+                length = getattr(response, 'length', None) if receipt_forget else None
+                if length is not None and length > _MAX_RESPONSE_BYTES:
+                    raise ValueError('response exceeds bounds')
+                try:
+                    raw = response.read(_MAX_RESPONSE_BYTES + 1)
+                except (IncompleteRead, OSError):
+                    if receipt_forget:
+                        raise _ForgetResponseInterrupted('Authority forget response was interrupted.') from None
+                    raise
+                # Bounded HTTPResponse.read can return early EOF rather than raise.
+                if length is not None and len(raw) < length and len(raw) <= _MAX_RESPONSE_BYTES:
+                    raise _ForgetResponseInterrupted('Authority forget response was interrupted.')
             if len(raw) > _MAX_RESPONSE_BYTES:
                 raise ValueError('response exceeds bounds')
             envelope = json.loads(raw, object_pairs_hook=_unique_object)
@@ -1362,7 +1594,7 @@ class AuthorityClient:
             if method == 'tools/list':
                 return result
             data = result.get('structuredContent')
-            if require_structured:
+            if require_structured or (receipt_forget and 'structuredContent' in result):
                 if (envelope.keys() != {'jsonrpc', 'id', 'result'}
                         or result.keys() - {'structuredContent', 'content', 'isError'}):
                     raise ValueError('unexpected response fields')

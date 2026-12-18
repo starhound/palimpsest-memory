@@ -7,8 +7,11 @@ entries live in one strict-mapped document so CAS commits them atomically.
 from __future__ import annotations
 
 import hashlib
+import hmac
 import json
+import os
 import re
+import stat
 from datetime import datetime, timezone
 from threading import Lock
 from typing import Any
@@ -21,12 +24,54 @@ class AggregateConflict(WriteConflict):
     """A replay mismatch, stale revision, or lost OpenSearch CAS race."""
 
 
+class AggregateCommitUnprovable(AggregateConflict):
+    """The storage boundary cannot prove an atomic deadline-guarded commit."""
+
+
+class AggregateCommitDeadlineExceeded(AggregateConflict):
+    """The storage boundary observed the commit deadline at or after expiry."""
+
+
 class AggregateNotFound(ValueError):
     """The scoped aggregate is absent, rather than unreadable."""
 
 
+class AggregateEvidenceKeyUnavailable(AggregateCommitUnprovable):
+    """No authority-only secret is configured to authenticate commit evidence."""
+
+
 _SCHEMA = "palimpsest-scoped-aggregate-v1"
+COMMIT_EVIDENCE_VERSION = "palimpsest-authority-ack-evidence-v1"
+# Historical alias retained for callers importing the old constant name.
+COMMIT_BOUNDARY_PROOF_VERSION = COMMIT_EVIDENCE_VERSION
+EVIDENCE_KEY_BYTES = 32
 _SHA = re.compile(r"[a-f0-9]{64}\Z")
+
+
+def load_evidence_key_file(path: str) -> bytes:
+    """Read an operator-owned private raw 32-byte key for commit evidence.
+
+    Mirrors the attribution key file contract: never create or rewrite it,
+    refuse shared permissions, symlinks, hard links, non-regular files and
+    concurrent modification, and never echo the path or key material.
+    """
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
+    try:
+        with os.fdopen(os.open(path, flags), "rb") as stream:
+            info = os.fstat(stream.fileno())
+            if (not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid()
+                    or info.st_mode & 0o077 or info.st_nlink != 1
+                    or info.st_size != EVIDENCE_KEY_BYTES):
+                raise ValueError()
+            key = stream.read(EVIDENCE_KEY_BYTES + 1)
+            after = os.fstat(stream.fileno())
+            if len(key) != EVIDENCE_KEY_BYTES or after.st_ctime_ns != info.st_ctime_ns:
+                raise ValueError()
+    except (OSError, ValueError):
+        raise ValueError(
+            "protected proposal evidence requires an operator-owned private "
+            "raw 32-byte key file") from None
+    return key
 
 
 def _digest(value: Any) -> str:
@@ -48,11 +93,16 @@ class OpenSearchAggregate:
     Scope fields intentionally match OpenSearchAuthority (namespace/workspace).
     """
 
-    def __init__(self, backend: Any, namespace: str, workspace: str):
+    def __init__(self, backend: Any, namespace: str, workspace: str, *,
+                 evidence_key: bytes | None = None):
         self.backend = backend
         self.namespace = _text(namespace, "namespace")
         self.workspace = _text(workspace, "workspace")
         self.scope = {"namespace": self.namespace, "workspace": self.workspace}
+        if evidence_key is not None and (
+                type(evidence_key) is not bytes or len(evidence_key) != EVIDENCE_KEY_BYTES):
+            raise ValueError("aggregate evidence key must be 32 raw private bytes")
+        self._evidence_secret = evidence_key
         self._pin: tuple[str, str] | None = None
         self._pin_lock = Lock()
 
@@ -187,7 +237,88 @@ class OpenSearchAggregate:
             raise AggregateNotFound("aggregate not available")
         return self._public(doc["_source"])
 
-    def _write(self, resource_id: str, row: dict[str, Any], previous: dict[str, Any] | None) -> None:
+    def get_versioned(self, resource_id: str) -> tuple[dict[str, Any], dict[str, int]]:
+        """Return the public row plus the storage version token for exact binding."""
+        row, meta = self._get_versioned_internal(resource_id)
+        return row, meta
+
+    def _get_versioned_internal(self, resource_id: str) -> tuple[dict[str, Any], dict[str, int]]:
+        self.verify()
+        doc = self._read(resource_id)
+        self.verify()
+        if doc is None:
+            raise AggregateNotFound("aggregate not available")
+        return self._public(doc["_source"]), {
+            "seq_no": doc["_seq_no"], "primary_term": doc["_primary_term"]}
+
+    def _evidence_key(self) -> bytes:
+        """Derive the authority-only evidence MAC key bound to this storage.
+
+        The HMAC key comes from a dedicated operator-supplied private raw
+        32-byte key that only the authority process can read and that is kept
+        outside mutable OpenSearch storage and independent of OpenSearch
+        authentication.  Namespace/workspace and the verified cluster/index
+        identity are bound into the derivation so a proof cannot be replayed
+        across aggregates or scopes.  Public storage identity and storage
+        credentials are never used as key material; without the dedicated key
+        this fails closed.
+        """
+        self.verify()
+        pinned = self._pin
+        if pinned is None:  # pragma: no cover - verify() always pins first
+            raise AggregateEvidenceKeyUnavailable("aggregate storage is not verified")
+        secret = self._evidence_secret
+        if secret is None:
+            raise AggregateEvidenceKeyUnavailable(
+                "protected review unavailable: no authority evidence key")
+        binding = json.dumps([
+            "palimpsest-authority-ack-evidence-key-v2",
+            self.namespace, self.workspace, self.backend.index,
+            pinned[0], pinned[1],
+        ], ensure_ascii=True, separators=(",", ":")).encode("ascii")
+        return hmac.new(secret, binding, hashlib.sha256).digest()
+
+    def require_commit_evidence_key(self) -> None:
+        """Fail closed before creating a claim unless a trustworthy key exists."""
+        self._evidence_key()
+
+    def commit_evidence_key_id(self) -> str:
+        """Return a non-secret fingerprint of the configured authority key."""
+        key = self._evidence_key()
+        return hmac.new(
+            key, b"palimpsest-authority-ack-evidence-key-id-v1", hashlib.sha256
+        ).hexdigest()
+
+    def _evidence_attestation(self, body: dict[str, Any]) -> str:
+        message = json.dumps(
+            ["palimpsest-authority-ack-evidence-v1", body],
+            sort_keys=True, ensure_ascii=True, separators=(",", ":"),
+        ).encode("ascii")
+        return hmac.new(self._evidence_key(), message, hashlib.sha256).hexdigest()
+
+    def attest_commit_evidence(self, payload: dict[str, Any]) -> str:
+        """Return the attestation for an authority-observed commit evidence payload."""
+        if not isinstance(payload, dict):
+            raise ValueError("evidence payload must be an object")
+        body = {key: value for key, value in payload.items() if key != "attestation"}
+        return self._evidence_attestation(body)
+
+    def verify_commit_evidence_attestation(self, payload: dict[str, Any]) -> bool:
+        """Verify the authority-observation attestation without trusting the row."""
+        if not isinstance(payload, dict):
+            return False
+        attestation = payload.get("attestation")
+        if not isinstance(attestation, str) or _SHA.fullmatch(attestation) is None:
+            return False
+        body = {key: value for key, value in payload.items() if key != "attestation"}
+        try:
+            expected = self._evidence_attestation(body)
+        except (RuntimeError, ValueError, TypeError):
+            return False
+        return hmac.compare_digest(attestation, expected)
+
+    def _write(self, resource_id: str, row: dict[str, Any], previous: dict[str, Any] | None
+               ) -> tuple[dict[str, Any], dict[str, Any]]:
         self.verify()
         ident = self._doc_id(resource_id)
         if previous is None:
@@ -204,14 +335,24 @@ class OpenSearchAggregate:
         self.backend._lifecycle_ack(response, ident, expected)
         self.verify()
         persisted = self._read(resource_id)
-        if persisted is None or persisted["_source"] != row or any(persisted[k] != response[k] for k in ("_seq_no", "_primary_term")):
+        if persisted is None or any(persisted[k] != response[k] for k in ("_seq_no", "_primary_term")):
             raise RuntimeError("aggregate commit could not be confirmed by readback")
+        saved = persisted["_source"]
+        if saved != row:
+            raise RuntimeError("aggregate commit could not be confirmed by readback")
+        return saved, persisted
 
-    def create(self, resource_id: str, payload: dict[str, Any], *, request_id: str) -> dict[str, Any]:
+    def create(self, resource_id: str, payload: dict[str, Any], *, request_id: str,
+               deadline=None, include_commit_meta: bool = False):
         resource_id = _text(resource_id, "resource id")
         request_id = _text(request_id, "request id")
         if not isinstance(payload, dict):
             raise ValueError("payload must be an object")
+        if deadline is not None:
+            # Deadline enforcement is at the authority-observed durable
+            # acknowledgement boundary, not a storage-injected predicate.
+            raise AggregateCommitUnprovable(
+                "use the authority-observed acknowledgement decision boundary")
         digest = _digest(payload)
         self.verify()
         current = self._read(resource_id)
@@ -219,14 +360,18 @@ class OpenSearchAggregate:
             row = current["_source"]
             if row.get("create_request_id") != request_id or row.get("create_digest") != digest:
                 raise AggregateConflict("create request is already bound")
-            return self._public(row)
+            result = self._public(row)
+            if include_commit_meta:
+                return result, {"created": False, "seq_no": current["_seq_no"],
+                                "primary_term": current["_primary_term"]}
+            return result
         now = datetime.now(timezone.utc).isoformat()
         row = {"schema": _SCHEMA, **self.scope, "resource_id": resource_id, "revision": 1,
                "status": "pending", "created_at": now, "updated_at": now,
                "create_request_id": request_id, "create_digest": digest,
                "payload": payload, "audit": []}
         try:
-            self._write(resource_id, row, None)
+            saved, persisted = self._write(resource_id, row, None)
         except AggregateConflict:
             current = self._read(resource_id)
             if current is None:
@@ -234,8 +379,15 @@ class OpenSearchAggregate:
             saved = current["_source"]
             if saved.get("create_request_id") != request_id or saved.get("create_digest") != digest:
                 raise AggregateConflict("create request is already bound") from None
+            if include_commit_meta:
+                return self._public(saved), {"created": False, "seq_no": current["_seq_no"],
+                                             "primary_term": current["_primary_term"]}
             return self._public(saved)
-        return self._public(row)
+        result = self._public(saved)
+        if include_commit_meta:
+            return result, {"created": True, "seq_no": persisted["_seq_no"],
+                            "primary_term": persisted["_primary_term"]}
+        return result
 
     def update(self, resource_id: str, *, expected_revision: int, changes: dict[str, Any], request_id: str) -> dict[str, Any]:
         return self._mutate(resource_id, expected_revision, changes, request_id, "update", None)

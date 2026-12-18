@@ -1,5 +1,7 @@
 import copy
+import hashlib
 import json
+import threading
 import unittest
 from dataclasses import asdict
 from unittest.mock import call, patch
@@ -32,6 +34,16 @@ class OpenSearchFixture:
         self.documents = {}
         self.next_sequence = 0
         self.stale: list[dict] | None = None
+        self._write_lock = threading.Lock()
+
+    def __getstate__(self):
+        state = self.__dict__.copy()
+        state.pop('_write_lock', None)
+        return state
+
+    def __setstate__(self, state):
+        self.__dict__.update(state)
+        self._write_lock = threading.Lock()
 
     def _request(self, method, path, body=None, **kwargs):
         route, _, query = path.partition('?')
@@ -77,18 +89,20 @@ class OpenSearchFixture:
             assert body is not None
             return {'docs': [copy.deepcopy(self.documents.get(i, {'_id': i, '_index': self.index, 'found': False})) for i in body['ids']]}
         kind, ident = route.strip('/').split('/')
-        previous = self.documents.get(ident)
-        if method == 'GET':
-            return copy.deepcopy(previous or {'_id': ident, '_index': self.index, 'found': False})
-        if previous and (kind == '_create' or f'if_seq_no={previous["_seq_no"]}' not in query
-                         or f'if_primary_term={previous["_primary_term"]}' not in query):
-            raise WriteConflict('test CAS conflict')
-        seq = self.next_sequence
-        self.next_sequence += 1
-        self.documents[ident] = {'found': True, '_id': ident, '_index': self.index,
-                                 '_source': copy.deepcopy(body), '_seq_no': seq, '_primary_term': 1}
-        return {'result': 'updated' if previous else 'created', '_index': self.index, '_id': ident,
-                '_seq_no': seq, '_primary_term': 1, '_shards': {'failed': 0, 'total': 1, 'successful': 1}}
+        with self._write_lock:
+            previous = self.documents.get(ident)
+            if method == 'GET':
+                return copy.deepcopy(previous or {'_id': ident, '_index': self.index, 'found': False})
+            if previous and (kind == '_create' or f'if_seq_no={previous["_seq_no"]}' not in query
+                             or f'if_primary_term={previous["_primary_term"]}' not in query):
+                raise WriteConflict('test CAS conflict')
+            stored = copy.deepcopy(body)
+            seq = self.next_sequence
+            self.next_sequence += 1
+            self.documents[ident] = {'found': True, '_id': ident, '_index': self.index,
+                                     '_source': stored, '_seq_no': seq, '_primary_term': 1}
+            return {'result': 'updated' if previous else 'created', '_index': self.index, '_id': ident,
+                    '_seq_no': seq, '_primary_term': 1, '_shards': {'failed': 0, 'total': 1, 'successful': 1}}
 
 
 class AuthorityTests(unittest.TestCase):

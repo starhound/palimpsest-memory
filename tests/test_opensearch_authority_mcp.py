@@ -601,7 +601,7 @@ class NativeMcpTests(unittest.TestCase):
             tools = request('tools/list', {}).json()['result']['tools']
             self.assertEqual({t['name'] for t in tools}, {'memory_health', 'memory_usage', 'memory_search_hybrid', 'memory_inspect', 'memory_browse',
                              'memory_temporal_normalize',
-                             'memory_remember', 'memory_correct', 'memory_forget', 'memory_bsc_project_source',
+                             'memory_remember', 'memory_correct', 'memory_forget', 'memory_forget_receipt', 'memory_bsc_project_source',
                              'memory_bsc_association_recall', 'memory_bsc_sequence_recall',
                              'memory_set_retention', 'memory_retention_preview', 'memory_retention_execute',
                              'memory_retention_receipt', 'memory_correction_history', 'memory_conflict_explain',

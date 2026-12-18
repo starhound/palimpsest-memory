@@ -385,7 +385,9 @@ A write is acknowledged only after the configured shard copies are active, a
 refresh has completed, and a readback matches the returned sequence number,
 primary term and stored source. If the client sees a timeout or an unconfirmed
 outcome, do not blindly retry with a new `request_id`. Call `memory_inspect`
-with the original ID, or replay the same `request_id`, before deciding.
+with the original ID, or `memory_forget_receipt` with the original ID, expected
+revision and `request_id`, before deciding. That receipt tool is read-only and
+never tombstones on a missing or invalid receipt.
 
 For a restart check, create a separate synthetic record with a distinct source
 and query term, and leave that record active until the check finishes. Restart
@@ -412,7 +414,8 @@ not an OpenSearch `DELETE`.
 | `memory_temporal_normalize` | read | Read-only explicit period/transition proposal with the same arguments and output as the SQLite tool. Proposes `start`/`end`/`kind`; never changes validity. Date ranges require an IANA timezone and ambiguous prose stays unresolved. Performs no index read, so a degraded cluster still answers; `now` is typed as a string, so omit it rather than sending an explicit null |
 | `memory_remember` | write | Content ≤ 4096 chars; source ≤ 256 chars; category must be supported; stable `request_id` makes creation retryable |
 | `memory_correct` | write | Requires `expected_revision`; compare-and-swap; increments revision |
-| `memory_forget` | write | Requires `expected_revision`; writes a payload-free tombstone; increments revision |
+| `memory_forget` | write | Requires `expected_revision`; writes a payload-free tombstone; increments revision. Optional `request_id` commits a content-free operation receipt atomically with the tombstone and first reserves that ID in an atomic claim document authority-wide within the scope, so concurrent or sequential reuse on another target fails closed |
+| `memory_forget_receipt` | write credential, read-only | Requires `id`, `expected_revision` and `request_id`; validates the exact authenticated actor, scope, target, expected/result revisions, request ID and receipt digest. Returns the confirmed tombstone receipt, never writes or tombstones on a missing/invalid receipt, and appends no mutation audit event |
 | `memory_correction_history` | read | Retained correction edges, actor and `field_diff` excerpts for one record |
 | `memory_conflict_explain` | read | Compares two exact scoped claims, reports any recorded decision, and never selects a winner |
 | `memory_conflict_review` | read | Bounded nomination of similar current claims for review; records nothing |
@@ -460,10 +463,31 @@ Lifecycle in this mode is deliberately small:
    Revisions overwritten by older versions cannot be reconstructed. Corrections
    that would exceed the 48 KiB per-record history budget are refused rather
    than silently dropping an older revision; forgetting remains available.
-3. `memory_forget` performs the same compare-and-swap but writes only scope,
-   `state: forgotten`, `revision` and `updated_at`. The payload-free tombstone
-   prevents ordinary recall and inspection. It is **not** proof of erasure from
-   OpenSearch segments, replicas, snapshots or backups.
+3. `memory_forget` performs the same compare-and-swap and writes a payload-free
+   tombstone (scope, `state: forgotten`, `revision` and `updated_at`). With an
+   optional `request_id`, it first creates a deterministic internal claim
+   document (`state: forget_claim`) with one atomic `_create`, then the same
+   tombstone document write stores a content-free operation receipt bound to
+   the authenticated actor, operation, scope, target, inspected revision and
+   resulting revision. The tombstone and its receipt still share one write and
+   no crash window; the claim is not a receipt, and a crash before the
+   tombstone leaves no confirmed receipt (read-only reconciliation refuses and
+   never tombstones). The claim reserves the request ID authority-wide within
+   the namespace/workspace, so concurrent or sequential cross-target reuse
+   fails closed with at most one target mutated. An authorized matching replay
+   after restart returns the same confirmation without a second mutation;
+   mismatched payloads, actors, scopes, newer revisions or unrelated targets
+   refuse with the same generic error. Use `memory_forget_receipt` for
+   read-only recovery after an unknown outcome: it validates the exact binding,
+   never tombstones a missing/invalid receipt, and appends no mutation audit
+   event. Forget receipts use the existing v0.20.0 `retention_request_id` and
+   unindexed `retention_receipt` fields, distinguished by state and receipt
+   version; no forget-specific mapping upgrade is performed. A pre-release
+   index already carrying extra `forget_request_id` or `forget_receipt`
+   mapping fields is not compatible with v0.20.0 and is rejected, not silently
+   altered. The tombstone prevents ordinary recall and inspection. It is
+   **not** proof of erasure from OpenSearch segments, replicas, snapshots or
+   backups.
 4. `memory_browse` and search filter to `state: active` and the current model,
    reread current documents with realtime `_mget`, and reject stale versions.
 
@@ -480,7 +504,19 @@ refuse incomplete realtime readback. A partial response is not success.
 ID. Replaying the same ID with the same content/source/category returns the
 original revision-1 record. Reusing it with different content, or after the
 record has moved past revision 1, refuses. Use a new request ID only for a new
-intended creation.
+intended creation. For `memory_forget`, an optional `request_id` is instead
+hashed into the tombstone's operation receipt together with actor, operation,
+scope, target and revisions, and reserved by one atomic claim document. The
+exact authorized request confirms the original deletion once; reusing that ID
+for another target, even concurrently in the same actor and scope, or with any
+changed binding refuses, leaving at most one target mutated. A crash after the
+claim but before the tombstone leaves no confirmable receipt and no
+unrequested tombstone. Callers without a request ID keep the legacy tombstone
+shape and cannot reconcile an ambiguous response this way. Hermes requires
+both the receipt-bearing `memory_forget` schema and the read-only
+`memory_forget_receipt` capability before sending the first `memory_forget`;
+it recovers an interrupted response with that read-only call only. Older or
+unsupported authorities remain unconfirmed with no second mutation fallback.
 
 ## Retrieval behavior
 

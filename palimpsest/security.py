@@ -8,11 +8,11 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 
 ROLES = {"agent", "read-write", "admin"}
-PROTECTED_CAPABILITIES = {"proposal_submit", "proposal_review"}
+PROTECTED_CAPABILITIES = {"proposal_submit", "proposal_review", "proposal_receipt"}
 PROTECTED_REVIEW_GRANTS_SQL = """CREATE TABLE IF NOT EXISTS protected_review_grants (
               principal_id TEXT NOT NULL REFERENCES principals(id),
               namespace TEXT NOT NULL, workspace TEXT NOT NULL,
-              capability TEXT NOT NULL CHECK(capability IN ('proposal_submit','proposal_review')),
+              capability TEXT NOT NULL CHECK(capability IN ('proposal_submit','proposal_review','proposal_receipt')),
               created_at TEXT NOT NULL,
               PRIMARY KEY(principal_id, namespace, workspace, capability)
             )"""
@@ -219,8 +219,8 @@ def require_live_protected_capability(db, store, principal, capability):
             or not hasattr(principal, "credential_id")):
         raise RequestDenied("protected capability required")
     cached = tuple(getattr(principal, "capabilities", ()) or ())
-    if capability not in cached:
-        raise RequestDenied("protected capability required")
+    if capability not in cached or any(item != capability for item in cached):
+        raise RequestDenied("separate protected capability principals required")
     if capability == "proposal_review" and "proposal_submit" in cached:
         raise RequestDenied("separate proposal and review principals required")
     if principal.workspace != store.workspace:
@@ -246,8 +246,8 @@ def require_live_protected_capability(db, store, principal, capability):
            ORDER BY capability""",
         (principal.principal_id, store.namespace, store.workspace),
     ).fetchall())
-    if capability not in live:
-        raise RequestDenied("protected capability revoked")
+    if capability not in live or any(item != capability for item in live):
+        raise RequestDenied("protected capability revoked or incompatible with this principal")
     if capability == "proposal_review" and "proposal_submit" in live:
         raise RequestDenied("separate proposal and review principals required")
     return live

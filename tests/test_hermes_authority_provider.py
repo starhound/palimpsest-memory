@@ -77,7 +77,8 @@ _MEMORY_TOOL_ARGS = {
     "memory_inspect": {"id"},
     "memory_remember": {"content", "source", "category", "request_id"},
     "memory_correct": {"id", "content", "source", "expected_revision"},
-    "memory_forget": {"id", "expected_revision"},
+    "memory_forget": {"id", "expected_revision", "request_id"},
+    "memory_forget_receipt": {"id", "expected_revision", "request_id"},
     "memory_search_hybrid": {"query", "limit", "prefetch"},
 }
 _WRITE_TOOLS = frozenset({"memory_remember", "memory_correct", "memory_forget"})
@@ -197,11 +198,64 @@ class SyntheticAuthority:
         self._touch(row)
         return self._public(row)
 
-    def forget(self, ident: str, expected_revision: int) -> dict:
+    def forget(self, ident: str, expected_revision: int, request_id: str | None = None) -> dict:
+        row = self.rows.get(ident)
+        if request_id is not None:
+            token = hashlib.sha256(json.dumps((self.namespace, self.workspace, request_id),
+                                              separators=(',', ':')).encode()).hexdigest()
+            if row is not None and row.get("forgotten") and row.get("forget_request_id") == token:
+                receipt = row["forget_receipt"]
+                if receipt.get("expected_revision") != expected_revision:
+                    raise ToolError("memory not available")
+                return self._forget_result(ident, request_id, receipt)
         row = self._at_revision(ident, expected_revision)
         row["forgotten"] = True
         self._touch(row)
-        return {"id": ident, "status": "deleted", "revision": row["revision"] + 1}
+        revision = row["revision"] + 1
+        result = {"id": ident, "status": "deleted", "revision": revision}
+        if request_id is not None:
+            def digest(*items):
+                return hashlib.sha256(json.dumps(items, separators=(',', ':')).encode()).hexdigest()
+            version, actor = 'opensearch-forget-v1', 'synthetic-writer'
+            scope = {'namespace': self.namespace, 'workspace': self.workspace}
+            token = digest(self.namespace, self.workspace, request_id)
+            receipt = {
+                'contract_version': version, 'operation': 'forget', 'scope': scope,
+                'target': ident, 'expected_revision': expected_revision, 'revision': revision,
+                'actor': actor, 'digest': digest(version, 'forget', self.namespace, self.workspace,
+                                                ident, expected_revision, revision, actor, token),
+            }
+            row['forget_request_id'], row['forget_receipt'] = token, receipt
+            result.update(request_id=request_id, receipt=receipt)
+        return result
+
+    @staticmethod
+    def _forget_result(ident: str, request_id: str, receipt: dict) -> dict:
+        return {"id": ident, "status": "deleted", "revision": receipt["revision"],
+                "request_id": request_id, "receipt": dict(receipt)}
+
+    def forget_receipt(self, ident: str, expected_revision: int, request_id: str) -> dict:
+        row = self.rows.get(ident)
+        if not isinstance(row, dict) or not row.get("forgotten"):
+            raise ToolError("memory not available")
+        if type(expected_revision) is not int or expected_revision < 1:
+            raise ToolError("expected_revision must be a positive integer")
+        def digest(*items):
+            return hashlib.sha256(json.dumps(items, separators=(',', ':')).encode()).hexdigest()
+        token = digest(self.namespace, self.workspace, request_id)
+        receipt = row.get('forget_receipt')
+        if (row.get('forget_request_id') != token or not isinstance(receipt, dict)
+                or receipt.get('target') != ident
+                or receipt.get('expected_revision') != expected_revision
+                or receipt.get('revision') != row.get('revision')
+                or receipt.get('scope') != {'namespace': self.namespace, 'workspace': self.workspace}
+                or receipt.get('actor') != 'synthetic-writer'
+                or receipt.get('digest') != digest('opensearch-forget-v1', 'forget',
+                                                   self.namespace, self.workspace, ident,
+                                                   expected_revision, expected_revision + 1,
+                                                   'synthetic-writer', token)):
+            raise ToolError("memory not available")
+        return self._forget_result(ident, request_id, receipt)
 
     def inspect(self, ident: str) -> dict:
         return self._public(self._at_revision(ident, self.rows[ident]["revision"]))
@@ -265,9 +319,14 @@ class SyntheticAuthority:
             if tool == "memory_correct":
                 return self.correct(arguments["id"], arguments["content"], arguments["source"],
                                     arguments["expected_revision"])
-            return self.forget(arguments["id"], arguments["expected_revision"])
+            return self.forget(arguments['id'], arguments['expected_revision'], arguments.get('request_id'))
         if tool == "memory_usage":
             return {"status": "ok"}
+        if tool == "memory_forget_receipt":
+            if role != "write":
+                raise ToolError("write credential required")
+            return self.forget_receipt(arguments['id'], arguments['expected_revision'],
+                                       arguments['request_id'])
         if tool == "memory_browse":
             return self.browse(**arguments)
         if tool == "memory_inspect":
@@ -301,8 +360,33 @@ class SyntheticAuthority:
                     return
                 payload = {"jsonrpc": "2.0", "id": request.get("id")}
                 try:
-                    payload["result"] = {"structuredContent": authority.dispatch(
-                        role, tool, arguments, request.get("id"))}
+                    if request.get('method') == 'tools/list' and role == 'write':
+                        payload['result'] = {'tools': [
+                            {'name': 'memory_forget', 'annotations': {'readOnlyHint': False},
+                             'inputSchema': {
+                                 'required': ['id', 'expected_revision'],
+                                 'additionalProperties': False,
+                                 'properties': {
+                                     'id': {'type': 'string'},
+                                     'expected_revision': {'type': 'integer'},
+                                     'request_id': {'anyOf': [{'type': 'string'}, {'type': 'null'}]},
+                                 },
+                             }},
+                            {'name': 'memory_forget_receipt',
+                             'annotations': {'readOnlyHint': True},
+                             'inputSchema': {
+                                 'required': ['id', 'expected_revision', 'request_id'],
+                                 'additionalProperties': False,
+                                 'properties': {
+                                     'id': {'type': 'string'},
+                                     'expected_revision': {'type': 'integer'},
+                                     'request_id': {'type': 'string'},
+                                 },
+                             }},
+                        ]}
+                    else:
+                        payload["result"] = {"structuredContent": authority.dispatch(
+                            role, tool, arguments, request.get("id"))}
                 except ToolError as exc:
                     payload["result"] = {"isError": True,
                                          "content": [{"type": "text", "text": str(exc)}]}

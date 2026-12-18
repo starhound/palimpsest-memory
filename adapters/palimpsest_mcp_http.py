@@ -325,7 +325,7 @@ class _ExplicitDatabasePath(argparse.Action):
         namespace.db_explicit = True
 
 
-def _authority_candidates(store, index):
+def _authority_candidates(store, index, *, evidence_key=None):
     if index is None:
         return None
     from copy import copy
@@ -338,10 +338,12 @@ def _authority_candidates(store, index):
     backend.index = _index_name(index)
     if backend.index in (store.backend.index, store.backend.index + '-bsc'):
         raise ValueError('candidate mode requires a dedicated index distinct from authority and BSC')
-    return OpenSearchCandidateService(OpenSearchAggregate(backend, store.namespace, store.workspace))
+    return OpenSearchCandidateService(
+        OpenSearchAggregate(backend, store.namespace, store.workspace,
+                            evidence_key=evidence_key))
 
 
-def _credential_registry(store, index, candidates=None, evidence=None):
+def _credential_registry(store, index, candidates=None, evidence=None, *, protected_review=False):
     if index is None:
         return None
     from copy import copy
@@ -358,7 +360,8 @@ def _credential_registry(store, index, candidates=None, evidence=None):
         reserved.add(evidence.backend.index)
     if backend.index in reserved:
         raise ValueError('configure a distinct credential registry index')
-    return OpenSearchCredentialRegistry(backend, store.namespace, store.workspace)
+    return OpenSearchCredentialRegistry(backend, store.namespace, store.workspace,
+                                        protected_review=protected_review)
 
 
 def _authority_evidence(store, index, candidates):
@@ -555,6 +558,10 @@ def main():
                     help=argparse.SUPPRESS)
     ap.add_argument('--authority-candidate-index',
                     help='enable writer-only candidate review against a dedicated scoped OpenSearch index')
+    ap.add_argument('--authority-proposal-evidence-key-file',
+                    help='operator-owned private file containing the dedicated raw 32-byte key '
+                         'that authenticates protected proposal decision evidence; required for '
+                         'protected review serving, never derived from storage credentials')
     ap.add_argument('--authority-evidence-index',
                     help='enable provenance tools against a dedicated scoped OpenSearch index')
     ap.add_argument('--authority-exact-revision-metadata', action='store_true',
@@ -608,6 +615,28 @@ def main():
     ap.add_argument('--admin-deployment', help='deployment identity for --bootstrap-admin')
     args = ap.parse_args()
     authority = args.storage_backend == 'opensearch'
+    if authority and args.protected_review:
+        if not args.credential_registry_index:
+            ap.error('--protected-review on OpenSearch requires --credential-registry-index')
+        if (not args.initialize_authority and not args.bootstrap_admin
+                and args.sync_authority_source is None
+                and args.read_authority_sync_history is None
+                and args.read_authority_sync_status is None
+                and args.read_authority_attribution_receipt is None
+                and not args.authority_candidate_index):
+            ap.error('--protected-review on OpenSearch serving requires --authority-candidate-index')
+        if (not args.initialize_authority and not args.bootstrap_admin
+                and args.sync_authority_source is None
+                and args.read_authority_sync_history is None
+                and args.read_authority_sync_status is None
+                and args.read_authority_attribution_receipt is None
+                and not args.authority_proposal_evidence_key_file):
+            ap.error('--protected-review on OpenSearch serving requires '
+                     '--authority-proposal-evidence-key-file')
+    if args.authority_proposal_evidence_key_file is not None and (
+            not authority or not args.authority_candidate_index or not args.protected_review):
+        ap.error('--authority-proposal-evidence-key-file requires OpenSearch protected review '
+                 'with --authority-candidate-index')
     read_attribution = args.read_authority_attribution_receipt is not None
     source_pin, target_pin = args.authority_attribution_recovery_source, args.authority_attribution_recovery_target
     feedback_handle = args.authority_attribution_feedback_id
@@ -764,6 +793,13 @@ def main():
             )
         except ValueError as exc:
             ap.error(str(exc))
+    evidence_key = None
+    if args.authority_proposal_evidence_key_file is not None:
+        from palimpsest.opensearch_aggregate import load_evidence_key_file
+        try:
+            evidence_key = load_evidence_key_file(args.authority_proposal_evidence_key_file)
+        except ValueError as exc:
+            ap.error(str(exc))
     attribution_index = attribution_config[0] if attribution_config is not None else None
     if read_attribution:
         import json
@@ -777,7 +813,8 @@ def main():
         index, key = attribution_config
         try:
             store = OpenSearchAuthority.from_environment(os.environ, args.namespace, args.workspace)
-            registry = _credential_registry(store, args.credential_registry_index)
+            registry = _credential_registry(store, args.credential_registry_index,
+                                            protected_review=args.protected_review)
             if registry is None:
                 raise ValueError('attribution recovery requires the native registry')
             principal = registry.authenticate(recovery_token, workspace=store.workspace)
@@ -795,9 +832,11 @@ def main():
         from palimpsest.opensearch_authority import OpenSearchAuthority
         try:
             store = OpenSearchAuthority.from_environment(os.environ, args.namespace, args.workspace)
-            candidates = _authority_candidates(store, args.authority_candidate_index)
+            candidates = _authority_candidates(store, args.authority_candidate_index,
+                                               evidence_key=evidence_key)
             evidence = _authority_evidence(store, args.authority_evidence_index, candidates)
-            registry = _credential_registry(store, args.credential_registry_index, candidates, evidence)
+            registry = _credential_registry(store, args.credential_registry_index, candidates, evidence,
+                                            protected_review=args.protected_review)
             audit = _authority_audit(store, args.authority_audit_index, candidates, evidence, registry)
             literal_bsc = _authority_literal_bsc(store, args.authority_literal_bsc_index, candidates, evidence, registry, audit,
                                                   strict_sources=args.authority_literal_bsc_strict_sources)
@@ -838,9 +877,11 @@ def main():
         from palimpsest.opensearch_authority import OpenSearchAuthority
         try:
             store = OpenSearchAuthority.from_environment(os.environ, args.namespace, args.workspace)
-            candidates = _authority_candidates(store, args.authority_candidate_index)
+            candidates = _authority_candidates(store, args.authority_candidate_index,
+                                               evidence_key=evidence_key)
             evidence = _authority_evidence(store, args.authority_evidence_index, candidates)
-            registry = _credential_registry(store, args.credential_registry_index, candidates, evidence)
+            registry = _credential_registry(store, args.credential_registry_index, candidates, evidence,
+                                            protected_review=args.protected_review)
             audit = _authority_audit(store, args.authority_audit_index, candidates, evidence, registry)
             literal_bsc = _authority_literal_bsc(store, args.authority_literal_bsc_index, candidates, evidence, registry, audit,
                                                   strict_sources=args.authority_literal_bsc_strict_sources)
@@ -870,9 +911,11 @@ def main():
             ap.error(f'{action} requires PALIMPSEST_DOCUMENT_SYNC_TOKEN')
         try:
             store = OpenSearchAuthority.from_environment(os.environ, args.namespace, args.workspace)
-            candidates = _authority_candidates(store, args.authority_candidate_index)
+            candidates = _authority_candidates(store, args.authority_candidate_index,
+                                               evidence_key=evidence_key)
             evidence = _authority_evidence(store, args.authority_evidence_index, candidates)
-            registry = _credential_registry(store, args.credential_registry_index, candidates, evidence)
+            registry = _credential_registry(store, args.credential_registry_index, candidates, evidence,
+                                            protected_review=args.protected_review)
             audit = _authority_audit(store, args.authority_audit_index, candidates, evidence, registry)
             literal_bsc = _authority_literal_bsc(store, args.authority_literal_bsc_index, candidates, evidence, registry, audit,
                                                   strict_sources=args.authority_literal_bsc_strict_sources)
@@ -918,9 +961,11 @@ def main():
         from palimpsest.opensearch_authority import PREFIX, OpenSearchAuthority
         try:
             store = OpenSearchAuthority.from_environment(os.environ, args.namespace, args.workspace)
-            candidates = _authority_candidates(store, args.authority_candidate_index)
+            candidates = _authority_candidates(store, args.authority_candidate_index,
+                                               evidence_key=evidence_key)
             evidence = _authority_evidence(store, args.authority_evidence_index, candidates)
-            registry = _credential_registry(store, args.credential_registry_index, candidates, evidence)
+            registry = _credential_registry(store, args.credential_registry_index, candidates, evidence,
+                                            protected_review=args.protected_review)
             audit = _authority_audit(store, args.authority_audit_index, candidates, evidence, registry)
             signer, verifier = _audit_callbacks(audit) if audit is not None else (None, None)
             literal_bsc = _authority_literal_bsc(store, args.authority_literal_bsc_index, candidates, evidence, registry, audit,
@@ -972,6 +1017,7 @@ def main():
                                         enable_exact_revision_metadata=args.authority_exact_revision_metadata,
                                         enable_relationship_recall=args.authority_relationship_recall,
                                         enable_native_typo_recall=args.authority_typo_recall,
+                                        protected_review=args.protected_review,
                                         drain_on_exit=args.drain_on_exit, drain_timeout_ms=args.drain_timeout_ms, **kwargs)
     else:
         open_options = {"protected_review": True} if args.protected_review else {}

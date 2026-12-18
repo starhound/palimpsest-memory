@@ -1,10 +1,16 @@
 import copy
+import hashlib
+import json
+import os
 import threading
+import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch
 
-from palimpsest.opensearch_aggregate import OpenSearchAggregate, AggregateConflict
+from palimpsest.opensearch_aggregate import (
+    AggregateConflict, AggregateEvidenceKeyUnavailable, EVIDENCE_KEY_BYTES,
+    OpenSearchAggregate, load_evidence_key_file)
 from palimpsest.native_search_backends import NativeOpenSearchVectorStore
 
 
@@ -111,6 +117,109 @@ class AggregateTests(unittest.TestCase):
         final = self.repo.get('candidate-1')
         self.assertEqual(final['status'], 'reviewed')
         self.assertEqual(len(final['audit']), 1)
+
+
+class EvidenceKeyTests(unittest.TestCase):
+    def setUp(self):
+        self.backend = Fixture()
+        self.repo = OpenSearchAggregate(self.backend, 'synthetic-ns', 'synthetic-ws')
+        self.repo.initialize()
+        self.material = hashlib.sha256(b'synthetic-aggregate-evidence-key').digest()
+
+    def test_public_storage_identity_and_storage_credential_are_not_key_sources(self):
+        with self.assertRaises(AggregateEvidenceKeyUnavailable):
+            self.repo.require_commit_evidence_key()
+        with self.assertRaises(AggregateEvidenceKeyUnavailable):
+            self.repo.attest_commit_evidence({'x': 1})
+        self.assertFalse(self.repo.verify_commit_evidence_attestation(
+            {'x': 1, 'attestation': '0' * 64}))
+
+        # Even a configured OpenSearch credential is not accepted as fallback.
+        credentialed = Fixture()
+        credentialed._authorization = 'Bearer synthetic-storage-credential'
+        repo = OpenSearchAggregate(credentialed, 'synthetic-ns', 'synthetic-ws')
+        repo.initialize()
+        with self.assertRaises(AggregateEvidenceKeyUnavailable):
+            repo.require_commit_evidence_key()
+
+        keyed = OpenSearchAggregate(self.backend, 'synthetic-ns', 'synthetic-ws',
+                                    evidence_key=self.material)
+        payload = {'x': 1}
+        attestation = keyed.attest_commit_evidence(payload)
+        self.assertTrue(keyed.verify_commit_evidence_attestation(
+            {**payload, 'attestation': attestation}))
+        self.assertEqual(len(keyed.commit_evidence_key_id()), 64)
+
+        # The pre-repair public-material key derivation is rejected.
+        material = ['palimpsest-authority-ack-evidence-key-v1', 'synthetic-ns',
+                    'synthetic-ws', 'aggregate-fixture', 'fixture-cluster', 'fixture-index']
+        public_key = hashlib.sha256(json.dumps(
+            material, ensure_ascii=True, separators=(',', ':')).encode('ascii')).digest()
+        import hmac
+        forged = hmac.new(public_key, json.dumps(
+            ['palimpsest-authority-ack-evidence-v1', payload], sort_keys=True,
+            ensure_ascii=True, separators=(',', ':')).encode('ascii'),
+            hashlib.sha256).hexdigest()
+        self.assertFalse(keyed.verify_commit_evidence_attestation(
+            {**payload, 'attestation': forged}))
+
+    def test_key_is_bound_to_scope_and_verified_storage_identity(self):
+        keyed = OpenSearchAggregate(self.backend, 'synthetic-ns', 'synthetic-ws',
+                                    evidence_key=self.material)
+        payload = {'x': 1}
+        proof = {**payload, 'attestation': keyed.attest_commit_evidence(payload)}
+        self.assertTrue(keyed.verify_commit_evidence_attestation(proof))
+
+        other_backend = Fixture()
+        other_scope = OpenSearchAggregate(other_backend, 'other-ns', 'synthetic-ws',
+                                          evidence_key=self.material)
+        other_scope.initialize()
+        self.assertFalse(other_scope.verify_commit_evidence_attestation(proof))
+
+        other_index = Fixture()
+        other_index.index = 'aggregate-other'
+        other_repo = OpenSearchAggregate(other_index, 'synthetic-ns', 'synthetic-ws',
+                                         evidence_key=self.material)
+        other_repo.initialize()
+        self.assertFalse(other_repo.verify_commit_evidence_attestation(proof))
+
+    def test_invalid_key_configuration_and_file_permissions_fail_closed(self):
+        for bad in (b'x' * (EVIDENCE_KEY_BYTES - 1), b'x' * (EVIDENCE_KEY_BYTES + 1),
+                    'x' * EVIDENCE_KEY_BYTES, bytearray(EVIDENCE_KEY_BYTES)):
+            with self.subTest(bad=type(bad).__name__ + str(len(bad))):
+                with self.assertRaisesRegex(ValueError, '32 raw private bytes'):
+                    OpenSearchAggregate(self.backend, 'synthetic-ns', 'synthetic-ws',
+                                        evidence_key=bad)
+
+        with tempfile.TemporaryDirectory() as root:
+            key = os.path.join(root, 'evidence-key')
+            with open(key, 'wb') as stream:
+                stream.write(self.material)
+            os.chmod(key, 0o600)
+            self.assertEqual(load_evidence_key_file(key), self.material)
+
+            def rejected(path):
+                with self.assertRaises(ValueError) as caught:
+                    load_evidence_key_file(path)
+                self.assertNotIn(self.material.hex(), str(caught.exception))
+                self.assertNotIn(key, str(caught.exception))
+
+            os.chmod(key, 0o640)
+            rejected(key)
+            os.chmod(key, 0o600)
+            wrong_length = os.path.join(root, 'short-key')
+            with open(wrong_length, 'wb') as stream:
+                stream.write(self.material[:-1])
+            os.chmod(wrong_length, 0o600)
+            rejected(wrong_length)
+            link = os.path.join(root, 'key-link')
+            os.symlink(key, link)
+            rejected(link)
+            hard = os.path.join(root, 'key-hard')
+            os.link(key, hard)
+            rejected(key)
+            rejected(root)
+            rejected(os.path.join(root, 'absent'))
 
 
 if __name__ == '__main__':
