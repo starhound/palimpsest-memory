@@ -71,10 +71,10 @@ _FORGET_VERSION = 'opensearch-forget-v1'
 _FORGET_RECEIPT_FIELDS = frozenset({'contract_version', 'operation', 'scope', 'target',
                                     'expected_revision', 'revision', 'actor', 'digest'})
 _FORGET_TOMBSTONE_FIELDS = frozenset({'namespace', 'workspace', 'state', 'revision',
-                                      'updated_at', 'forget_request_id', 'forget_receipt'})
+                                      'updated_at', 'retention_request_id', 'retention_receipt'})
 _FORGET_CLAIM_STATE = 'forget_claim'
 _FORGET_CLAIM_FIELDS = frozenset({'namespace', 'workspace', 'state', 'updated_at',
-                                  'forget_request_id', 'forget_receipt'})
+                                  'retention_request_id', 'retention_receipt'})
 _REVISION_RETENTION_VERSION = 'opensearch-revision-retention-v1'
 _REVISION_RETENTION_SCHEMA = 'palimpsest-authority-revision-retention-v1'
 _RETENTION_BATCH_MAX = 100
@@ -260,8 +260,6 @@ class OpenSearchAuthority:
         fields.update(content={'type': 'text'}, revision={'type': 'integer'},
                       expires_at={'type': 'date'}, retention_request_id={'type': 'keyword'},
                       retention_receipt={'type': 'object', 'enabled': False},
-                      forget_request_id={'type': 'keyword'},
-                      forget_receipt={'type': 'object', 'enabled': False},
                       revision_retention={'type': 'object', 'enabled': False},
                       revision_expiry={'type': 'date'},
                       revision_retention_request={'type': 'keyword'},
@@ -311,8 +309,7 @@ class OpenSearchAuthority:
             history_field['properties'] = history_properties
             fields['temporal_history'] = history_field
         upgradeable = ('history', 'temporal_history', 'valid_from', 'valid_to', 'expires_at',
-                       'retention_request_id', 'retention_receipt', 'forget_request_id',
-                       'forget_receipt', 'correction_events', 'revision_retention',
+                       'retention_request_id', 'retention_receipt', 'correction_events', 'revision_retention',
                        'revision_expiry', 'revision_retention_request')
         expected_nested = expected['properties']['temporal_history']['properties']
         actual_nested = fields.get('temporal_history', {}).get('properties', {})
@@ -404,7 +401,6 @@ class OpenSearchAuthority:
                     properties = {key: self._mapping()['properties'][key]
                                   for key in ('history', 'temporal_history', 'valid_from', 'valid_to',
                                               'expires_at', 'retention_request_id', 'retention_receipt',
-                                              'forget_request_id', 'forget_receipt',
                                               'correction_events', 'revision_retention', 'revision_expiry',
                                               'revision_retention_request')
                                   if key not in existing_fields}
@@ -757,6 +753,65 @@ class OpenSearchAuthority:
         """Return the deterministic record id bound to an explicit request id."""
         return _digest(self.namespace, self.workspace, _string(request_id, 'request id', 256))
 
+    def promotion_effect_state(self, request_id, *, content, source, category):
+        """Read-only classification of the exact record a remember() targets.
+
+        Protected recovery and read-only receipts use this to distinguish an
+        effect that was never applied (``absent``) from one that was applied and
+        later superseded/forgotten/expired/redacted or is unreadable/mismatched.
+        It never creates, repairs or overwrites a record and never treats the
+        deterministic request id alone as evidence of an effect.
+        """
+        if (not isinstance(content, str) or not content.strip() or len(content) > _MAX_TEXT
+                or not isinstance(source, str) or not source.strip() or len(source) > 256
+                or not isinstance(category, str) or category not in self._categories):
+            return {'confirmed': False, 'state': 'unconfirmed', 'memory_id': None,
+                    'revision': None, 'status': None}
+        try:
+            ident = self.request_ident(request_id)
+            expected_digest = _digest(content, source, category)
+            self.verify()
+            current = self._read(ident)
+        except (RuntimeError, ValueError, TypeError, KeyError):
+            return {'confirmed': False, 'state': 'unconfirmed', 'memory_id': None,
+                    'revision': None, 'status': None}
+        if current is None:
+            return {'confirmed': False, 'state': 'absent', 'memory_id': ident,
+                    'revision': None, 'status': None}
+        row = current['_source']
+        revision = row.get('revision')
+        base = {'memory_id': ident, 'revision': revision if type(revision) is int else None}
+        state = row.get('state')
+        if state == 'active':
+            if (revision == 1 and row.get('content') == content
+                    and row.get('source') == source and row.get('category') == category
+                    and row.get('creation_digest') == expected_digest):
+                return {**base, 'confirmed': True, 'state': 'active_revision_1',
+                        'status': 'active'}
+            if type(revision) is int and revision > 1:
+                content_sha = hashlib.sha256(content.encode('utf-8')).hexdigest()
+                history = row.get('history') if isinstance(row.get('history'), list) else []
+                exact = any(
+                    isinstance(item, dict) and item.get('revision') == 1
+                    and item.get('source') == source and item.get('category') == category
+                    and ((item.get('redacted') is not True and item.get('content') == content)
+                         or (item.get('redacted') is True
+                             and item.get('content_sha256') == content_sha))
+                    for item in history)
+                if exact:
+                    return {**base, 'confirmed': False, 'state': 'superseded',
+                            'status': 'active'}
+            return {**base, 'confirmed': False, 'state': 'mismatch', 'status': state}
+        if state == 'forgotten':
+            return {**base, 'confirmed': False, 'state': 'forgotten', 'status': 'deleted'}
+        if state == 'expired':
+            return {**base, 'confirmed': False, 'state': 'expired', 'status': state}
+        if state == 'revision_deleted':
+            return {**base, 'confirmed': False, 'state': 'redacted',
+                    'status': 'revision_deleted'}
+        return {**base, 'confirmed': False, 'state': 'unconfirmed',
+                'status': state if isinstance(state, str) else None}
+
     def withdraw_request(self, request_id):
         """Withdraw the active record bound to an exact request id, if present."""
         ident = self.request_ident(request_id)
@@ -944,7 +999,7 @@ class OpenSearchAuthority:
                 {'term': {'namespace': self.namespace}},
                 {'term': {'workspace': self.workspace}},
                 {'term': {'state': 'forgotten'}},
-                {'term': {'forget_request_id': token}}]}},
+                {'term': {'retention_request_id': token}}]}},
         })
         if not complete_search_execution(response):
             raise RuntimeError('OpenSearch forget receipt search was incomplete')
@@ -998,10 +1053,10 @@ class OpenSearchAuthority:
                 or row.get('state') != _FORGET_CLAIM_STATE
                 or not isinstance(row.get('updated_at'), str)
                 or not 0 < len(row['updated_at']) <= 64
-                or not isinstance(row.get('forget_request_id'), str)
-                or not _ID.fullmatch(row['forget_request_id'])):
+                or not isinstance(row.get('retention_request_id'), str)
+                or not _ID.fullmatch(row['retention_request_id'])):
             raise RuntimeError('invalid OpenSearch forget claim readback')
-        receipt = row.get('forget_receipt')
+        receipt = row.get('retention_receipt')
         if (not isinstance(receipt, dict) or set(receipt) != _FORGET_RECEIPT_FIELDS
                 or receipt.get('contract_version') != _FORGET_VERSION
                 or receipt.get('operation') != 'forget'
@@ -1017,7 +1072,7 @@ class OpenSearchAuthority:
                 or not _ID.fullmatch(receipt['digest'])
                 or receipt['digest'] != self._forget_digest(
                     receipt['target'], receipt['expected_revision'], receipt.get('actor'),
-                    row['forget_request_id'])):
+                    row['retention_request_id'])):
             raise RuntimeError('invalid OpenSearch forget claim readback')
         return result
 
@@ -1026,7 +1081,7 @@ class OpenSearchAuthority:
         claim_id = self._forget_claim_id(token)
         claim = {'namespace': self.namespace, 'workspace': self.workspace,
                  'state': _FORGET_CLAIM_STATE, 'updated_at': _now(),
-                 'forget_request_id': token, 'forget_receipt': copy.deepcopy(receipt)}
+                 'retention_request_id': token, 'retention_receipt': copy.deepcopy(receipt)}
         self.verify()
         path = f'/_create/{claim_id}?refresh=wait_for&wait_for_active_shards=all'
         try:
@@ -1036,8 +1091,8 @@ class OpenSearchAuthority:
             if existing is None:
                 raise RuntimeError('OpenSearch forget claim conflict could not be read back') from None
             row = existing['_source']
-            stored = row['forget_receipt']
-            if (row['forget_request_id'] == token
+            stored = row['retention_receipt']
+            if (row['retention_request_id'] == token
                     and stored.get('target') == ident
                     and stored.get('expected_revision') == expected_revision
                     and stored.get('actor') == actor
@@ -1055,10 +1110,10 @@ class OpenSearchAuthority:
 
     def _replay_forget(self, ident, expected_revision, request_id, actor, token, current):
         row = current['_source']
-        receipt = row.get('forget_receipt')
+        receipt = row.get('retention_receipt')
         if (set(row) != _FORGET_TOMBSTONE_FIELDS
                 or row.get('state') != 'forgotten' or not self._current(current, ident, active_only=False)
-                or row.get('forget_request_id') != token
+                or row.get('retention_request_id') != token
                 or not self._valid_forget_receipt(receipt, ident, expected_revision, actor, token)
                 or row.get('revision') != expected_revision + 1):
             raise ValueError('memory not available')
@@ -1109,7 +1164,7 @@ class OpenSearchAuthority:
         receipt = self._forget_receipt(ident, expected_revision, actor, token)
         self._claim_forget(ident, expected_revision, actor, token, receipt)
         row = {**self.scope, 'state': 'forgotten', 'revision': expected_revision + 1,
-               'updated_at': _now(), 'forget_request_id': token, 'forget_receipt': receipt}
+               'updated_at': _now(), 'retention_request_id': token, 'retention_receipt': receipt}
         try:
             self._write(ident, row, current)
         except WriteConflict as conflict:

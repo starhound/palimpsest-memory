@@ -480,9 +480,12 @@ Lifecycle in this mode is deliberately small:
    refuse with the same generic error. Use `memory_forget_receipt` for
    read-only recovery after an unknown outcome: it validates the exact binding,
    never tombstones a missing/invalid receipt, and appends no mutation audit
-   event. On an older authority index, run `--initialize-authority` explicitly
-   to add the forget receipt mapping fields before starting the updated
-   service. The tombstone prevents ordinary recall and inspection. It is
+   event. Forget receipts use the existing v0.20.0 `retention_request_id` and
+   unindexed `retention_receipt` fields, distinguished by state and receipt
+   version; no forget-specific mapping upgrade is performed. A pre-release
+   index already carrying extra `forget_request_id` or `forget_receipt`
+   mapping fields is not compatible with v0.20.0 and is rejected, not silently
+   altered. The tombstone prevents ordinary recall and inspection. It is
    **not** proof of erasure from OpenSearch segments, replicas, snapshots or
    backups.
 4. `memory_browse` and search filter to `state: active` and the current model,

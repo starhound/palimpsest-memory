@@ -56,6 +56,7 @@ Invariants this module is built around:
 
 from __future__ import annotations
 
+import hashlib
 import importlib
 import ipaddress
 import json
@@ -459,6 +460,7 @@ class PalimpsestMemoryStore(MemoryStore):
         self._settings = settings
         self._client = client
         self._scope_verified = False
+        self._protected = False
         self._lock_path = settings.hermes_home / LOCK_RELATIVE
 
     # -- capability ---------------------------------------------------------
@@ -474,12 +476,26 @@ class PalimpsestMemoryStore(MemoryStore):
 
     # -- client and scope ---------------------------------------------------
 
-    def _authority(self):
+    def protected_proposal_mode(self) -> Optional[bool]:
+        """Let the host route protected writes without a local approval queue."""
+        try:
+            self._authority(refresh=True)
+        except Exception:  # Discovery failure is not proof of unprotected mode.
+            return None
+        return self._protected
+
+    def _authority(self, *, refresh: bool = False):
         if self._client is None:
             self._client = build_authority_client(self._settings)
-        if not self._scope_verified:
+        if refresh or not self._scope_verified:
             health = self._client.health()  # exact engine, backend, scope and read-credential role
             self._indexed_browse = isinstance(health, dict) and health.get('browse_sources') is True
+            protected = isinstance(health, dict) and health.get('protected_review') is True
+            if self._protected and not protected:
+                raise ValueError('previously protected authority stopped advertising protected review')
+            self._protected = protected
+            if protected and health.get('proposal_contract') != 'opensearch-memory-proposal-v1':
+                raise ValueError('authority did not confirm the protected proposal contract')
             self._scope_verified = True
         return self._client
 
@@ -664,6 +680,8 @@ class PalimpsestMemoryStore(MemoryStore):
                     if scan_for_threats(added, scope="strict"):
                         return {"success": False, "done": True,
                                 "error": "Unsafe memory content was not stored."}
+                    if self._protected:
+                        return self._propose_change(target, "add", added=added)
                     written = self._authority().call("memory_remember", {
                         "content": added, "source": SOURCE[target],
                         "category": CATEGORY[target], "request_id": uuid.uuid4().hex})
@@ -671,6 +689,8 @@ class PalimpsestMemoryStore(MemoryStore):
                             or written.get("revision") != 1):
                         raise ValueError("memory creation was not confirmed")
                 elif kind == "delete":
+                    if self._protected:
+                        return self._propose_change(target, "forget", row=before[ordered[index]])
                     self._apply_change(self._authority(), target,
                                        before[ordered[index]], None)
                 elif kind == "replace":
@@ -680,6 +700,9 @@ class PalimpsestMemoryStore(MemoryStore):
                     if scan_for_threats(corrected, scope="strict"):
                         return {"success": False, "done": True,
                                 "error": "Unsafe memory content was not stored."}
+                    if self._protected:
+                        return self._propose_change(target, "edit", added=corrected,
+                                                    row=before[ordered[index]])
                     self._apply_change(self._authority(), target,
                                        before[ordered[index]], [corrected])
                 # kind == "none": the closure changed nothing; report its own message.
@@ -688,11 +711,94 @@ class PalimpsestMemoryStore(MemoryStore):
         except Exception as exc:  # noqa: BLE001 - surfaces as "unconfirmed", never as a write
             LOG.warning("Palimpsest authority memory operation unavailable or unconfirmed (%s)",
                         type(exc).__name__)
+            if self._protected:
+                return {"success": False, "done": True, "applied": False,
+                        "proposal_unconfirmed": True,
+                        "error": ("Palimpsest could not confirm the protected proposal. No local "
+                                  "memory was written. Check the authority's proposal queue; do not "
+                                  "issue a new call to retry an uncertain submission.")}
             return {
                 "success": False, "done": True,
                 "error": ("Palimpsest could not confirm the memory operation; inspect the "
                           "library before retrying. No local memory file was written."),
             }
+
+    def _propose_change(self, target: str, operation: str, *, added: Optional[str] = None,
+                        row: Optional[dict[str, Any]] = None) -> dict[str, Any]:
+        """Submit one Hermes add/edit/forget as an exact protected proposal.
+
+        No direct mutation is sent and no local memory file is written.  The
+        proposer credential authenticates the actor/scope; the returned proposal
+        is only applied after an independently authenticated reviewer previews
+        and decides that exact intent, target, revision and content.
+        """
+        if operation not in ("add", "edit", "forget"):
+            raise ValueError("unsupported memory proposal operation")
+        source = SOURCE[target] if operation in ("add", "edit") else None
+        content = added if operation in ("add", "edit") else None
+        category = CATEGORY[target] if operation == "add" else None
+        target_id = None
+        expected_revision = None
+        if operation in ("edit", "forget"):
+            if not isinstance(row, dict):
+                raise ValueError("memory proposal requires the exact authority record")
+            target_id = row.get("id")
+            expected_revision = row.get("revision")
+            if (not isinstance(target_id, str) or not target_id
+                    or type(expected_revision) is not int or expected_revision < 1):
+                raise ValueError("memory proposal requires the exact authority revision")
+        content_sha256 = hashlib.sha256(content.encode("utf-8")).hexdigest() if content is not None else None
+        intent = (
+            f"Hermes built-in {target} {operation} proposal"
+            + (f" target={target_id} expected_revision={expected_revision}" if target_id else "")
+            + (f" content_sha256={content_sha256}" if content_sha256 else "")
+            + (f" source={source}" if source else "")
+        )
+        # The same host tool invocation may be redelivered after a crash. A new
+        # invocation with identical text is not a retry; the server compares
+        # the exact proposed payload separately under the same request ID.
+        from tools.memory_tool import memory_write_invocation
+        from tools.skill_provenance import get_current_write_origin
+
+        invocation = memory_write_invocation.get()
+        request_material = ['hermes-memory-invocation-v1', get_current_write_origin(),
+                            invocation if invocation is not None else uuid.uuid4().hex]
+        request_id = hashlib.sha256(json.dumps(
+            request_material, ensure_ascii=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+        submitted = self._authority().call("memory_proposal_submit", {
+            "operation": operation, "intent": intent, "request_id": request_id,
+            "target": target_id, "expected_revision": expected_revision,
+            "content": content, "source": source, "category": category,
+        })
+        if (not isinstance(submitted, dict)
+                or not isinstance(submitted.get("proposal_id"), str)
+                or not submitted["proposal_id"].startswith("proposal-")
+                or submitted.get("operation") != operation
+                or submitted.get("status") != "pending"
+                or submitted.get("target") != target_id
+                or submitted.get("namespace") != self._settings.namespace
+                or submitted.get("workspace") != self._settings.workspace
+                or submitted.get("source") != source
+                or submitted.get("category") != category
+                or submitted.get("intent") != intent
+                or submitted.get("intent_sha256") != hashlib.sha256(intent.encode()).hexdigest()
+                or submitted.get("content_sha256") != content_sha256
+                or type(submitted.get("revision")) is not int or submitted["revision"] != 1
+                or submitted.get("expected_revision") != (expected_revision or 0)):
+            raise ValueError("memory proposal was not confirmed")
+        response = self._success_response(
+            target,
+            (f"Palimpsest {operation} proposal is pending independent review. "
+             "No memory change was applied."),
+            proposal_submitted=True, applied=False, review_required=True,
+            proposal_id=submitted["proposal_id"], proposal_operation=operation,
+            proposal_status=submitted["status"], proposal_revision=submitted.get("revision"),
+            proposal_sha256=submitted.get("proposal_sha256"),
+            content_sha256=content_sha256, intent_sha256=submitted.get("intent_sha256"),
+            expected_revision=expected_revision or 0,
+            target_id=target_id)
+        response['note'] = 'Proposal submitted for review. Do not reissue this change as a new tool call.'
+        return response
 
     @staticmethod
     def _batch_shape_error(operations) -> Optional[dict[str, Any]]:

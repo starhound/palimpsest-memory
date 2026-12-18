@@ -27,6 +27,21 @@ def _sha(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
 
+PROMOTION_REQUEST_PREFIX = "candidate-promotion:"
+PROMOTION_SOURCE_PREFIX = "candidate-review:"
+PROMOTION_CATEGORY = "general"
+
+
+def promotion_request_id(candidate_id: str) -> str:
+    """Deterministic authority request id for one candidate promotion."""
+    return PROMOTION_REQUEST_PREFIX + candidate_id
+
+
+def promotion_source(candidate_id: str) -> str:
+    """Deterministic authority source binding for one candidate promotion."""
+    return PROMOTION_SOURCE_PREFIX + candidate_id
+
+
 class OpenSearchCandidateService:
     def __init__(self, aggregates: OpenSearchAggregate):
         self.aggregates = aggregates
@@ -221,10 +236,13 @@ class OpenSearchCandidateService:
         repo = self.aggregates
         filters = [{"term": {field: value}} for field, value in repo.scope.items()]
         filters.append({"prefix": {"resource_id": "candidate-"}})
-        # A rejection is stored as a decision on a pending aggregate. The
-        # indexed status narrows the search, but only readback selects a state.
-        if state != "all":
-            filters.append({"term": {"status": "reviewed" if state == "approved" else "pending"}})
+        # A rejection is stored as a decision on a pending aggregate (legacy)
+        # or on a reviewed aggregate (protected review). The indexed status
+        # narrows the search, but only readback selects a state.
+        if state == "approved":
+            filters.append({"term": {"status": "reviewed"}})
+        elif state == "pending":
+            filters.append({"term": {"status": "pending"}})
         query: dict[str, Any] = {
             "size": _LIST_SCAN_LIMIT + 1, "track_total_hits": False,
             "query": {"bool": {"filter": filters}}, "sort": [{"resource_id": "asc"}],
@@ -264,7 +282,7 @@ class OpenSearchCandidateService:
             content = payload.get("content")
             if (not isinstance(content, str) or _sha(content) != confirmation
                     or (row["status"], decision) not in (("pending", "pending"), ("pending", "rejected"),
-                                                         ("reviewed", "approved"))):
+                                                         ("reviewed", "approved"), ("reviewed", "rejected"))):
                 raise RuntimeError("invalid candidate readback")
             checked += 1
             cursor = ident
@@ -331,9 +349,9 @@ class OpenSearchCandidateService:
         if (authority.namespace, authority.workspace) != (self.aggregates.namespace, self.aggregates.workspace):
             raise ValueError("candidate and memory authority scopes must match")
         reviewed = self.approve(candidate_id, confirmed_content_sha256, actor=actor, request_id=request_id)
-        promotion_request_id = "candidate-promotion:" + candidate_id
-        memory = authority.remember(reviewed["content"], "candidate-review:" + candidate_id,
-                                    "general", request_id=promotion_request_id)
+        memory = authority.remember(reviewed["content"], promotion_source(candidate_id),
+                                    PROMOTION_CATEGORY,
+                                    request_id=promotion_request_id(candidate_id))
         if memory.get("content") != reviewed["content"] or memory.get("status") != "active":
             raise RuntimeError("authoritative promotion readback did not match reviewed content")
         return {**reviewed, "authority_memory_id": memory["id"],

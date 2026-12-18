@@ -50,20 +50,6 @@ class ForgetReceiptTests(unittest.TestCase):
                     self.store.forget(ident, revision, request_id='invalid-revision', actor='a')
             requests.assert_not_called()
 
-    def test_initialize_upgrades_legacy_mapping_with_forget_receipt_fields(self):
-        legacy = copy.deepcopy(self.backend.mapping)
-        for field in ('forget_request_id', 'forget_receipt'):
-            legacy['properties'].pop(field)
-        self.backend.mapping = legacy
-        reopened = OpenSearchAuthority(self.backend, self.provider, 'vm', 'default')
-        with self.assertRaisesRegex(RuntimeError, 'history upgrade'):
-            reopened.verify()
-        reopened.initialize()
-        self.assertEqual(self.backend.mapping['properties']['forget_request_id'], {'type': 'keyword'})
-        self.assertEqual(self.backend.mapping['properties']['forget_receipt'],
-                         {'type': 'object', 'enabled': False})
-        self.assertEqual(reopened.verify(), 'palimpsest-authority-v1')
-
     def test_receipt_is_atomic_content_free_and_replays_once_after_restart(self):
         record = self.remember(request_id='create-receipt')
         ident = record['id']
@@ -83,18 +69,18 @@ class ForgetReceiptTests(unittest.TestCase):
                   if doc['_source'].get('state') == 'forget_claim']
         self.assertEqual((len(claim_puts), len(tombstone_puts)), (1, 1))
         row = self.backend.documents[ident]['_source']
-        self.assertEqual(set(row), _OLD_TOMBSTONE_KEYS | {'forget_request_id', 'forget_receipt'})
+        self.assertEqual(set(row), _OLD_TOMBSTONE_KEYS | {'retention_request_id', 'retention_receipt'})
         self.assertEqual(row['state'], 'forgotten')
         self.assertEqual(row['revision'], 2)
-        self.assertEqual(set(row['forget_receipt']), _RECEIPT_KEYS)
-        self.assertEqual(row['forget_receipt']['contract_version'], 'opensearch-forget-v1')
-        self.assertEqual(row['forget_receipt']['operation'], 'forget')
-        self.assertEqual(row['forget_receipt']['scope'], {'namespace': 'vm', 'workspace': 'default'})
-        self.assertEqual(row['forget_receipt']['target'], ident)
-        self.assertEqual(row['forget_receipt']['expected_revision'], 1)
-        self.assertEqual(row['forget_receipt']['revision'], 2)
-        self.assertEqual(row['forget_receipt']['actor'], 'agent:a')
-        self.assertRegex(row['forget_receipt']['digest'], r'^[a-f0-9]{64}$')
+        self.assertEqual(set(row['retention_receipt']), _RECEIPT_KEYS)
+        self.assertEqual(row['retention_receipt']['contract_version'], 'opensearch-forget-v1')
+        self.assertEqual(row['retention_receipt']['operation'], 'forget')
+        self.assertEqual(row['retention_receipt']['scope'], {'namespace': 'vm', 'workspace': 'default'})
+        self.assertEqual(row['retention_receipt']['target'], ident)
+        self.assertEqual(row['retention_receipt']['expected_revision'], 1)
+        self.assertEqual(row['retention_receipt']['revision'], 2)
+        self.assertEqual(row['retention_receipt']['actor'], 'agent:a')
+        self.assertRegex(row['retention_receipt']['digest'], r'^[a-f0-9]{64}$')
         self.assertEqual(puts[0][1].split('?', 1)[0],
                          '/_create/' + self.store._forget_claim_id(
                              self.store._forget_request_token('forget-receipt')))
@@ -104,13 +90,13 @@ class ForgetReceiptTests(unittest.TestCase):
         self.assertEqual(result['status'], 'deleted')
         self.assertEqual(result['revision'], 2)
         self.assertEqual(result['request_id'], 'forget-receipt')
-        self.assertEqual(result['receipt'], row['forget_receipt'])
+        self.assertEqual(result['receipt'], row['retention_receipt'])
         for forbidden in ('Copper Orchid synthetic canary payload.', 'content', 'vector', 'history'):
             self.assertNotIn(forbidden, json.dumps(row))
             self.assertNotIn(forbidden, json.dumps(result))
         snapshot = copy.deepcopy(self.backend.documents)
         self.assertEqual(len(claims), 1)
-        self.assertEqual(claims[0]['_source']['forget_receipt'], row['forget_receipt'])
+        self.assertEqual(claims[0]['_source']['retention_receipt'], row['retention_receipt'])
         with self.assertRaises(ValueError):
             self.store.inspect(ident)
         self.assertEqual(self.store.search('Copper Orchid'), [])
@@ -175,15 +161,15 @@ class ForgetReceiptTests(unittest.TestCase):
         original = copy.deepcopy(self.backend.documents[ident])
         row = self.backend.documents[ident]['_source']
         tamperings = (
-            ('receipt scope', row['forget_receipt'], 'scope', {'namespace': 'vm', 'workspace': 'other'}),
-            ('receipt target', row['forget_receipt'], 'target', 'f' * 32),
-            ('receipt expected revision', row['forget_receipt'], 'expected_revision', 2),
-            ('receipt revision', row['forget_receipt'], 'revision', 3),
-            ('receipt operation', row['forget_receipt'], 'operation', 'correct'),
-            ('receipt actor', row['forget_receipt'], 'actor', 'agent:b'),
-            ('receipt digest', row['forget_receipt'], 'digest', 'e' * 64),
-            ('receipt version', row['forget_receipt'], 'contract_version', 'other'),
-            ('request token', row, 'forget_request_id', 'e' * 64),
+            ('receipt scope', row['retention_receipt'], 'scope', {'namespace': 'vm', 'workspace': 'other'}),
+            ('receipt target', row['retention_receipt'], 'target', 'f' * 32),
+            ('receipt expected revision', row['retention_receipt'], 'expected_revision', 2),
+            ('receipt revision', row['retention_receipt'], 'revision', 3),
+            ('receipt operation', row['retention_receipt'], 'operation', 'correct'),
+            ('receipt actor', row['retention_receipt'], 'actor', 'agent:b'),
+            ('receipt digest', row['retention_receipt'], 'digest', 'e' * 64),
+            ('receipt version', row['retention_receipt'], 'contract_version', 'other'),
+            ('request token', row, 'retention_request_id', 'e' * 64),
             ('tombstone revision', row, 'revision', 3),
         )
         for label, holder, key, value in tamperings:
@@ -230,7 +216,7 @@ class ForgetReceiptTests(unittest.TestCase):
                 self.store.forget(ident, 1, request_id='forget-lost', actor='agent:a')
         row = self.backend.documents[ident]['_source']
         self.assertEqual((row['state'], row['revision']), ('forgotten', 2))
-        self.assertEqual(row['forget_receipt']['target'], ident)
+        self.assertEqual(row['retention_receipt']['target'], ident)
         committed_seq = self.backend.documents[ident]['_seq_no']
         reopened = OpenSearchAuthority(self.backend, self.provider, 'vm', 'default')
         with patch.object(self.backend, '_request', side_effect=lost_acknowledgement):
@@ -264,12 +250,12 @@ class ForgetReceiptTests(unittest.TestCase):
             claims = [doc for doc in self.backend.documents.values()
                       if doc['_source'].get('state') == 'forget_claim']
             self.assertEqual(len(claims), 1)
-            self.assertEqual(claims[0]['_source']['forget_request_id'],
+            self.assertEqual(claims[0]['_source']['retention_request_id'],
                              self.store._forget_request_token('forget-outage'))
             self.assertEqual(self.backend.documents[ident], before[ident])
             self.assertEqual(self.backend.documents[ident]['_source']['state'], 'active')
-            self.assertNotIn('forget_receipt', self.backend.documents[ident]['_source'])
-            self.assertNotIn('forget_request_id', self.backend.documents[ident]['_source'])
+            self.assertNotIn('retention_receipt', self.backend.documents[ident]['_source'])
+            self.assertNotIn('retention_request_id', self.backend.documents[ident]['_source'])
             state['offline'] = False
             first = self.store.forget(ident, 1, request_id='forget-outage', actor='agent:a')
             replay = self.store.forget(ident, 1, request_id='forget-outage', actor='agent:a')
@@ -320,7 +306,7 @@ class ForgetReceiptTests(unittest.TestCase):
         self.assertEqual((results[0]['status'], results[0]['revision']), ('deleted', 2))
         self.assertEqual(self.backend.documents[ident]['_source']['state'], 'forgotten')
         self.assertEqual(self.backend.documents[ident]['_source']['revision'], 2)
-        self.assertEqual(self.backend.documents[ident]['_source']['forget_receipt']['target'], ident)
+        self.assertEqual(self.backend.documents[ident]['_source']['retention_receipt']['target'], ident)
 
     def test_racing_distinct_request_ids_do_not_overwrite_the_winner_receipt(self):
         record = self.remember('Silver Orchid race synthetic payload.', request_id='create-race-2')
@@ -368,9 +354,9 @@ class ForgetReceiptTests(unittest.TestCase):
         self.assertEqual((len(winners), len(conflicts)), (1, 1))
         self.assertEqual(len(commits), 1)
         stored = self.backend.documents[ident]['_source']
-        self.assertEqual(stored['forget_receipt']['target'], ident)
+        self.assertEqual(stored['retention_receipt']['target'], ident)
         winner_request = winners[0]['request_id']
-        self.assertEqual(winners[0]['receipt'], stored['forget_receipt'])
+        self.assertEqual(winners[0]['receipt'], stored['retention_receipt'])
         loser_request = next(value for value in ('forget-race-0', 'forget-race-1')
                              if value != winner_request)
         with self.assertRaisesRegex(ValueError, '^memory not available$'):
@@ -415,15 +401,15 @@ class ForgetReceiptTests(unittest.TestCase):
 
             row = self.backend.documents[ident]['_source']
             tampers = (
-                ('scope', row['forget_receipt'], 'scope', {'namespace': 'vm', 'workspace': 'other'}),
-                ('target', row['forget_receipt'], 'target', other),
-                ('expected revision', row['forget_receipt'], 'expected_revision', 2),
-                ('revision', row['forget_receipt'], 'revision', 3),
-                ('operation', row['forget_receipt'], 'operation', 'correct'),
-                ('actor', row['forget_receipt'], 'actor', 'agent:b'),
-                ('digest', row['forget_receipt'], 'digest', 'e' * 64),
-                ('version', row['forget_receipt'], 'contract_version', 'other'),
-                ('token', row, 'forget_request_id', 'e' * 64),
+                ('scope', row['retention_receipt'], 'scope', {'namespace': 'vm', 'workspace': 'other'}),
+                ('target', row['retention_receipt'], 'target', other),
+                ('expected revision', row['retention_receipt'], 'expected_revision', 2),
+                ('revision', row['retention_receipt'], 'revision', 3),
+                ('operation', row['retention_receipt'], 'operation', 'correct'),
+                ('actor', row['retention_receipt'], 'actor', 'agent:b'),
+                ('digest', row['retention_receipt'], 'digest', 'e' * 64),
+                ('version', row['retention_receipt'], 'contract_version', 'other'),
+                ('token', row, 'retention_request_id', 'e' * 64),
                 ('revision field', row, 'revision', 3),
             )
             for label, holder, key, value in tampers:
@@ -453,11 +439,11 @@ class ForgetReceiptTests(unittest.TestCase):
         missing = object()
         tampers = (
             ('state', row, 'state', 'active'),
-            ('scope', row['forget_receipt'], 'scope', {'namespace': 'vm', 'workspace': 'other'}),
-            ('target', row['forget_receipt'], 'target', 'f' * 32),
-            ('actor', row['forget_receipt'], 'actor', 'agent:b'),
-            ('digest', row['forget_receipt'], 'digest', 'e' * 64),
-            ('token', row, 'forget_request_id', 'e' * 64),
+            ('scope', row['retention_receipt'], 'scope', {'namespace': 'vm', 'workspace': 'other'}),
+            ('target', row['retention_receipt'], 'target', 'f' * 32),
+            ('actor', row['retention_receipt'], 'actor', 'agent:b'),
+            ('digest', row['retention_receipt'], 'digest', 'e' * 64),
+            ('token', row, 'retention_request_id', 'e' * 64),
             ('extra field', row, 'content', 'tampered content'),
         )
         for label, holder, key, value in tampers:
@@ -517,10 +503,10 @@ class ForgetReceiptTests(unittest.TestCase):
         winner_row = self.backend.documents[winner_id]['_source']
         loser_row = self.backend.documents[loser_id]['_source']
         self.assertEqual((winner_row['state'], winner_row['revision']), ('forgotten', 2))
-        self.assertEqual(winner_row['forget_receipt']['target'], winner_id)
+        self.assertEqual(winner_row['retention_receipt']['target'], winner_id)
         self.assertEqual((loser_row['state'], loser_row['revision']), ('active', 1))
-        self.assertNotIn('forget_receipt', loser_row)
-        self.assertNotIn('forget_request_id', loser_row)
+        self.assertNotIn('retention_receipt', loser_row)
+        self.assertNotIn('retention_request_id', loser_row)
         if winner_id == ids[0]:
             self.assertEqual(loser_row['content'], 'Silver Orchid cross-target B.')
         else:
@@ -528,9 +514,9 @@ class ForgetReceiptTests(unittest.TestCase):
         claims = [doc for doc in self.backend.documents.values()
                   if doc['_source'].get('state') == 'forget_claim']
         self.assertEqual(len(claims), 1)
-        self.assertEqual(claims[0]['_source']['forget_receipt']['target'], winner_id)
-        self.assertEqual(claims[0]['_source']['forget_receipt']['digest'],
-                         winner_row['forget_receipt']['digest'])
+        self.assertEqual(claims[0]['_source']['retention_receipt']['target'], winner_id)
+        self.assertEqual(claims[0]['_source']['retention_receipt']['digest'],
+                         winner_row['retention_receipt']['digest'])
         snapshot = copy.deepcopy(self.backend.documents)
         self.assertEqual(self.store.forget_receipt(
             winner_id, 1, 'shared-operation', actor='agent:a'), winner)
@@ -655,7 +641,7 @@ class ForgetReceiptMcpTests(unittest.TestCase):
                 self.assertTrue(failed['isError'])
         row = self.backend.documents[ident]['_source']
         self.assertEqual((row['state'], row['revision']), ('forgotten', 2))
-        self.assertEqual(row['forget_receipt']['target'], ident)
+        self.assertEqual(row['retention_receipt']['target'], ident)
         seq = self.backend.documents[ident]['_seq_no']
         reopened = OpenSearchAuthority(self.backend, self.provider, 'vm', 'default')
         with patch.object(self.backend, '_request', side_effect=drop_response):
@@ -741,6 +727,23 @@ class ForgetReceiptMcpTests(unittest.TestCase):
             self.assertEqual(revoked_receipt.status_code, 401)
         self.assertEqual(self.backend.documents, snapshot)
         self.assertEqual(self.backend.documents[ident]['_seq_no'], seq)
+
+    def test_direct_identical_forget_replay_does_not_duplicate_confirmed_audit(self):
+        from palimpsest.opensearch_audit import OpenSearchAuditChain
+        from tests.test_opensearch_aggregate import Fixture as AuditBackend
+
+        chain = OpenSearchAuditChain(AuditBackend(), 'vm', 'default')
+        chain.initialize()
+        record = self.store.remember('Synthetic replay audit.', 'synthetic')
+        app = create_authority_app(self.store, self.credentials, audit_chain=chain)
+        args = {'id': record['id'], 'expected_revision': 1, 'request_id': 'replay-audit'}
+        with TestClient(app, base_url='http://127.0.0.1:15301',
+                        client=('127.0.0.1', 12345)) as client:
+            first = self.data(self.call(client, 'memory_forget', args, _WRITE))
+            second = self.data(self.call(client, 'memory_forget', args, _WRITE))
+        self.assertEqual(first, second)
+        self.assertEqual([(e['operation'], e['outcome']) for e in chain.read()],
+                         [('forget', 'confirmed')])
 
     def test_mcp_read_only_receipt_reconciliation_never_audits_or_mutates(self):
         from palimpsest.opensearch_audit import OpenSearchAuditChain

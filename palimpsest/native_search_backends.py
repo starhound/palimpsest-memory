@@ -423,6 +423,12 @@ class NativeOpenSearchVectorStore(_NativeSearchVectorStore):
     backend = 'opensearch'
     vector_type = 'knn_vector'
     dims_key = 'dimension'
+    # The native client returns a complete durable create/update
+    # acknowledgement (index, id, result, shard counts, _seq_no/_primary_term)
+    # and supports exact readback, which the aggregate's authority-observed
+    # deadline boundary requires.  Deadline enforcement itself is an authority
+    # observation over that durable acknowledgement, not a storage predicate.
+    supports_authority_ack_commit_guard = True
 
     def _lifecycle_identity(self):
         """Pin cluster, concrete index instance and configured namespace.

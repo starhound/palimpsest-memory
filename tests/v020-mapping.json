@@ -1,0 +1,117 @@
+{
+  "_meta": {
+    "model": "fixture-v1",
+    "namespace": "vm",
+    "revision_retention": "palimpsest-authority-revision-retention-v1",
+    "schema": "palimpsest-authority-v1",
+    "workspace": "default"
+  },
+  "dynamic": "strict",
+  "properties": {
+    "category": {
+      "type": "keyword"
+    },
+    "content": {
+      "type": "text"
+    },
+    "correction_events": {
+      "enabled": false,
+      "type": "object"
+    },
+    "creation_digest": {
+      "type": "keyword"
+    },
+    "entity_keys": {
+      "type": "keyword"
+    },
+    "expires_at": {
+      "type": "date"
+    },
+    "history": {
+      "enabled": false,
+      "type": "object"
+    },
+    "model": {
+      "type": "keyword"
+    },
+    "namespace": {
+      "type": "keyword"
+    },
+    "retention_receipt": {
+      "enabled": false,
+      "type": "object"
+    },
+    "retention_request_id": {
+      "type": "keyword"
+    },
+    "revision": {
+      "type": "integer"
+    },
+    "revision_expiry": {
+      "type": "date"
+    },
+    "revision_retention": {
+      "enabled": false,
+      "type": "object"
+    },
+    "revision_retention_request": {
+      "type": "keyword"
+    },
+    "source": {
+      "type": "keyword"
+    },
+    "state": {
+      "type": "keyword"
+    },
+    "temporal_history": {
+      "properties": {
+        "content_sha256": {
+          "type": "keyword"
+        },
+        "redacted": {
+          "type": "boolean"
+        },
+        "revision": {
+          "type": "integer"
+        },
+        "valid_from": {
+          "type": "date"
+        },
+        "valid_to": {
+          "type": "date"
+        },
+        "vector": {
+          "dimension": 2,
+          "method": {
+            "engine": "lucene",
+            "name": "hnsw",
+            "space_type": "cosinesimil"
+          },
+          "type": "knn_vector"
+        }
+      },
+      "type": "nested"
+    },
+    "updated_at": {
+      "type": "date"
+    },
+    "valid_from": {
+      "type": "date"
+    },
+    "valid_to": {
+      "type": "date"
+    },
+    "vector": {
+      "dimension": 2,
+      "method": {
+        "engine": "lucene",
+        "name": "hnsw",
+        "space_type": "cosinesimil"
+      },
+      "type": "knn_vector"
+    },
+    "workspace": {
+      "type": "keyword"
+    }
+  }
+}

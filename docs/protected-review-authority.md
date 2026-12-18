@@ -1,5 +1,8 @@
 # Protected review on the SQLite MCP authority (opt-in)
 
+OpenSearch authority now has a separate opt-in protected-review contract; see
+[OpenSearch protected review](opensearch-protected-review.md).
+
 By default the SQLite MCP authority keeps the legacy shared-trust contract: a
 read-write credential can submit a proposal and approve it directly. Protected
 review is explicit opt-in for the MCP HTTP process via

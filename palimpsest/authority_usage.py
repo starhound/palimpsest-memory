@@ -6,7 +6,11 @@ from threading import Lock
 
 _OPERATIONS = frozenset({'prefetch', 'search', 'browse', 'inspect', 'remember', 'correct', 'forget',
                          'forget_receipt', 'bsc_project_source', 'candidate_capture', 'candidate_inspect',
-                         'candidate_approve', 'candidate_reject', 'candidate_recover', 'evidence_append', 'evidence_list',
+                         'candidate_approve', 'candidate_reject', 'candidate_recover',
+                         'candidate_review_preview', 'candidate_review_approve', 'candidate_list',
+                         'proposal_submit', 'proposal_inspect', 'proposal_list',
+                         'proposal_preview', 'proposal_decide', 'proposal_receipt', 'proposal_confirm',
+                         'evidence_append', 'evidence_list',
                          'evidence_read', 'evidence_revalidate', 'evidence_verify', 'evidence_close', 'evidence_review',
                          'set_retention', 'retention_preview', 'retention_execute', 'retention_receipt',
                          'retrieve_attribution', 'attribution_feedback', 'capture_consent_set',

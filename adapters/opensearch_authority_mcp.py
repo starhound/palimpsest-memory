@@ -24,7 +24,8 @@ from palimpsest.authority_usage import AuthorityUsage
 from palimpsest.opensearch_authority import SCHEMA, WriteConflict
 from palimpsest.opensearch_credentials import CredentialRegistryUnavailable
 from palimpsest.relationship_policy import RELATIONSHIP_VERSION
-from palimpsest.security import AuthenticationError
+from palimpsest.security import AuthenticationError, SecurityError
+from contracts.operations import RequestDenied
 
 from .http_admission import (
     validate_body_limit,
@@ -101,7 +102,35 @@ class _CursorRefused(Exception):
 
 
 _CURSOR_REFUSAL: ContextVar[bool] = ContextVar('opensearch_cursor_refusal', default=False)
+_CURRENT_TOOL: ContextVar[tuple[str, bool] | None] = ContextVar('opensearch_authority_current_tool', default=None)
+_REQUEST_PRINCIPAL: ContextVar[Any] = ContextVar('opensearch_authority_request_principal', default=None)
 _MCP_SERVER_RESULT = TypeAdapter(ServerResult)
+
+_PROTECTED_PROPOSER_TOOLS = frozenset({
+    'candidate_capture', 'candidate_capture_automatic', 'candidate_inspect', 'candidate_list',
+    'capture_consent_inspect', 'capture_consent_history', 'capture_consent_set',
+    'memory_proposal_submit', 'memory_proposal_inspect', 'memory_proposal_list',
+    'memory_health', 'memory_usage',
+})
+_PROTECTED_REVIEWER_TOOLS = frozenset({
+    'candidate_inspect', 'candidate_list', 'candidate_review_preview',
+    'candidate_review_approve', 'candidate_approve', 'candidate_recover', 'candidate_reject',
+    'memory_proposal_inspect', 'memory_proposal_list', 'memory_proposal_preview',
+    'memory_proposal_decide', 'memory_proposal_confirm',
+    'memory_health', 'memory_usage',
+})
+_PROTECTED_RECEIPT_TOOLS = frozenset({
+    'memory_proposal_receipt', 'candidate_decision_receipt', 'memory_health', 'memory_usage',
+})
+_PROTECTED_PROPOSAL_TOOLS = frozenset({
+    'memory_proposal_submit', 'memory_proposal_inspect', 'memory_proposal_list',
+    'memory_proposal_preview', 'memory_proposal_decide', 'memory_proposal_receipt',
+    'memory_proposal_confirm', 'candidate_decision_receipt',
+})
+_PROTECTED_ADMIN_TOOLS = frozenset({
+    'credential_create', 'credential_list', 'credential_rotate', 'credential_revoke',
+})
+_PROTECTED_DECISIONS = frozenset({'candidate_review_approve', 'candidate_reject', 'proposal_decide'})
 
 
 class AuthorityToolServer(FastMCP):
@@ -210,15 +239,21 @@ class AuthorityToolServer(FastMCP):
                 raise ToolError('prefetch must be a boolean for typo recall')
             if not isinstance(arguments.get('query'), str):
                 raise ToolError('query must be a string for typo recall')
-        if self._shutdown_event is None:
-            return await self._call_validated_tool(name, arguments)
-        if self._shutdown_event.is_set():
-            raise ToolError('server shutting down; no tool invocation')
-        self._active_calls += 1
+        annotations = getattr(known, 'annotations', None)
+        read_only = bool(annotations is not None and getattr(annotations, 'readOnlyHint', False) is True)
+        tool_marker = _CURRENT_TOOL.set((name, read_only))
         try:
-            return await self._call_validated_tool(name, arguments)
+            if self._shutdown_event is None:
+                return await self._call_validated_tool(name, arguments)
+            if self._shutdown_event.is_set():
+                raise ToolError('server shutting down; no tool invocation')
+            self._active_calls += 1
+            try:
+                return await self._call_validated_tool(name, arguments)
+            finally:
+                self._active_calls -= 1
         finally:
-            self._active_calls -= 1
+            _CURRENT_TOOL.reset(tool_marker)
 
     async def _call_validated_tool(self, name, arguments):
         try:
@@ -239,7 +274,8 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
                          attribution_service=None, literal_bsc=None, document_runtime=None,
                          memory_documents=None,
                          drain_on_exit=False, drain_timeout_ms=1000, enable_exact_revision_metadata=False,
-                         enable_relationship_recall=False, enable_native_typo_recall=False):
+                         enable_relationship_recall=False, enable_native_typo_recall=False,
+                         protected_review=False):
     from .palimpsest_mcp_http import RegistryAuthMiddleware, _request_authorization
 
     if type(enable_exact_revision_metadata) is not bool:
@@ -248,6 +284,8 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
         raise ValueError('invalid relationship recall option; require boolean')
     if type(enable_native_typo_recall) is not bool:
         raise ValueError('invalid native typo recall option; require boolean')
+    if type(protected_review) is not bool:
+        raise ValueError('invalid protected review option; require boolean')
 
     validate_worker_limit(max_requests, 'max_requests')
     validate_body_limit(max_body_bytes)
@@ -265,6 +303,14 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
     limiter = anyio.CapacityLimiter(max_requests)
     usage = AuthorityUsage()
     paging_enabled = isinstance(credentials, OpenSearchAuthorityCredentialAdapter)
+    if protected_review:
+        registry = getattr(credentials, 'registry', None)
+        if (not paging_enabled or registry is None
+                or getattr(registry, 'protected_review', False) is not True
+                or not callable(getattr(credentials, 'authenticate_principal', None))):
+            raise ValueError('protected review requires a native credential registry initialized with protected review')
+        if candidate_service is None:
+            raise ValueError('protected review requires a dedicated candidate proposal index')
 
     async def authenticate(token):
         return await anyio.to_thread.run_sync(partial(credentials.authenticate, workspace=store.workspace),
@@ -294,22 +340,139 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
     def authenticate_principal(token):
         return reauthenticate(credentials.authenticate_principal, token, store.workspace)
 
-    async def run(method, *args, write=False, operation=None, report_role=False, correction_actor=False,
-                  bind_actor=False, require_write=False):
+    def live_protected(principal, capability):
+        registry = getattr(credentials, 'registry', None)
+        if registry is None or getattr(registry, 'protected_review', False) is not True:
+            raise RequestDenied('protected review unavailable')
+        return registry.require_live_protected_capability(principal, capability)
+
+    def claim_protected_decision(principal, decision_id):
+        from palimpsest.opensearch_protected_review import ProtectedReviewRefusal
+        registry = getattr(credentials, 'registry', None)
+        if registry is None or getattr(registry, 'protected_review', False) is not True:
+            raise ProtectedReviewRefusal('request_denied')
+        try:
+            return registry.claim_protected_review_decision(
+                principal, 'proposal_review', decision_id=decision_id)
+        except Exception:
+            raise ProtectedReviewRefusal('request_denied') from None
+
+    def protected_principal_now():
+        principal = _REQUEST_PRINCIPAL.get()
+        if principal is not None:
+            return principal
         context = _request_authorization.get()
         if context is None or context[0] is not service:
             raise ToolError('unauthorized')
-        audit_write = write and operation not in (None, 'candidate_inspect', 'evidence_read', 'evidence_verify')
+        return authenticate_principal(context[1])
+
+    def protected_audit_details(result):
+        details = {}
+        if not isinstance(result, dict):
+            return details
+        digest = result.get('review_envelope_sha256')
+        if isinstance(digest, str) and re.fullmatch(r'[0-9a-f]{64}', digest):
+            details['review_envelope_sha256'] = digest
+        event = result.get('review_event')
+        if isinstance(event, dict):
+            event_id = event.get('id')
+            if (isinstance(event_id, str) and event_id and len(event_id) <= 256
+                    and not any(char.isspace() for char in event_id)):
+                details['review_event_id'] = event_id
+        for field, key in (('candidate_id', 'candidate_id'), ('authority_memory_id', 'memory_id'),
+                           ('memory_id', 'memory_id'), ('id', 'candidate_id'),
+                           ('proposal_id', 'proposal_id')):
+            value = result.get(field)
+            if (key not in details and isinstance(value, str) and value
+                    and len(value) <= 256 and not any(char.isspace() for char in value)):
+                details[key] = value
+        receipt = result.get('operation_receipt')
+        if isinstance(receipt, dict):
+            for field, key in (('operation', 'proposal_operation_id'),
+                               ('decision', 'proposal_decision_id'),
+                               ('target', 'proposal_target_id'),
+                               ('decision_gate_epoch', 'decision_gate_epoch_count')):
+                value = receipt.get(field)
+                if (isinstance(value, str) and value and len(value) <= 256
+                        and not any(char.isspace() for char in value)):
+                    details[key] = value
+                elif key.endswith('_count') and type(value) is int:
+                    details[key] = value
+        return details
+
+    async def run(method, *args, write=False, operation=None, report_role=False, correction_actor=False,
+                  bind_actor=False, require_write=False, protected_request_id=None):
+        context = _request_authorization.get()
+        if context is None or context[0] is not service:
+            raise ToolError('unauthorized')
+        audit_write = write and operation not in (
+            None, 'candidate_inspect', 'evidence_read', 'evidence_verify', 'proposal_confirm')
         principal = credentials.writer_label
-        if ((correction_actor or bind_actor or (audit_write and audit_chain is not None))
-                and hasattr(credentials, 'authenticate_principal')):
-            actor = await anyio.to_thread.run_sync(authenticate_principal, context[1], limiter=limiter)
+        actor = None
+        capability_authorized = False
+        if protected_review:
+            try:
+                actor = await anyio.to_thread.run_sync(authenticate_principal, context[1], limiter=limiter)
+            except ToolError:
+                raise
+            except Exception:
+                raise ToolError('unauthorized') from None
             principal = actor.principal_id
-            role = 'write' if actor.role in ('admin', 'read-write') else 'read'
+            capabilities = tuple(getattr(actor, 'capabilities', ()) or ())
+            role = ('write' if actor.role in ('admin', 'read-write')
+                    or any(cap in capabilities for cap in ('proposal_submit', 'proposal_review', 'proposal_receipt'))
+                    else 'read')
+            tool_name, read_only = _CURRENT_TOOL.get() or (None, False)
+            if any(cap not in ('proposal_submit', 'proposal_review', 'proposal_receipt')
+                   for cap in capabilities) or len(capabilities) > 1:
+                raise ToolError('request_denied')
+            if 'proposal_submit' in capabilities and 'proposal_review' in capabilities:
+                raise ToolError('request_denied')
+            if 'proposal_submit' in capabilities:
+                if tool_name not in _PROTECTED_PROPOSER_TOOLS:
+                    raise ToolError('request_denied')
+                try:
+                    await anyio.to_thread.run_sync(partial(live_protected, actor, 'proposal_submit'),
+                                                   limiter=limiter)
+                except Exception:
+                    raise ToolError('request_denied') from None
+                capability_authorized = True
+            elif 'proposal_review' in capabilities:
+                if tool_name not in _PROTECTED_REVIEWER_TOOLS:
+                    raise ToolError('request_denied')
+                try:
+                    await anyio.to_thread.run_sync(partial(live_protected, actor, 'proposal_review'),
+                                                   limiter=limiter)
+                except Exception:
+                    raise ToolError('request_denied') from None
+                capability_authorized = True
+            elif 'proposal_receipt' in capabilities:
+                if tool_name not in _PROTECTED_RECEIPT_TOOLS:
+                    raise ToolError('request_denied')
+                try:
+                    await anyio.to_thread.run_sync(partial(live_protected, actor, 'proposal_receipt'),
+                                                   limiter=limiter)
+                except Exception:
+                    raise ToolError('request_denied') from None
+                capability_authorized = True
+            elif actor.role == 'admin' and tool_name in _PROTECTED_ADMIN_TOOLS:
+                pass
+            elif read_only and tool_name not in _PROTECTED_PROPOSAL_TOOLS:
+                pass
+            else:
+                raise ToolError('request_denied')
+            if not capability_authorized and (write or require_write) and role != 'write':
+                raise ToolError('write credential required')
         else:
-            role = await anyio.to_thread.run_sync(authenticate_role, context[1], limiter=limiter)
-        if (write or require_write) and role != 'write':
-            raise ToolError('write credential required')
+            if ((correction_actor or bind_actor or (audit_write and audit_chain is not None))
+                    and hasattr(credentials, 'authenticate_principal')):
+                actor = await anyio.to_thread.run_sync(authenticate_principal, context[1], limiter=limiter)
+                principal = actor.principal_id
+                role = 'write' if actor.role in ('admin', 'read-write') else 'read'
+            else:
+                role = await anyio.to_thread.run_sync(authenticate_role, context[1], limiter=limiter)
+            if (write or require_write) and role != 'write':
+                raise ToolError('write credential required')
         if correction_actor or bind_actor:
             method = partial(method, actor=principal)
         start = time.monotonic()
@@ -317,14 +480,27 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
         audit = None
         write_confirmed = False
         if audit_write:
-            audit = {'event_id': uuid4().hex, 'credential': principal,
+            if (protected_review and operation in _PROTECTED_DECISIONS
+                    and isinstance(protected_request_id, str) and protected_request_id):
+                event_id = hashlib.sha256(json.dumps([
+                    'opensearch-protected-review-audit-v1', store.namespace, store.workspace,
+                    operation, principal, protected_request_id,
+                ], separators=(',', ':'), ensure_ascii=True).encode()).hexdigest()
+            else:
+                event_id = uuid4().hex
+            audit = {'event_id': event_id, 'credential': principal,
                      'namespace': store.namespace, 'workspace': store.workspace, 'operation': operation}
             _AUDIT.warning('%s', json.dumps({**audit, 'phase': 'started'}))
+        principal_token = _REQUEST_PRINCIPAL.set(actor) if protected_review else None
         try:
             try:
                 result = await anyio.to_thread.run_sync(method, *args, limiter=limiter)
-            except Exception:
-                if audit is not None and audit_chain is not None:
+            except Exception as exc:
+                skip_not_confirmed = (protected_review and (
+                    isinstance(exc, (ToolError, SecurityError, RequestDenied))
+                    or type(exc).__name__ == 'ProtectedReviewRefusal'
+                    or operation in _PROTECTED_DECISIONS))
+                if audit is not None and audit_chain is not None and not skip_not_confirmed:
                     try:
                         await anyio.to_thread.run_sync(audit_chain.append, {
                             'request_id': audit['event_id'], 'principal': principal,
@@ -335,11 +511,48 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
                 raise
             write_confirmed = audit_write
             if audit is not None and audit_chain is not None:
+                details = protected_audit_details(result) if protected_review else {}
+                event_principal = principal
                 try:
-                    await anyio.to_thread.run_sync(audit_chain.append, {
-                        'request_id': audit['event_id'], 'principal': principal,
+                    audit_request_id = audit['event_id']
+                    if (protected_review and operation == 'proposal_decide'
+                            and isinstance(result, dict)):
+                        from palimpsest.opensearch_proposal_review import confirmation_audit_event
+                        confirmation = confirmation_audit_event(
+                            store.namespace, store.workspace, result.get('proposal_id'),
+                            result.get('operation_receipt'), result.get('review_event'))
+                        audit_request_id = confirmation['event']['request_id']
+                        event_principal = confirmation['decision_actor']
+                        details = confirmation['event']['details']
+                        audit['event_id'] = audit_request_id
+                        audit['credential'] = event_principal
+                    elif operation == 'forget' and isinstance(result, dict):
+                        receipt = result.get('receipt')
+                        digest = receipt.get('digest') if isinstance(receipt, dict) else None
+                        if isinstance(digest, str) and re.fullmatch(r'[a-f0-9]{64}', digest):
+                            # Audit chain append deduplicates this stable operation key
+                            # under its own CAS, including concurrent exact replays.
+                            audit_request_id = 'forget-confirmed-' + digest
+                    event_record = {
+                        'request_id': audit_request_id, 'principal': event_principal,
                         'operation': operation, 'resource': 'authority',
-                        'outcome': 'confirmed', 'details': {}}, limiter=limiter)
+                        'outcome': 'confirmed', 'details': details}
+                    await anyio.to_thread.run_sync(audit_chain.append, event_record, limiter=limiter)
+                    if protected_review and operation == 'proposal_decide':
+                        # Do not report a confirmed decision on an append
+                        # return alone: prove the exact event is in the chain
+                        # and the chain still verifies before success.
+                        events = await anyio.to_thread.run_sync(audit_chain.read, limiter=limiter)
+                        matches = [saved for saved in events if isinstance(saved, dict)
+                                   and saved.get('request_id') == audit_request_id]
+                        if len(matches) != 1 or any(
+                                matches[0].get(key) != event_record[key]
+                                for key in ('request_id', 'principal', 'operation',
+                                            'resource', 'outcome', 'details')):
+                            raise RuntimeError('confirmation audit proof missing')
+                        report = await anyio.to_thread.run_sync(audit_chain.verify, limiter=limiter)
+                        if not isinstance(report, dict) or report.get('valid') is not True:
+                            raise RuntimeError('audit chain verification failed')
                 except Exception:
                     raise ToolError('write confirmed but audit append failed or unconfirmed; inspect before retrying') from None
             results = result.get('results') if isinstance(result, dict) else result
@@ -361,6 +574,8 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
         except RuntimeError:
             raise ToolError('OpenSearch authority unavailable or outcome unconfirmed; inspect before retrying') from None
         finally:
+            if principal_token is not None:
+                _REQUEST_PRINCIPAL.reset(principal_token)
             if audit is not None and outcome == 'error':
                 phase = 'write_confirmed_audit_not_confirmed' if write_confirmed else 'not_confirmed'
                 _AUDIT.warning('%s', json.dumps({**audit, 'phase': phase}))
@@ -382,6 +597,9 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
             ], separators=(',', ':')).encode()).hexdigest()
         if paging_enabled:
             status['search_hybrid_page_prefetch'] = True
+        if protected_review:
+            status['protected_review'] = True
+            status['proposal_contract'] = 'opensearch-memory-proposal-v1'
         if attribution_service is not None:
             status['attribution_point_in_time'] = True
             status['attribution_interval'] = True
@@ -726,6 +944,8 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
         from .opensearch_candidate_mcp import register_candidate_tools
 
         def candidate_actor():
+            if protected_review:
+                return protected_principal_now().principal_id
             context = _request_authorization.get()
             if context is None or context[0] is not service:
                 raise ToolError('unauthorized')
@@ -739,7 +959,25 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
             return credentials.writer_label
 
         register_candidate_tools(server, candidate_service, aggregate_store=candidate_service.aggregates,
-                                 authority_store=store, invoke=run, actor=candidate_actor)
+                                 authority_store=store, invoke=run, actor=candidate_actor,
+                                 protected_review=protected_review,
+                                 principal=protected_principal_now if protected_review else None,
+                                 live_check=live_protected if protected_review else None,
+                                 claim_decision=claim_protected_decision if protected_review else None)
+        if protected_review:
+            from .opensearch_proposal_mcp import register_proposal_tools
+            confirm_methods = None
+            if audit_chain is not None:
+                confirm_methods = (
+                    lambda event: audit_chain.append(dict(event)),
+                    audit_chain.read,
+                    audit_chain.verify,
+                )
+            register_proposal_tools(
+                server, candidate_service.aggregates, store, invoke=run,
+                principal=protected_principal_now, live_check=live_protected,
+                claim_decision=claim_protected_decision,
+                confirm_methods=confirm_methods)
     if provenance_service is not None:
         from .opensearch_provenance_mcp import register_provenance_tools
         register_provenance_tools(server, provenance_service, store, invoke=run)

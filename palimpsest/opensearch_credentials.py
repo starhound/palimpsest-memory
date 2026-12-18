@@ -17,6 +17,7 @@ from typing import Any
 from .native_search_backends import WriteConflict
 from .opensearch_search_envelope import complete_search_execution
 from .security import (
+    PROTECTED_CAPABILITIES,
     ROLES,
     AuthenticationError,
     CredentialRegistry,
@@ -25,6 +26,8 @@ from .security import (
 )
 
 _SCHEMA = "palimpsest-credential-registry-v1"
+_GRANT_FIELDS = frozenset({"capability", "namespace", "workspace", "created_at",
+                           "expires_at", "revoked_at"})
 
 
 def _canonical(value: Any) -> str:
@@ -35,8 +38,30 @@ def _sha(value: Any) -> str:
     return hashlib.sha256(_canonical(value).encode("utf-8")).hexdigest()
 
 
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _parse_iso(value: Any) -> datetime:
+    if not isinstance(value, str) or "T" not in value:
+        raise ValueError("timezone-aware ISO 8601 timestamp required")
+    parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise ValueError("timezone-aware ISO 8601 timestamp required")
+    return parsed.astimezone(timezone.utc)
+
+
 def _now() -> str:
-    return datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    return _utcnow().isoformat().replace("+00:00", "Z")
+
+
+def _validate_expiry(value: Any) -> str | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise ValueError("expires_at must be timezone-aware ISO 8601 text or null")
+    _parse_iso(value)
+    return value
 
 
 class CredentialRegistryUnavailable(RuntimeError):
@@ -54,10 +79,13 @@ class OpenSearchCredentialRegistry:
     """
 
     def __init__(self, backend: Any, namespace: str, workspace: str, *,
-                 reject_ambiguous_tokens: bool = False):
+                 reject_ambiguous_tokens: bool = False, protected_review: bool = False):
         if type(reject_ambiguous_tokens) is not bool:
             raise TypeError("reject_ambiguous_tokens must be a bool")
+        if type(protected_review) is not bool:
+            raise TypeError("protected_review must be a bool")
         self._reject_ambiguous_tokens = reject_ambiguous_tokens
+        self.protected_review = protected_review
         for value, name in ((namespace, "namespace"), (workspace, "workspace")):
             if not isinstance(value, str) or not value.strip() or len(value) > 256 or "\x00" in value:
                 raise ValueError(f"invalid {name}")
@@ -67,14 +95,24 @@ class OpenSearchCredentialRegistry:
         self._pin_lock = Lock()
 
     def _mapping(self):
-        return {"dynamic": "strict", "_meta": {"schema": _SCHEMA, **self.scope}, "properties": {
+        properties = {
             "schema": {"type": "keyword"}, "namespace": {"type": "keyword"},
             "workspace": {"type": "keyword"}, "principal_id": {"type": "keyword"},
             "agent": {"type": "keyword"}, "deployment": {"type": "keyword"},
             "role": {"type": "keyword"}, "created_at": {"type": "date"},
             "revoked_at": {"type": "date"},
             "credentials": {"type": "object", "enabled": False},
-        }}
+        }
+        if self.protected_review:
+            # Opt-in protected capabilities are stored in the principal document
+            # so grant/revocation and credential revocation share one CAS token.
+            properties["protected_grants"] = {"type": "object", "enabled": False}
+            # Monotonic durable decision fence written by the same CAS as grant
+            # changes: a reviewer decision claim and a revocation serialize on
+            # this document across processes.
+            properties["protected_review_gate"] = {"type": "object", "enabled": False}
+        return {"dynamic": "strict", "_meta": {"schema": _SCHEMA, **self.scope},
+                "properties": properties}
 
     def initialize(self) -> None:
         existing = self.backend._request("GET", "", allow_not_found=True)
@@ -138,6 +176,11 @@ class OpenSearchCredentialRegistry:
                 or not isinstance(src.get("principal_id"), str) or src.get("role") not in ROLES
                 or not isinstance(src.get("credentials"), list)):
             raise RuntimeError("invalid scoped credential principal readback")
+        if self.protected_review:
+            if ("protected_grants" not in src or not self._valid_grants(src["protected_grants"])
+                    or "protected_review_gate" not in src
+                    or not self._valid_gate(src["protected_review_gate"])):
+                raise RuntimeError("invalid scoped credential principal readback")
         if type(doc.get("_seq_no")) is not int or type(doc.get("_primary_term")) is not int:
             raise RuntimeError("credential CAS identity unavailable")
         return doc
@@ -213,9 +256,18 @@ class OpenSearchCredentialRegistry:
     def _token_hash(token):
         return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
-    def provision(self, agent, deployment, workspace, role="agent", token=None):
+    def provision(self, agent, deployment, workspace, role="agent", token=None, *,
+                  capability=None, expires_at=None):
         if role not in ROLES:
             raise ValueError("invalid role")
+        if capability is not None:
+            if not self.protected_review:
+                raise ValueError("protected review is not enabled")
+            if capability not in PROTECTED_CAPABILITIES or role != "agent":
+                raise ValueError("invalid protected capability or role")
+        expires_at = _validate_expiry(expires_at)
+        if expires_at is not None and capability is None:
+            raise ValueError("expires_at requires a protected capability")
         for value in (agent, deployment, workspace):
             if not isinstance(value, str) or not value.strip() or "\x00" in value:
                 raise ValueError("identity values must be non-empty")
@@ -226,13 +278,34 @@ class OpenSearchCredentialRegistry:
             raise ValueError("invalid token")
         now, principal_id, credential_id = _now(), str(uuid.uuid4()), str(uuid.uuid4())
         ident = (agent, deployment)
+        grants = []
+        if self.protected_review:
+            if capability is not None:
+                grants.append({"capability": capability, "namespace": self.namespace,
+                               "workspace": workspace, "created_at": now,
+                               "expires_at": expires_at, "revoked_at": None})
         source = {"schema": _SCHEMA, **self.scope, "principal_id": principal_id, "agent": agent,
                   "deployment": deployment, "role": role, "created_at": now, "revoked_at": None,
                   "credentials": [{"id": credential_id, "token_hash": self._token_hash(token),
                                    "created_at": now, "rotated_at": None, "revoked_at": None}]}
+        if self.protected_review:
+            source["protected_grants"] = grants
+            source["protected_review_gate"] = {"epoch": 0, "decision_id": None, "decided_at": None}
         self._write(ident, source)
-        return {"credential_id": credential_id, "principal_id": principal_id, "token": token,
-                "agent": agent, "deployment": deployment, "workspace": workspace, "role": role}
+        record = {"credential_id": credential_id, "principal_id": principal_id, "token": token,
+                  "agent": agent, "deployment": deployment, "workspace": workspace, "role": role}
+        if capability is not None:
+            record["capability"] = capability
+            record["expires_at"] = expires_at
+        return record
+
+    def provision_protected(self, agent, deployment, workspace, capability, token=None, *,
+                            expires_at=None):
+        """Provision one narrow proposal or project-review principal (opt-in)."""
+        if capability not in PROTECTED_CAPABILITIES:
+            raise ValueError("invalid protected capability")
+        return self.provision(agent, deployment, workspace, role="agent", token=token,
+                              capability=capability, expires_at=expires_at)
 
     def authenticate(self, token, workspace=None):
         if not isinstance(token, str) or not token:
@@ -271,14 +344,284 @@ class OpenSearchCredentialRegistry:
             raise AuthenticationError("unauthorized")
         if match is not None:
             src, cred = match
+            capabilities = (self._active_capabilities(src, self.workspace, self.namespace)
+                            if self.protected_review else ())
             return Principal(src["principal_id"], src["agent"], src["deployment"],
-                             self.workspace, src["role"], cred["id"])
+                             self.workspace, src["role"], cred["id"], capabilities)
         raise AuthenticationError("unauthorized")
 
     @staticmethod
     def _valid_revocation(record):
         return "revoked_at" in record and (
             record["revoked_at"] is None or isinstance(record["revoked_at"], str))
+
+    @staticmethod
+    def _valid_grant(grant) -> bool:
+        if not isinstance(grant, dict) or set(grant) != _GRANT_FIELDS:
+            return False
+        if grant.get("capability") not in PROTECTED_CAPABILITIES:
+            return False
+        for field in ("namespace", "workspace", "created_at"):
+            value = grant.get(field)
+            if not isinstance(value, str) or not value.strip() or len(value) > 256 or "\x00" in value:
+                return False
+        for field in ("expires_at", "revoked_at"):
+            value = grant.get(field)
+            if value is None:
+                continue
+            if not isinstance(value, str):
+                return False
+            try:
+                _parse_iso(value)
+            except ValueError:
+                return False
+        return True
+
+    def _valid_grants(self, grants) -> bool:
+        return isinstance(grants, list) and all(self._valid_grant(grant) for grant in grants)
+
+    @staticmethod
+    def _valid_gate(gate) -> bool:
+        if not isinstance(gate, dict) or set(gate) != {"epoch", "decision_id", "decided_at"}:
+            return False
+        if type(gate.get("epoch")) is not int or gate["epoch"] < 0:
+            return False
+        decision_id, decided_at = gate.get("decision_id"), gate.get("decided_at")
+        if decision_id is None and decided_at is None:
+            return gate["epoch"] == 0
+        if not isinstance(decision_id, str) or not decision_id or len(decision_id) > 256 or "\x00" in decision_id:
+            return False
+        if not isinstance(decided_at, str) or not decided_at or len(decided_at) > 64:
+            return False
+        try:
+            _parse_iso(decided_at)
+        except ValueError:
+            return False
+        return True
+
+    def _active_capabilities(self, src, workspace, namespace, now=None):
+        now = _utcnow() if now is None else now
+        capabilities = set()
+        for grant in src.get("protected_grants", []):
+            if (grant.get("namespace") != namespace or grant.get("workspace") != workspace
+                    or grant.get("revoked_at") is not None):
+                continue
+            expires_at = grant.get("expires_at")
+            if expires_at is not None and now >= _parse_iso(expires_at):
+                continue
+            capabilities.add(grant["capability"])
+        return tuple(sorted(capabilities))
+
+    def _find_principal(self, principal_id):
+        found = [doc for doc in self._enumerate()
+                 if doc["_source"].get("principal_id") == principal_id]
+        if not found:
+            return None
+        if len(found) != 1:
+            raise RuntimeError("ambiguous credential principal")
+        return found[0]
+
+    def _mutate_principal(self, principal_id, mutate):
+        for _ in range(4):
+            doc = self._find_principal(principal_id)
+            if doc is None:
+                raise ValueError("principal not found")
+            source = doc["_source"]
+            updated, result = mutate(source)
+            ident = (source["agent"], source["deployment"])
+            try:
+                self._write(ident, updated, doc)
+            except WriteConflict:
+                continue
+            return result
+        raise RuntimeError("credential registry update contention")
+
+    def grant_capability(self, principal_id, capability, *, namespace=None, workspace=None,
+                         expires_at=None):
+        if not self.protected_review:
+            raise ValueError("protected review is not enabled")
+        if capability not in PROTECTED_CAPABILITIES:
+            raise ValueError("invalid protected review capability")
+        if not isinstance(principal_id, str) or not principal_id:
+            raise ValueError("principal id is required")
+        namespace = self.namespace if namespace is None else namespace
+        workspace = self.workspace if workspace is None else workspace
+        for value, name in ((namespace, "namespace"), (workspace, "workspace")):
+            if not isinstance(value, str) or not value.strip() or len(value) > 256 or "\x00" in value:
+                raise ValueError(f"invalid {name}")
+        expires_at = _validate_expiry(expires_at)
+
+        def mutate(source):
+            if source.get("revoked_at") is not None or source.get("role") != "agent":
+                raise ValueError("protected capability requires an active agent principal")
+            grants = [dict(grant) for grant in source.get("protected_grants", [])]
+            for grant in grants:
+                if (grant["capability"] != capability
+                        and grant["namespace"] == namespace and grant["workspace"] == workspace
+                        and grant["revoked_at"] is None):
+                    raise ValueError("proposal and review capabilities require separate principals")
+            now = _now()
+            replacement = {"capability": capability, "namespace": namespace, "workspace": workspace,
+                           "created_at": now, "expires_at": expires_at, "revoked_at": None}
+            updated_grants = []
+            replaced = False
+            for grant in grants:
+                if (grant["capability"] == capability and grant["namespace"] == namespace
+                        and grant["workspace"] == workspace):
+                    if not replaced:
+                        updated_grants.append(replacement)
+                        replaced = True
+                    continue
+                updated_grants.append(grant)
+            if not replaced:
+                updated_grants.append(replacement)
+            return {**source, "protected_grants": updated_grants}, replacement
+
+        return self._mutate_principal(principal_id, mutate)
+
+    def revoke_capability(self, principal_id, capability, *, namespace=None, workspace=None):
+        if not self.protected_review:
+            raise ValueError("protected review is not enabled")
+        if capability not in PROTECTED_CAPABILITIES:
+            raise ValueError("invalid protected review capability")
+        if not isinstance(principal_id, str) or not principal_id:
+            raise ValueError("principal id is required")
+        namespace = self.namespace if namespace is None else namespace
+        workspace = self.workspace if workspace is None else workspace
+
+        def mutate(source):
+            grants = [dict(grant) for grant in source.get("protected_grants", [])]
+            now = _now()
+            for grant in grants:
+                if (grant["capability"] == capability and grant["namespace"] == namespace
+                        and grant["workspace"] == workspace and grant["revoked_at"] is None):
+                    grant["revoked_at"] = now
+                    return {**source, "protected_grants": grants}, {
+                        "principal_id": principal_id, "namespace": namespace,
+                        "workspace": workspace, "capability": capability, "revoked": True}
+            raise ValueError("protected capability not found")
+
+        return self._mutate_principal(principal_id, mutate)
+
+    def require_live_protected_capability(self, principal, capability, *, now=None):
+        """Re-read one live principal/credential/grant for a protected decision.
+
+        Cached ``Principal.capabilities`` is only an early hint.  A revocation or
+        expiry committed after that snapshot fails here before mutation.
+        """
+        from contracts.operations import RequestDenied
+
+        if not self.protected_review:
+            raise RequestDenied("protected review is not enabled")
+        if capability not in PROTECTED_CAPABILITIES:
+            raise RequestDenied("invalid protected capability")
+        if principal is None:
+            raise RequestDenied("protected capability required")
+        cached = tuple(getattr(principal, "capabilities", ()) or ())
+        if capability not in cached or any(item != capability for item in cached):
+            raise RequestDenied("separate protected capability principals required")
+        if capability == "proposal_review" and "proposal_submit" in cached:
+            raise RequestDenied("separate proposal and review principals required")
+        for field in ("principal_id", "credential_id", "agent", "deployment", "workspace"):
+            if not isinstance(getattr(principal, field, None), str) or not getattr(principal, field):
+                raise RequestDenied("protected capability required")
+        if principal.workspace != self.workspace:
+            raise RequestDenied("request scope not available")
+        try:
+            doc = self._read((principal.agent, principal.deployment), realtime=True)
+        except (RuntimeError, ValueError, TypeError):
+            raise RequestDenied("protected capability unavailable") from None
+        if doc is None:
+            raise RequestDenied("protected capability unavailable")
+        source = doc["_source"]
+        credential = next((item for item in source["credentials"]
+                           if isinstance(item, dict) and item.get("id") == principal.credential_id),
+                          None)
+        if (source.get("principal_id") != principal.principal_id
+                or source.get("agent") != principal.agent
+                or source.get("deployment") != principal.deployment
+                or source.get("role") != "agent" or source.get("revoked_at") is not None
+                or credential is None or credential.get("revoked_at") is not None):
+            raise RequestDenied("protected capability not available")
+        live = self._active_capabilities(source, self.workspace, self.namespace, now=now)
+        if capability not in live or any(item != capability for item in live):
+            raise RequestDenied("protected capability revoked or expired")
+        if capability == "proposal_review" and "proposal_submit" in live:
+            raise RequestDenied("separate proposal and review principals required")
+        return live
+
+    def claim_protected_review_decision(self, principal, capability, *, decision_id, now=None):
+        """Atomically claim one reviewer decision on the reviewer's own principal document.
+
+        Reviewer grant revocation, credential revocation and credential rotation
+        all CAS-update the same principal document.  This method validates the
+        live grant and expires check, then writes a monotonically incremented
+        ``protected_review_gate`` fence with the same document CAS.  A
+        revocation that commits first is observed by the next attempt and
+        denies; a claim that commits first is ordered before a later
+        revocation.  The document write is confirmed by readback, so the
+        decision fence is durable across processes; no process-local lock or
+        second read is used as the serialization point.
+        """
+        from contracts.operations import RequestDenied
+
+        if not self.protected_review:
+            raise RequestDenied("protected review is not enabled")
+        if capability not in PROTECTED_CAPABILITIES:
+            raise RequestDenied("invalid protected capability")
+        if not isinstance(decision_id, str) or not decision_id or len(decision_id) > 256 or "\x00" in decision_id:
+            raise RequestDenied("invalid protected decision identity")
+        if principal is None:
+            raise RequestDenied("protected capability required")
+        cached = tuple(getattr(principal, "capabilities", ()) or ())
+        if capability not in cached or any(item != capability for item in cached):
+            raise RequestDenied("separate protected capability principals required")
+        for field in ("principal_id", "credential_id", "agent", "deployment", "workspace"):
+            if not isinstance(getattr(principal, field, None), str) or not getattr(principal, field):
+                raise RequestDenied("protected capability required")
+        if principal.workspace != self.workspace:
+            raise RequestDenied("request scope not available")
+        ident = (principal.agent, principal.deployment)
+        decided_at = _now() if now is None else now.astimezone(timezone.utc).isoformat().replace("+00:00", "Z")
+        for _attempt in range(8):
+            try:
+                doc = self._read(ident, realtime=True)
+            except (RuntimeError, ValueError, TypeError):
+                raise RequestDenied("protected capability unavailable") from None
+            if doc is None:
+                raise RequestDenied("protected capability unavailable")
+            source = doc["_source"]
+            credential = next((item for item in source["credentials"]
+                               if isinstance(item, dict) and item.get("id") == principal.credential_id),
+                              None)
+            if (source.get("principal_id") != principal.principal_id
+                    or source.get("agent") != principal.agent
+                    or source.get("deployment") != principal.deployment
+                    or source.get("role") != "agent" or source.get("revoked_at") is not None
+                    or credential is None or credential.get("revoked_at") is not None):
+                raise RequestDenied("protected capability not available")
+            live = self._active_capabilities(source, self.workspace, self.namespace, now=now)
+            if capability not in live or any(item != capability for item in live):
+                raise RequestDenied("protected capability revoked or expired")
+            if capability == "proposal_review" and "proposal_submit" in live:
+                raise RequestDenied("separate proposal and review principals required")
+            gate = source.get("protected_review_gate")
+            if not self._valid_gate(gate):
+                raise RequestDenied("protected decision fence unavailable")
+            updated_gate = {"epoch": gate["epoch"] + 1, "decision_id": decision_id,
+                            "decided_at": decided_at}
+            updated = {**source, "protected_review_gate": updated_gate}
+            try:
+                readback = self._write(ident, updated, doc)
+            except WriteConflict:
+                continue
+            except (RuntimeError, ValueError, TypeError):
+                raise RequestDenied("protected decision claim unavailable") from None
+            return {"principal_id": principal.principal_id, "capability": capability,
+                    "decision_id": decision_id, "epoch": updated_gate["epoch"],
+                    "decided_at": decided_at, "seq_no": readback["_seq_no"],
+                    "primary_term": readback["_primary_term"]}
+        raise RequestDenied("protected decision claim contention; retry")
 
     @staticmethod
     def require(principal, role, workspace=None):

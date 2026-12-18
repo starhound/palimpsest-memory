@@ -296,7 +296,7 @@ class LiveForgetReceiptTests(unittest.TestCase):
                         events = self.chain.read()
                         self.assertEqual(row['_source']['state'], 'forgotten')
                         self.assertEqual(row['_version'], initial['_version'] + 1)
-                        receipt = row['_source']['forget_receipt']
+                        receipt = row['_source']['retention_receipt']
                         self.assertEqual(ack, {'id': seed['id'], 'status': 'deleted', 'revision': 2,
                                                'request_id': args['request_id'], 'receipt': receipt})
                         self.assertEqual([(event['operation'], event['outcome'], event['principal'])
@@ -324,7 +324,7 @@ class LiveForgetReceiptTests(unittest.TestCase):
         claim = self.store._forget_claim_id(self.store._forget_request_token(args['request_id']))
         claim_doc = self.doc(claim)
         self.assertEqual(claim_doc['_source']['state'], 'forget_claim')
-        self.assertEqual(claim_doc['_source']['forget_receipt'], lost_receipts[0])
+        self.assertEqual(claim_doc['_source']['retention_receipt'], lost_receipts[0])
         self.assertEqual(claim_doc['_version'], 1)
         self.assertEqual([line for line in self.writes() if line[0] == self.documents.index], [
             [self.documents.index, 'PUT', '/_create/' + claim, 'forget_claim'],
@@ -386,12 +386,12 @@ class LiveForgetReceiptTests(unittest.TestCase):
         winner_doc = self.doc(winner)
         self.assertEqual(results[winning_slot], {'id': winner, 'status': 'deleted', 'revision': 2,
                                                'request_id': request_id,
-                                               'receipt': winner_doc['_source']['forget_receipt']})
+                                               'receipt': winner_doc['_source']['retention_receipt']})
         self.assertEqual(winner_doc['_source']['state'], 'forgotten')
         self.assertEqual(winner_doc['_version'], initial[winner]['_version'] + 1)
         self.assertEqual(self.doc(loser), initial[loser])
         claim = self.store._forget_claim_id(self.store._forget_request_token(request_id))
-        self.assertEqual(self.doc(claim)['_source']['forget_receipt'], winner_doc['_source']['forget_receipt'])
+        self.assertEqual(self.doc(claim)['_source']['retention_receipt'], winner_doc['_source']['retention_receipt'])
         self.assertEqual(self.doc(claim)['_version'], 1)
         self.assertCountEqual([line for line in self.writes() if line[0] == self.documents.index], [
             [self.documents.index, 'PUT', '/_create/' + claim, 'forget_claim'],
