@@ -575,7 +575,13 @@ configuration, trickle and idle refusal, zero-dispatch/zero-row timeout, initial
 
 ## Complete PR test discovery
 
-Required PR discovery uses Python 3.14 and two subprocess cohorts, with whole
+The PR core job runs the selected tests once, not once per worker and again
+serially. A broad change, including an engine or CI change, requires full
+discovery. The live OpenSearch job avoids provisioning only for a nonempty
+diff confined to README.md, Markdown under docs, or JSX and CSS under ui/src.
+Missing diff evidence and manual runs use the full live job.
+
+Full PR discovery uses Python 3.14 and two subprocess cohorts, with whole
 modules kept together and every test from ordinary `unittest discover -s tests`
 retained, including existing duplicate executions. The coordinator and both
 workers independently discover the full inventory; each worker must match its
@@ -604,7 +610,7 @@ fixtures retain ordinary unittest behavior within a cohort; this does **not**
 prove process-global interactions between different cohorts. Canonical release
 acceptance retains full **serial** discovery. Evaluation, transport adapters,
 prerequisite/security checks, browser, documentation and lint gates remain
-separate and unchanged. Cohort execution is CI throughput repair, not engine
+separate. Cohort execution is CI throughput repair, not engine
 latency, task-benefit, deployment or a guaranteed completion-time claim.
 
 ## Next

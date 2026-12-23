@@ -56,11 +56,16 @@ class KubernetesWorkflowTests(unittest.TestCase):
  def test_single_python314_lane_and_existing_checks_are_preserved(self):
   text=(ROOT/'.github/workflows/pull-request.yml').read_text()
   self.assertIn("python: ['3.14']",text)
-  self.assertIn('unittest discover -s tests',text)
+  self.assertNotIn('unittest discover -s tests',text)
+  self.assertEqual(text.count('python scripts/run_discovery.py '),1)
+  release=(ROOT/'.github/workflows/release-gates.yml').read_text()
+  self.assertIn('unittest discover -s tests',release)
   self.assertIn('unittest discover -s evaluation',text)
   self.assertIn('scripts/evaluate.py',text)
   self.assertIn('Run complete test discovery\n        timeout-minutes: 15',text)
-  self.assertIn('Run the complete test suite\n        timeout-minutes: 30',text)
+  self.assertIn('cancel-in-progress: true',text)
+  self.assertIn('github.event.pull_request.number || github.run_id',text)
+  self.assertNotIn('Run the complete test suite',text)
   self.assertIn('scripts/check_release_contract.py',text)
   self.assertNotIn('continue-on-error',text)
 
@@ -71,12 +76,28 @@ class KubernetesWorkflowTests(unittest.TestCase):
   if budget is None:self.fail('core must have a job deadline')
   job=int(budget.group(1))
   limits=[]
-  for step in ('Run complete test discovery','Run the complete test suite'):
+  for step in ('Run complete test discovery',):
    timeout=re.search(rf'^      - name: {step}\n        timeout-minutes: (\d+)$',text,re.M)
    if timeout is None:self.fail(step+' must have its own deadline')
    limits.append(int(timeout.group(1)))
   self.assertGreaterEqual(job-sum(limits),5,'reserve time for setup and post-suite checks')
-  self.assertLessEqual(job,50,'core must remain bounded')
+  self.assertLessEqual(job,30,'core must remain bounded')
+
+ def test_superseded_pr_runs_are_cancelled_per_workflow_only(self):
+  import yaml
+  for name in ('pull-request','lint','docs','hermes-native','engine-smoke'):
+   with self.subTest(name=name):
+    workflow=yaml.safe_load((ROOT/f'.github/workflows/{name}.yml').read_text())
+    self.assertEqual(workflow['concurrency'],{
+      'group':'${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}',
+      'cancel-in-progress':True})
+
+ def test_smoke_does_not_duplicate_topic_push_and_pr(self):
+  import yaml
+  workflow=yaml.load((ROOT/'.github/workflows/engine-smoke.yml').read_text(),Loader=yaml.BaseLoader)
+  self.assertIn('pull_request',workflow['on'])
+  self.assertIn('workflow_dispatch',workflow['on'])
+  self.assertEqual(workflow['on']['push']['branches'],['main'])
 
  def test_disposable_sqlite_fixtures_respect_tempdir(self):
   import ast
