@@ -14,14 +14,14 @@ function Distribution({title,values={},label,note}){
 }
 
 export default function OverviewDashboard({overview,onOpen,detailedInventory}){
- const inventory=overview.inventory,life=overview.lifecycle,findings=overview.maintenance.actions.reduce((sum,item)=>sum+(Number(item.count)||0),0);
+ const inventory=overview.inventory,life=overview.lifecycle??{},actions=overview.maintenance?.actions,findings=Array.isArray(actions)?actions.reduce((sum,item)=>sum+(Number(item.count)||0),0):null;
  const pending=life.candidates?.pending;
  return <div className="overview-dashboard">
   <div className="overview-intro"><h2>Your workspace, at a glance.</h2><p>Current scoped inventory · {overview.health.namespace} / {overview.health.workspace}</p></div>
   <section className="overview-summaries" aria-label="Current workspace summary">
    <Summary label="Active memories" value={inventory.total_active} note="This credential scope"/>
-   <Summary label="Pending candidates" value={pending} note="Not available for recall"/>
-   <Summary label="Maintenance findings" value={findings} note="Review required"/>
+   <Summary label="Pending candidates" value={pending} note={pending==null?"Not reported":"Not available for recall"}/>
+   <Summary label="Maintenance findings" value={findings} note={findings==null?"Not reported":findings?"Review required":"No findings"}/>
   </section>
   <div className="overview-distributions">
    <Distribution title="By category" values={inventory.by_category} label="Category" note="Counts describe current stored records, not truth or past growth."/>
@@ -32,6 +32,7 @@ export default function OverviewDashboard({overview,onOpen,detailedInventory}){
    <div className="overview-next-row"><span>Inspect your stored records</span><button onClick={()=>onOpen('All memories')}>Browse memory library <span aria-hidden="true">→</span></button></div>
    <div className="overview-next-row"><span>Find source-supported context</span><button onClick={()=>onOpen('Search')}>Search eligible evidence <span aria-hidden="true">→</span></button></div>
    <div className="overview-next-row"><span>Understand a lifecycle finding</span><button onClick={()=>onOpen('Lifecycle')}>Open Lifecycle <span aria-hidden="true">→</span></button></div>
+   <div className="overview-next-row"><span>Preview a working set and check access</span><a href="/cognition" style={{color:"inherit",fontWeight:600}}>Cognition</a></div>
   </section>
   {detailedInventory&&<details className="overview-inventory-details"><summary>Inspect detailed inventory charts and exact counts</summary>{detailedInventory}</details>}
   <p className="overview-footnote">Counts share the active inventory snapshot. Historical lifecycle counts use a different population.</p>

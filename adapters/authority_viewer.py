@@ -10,13 +10,13 @@ from adapters.local_ui_oidc import OIDC, load_config
 
 
 class AuthorityBackend:
-    def __init__(self, call, *, source=None, credential_current=None):
+    def __init__(self, call, *, source=None, credential_current=None, read_set=None):
         from palimpsest.cognition_bridge import Bridge
 
         self.call = call
         self._source = source
         self._credential_current = credential_current
-        self._cognition_bridge = Bridge(None)
+        self._cognition_bridge = Bridge(read_set)
 
     def scoped_cognition(self, audience, action, args, admitted):
         def current():
@@ -112,6 +112,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for name in ('listen', 'port', 'cert', 'key', 'oidc', 'code-file', 'read-token'):
         parser.add_argument('--' + name, required=True, type=int if name == 'port' else str)
+    parser.add_argument('--read-only-cognition-set', type=Path,
+                        help='Optional operator-owned private sidecar directory for read-only previews')
     parser.add_argument('--trusted-proxy', action='append')
     parser.add_argument('--client-ip-header', choices=('CF-Connecting-IP', 'X-Forwarded-For'))
     args = parser.parse_args()
@@ -129,7 +131,7 @@ def main():
     if health.get('credential_role') == 'read' and all(
             isinstance(health.get(k), str) and health[k] for k in ('namespace', 'workspace')):
         source = Authority(MCP_ENDPOINT, health['namespace'], health['workspace'], token, exact_bridge=True)
-        backend = AuthorityBackend(call, source=source,
+        backend = AuthorityBackend(call, source=source, read_set=args.read_only_cognition_set,
                                    credential_current=lambda: hmac.compare_digest(token, _read_token(args.read_token)))
     oidc = OIDC(config)
     with Viewer(args.port, backend, args.code_file, listen=args.listen, cert=args.cert, key=args.key,

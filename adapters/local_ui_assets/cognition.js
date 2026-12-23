@@ -17,7 +17,7 @@ const messages = new Map([
   ['runtime_missing', 'The local MiniLM runtime is unavailable.'],
   ['source_unavailable', 'The scoped source is not available.'],
   ['source_not_supported', 'This backend does not support cognition through this dashboard.'],
-  ['exact_metadata_check_required', 'Needs configuration until an explicit preview verifies exact revision metadata.'],
+  ['exact_metadata_check_required', 'Preview requires an exact revision check. Run a preview to verify access.'],
   ['exact_metadata_unavailable', 'The authority did not verify its identity and exact revision metadata.'],
   ['insufficient_space', 'Not enough local disk space. The index was not replaced.'],
   ['download_failed', 'The model download failed. The index was not replaced.'],
@@ -45,6 +45,7 @@ function show(data) {
   output.hidden = false;
 }
 function resetSelection() {
+  byId('access-model').textContent = 'Run a contextual search to verify the model for this selection.';
   handle = null;
   didBind = false;
   planned = false;
@@ -90,6 +91,9 @@ async function run(action, args, onOk) {
 }
 void run('status', {}, (data) => {
   canBind = data.can_bind === true;
+  byId('access-read').textContent = data.state === 'available' ? 'Preview and inspect selected sources.' : data.can_preview === true ? 'Read only. Preview checks exact revisions before showing any sources.' : 'Unavailable in this workspace.';
+  byId('access-model').textContent = messages.get(data.contextual_token?.reason) || (data.contextual_token?.state === 'available' ? 'Available.' : 'Run a contextual search on an indexed selection to check the model and index.');
+  byId('access-write').textContent = canBind ? 'Local management available. Saving requires confirmation.' : 'Unavailable in this session. Local management access is required.';
   byId('bind').hidden = !canBind;
   byId('operator').hidden = !canBind;
   byId('preview-button').disabled = data.state !== 'available' && data.can_preview !== true;
@@ -109,7 +113,7 @@ byId('preview').addEventListener('submit', (event) => {
     if (!data.handle) { notice.textContent = 'No eligible source matched.'; return true; }
     handle = data.handle;
     selectedRefs = data.refs;
-    if (!canBind) byId('state').textContent = 'Available for read-only preview; no working set was saved.';
+    if (!canBind) byId('state').textContent = 'Revisions verified. Previewing does not save a new working set.';
     for (const item of data.refs) {
       const li = document.createElement('li');
       li.textContent = `${item.id} · revision ${item.revision}`;
@@ -175,6 +179,7 @@ byId('operation').addEventListener('submit', (event) => {
       byId('feedback').hidden = false;
     }
     if (canBind && selectedRefs.length > 1 && data.storage === 'bound') byId('transition').hidden = false;
+    if (data.contextual_token?.state === 'available') byId('access-model').textContent = 'Verified for this selection · local MiniLM';
     notice.textContent = data.contextual_token?.state === 'available'
       ? `Available: ${data.contextual_token.fingerprint}`
       : data.storage === 'bound' ? 'Bound working set.' : 'Preview only; no stored observations were added.';
