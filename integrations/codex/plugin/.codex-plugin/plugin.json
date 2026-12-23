@@ -1,0 +1,40 @@
+{
+  "name": "palimpsest",
+  "version": "0.20.1",
+  "description": "Usage guidance for the Palimpsest memory tools that `palimpsest install codex` configures. Declares no server.",
+  "author": {
+    "name": "Wesley Reid",
+    "url": "https://github.com/starhound/palimpsest-memory"
+  },
+  "homepage": "https://github.com/starhound/palimpsest-memory",
+  "repository": "https://github.com/starhound/palimpsest-memory",
+  "license": "MIT",
+  "keywords": [
+    "memory",
+    "recall",
+    "local-first",
+    "mcp",
+    "palimpsest"
+  ],
+  "skills": "./skills/",
+  "requires_local_executor": true,
+  "interface": {
+    "displayName": "Palimpsest Memory",
+    "shortDescription": "On-request local memory",
+    "longDescription": "Palimpsest is a local memory store for coding agents. This plugin adds one skill that tells Codex how to use the Palimpsest tools: recall remembered facts when you ask for them, and record a fact only when you ask Codex to remember it.\n\nRequires a local install: this plugin contains no server and no data. Install the Palimpsest command-line tool, then run `palimpsest install codex` to add the memory tools to your Codex configuration. Without that step the skill does nothing and will tell you so.\n\nNo automatic injection: nothing is recalled or saved in the background, and no memory is added to your prompts unless you ask. Your memory stays in the database you configured on your own machine; this plugin sends nothing anywhere.\n\nLimits: the plugin does not replace Codex's built-in memory, does not install or update the Palimpsest tools, and cannot change which database the tools open. `palimpsest uninstall codex` removes the tool configuration without deleting your memory data.",
+    "developerName": "Wesley Reid",
+    "category": "Productivity",
+    "capabilities": [
+      "Recall remembered facts on request",
+      "Record user-confirmed facts on request"
+    ],
+    "websiteURL": "https://github.com/starhound/palimpsest-memory",
+    "supportURL": "https://github.com/starhound/palimpsest-memory/issues",
+    "defaultPrompt": [
+      "Recall what we decided about this project.",
+      "Remember that I prefer small, focused commits."
+    ],
+    "composerIcon": "./assets/icon.png",
+    "logo": "./assets/icon.png"
+  }
+}
