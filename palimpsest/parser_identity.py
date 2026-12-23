@@ -37,13 +37,13 @@ def fingerprint(language, path):
         "policy": POLICY,
         "extractor_version": EXTRACTOR_VERSION,
         "extractor_sha256": {
-            name: hashlib.sha256((root / name).read_bytes()).hexdigest()
+            Path(name).name: hashlib.sha256((root / name).read_bytes()).hexdigest()
             for name in (
-                "code_index.py",
-                "parsers.py",
+                "domains/repositories/code_index.py",
+                "domains/operations/parsers.py",
                 "parser_identity.py",
                 "parser_worker.py",
-                "typescript_path_aliases.py",
+                "domains/operations/typescript_path_aliases.py",
             )
         },
         "python": {

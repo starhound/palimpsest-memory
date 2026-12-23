@@ -45,7 +45,7 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
-packages = ["palimpsest", "adapters", "contracts", "integrations", "integrations.hermes", "integrations.openclaw", "integrations.opencode", "integrations.claude_code", "integrations.codex"]
+packages = ["palimpsest", "palimpsest.domains", "palimpsest.domains.opensearch", "palimpsest.domains.bsc", "palimpsest.domains.cognition", "palimpsest.domains.knowledge", "palimpsest.domains.vectors", "palimpsest.domains.retrieval", "palimpsest.domains.evaluation", "palimpsest.domains.lifecycle", "palimpsest.domains.review", "palimpsest.domains.repositories", "palimpsest.domains.storage", "palimpsest.domains.operations", "adapters", "contracts", "integrations", "integrations.hermes", "integrations.openclaw", "integrations.opencode", "integrations.claude_code", "integrations.codex"]
 
 [tool.setuptools.package-data]
 palimpsest = ["data/*.json"]

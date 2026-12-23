@@ -105,7 +105,7 @@ def main():
             "source_sha256": {
                 name: hashlib.sha256(Path(name).read_bytes()).hexdigest()
                 for name in (
-                    "palimpsest/bsc_association.py",
+                    "palimpsest/domains/bsc/bsc_association.py",
                     "scripts/benchmark_bsc_association.py",
                 )
             },

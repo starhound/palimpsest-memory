@@ -265,8 +265,8 @@ def run_calibration(corpus_path=DEFAULT_CORPUS):
         "schema_version": RUNNER_VERSION, "runner_version": RUNNER_VERSION,
         "commit": commit, "working_tree_dirty": dirty,
         "runner_sha256": hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
-        "retrieval_source_sha256": {name: hashlib.sha256((ROOT / "palimpsest" / name).read_bytes()).hexdigest()
-                                    for name in ("store.py", "service.py", "retrieval.py", "negative_query_evaluation.py")},
+        "retrieval_source_sha256": {Path(name).name: hashlib.sha256((ROOT / "palimpsest" / name).read_bytes()).hexdigest()
+                                    for name in ("store.py", "domains/operations/service.py", "retrieval.py", "negative_query_evaluation.py")},
         "corpus_version": corpus["corpus_version"], "corpus_sha256": hashlib.sha256(raw).hexdigest(),
         "metric_definitions": METRIC_DEFINITIONS,
         "runtime": {"python": platform.python_version(), "sqlite": sqlite3.sqlite_version},

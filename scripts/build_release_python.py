@@ -9,6 +9,7 @@ import configparser
 import csv
 import hashlib
 import io
+import json
 import os
 import re
 import subprocess
@@ -22,6 +23,26 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PACKAGE_MODULE = re.compile(r"(?:adapters|contracts|palimpsest)/[A-Za-z_][A-Za-z0-9_]*\.py\Z")
+DOMAIN_PACKAGES = {
+    "bsc": "atlas_representations bsc_association bsc_association_projection bsc_binding_inspection bsc_binding_reconciliation bsc_projection bsc_role_binding_fixture bsc_sequence bsc_sequence_projection bsc_source_binding holographic native_hms".split(),
+    "cognition": "brain_map brain_overview cog_episodes cog_practice cog_router cog_timeline cog_token cognition_bridge cognition_output graph_activity".split(),
+    "evaluation": "coding_evaluation contract_benchmark embedding_experiment evaluation repository_evaluation seere_eval_v2 usefulness_evaluation value_benchmark".split(),
+    "knowledge": "collection_stream document_entries google_source_oauth handoff_signatures improvements ingestion knowledge_accounts knowledge_connectors knowledge_git knowledge_service knowledge_sources microsoft_source_oauth research session_export_selection session_handoff source_policy source_refresh source_turns".split(),
+    "lifecycle": "correction_diff explicit_corrections lifecycle_activity recovery recovery_current_state recovery_migration retention retired revision_retention_migration".split(),
+    "opensearch": "aggregate attribution attribution_recovery audit authority candidates conflict_resolution credentials document_read document_sync drift hms literal_bsc memory_documents proposal_review protected_review provenance relationship retention_receipt retrieval_controls revision search_envelope service sidecar_inventory sidecar_recovery".split(),
+    "operations": "admin_settings audit authority_usage client client_setup client_setup_common hermes_patch hermes_setup install_profile launcher merge migrate_cli observability openclaw_setup operator_diagnostics operator_mode owned_process parsers sensitive_paths service storage tracing typescript_path_aliases unresolved_syntax".split(),
+    "repositories": "code_index coding coding_search git_inventory module_cycles project_overview repository_architecture repository_history repository_history_migration repository_observation repository_registration repository_registration_migration".split(),
+    "retrieval": "filter_diagnostics freshness freshness_impact lexical_alias_packs multilingual_normalization originals query_expansion read_overload result_diversity retrieval_comparison retrieval_policy_rollback retrieval_reason_trace search_capabilities search_pagination temporal typo_fallback".split(),
+    "review": "attribution_key candidate_capture candidate_duplicate_schema candidate_duplicates candidate_explanations candidate_review capture_commitment capture_consent".split(),
+    "storage": "entity_identity identity reverse_import schema security sqlite_authority_import sqlite_authority_source sqlite_opensearch_migration".split(),
+    "vectors": "embedding_provider mongo_vector_backend native_search_backends vector_adapters vector_identity vector_invalidation vector_lifecycle vector_store weaviate_vector_backend".split(),
+}
+DOMAIN_MODULES = frozenset(
+    ["palimpsest/domains/__init__.py"]
+    + [f"palimpsest/domains/{domain}/__init__.py" for domain in DOMAIN_PACKAGES]
+    + [f"palimpsest/domains/{domain}/{module}.py"
+       for domain, modules in DOMAIN_PACKAGES.items() for module in modules]
+)
 FIXED_SOURCE = frozenset({
     "LICENSE", "README.md", "pyproject.toml",
     "adapters/local_ui.html", "adapters/local_ui.js", "adapters/mcp_presentation.json",
@@ -78,9 +99,9 @@ def stage_source(repo: Path, commit: str, stage: Path) -> set[str]:
     selected = set()
     for entry in git(repo, "ls-tree", "-rz", "--name-only", commit).split(b"\0"):
         name = entry.decode("utf-8", errors="surrogateescape")
-        if name in FIXED_SOURCE or PACKAGE_MODULE.fullmatch(name):
+        if name in FIXED_SOURCE or name in DOMAIN_MODULES or PACKAGE_MODULE.fullmatch(name):
             selected.add(name)
-    required = FIXED_SOURCE | {f"{name}/__init__.py" for name in ("palimpsest", "adapters", "contracts")}
+    required = FIXED_SOURCE | DOMAIN_MODULES | {f"{name}/__init__.py" for name in ("palimpsest", "adapters", "contracts")}
     if missing := required - selected:
         raise ValueError(f"missing required source files: {sorted(missing)}")
     data = git(repo, "archive", "--format=tar", commit, "--", *sorted(selected))
@@ -232,6 +253,7 @@ def verify_record(archive: zipfile.ZipFile, record: str) -> None:
 SMOKE = r"""
 import asyncio
 import http.client
+import importlib
 import json
 import runpy
 import sys
@@ -239,13 +261,17 @@ import threading
 from importlib.metadata import distribution
 from pathlib import Path
 
-target, version, scripts = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+target, version, scripts, domain_modules = Path(sys.argv[1]), sys.argv[2], sys.argv[3], json.loads(sys.argv[4])
 sys.path.insert(0, str(target))
 import adapters.local_ui as ui
 import adapters.palimpsest_mcp as mcp
 import adapters.palimpsest_mcp_http as mcp_http
 import contracts
 import palimpsest.cli as cli
+for source_name in domain_modules:
+    module_name = source_name[:-3].replace("/", ".")
+    imported = importlib.import_module(module_name)
+    assert Path(imported.__file__).resolve().is_relative_to(target), imported.__file__
 import palimpsest.service as engine
 from integrations.hermes.patch import PATCH
 from integrations.hermes import setup as hermes_setup
@@ -335,7 +361,8 @@ def smoke_install(path: Path, digest: str, scratch: Path, project_version: str,
                     "--no-deps", "--no-build-isolation", "--require-hashes", "--target", str(target),
                     "-r", str(requirements)], check=True, cwd=scratch, env=env, timeout=90)
     names = ",".join(sorted(scripts))
-    subprocess.run([*python, "-c", SMOKE, str(target), project_version, names],
+    domain_modules = json.dumps(sorted(DOMAIN_MODULES))
+    subprocess.run([*python, "-c", SMOKE, str(target), project_version, names, domain_modules],
                    check=True, cwd=scratch, env=env, timeout=45)
     if not (scratch / "smoke.sqlite3").is_file():
         raise ValueError("installed CLI did not create its smoke database")

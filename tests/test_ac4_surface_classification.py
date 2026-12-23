@@ -163,7 +163,7 @@ class SharedSchemaSemanticsTests(unittest.TestCase):
         public = self.live["memory_retention_preview"]["public_schema"]["properties"]["policy_version"]["default"]
         authority = self.live["memory_retention_preview"]["authority_schema"]["properties"]["policy_version"]["default"]
         self.assertNotEqual(public, authority)
-        source = (ROOT / "palimpsest" / "opensearch_authority.py").read_text()
+        source = (ROOT / "palimpsest" / "domains" / "opensearch" / "authority.py").read_text()
         self.assertIn("unsupported retention policy version", source)
 
     def test_authority_search_controls_are_a_validated_subset(self):

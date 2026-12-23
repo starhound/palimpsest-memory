@@ -103,9 +103,9 @@ def main():
             "source_sha256": {
                 p: hashlib.sha256(Path(p).read_bytes()).hexdigest()
                 for p in (
-                    "palimpsest/bsc_association.py",
-                    "palimpsest/bsc_association_projection.py",
-                    "palimpsest/bsc_projection.py",
+                    "palimpsest/domains/bsc/bsc_association.py",
+                    "palimpsest/domains/bsc/bsc_association_projection.py",
+                    "palimpsest/domains/bsc/bsc_projection.py",
                     "scripts/benchmark_bsc_association_projection.py",
                 )
             },

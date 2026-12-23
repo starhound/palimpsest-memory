@@ -10,7 +10,9 @@ from pathlib import Path
 class LintInvariantTests(unittest.TestCase):
     def test_vector_schema_templates_are_unchanged(self):
         root = Path(__file__).resolve().parents[1]
-        tree = ast.parse((root / "palimpsest/vector_invalidation.py").read_text())
+        tree = ast.parse(
+            (root / "palimpsest/domains/vectors/vector_invalidation.py").read_text()
+        )
         templates = [
             ast.dump(node, include_attributes=False)
             for node in ast.walk(tree)

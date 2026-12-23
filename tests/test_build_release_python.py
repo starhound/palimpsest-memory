@@ -25,8 +25,8 @@ class CommittedSourceTests(unittest.TestCase):
                 return subprocess.check_output(["git", "-C", str(repo), *args])
 
             git("init", "--quiet")
-            required = release.FIXED_SOURCE | {"palimpsest/__init__.py", "adapters/__init__.py", "contracts/__init__.py"}
-            for name in required | {".env", "tests/private.py", "adapters/scratch/private.py"}:
+            required = release.FIXED_SOURCE | release.DOMAIN_MODULES | {"palimpsest/__init__.py", "adapters/__init__.py", "contracts/__init__.py"}
+            for name in required | {".env", "tests/private.py", "adapters/scratch/private.py", "palimpsest/domains/opensearch/unreviewed.py"}:
                 path = repo / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text("committed", encoding="utf-8")
@@ -43,6 +43,22 @@ class CommittedSourceTests(unittest.TestCase):
 
 
 class ArchiveValidationTests(unittest.TestCase):
+    def test_domain_packages_are_explicitly_staged_and_declared(self):
+        actual = {
+            path.relative_to(ROOT).as_posix()
+            for path in (ROOT / "palimpsest/domains").rglob("*.py")
+            if "__pycache__" not in path.parts
+        }
+        self.assertEqual(actual, release.DOMAIN_MODULES)
+        for domain, modules in release.DOMAIN_PACKAGES.items():
+            with self.subTest(domain=domain):
+                package = f"palimpsest.domains.{domain}"
+                self.assertIn(f"palimpsest/domains/{domain}/__init__.py", release.DOMAIN_MODULES)
+                self.assertTrue(all(f"palimpsest/domains/{domain}/{module}.py" in release.DOMAIN_MODULES
+                                    for module in modules))
+                self.assertIn(package, ROOT.joinpath("pyproject.toml").read_text(encoding="utf-8"))
+        self.assertEqual(len(release.DOMAIN_PACKAGES), 12)
+
     def test_wheel_record_with_wrong_checksum_is_rejected(self):
         with tempfile.TemporaryDirectory() as temporary:
             wheel = Path(temporary) / "package.whl"
