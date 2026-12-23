@@ -9,12 +9,18 @@ import yaml
 
 class LiveScope(unittest.TestCase):
     def test_live_scope(self):
-        workflow = Path(__file__).resolve().parents[1] / '.github/workflows/pull-request.yml'
-        steps = yaml.safe_load(workflow.read_text())['jobs']['opensearch-authority-live']['steps']
+        self.check_scope('pull-request.yml', 'opensearch-authority-live', 'live', 'false')
+
+    def test_browser_scope(self):
+        self.check_scope('local-ui.yml', 'browser', 'browser', 'true')
+
+    def check_scope(self, filename, job, scope, ui_expected):
+        workflow = Path(__file__).resolve().parents[1] / '.github/workflows' / filename
+        steps = yaml.safe_load(workflow.read_text())['jobs'][job]['steps']
         self.assertEqual(steps[0]['with']['fetch-depth'], 2)
-        self.assertEqual(steps[1]['id'], 'live_scope')
+        self.assertEqual(steps[1]['id'], f'{scope}_scope')
         for step in steps[2:]:
-            self.assertEqual(step.get('if'), "steps.live_scope.outputs.run_live != 'false'")
+            self.assertEqual(step.get('if'), f"steps.{scope}_scope.outputs.run_{scope} != 'false'")
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             def git(*args):
@@ -32,10 +38,10 @@ class LiveScope(unittest.TestCase):
             def check(base, expected, event='pull_request'):
                 output = root / '.git/output'
                 output.write_text('')
-                subprocess.run(['bash', '-ec', steps[1]['run']], cwd=root, check=True,
+                subprocess.run(['bash', '-ec', steps[1]['run']], cwd=root, check=True, capture_output=True,
                                env=dict(os.environ, GITHUB_OUTPUT=str(output), GITHUB_EVENT_NAME=event,
                                         PR_BASE_SHA=base, GITHUB_SHA=git('rev-parse', 'HEAD')))
-                self.assertEqual(output.read_text().strip(), 'run_live=' + expected)
+                self.assertEqual(output.read_text().strip(), f'run_{scope}=' + expected)
             base = commit('palimpsest/store.py')
             docs = commit('docs/site/topic.md')
             check(base, 'false')
@@ -43,7 +49,7 @@ class LiveScope(unittest.TestCase):
             check('0' * 40, 'true')
             check(docs, 'true')
             commit('ui/src/Page.jsx')
-            check(base, 'false')
+            check(base, ui_expected)
             commit('tests/test_opensearch.py')
             check(base, 'true')
             original = git('rev-parse', 'HEAD')
