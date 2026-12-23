@@ -101,7 +101,15 @@ def source_identity(repository, commit=None):
     version_match = re.search(r"(?m)^version\s*=\s*['\"]([^'\"]+)['\"]\s*$", pyproject)
     if version_match is None:
         raise ManifestError("source package version is unavailable")
-    schema = _git(repository, "show", f"{commit}:palimpsest/schema.py")
+    # Inspect the requested commit, not the running package: pre-domain images
+    # still carry the original schema path. Reject ambiguous source evidence.
+    paths = _git(
+        repository, "ls-tree", "-r", "--name-only", commit, "--",
+        "palimpsest/domains/storage/schema.py", "palimpsest/schema.py",
+    ).splitlines()
+    if len(paths) != 1:
+        raise ManifestError("source Store schema identity is unavailable")
+    schema = _git(repository, "show", f"{commit}:{paths[0]}")
     schema_match = re.search(
         r"(?m)^BASELINE\s*=\s*['\"]([0-9a-f]{64})['\"]\s*$", schema
     )

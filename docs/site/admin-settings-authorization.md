@@ -1,6 +1,6 @@
 # Administrative settings authorization inventory
 
-This table is generated from `TUNING` and `CAPABILITIES` in `palimpsest/admin_settings.py`. CI checks exact coverage so every accepted write key has an explicit capability and privacy classification.
+This table is generated from `TUNING` and `CAPABILITIES` in `palimpsest/domains/operations/admin_settings.py`. CI checks exact coverage so every accepted write key has an explicit capability and privacy classification.
 
 | Writable field | Required role / capability | Validation | CAS rule | Audit event | Privacy classification |
 | --- | --- | --- | --- | --- | --- |
