@@ -575,8 +575,11 @@ configuration, trickle and idle refusal, zero-dispatch/zero-row timeout, initial
 
 ## Complete PR test discovery
 
-The PR core job runs the selected tests once, not once per worker and again
-serially. A broad change, including an engine or CI change, requires full
+The PR core job runs each selected module on one worker, without a second
+serial run. Only additions or edits confined to top-level `tests/test_*.py`
+files can select a subset. Deletions, an unavailable diff, and unmatched
+modules retain the full suite. The browser job avoids setup only for README.md
+and Markdown-only changes under docs. A broad change, including an engine or CI change, requires full
 discovery. The live OpenSearch job avoids provisioning only for a nonempty
 diff confined to README.md, Markdown under docs, or JSX and CSS under ui/src.
 Missing diff evidence and manual runs use the full live job.

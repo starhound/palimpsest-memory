@@ -397,9 +397,17 @@ jobs:
         timeout-minutes: 15
         env:
           TMPDIR: /dev/shm
-        run: >-
-          python scripts/run_discovery.py --workers 2 --deadline 870
-          --start tests --report discovery-report.json
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          scope=()
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            scope=(--base-sha "$PR_BASE_SHA" --head-sha "$PR_HEAD_SHA")
+          fi
+          python scripts/run_discovery.py --workers 2 --deadline 870 \
+            --start tests --report discovery-report.json "${scope[@]}"
       - name: Run the evaluation suite
         run: python -m unittest discover -s evaluation -p 'test_*.py' -q
       - name: Run deterministic evaluation
