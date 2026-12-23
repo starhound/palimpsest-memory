@@ -5,10 +5,12 @@
 <title>Cognition · Palimpsest</title>
 <style>
 :root{color-scheme:dark light;font:16px/1.55 system-ui}main{max-width:58rem;margin:auto;padding:1rem}fieldset{margin:1rem 0;padding:1rem;border:1px solid GrayText;border-radius:.5rem}input,select,textarea,button{font:inherit;margin:.3rem 0;padding:.35rem}input,textarea{box-sizing:border-box;width:100%}pre{white-space:pre-wrap;overflow-wrap:anywhere;padding:1rem;border:1px solid GrayText;border-radius:.5rem}li{overflow-wrap:anywhere}button{margin-right:.5rem}:focus-visible{outline:2px solid Highlight;outline-offset:3px}
+
+:root{background:#f5f7f8;color:#192b36;font:16px/1.55 system-ui;--line:#c8d5db;--accent:#076656;--surface:white}main{max-width:48rem;padding:clamp(1rem,4vw,3rem)}h1,h2,legend{line-height:1.2;letter-spacing:-.03em}h1{font-size:2.2rem;margin:1.3rem 0 .5rem}h2{font-size:1.2rem}a,legend{color:var(--accent);font-weight:650}fieldset,pre,details{min-width:0;background:var(--surface);border:1px solid var(--line);border-radius:12px;margin:1.25rem 0;padding:1.2rem}input,button,select,textarea{margin:.4rem 0;max-width:100%;border:1px solid var(--line);border-radius:7px;background:var(--surface);color:inherit;padding:.65rem}button{background:var(--accent);color:var(--surface);font-weight:650;cursor:pointer}button:disabled{opacity:.55;cursor:not-allowed}#state{border-left:3px solid var(--accent);padding-left:1rem}summary{font-weight:650;cursor:pointer}dt{font-weight:650;margin-top:1rem}dd{margin:0}label,select{display:block}#notice{overflow-wrap:anywhere}@media(prefers-color-scheme:dark){:root{background:#111b22;color:#e2edf2;--line:#40525d;--surface:#192832;--accent:#8edec8}}
 </style>
 <script defer src="/local_ui_assets/cognition.js"></script>
 <main>
-<nav aria-label="Workspace"><a href="/">Memory dashboard</a></nav>
+<nav aria-label="Workspace"><a href="/">← Memory dashboard</a></nav>
 <h1>Cognition</h1>
 <p>Preview a bounded set of source revisions. Nothing is captured, sent to a model, or saved when you preview or inspect it.</p>
 <p id="state" role="status">Checking availability…</p>
@@ -18,6 +20,13 @@
 <button id="preview-button" disabled>Preview exact revisions</button>
 </fieldset>
 </form>
+<details id="capabilities" open><summary>Access and opt-ins</summary>
+<dl><dt>Source review</dt><dd id="access-read">Waiting for the workspace check.</dd>
+<dt>Timeline, episodes and practice</dt><dd>Inspect dates, compare episodes or review prior outcomes for selected revisions. No source is added automatically.</dd>
+<dt>Routing and prefetch</dt><dd>Run a lookup on demand. This page does not enable background recall.</dd>
+<dt>Contextual token search</dt><dd id="access-model">Checking local model availability.</dd>
+<dt>Save, feedback and transitions</dt><dd id="access-write">Checking management access.</dd>
+<dt>Automatic capture and chat context</dt><dd>Previewing does not capture conversations or send selections to Hermes. Chat access requires separate host support.</dd></dl></details>
 <section id="review" hidden aria-labelledby="selection-heading">
 <h2 id="selection-heading">Selected source revisions</h2><ol id="refs"></ol>
 <button id="review-sources" type="button">Review source text</button>
