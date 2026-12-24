@@ -119,7 +119,7 @@ EDIT_DUPLICATE_ERROR = (
 
 _SETTING_KEYS = frozenset(
     {"endpoint", "namespace", "workspace", "read_token_file", "write_token_file",
-     "auto_approve_background"}
+     "auto_approve_background", "hermes_home"}
 )
 
 
@@ -344,6 +344,11 @@ def load_authority_settings(hermes_home: str | Path) -> Optional[AuthoritySettin
     if missing:
         raise AuthorityConfigError(
             f"authority configuration is missing: {', '.join(sorted(missing))}")
+    bound_home = config.get("hermes_home")
+    if (bound_home is not None and
+            (not isinstance(bound_home, str) or not Path(bound_home).is_absolute()
+             or Path(bound_home).resolve(strict=False) != home)):
+        raise AuthorityConfigError("authority configuration is bound to a different Hermes home")
     for field in ("endpoint", "namespace", "workspace"):
         value = config[field]
         if not isinstance(value, str) or not value or value.strip() != value or len(value) > 256:
