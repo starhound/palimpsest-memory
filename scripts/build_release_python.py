@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PACKAGE_MODULE = re.compile(r"(?:adapters|contracts|palimpsest)/[A-Za-z_][A-Za-z0-9_]*\.py\Z")
 DOMAIN_PACKAGES = {
     "bsc": "atlas_representations bsc_association bsc_association_projection bsc_binding_inspection bsc_binding_reconciliation bsc_projection bsc_role_binding_fixture bsc_sequence bsc_sequence_projection bsc_source_binding holographic native_hms".split(),
-    "cognition": "brain_map brain_overview cog_episodes cog_practice cog_router cog_timeline cog_token cognition_bridge cognition_output graph_activity".split(),
+    "cognition": "brain_map brain_overview cog_episodes cog_practice cog_router cog_timeline cog_token cognition_bridge cognition_output engine_lifecycle graph_activity materialization".split(),
     "evaluation": "coding_evaluation contract_benchmark embedding_experiment evaluation repository_evaluation seere_eval_v2 usefulness_evaluation value_benchmark".split(),
     "knowledge": "collection_stream document_entries google_source_oauth handoff_signatures improvements ingestion knowledge_accounts knowledge_connectors knowledge_git knowledge_service knowledge_sources microsoft_source_oauth research session_export_selection session_handoff source_policy source_refresh source_turns".split(),
     "lifecycle": "correction_diff explicit_corrections lifecycle_activity recovery recovery_current_state recovery_migration retention retired revision_retention_migration".split(),
@@ -33,7 +33,7 @@ DOMAIN_PACKAGES = {
     "operations": "admin_settings audit authority_usage client client_setup client_setup_common hermes_patch hermes_setup install_profile launcher merge migrate_cli observability openclaw_setup operator_diagnostics operator_mode owned_process parsers sensitive_paths service storage tracing typescript_path_aliases unresolved_syntax".split(),
     "repositories": "code_index coding coding_search git_inventory module_cycles project_overview repository_architecture repository_history repository_history_migration repository_observation repository_registration repository_registration_migration".split(),
     "retrieval": "filter_diagnostics freshness freshness_impact lexical_alias_packs multilingual_normalization originals query_expansion read_overload result_diversity retrieval_comparison retrieval_policy_rollback retrieval_reason_trace search_capabilities search_pagination temporal typo_fallback".split(),
-    "review": "attribution_key candidate_capture candidate_duplicate_schema candidate_duplicates candidate_explanations candidate_review capture_commitment capture_consent".split(),
+    "review": "attribution_key candidate_adjudication candidate_capture candidate_duplicate_schema candidate_duplicates candidate_explanations candidate_review capture_commitment capture_consent".split(),
     "storage": "entity_identity identity reverse_import schema security sqlite_authority_import sqlite_authority_source sqlite_opensearch_migration".split(),
     "vectors": "embedding_provider mongo_vector_backend native_search_backends vector_adapters vector_identity vector_invalidation vector_lifecycle vector_store weaviate_vector_backend".split(),
 }
