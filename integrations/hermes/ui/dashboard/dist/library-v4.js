@@ -129,7 +129,7 @@
       let live = true; load();
       const fetchUsage = () => sdk.fetchJSON(`${api}/usage`).then(x => {if (live) setUsage(x);}).catch(() => {if (live) setUsage(false);});
       sdk.fetchJSON(`${api}/health`).then(x => {if (live) setHealth(x);}).catch(() => {if (live) setHealth(false);});
-      sdk.fetchJSON(`${api}/cognition/status`).then(x => {if (live) setCognition(x?.state === 'disabled' ? 'Disabled' : x?.state === 'needs_configuration' ? 'Needs configuration' : 'Unavailable');}).catch(() => {if (live) setCognition('Unavailable');});
+      sdk.fetchJSON(`${api}/cognition/status`).then(x => {if (live) setCognition(x?.state === 'available' ? 'Available' : x?.state === 'disabled' ? 'Disabled' : x?.state === 'needs_configuration' ? 'Needs configuration' : 'Unavailable');}).catch(() => {if (live) setCognition('Unavailable');});
       fetchUsage(); const timer = setInterval(fetchUsage, 30000);
       return () => {live = false; ++request.current; ++previewRequest.current; clearInterval(timer);};
     }, []);
@@ -147,7 +147,7 @@
         h('span', {className:'pm-badge'}, health ? (health.status === 'ok' ? 'Authority available' : 'Authority status unavailable') : health === false ? 'Authority unavailable' : 'Checking authority…')),
       h(Usage, {report:usage}),
       h('p', {className:'pm-muted', 'aria-live':'polite'}, `Chat cognition: ${cognition || 'Checking…'}`),
-      h('section', {className:'pm-card', 'aria-label':'Cognition preview'},
+      cognition === 'Disabled' ? null : h('section', {className:'pm-card', 'aria-label':'Cognition preview'},
         h('h2', null, 'Cognition preview'),
         h('p', {className:'pm-muted'}, 'Preview shows memory references only. It does not enable cognition in Hermes chat.'),
         h('form', {className:'pm-controls', onSubmit:runPreview},

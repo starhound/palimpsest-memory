@@ -10,6 +10,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 PLUGIN = ROOT / "integrations" / "hermes" / "plugin"
 SOURCES = {
+    "cli.py": ROOT / "integrations" / "hermes" / "cli.py",
     "__init__.py": ROOT / "integrations" / "hermes" / "authority.py",
     "authority_store.py": ROOT / "integrations" / "hermes" / "authority_store.py",
     "authority_client.py": ROOT / "palimpsest" / "authority_client.py",

@@ -8,6 +8,7 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 from contextlib import contextmanager
 from hashlib import sha256
@@ -72,7 +73,7 @@ RECEIPT = '.palimpsest-ownership.json'
 _HOST_TIMEOUT = 120
 _BACKUP = '.palimpsest-plugin-backup'
 _PYTHON_CACHE_FILE = re.compile(
-    r'(?:__init__|authority_client|hermes_authority_store|capture_redaction|relationship_policy|retrieval)'
+    r'(?:__init__|cli|authority_client|hermes_authority_store|capture_redaction|relationship_policy|retrieval)'
     r'\.cpython-[0-9]+t?(?:\.opt-[12])?\.pyc\Z'
 )
 _RECEIPT_OWNER = 'palimpsest'
@@ -238,6 +239,9 @@ def _payload(assets: Path, settings: dict, build_version: str) -> dict[str, byte
     engine = Path(__file__).parents[2] / 'palimpsest'
     return {
         '__init__.py': _asset(assets, 'hermes_authority.py', 'authority.py'),
+        'cli.py': Path(__file__).with_name('cli.py').read_bytes().replace(
+            b'_RUNTIME = None  # pinned by the managed installer',
+            f'_RUNTIME = {sys.executable!r}'.encode(), 1),
         'hermes_authority_store.py': _asset(assets, 'hermes_authority_store.py',
                                             'authority_store.py'),
         'authority_client.py': _asset(assets, 'authority_client.py'),

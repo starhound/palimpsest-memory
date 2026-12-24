@@ -350,7 +350,7 @@ def cognition_status(response: Response):
         return {"state": "unavailable"}
     if not isinstance(status, dict):
         return {"state": "unavailable"}
-    state = _choice(status.get("state"), {"disabled", "needs_configuration", "unavailable"})
+    state = _choice(status.get("state"), {"disabled", "needs_configuration", "unavailable", "available"})
     out = {"state": state if state != "unknown" else "unavailable"}
     if status.get("reason") == "host_admission_unavailable":
         out["reason"] = "host_admission_unavailable"

@@ -87,7 +87,8 @@ async function run(browser, name, mode = 'dashboard') {
         registerMany: list => pages.push(...list)});
       window.__registered = pages.map(x => ({id: x.id, area: x.area, path: x.data.path}));
       const R = window.__HERMES_PLUGIN_SDK__.React, Page = pages.find(x => x.id === 'page');
-      __req('react-dom/client').createRoot(document.getElementById('root')).render(R.createElement(Page.render));
+      window.dashboardRoot = __req('react-dom/client').createRoot(document.getElementById('root'));
+      window.dashboardRoot.render(R.createElement(Page.render));
     });
   } else {
     await page.addScriptTag({content: bundle});
@@ -115,8 +116,8 @@ async function run(browser, name, mode = 'dashboard') {
     await page.evaluate(([text]) => { const b = [...document.querySelectorAll('button')].find(x => x.textContent === text && !x.disabled); if (!b) throw new Error('no button ' + text); b.click(); }, [label]);
   };
   const stable = () => page.waitForTimeout(150);
-  if (name === 'browse' && mode === 'dashboard') {
-    await page.evaluate(() => { const d = [...document.querySelectorAll('.pm-grid > details')][2]; d.open = true; });
+  if (name === 'browse') {
+    if (mode === 'dashboard') await page.evaluate(() => { const d = [...document.querySelectorAll('.pm-grid > details')][2]; d.open = true; });
     await page.evaluate(() => [...document.querySelectorAll('button')].filter(x => x.textContent === 'Inspect revisions')[2].click());
     await stable(); out.afterFirstInspect = await snap();
     const input = page.getByLabel('Cognition preview query');
@@ -164,10 +165,7 @@ async function run(browser, name, mode = 'dashboard') {
     await clickButton('Search'); await settle(); await stable();
     out.afterSearch = await snap();
   }
-  if (mode === 'desktop' && name === 'browse') {
-    await page.evaluate(() => [...document.querySelectorAll('button')].filter(x => x.textContent === 'Inspect revisions')[2].click());
-    await stable(); out.afterFirstInspect = await snap();
-  }
+
   await stable();
   out.registered = await page.evaluate(() => window.__registered || null);
   out.final = await snap(); out.errors = errors;

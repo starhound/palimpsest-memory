@@ -67,7 +67,7 @@ FIXED_SOURCE = frozenset({
     "integrations/__init__.py", "integrations/README.md",
     "integrations/hermes/__init__.py", "integrations/hermes/README.md",
     "integrations/hermes/authority.py", "integrations/hermes/authority_store.py",
-    "integrations/hermes/setup.py", "integrations/hermes/patch.py",
+    "integrations/hermes/setup.py", "integrations/hermes/patch.py", "integrations/hermes/cli.py",
     "integrations/hermes/data/hermes-memory-provider-store-a428f534.patch",
     "integrations/opencode/__init__.py", "integrations/opencode/config.py", "integrations/opencode/README.md",
     "integrations/claude_code/__init__.py", "integrations/claude_code/config.py", "integrations/claude_code/README.md",

@@ -52,7 +52,11 @@ class RenderedInsightTests(unittest.TestCase):
         cls.out = json.loads(done.stdout)
 
     def test_explicit_preview_shows_digest_and_discards_denied_or_late_results(self):
-        run = self.out['browse']
+        for name in ('browse', 'desktop_browse'):
+            with self.subTest(surface=name):
+                self._assert_preview(self.out[name])
+
+    def _assert_preview(self, run):
         self.assertEqual(run['preview']['calls'][-1], 'POST /cognition/preview')
         self.assertIn('ab' * 16 + ' · revision ' + 'cd' * 32, run['preview']['body'])
         self.assertIn('Preview unavailable', run['denial']['body'])
