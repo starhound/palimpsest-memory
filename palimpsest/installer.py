@@ -101,7 +101,8 @@ def doctor() -> dict:
 from .client_setup import config_path, probe_mcp, diagnose
 
 def install(client, path=None, db=None, namespace=None, workspace=None, *, endpoint=None,
-            hermes_home=None, read_token_file=None, write_token_file=None, host_command=None, legacy_hermes=False):
+            hermes_home=None, read_token_file=None, write_token_file=None, host_command=None, legacy_hermes=False,
+            hermes_ui=True, hermes_ui_report=None):
     if client == 'hermes' and legacy_hermes:
         if any(value is not None for value in (path, db, namespace, workspace, endpoint, read_token_file, write_token_file, host_command)):
             raise HostInstallConflict('Legacy Hermes install only accepts an optional --hermes-home.')
@@ -125,7 +126,8 @@ def install(client, path=None, db=None, namespace=None, workspace=None, *, endpo
                         shutil.copyfile(source, assets / name)
                     return install_hermes(home=home, endpoint=endpoint, namespace=namespace, workspace=workspace,
                                           read_token_file=read_token_file, write_token_file=write_token_file,
-                                          assets=assets, executable=host_command or 'hermes')
+                                          assets=assets, executable=host_command or 'hermes',
+                                          ui=hermes_ui, ui_report=hermes_ui_report)
             except HermesSetupError as error:
                 raise HostInstallConflict(str(error)) from None
         from .authority_client import AuthorityClient, AuthorityClientError
@@ -178,6 +180,7 @@ def main(argv=None) -> int:
             p.add_argument('--write-token-file',type=Path,help='Absolute owner-private Hermes authority write token file')
             p.add_argument('--host-command',help='Explicit Hermes or OpenClaw command (defaults to PATH)')
             p.add_argument('--legacy-hermes',action='store_true',help='Copy the old managed provider without activating it')
+            p.add_argument('--no-ui',action='store_true',help='Hermes only: skip the dashboard panel and desktop plugin that are installed by default')
     p=sub.add_parser('doctor');p.add_argument('--client',choices=['claude','codex','opencode']);p.add_argument('--config',type=Path);p.add_argument('--probe',action='store_true',help='explicitly launch configured MCP command');p.add_argument('--timeout',type=float,default=15)
     p=sub.add_parser('repair',help='Verify the running venv and re-point the launcher target')
     p.add_argument('--state',type=Path,help='Absolute launcher state path (default: user launcher state)')
@@ -220,11 +223,14 @@ def main(argv=None) -> int:
         if args.command=='doctor':
             out=diagnose(args.client,args.config,args.probe,args.timeout) if args.client else doctor()
         elif args.command=='install':
+            ui_report={}
             result=install(args.client,args.config,args.db,args.namespace,args.workspace,
                            endpoint=args.endpoint,hermes_home=args.hermes_home,
                            read_token_file=args.read_token_file,write_token_file=args.write_token_file,
-                           host_command=args.host_command,legacy_hermes=args.legacy_hermes)
+                           host_command=args.host_command,legacy_hermes=args.legacy_hermes,
+                           hermes_ui=not args.no_ui,hermes_ui_report=ui_report)
             out={'installed':args.client,'ok':True}
+            if ui_report: out['ui']=ui_report
             if isinstance(result,dict): out['setup']=result
             else: out['path']=str(result)
             if args.legacy_hermes: out['activated']=False

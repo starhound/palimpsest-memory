@@ -112,6 +112,85 @@ def _created(row: dict[str, Any]):
     return (row["created_at"], row["resource_id"])
 
 
+def public_provenance(service: Any, row: dict[str, Any]) -> dict[str, Any]:
+    """Content-free capture provenance of one candidate aggregate row.
+
+    ``turn_verified`` re-derives the stored source turn's digests; the turn text and
+    the candidate text are never returned. ``created_at`` is the queue's own record
+    time, used only to order exact repeats.
+    """
+    payload = row["payload"]
+    verified = False
+    try:
+        turn = service.aggregates.get(payload["turn_aggregate_id"])["payload"]
+        verified = (turn.get("content_sha256") == payload.get("source_sha256")
+                    and _sha(turn["content"]) == turn["content_sha256"]
+                    and payload["confirmation_sha256"] in turn.get("candidate_digests", ()))
+    except (AggregateNotFound, KeyError, ValueError, TypeError):
+        verified = False
+    automatic = payload.get("automatic_consent")
+    return {
+        "owner_actor": payload.get("owner_actor"), "created_at": row.get("created_at"),
+        "automatic_capture": automatic is not None,
+        "consent_version": automatic.get("version") if isinstance(automatic, dict) else None,
+        "turn_verified": verified,
+    }
+
+
+def match_content(content: str, own_created: Any, peers: Any, memories: Any):
+    """Exact, rule-based duplicate and conflict matching; similarity is never consulted.
+
+    ``peers`` are ``(id, content, created_key)`` of other non-rejected candidates and
+    ``memories`` are ``(id, content)`` of active authority records. The earliest exact
+    repeat is canonical; later candidates defer to it.
+    """
+    duplicates: list[dict[str, Any]] = []
+    conflicts: list[dict[str, Any]] = []
+    mine = _signature(content)
+    for ident, text, created in peers:
+        if mine is not None and _signature(text) == mine:
+            duplicates.append({"kind": "candidate", "id": ident, "canonical": created < own_created})
+        elif _conflicts(content, text):
+            conflicts.append({"kind": "candidate", "id": ident})
+    for ident, text in memories:
+        if mine is not None and _signature(text) == mine:
+            duplicates.append({"kind": "memory", "id": ident, "canonical": True})
+        elif _conflicts(content, text):
+            conflicts.append({"kind": "memory", "id": ident})
+    return duplicates, conflicts
+
+
+def recommend(provenance_verified: bool, duplicates: list, conflicts: list,
+              truncated: bool) -> dict[str, Any]:
+    """The single recommendation rule shared by local and remote evaluation."""
+    canonical = [d for d in duplicates if d["canonical"]]
+    if not provenance_verified:
+        return {"recommendation": "provenance_invalid"}
+    if conflicts:
+        return {"recommendation": "conflict_hold"}
+    if canonical:
+        kind = "memory" if any(d["kind"] == "memory" for d in canonical) else "candidate"
+        return {"recommendation": f"duplicate_of_{kind}",
+                "duplicate_of": sorted(canonical, key=lambda d: (d["kind"] != "memory", d["id"]))[0]["id"]}
+    if truncated:
+        return {"recommendation": "scan_incomplete"}
+    return {"recommendation": "unique"}
+
+
+def vector_receipt(authority: Any, memory_id: str, content: str) -> dict[str, Any]:
+    """Prove the committed authority row carries its own vector, from this content."""
+    doc = authority._read(memory_id)
+    row = doc["_source"] if doc else None
+    if (row is None or row.get("state") != "active" or row.get("content") != content
+            or row.get("model") != authority.model):
+        raise RuntimeError("committed memory does not match the reviewed candidate")
+    vector = unit_vector(row.get("vector"), authority.backend.dimension)
+    return {"model": row["model"], "dimension": len(vector),
+            "vector_sha256": _digest([round(float(v), 10) for v in vector]),
+            "content_sha256": _sha(content), "memory_revision": row.get("revision"),
+            "computed_at_commit": True}
+
+
 class CandidateAdjudicator:
     """Evaluate and, only under an explicit policy, commit candidate decisions."""
 
@@ -152,22 +231,12 @@ class CandidateAdjudicator:
 
     def _provenance(self, row: dict[str, Any]) -> dict[str, Any]:
         payload = row["payload"]
-        verified = False
-        try:
-            turn = self.service.aggregates.get(payload["turn_aggregate_id"])["payload"]
-            verified = (turn.get("content_sha256") == payload.get("source_sha256")
-                        and _sha(turn["content"]) == turn["content_sha256"]
-                        and payload["confirmation_sha256"] in turn.get("candidate_digests", ()))
-        except (AggregateNotFound, KeyError, ValueError, TypeError):
-            verified = False
-        automatic = payload.get("automatic_consent")
         return {
             "candidate_id": row["resource_id"], "candidate_revision": row["revision"],
             "content_sha256": payload["confirmation_sha256"], "turn_id": payload.get("turn_id"),
             "source_sha256": payload.get("source_sha256"), "owner_actor": payload["owner_actor"],
-            "automatic_capture": automatic is not None,
-            "consent_version": automatic.get("version") if isinstance(automatic, dict) else None,
-            "turn_verified": verified,
+            **{k: v for k, v in public_provenance(self.service, row).items()
+               if k in ("automatic_capture", "consent_version", "turn_verified")},
         }
 
     def _peer_candidates(self, own: str):
@@ -211,50 +280,19 @@ class CandidateAdjudicator:
             return report
         peers, peers_truncated = self._peer_candidates(candidate_id)
         memories, memories_truncated = self._memories()
-        mine = _signature(content)
-        for peer in peers:
-            text = peer["payload"]["content"]
-            if mine is not None and _signature(text) == mine:
-                # The earliest exact repeat is canonical; later ones defer to it.
-                report["duplicates"].append({"kind": "candidate", "id": peer["resource_id"],
-                                             "canonical": _created(peer) < _created(row)})
-            elif _conflicts(content, text):
-                report["conflicts"].append({"kind": "candidate", "id": peer["resource_id"]})
-        for memory in memories:
-            if mine is not None and _signature(memory["content"]) == mine:
-                report["duplicates"].append({"kind": "memory", "id": memory["id"], "canonical": True})
-            elif _conflicts(content, memory["content"]):
-                report["conflicts"].append({"kind": "memory", "id": memory["id"]})
+        report["duplicates"], report["conflicts"] = match_content(
+            content, _created(row),
+            [(p["resource_id"], p["payload"]["content"], _created(p)) for p in peers],
+            [(m["id"], m["content"]) for m in memories])
         report["scan"] = {"candidates": len(peers), "memories": len(memories),
                           "truncated": peers_truncated or memories_truncated}
-        canonical = [d for d in report["duplicates"] if d["canonical"]]
-        if not report["provenance"]["turn_verified"]:
-            report["recommendation"] = "provenance_invalid"
-        elif report["conflicts"]:
-            report["recommendation"] = "conflict_hold"
-        elif canonical:
-            kind = "memory" if any(d["kind"] == "memory" for d in canonical) else "candidate"
-            report["recommendation"] = f"duplicate_of_{kind}"
-            report["duplicate_of"] = sorted(canonical, key=lambda d: (d["kind"] != "memory", d["id"]))[0]["id"]
-        elif report["scan"]["truncated"]:
-            report["recommendation"] = "scan_incomplete"
-        else:
-            report["recommendation"] = "unique"
+        report.update(recommend(report["provenance"]["turn_verified"], report["duplicates"],
+                                report["conflicts"], report["scan"]["truncated"]))
         return report
 
     # -- commit -----------------------------------------------------------------------------
     def _vector_receipt(self, memory_id: str, content: str) -> dict[str, Any]:
-        """Prove the committed authority row carries its own vector, from this content."""
-        doc = self.authority._read(memory_id)
-        row = doc["_source"] if doc else None
-        if (row is None or row.get("state") != "active" or row.get("content") != content
-                or row.get("model") != self.authority.model):
-            raise RuntimeError("committed memory does not match the reviewed candidate")
-        vector = unit_vector(row.get("vector"), self.authority.backend.dimension)
-        return {"model": row["model"], "dimension": len(vector),
-                "vector_sha256": _digest([round(float(v), 10) for v in vector]),
-                "content_sha256": _sha(content), "memory_revision": row.get("revision"),
-                "computed_at_commit": True}
+        return vector_receipt(self.authority, memory_id, content)
 
     def _record(self, candidate_id: str):
         try:

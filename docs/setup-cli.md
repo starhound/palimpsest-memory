@@ -70,6 +70,15 @@ palimpsest-setup connect --endpoint http://127.0.0.1:15301/mcp \
 * `--client hermes` or `--client openclaw` additionally wires that host through
   the existing installer. Coding clients keep the supported stdio local mode;
   this tool does not invent an authority transport for them.
+* `--client hermes` installs the Hermes dashboard panel and desktop plugin from the
+  wheel alongside the provider and CLI (`plugins/palimpsest/dashboard/…` and
+  `desktop/plugin.js`), recorded in the same ownership receipt. Pass
+  `--no-hermes-ui` (`palimpsest install hermes --no-ui`) to install the provider
+  and CLI only. A component whose paths already hold files Palimpsest does not own
+  is left untouched and reported as `preserved`; links are never followed, and an
+  edited or missing owned file blocks replacement exactly like the rest of the
+  plugin. Opting out on a later upgrade removes only the files the previous
+  receipt listed (the prior version is kept as `.palimpsest-plugin-backup-<version>`).
 
 ## `create-opensearch`: a new self-hosted authority
 

@@ -55,6 +55,7 @@ _DOMAIN_MODULES = {
     "cog_token": "domains.cognition.cog_token",
     "cognition_bridge": "domains.cognition.cognition_bridge",
     "cognition_lifecycle": "domains.cognition.engine_lifecycle",
+    "cognition_remote_maintenance": "domains.cognition.remote_maintenance",
     "cognition_materialization": "domains.cognition.materialization",
     "cognition_output": "domains.cognition.cognition_output",
     "graph_activity": "domains.cognition.graph_activity",

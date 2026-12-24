@@ -11,6 +11,10 @@ from palimpsest.temporal import instant_value
 _POLICY = 'opensearch-correction-event-v1'
 
 
+class NotRetained(ValueError):
+    """A scoped read completed but has no current retained evidence."""
+
+
 def _read_retained(authority, ident, *, current=False):
     # _read checks concrete index, ID, scope, CAS token and document shape.
     try:
@@ -18,15 +22,15 @@ def _read_retained(authority, ident, *, current=False):
     except TypeError:
         raise RuntimeError('invalid OpenSearch revision readback') from None
     if doc is None or doc['_source']['state'] not in {'active', 'revision_deleted'}:
-        raise ValueError('memory not available')
+        raise NotRetained('memory not available')
     if '_shards' in doc:
         shards = doc['_shards']
         if not isinstance(shards, dict) or type(shards.get('failed')) is not int or shards['failed'] != 0:
             raise RuntimeError('incomplete OpenSearch revision readback')
     if authority._record_expired(doc['_source']):
-        raise ValueError('memory not available')
+        raise NotRetained('memory not available')
     if current and not authority._revision_recallable(doc['_source']):
-        raise ValueError('memory not available')
+        raise NotRetained('memory not available')
     return doc
 
 

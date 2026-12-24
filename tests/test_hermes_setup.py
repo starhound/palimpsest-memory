@@ -13,6 +13,9 @@ from palimpsest.hermes_setup import HermesSetupError, _probe, install_hermes
 from tests.test_authority_client import authority_fixture
 
 RECEIPT = '.palimpsest-ownership.json'
+UI_FILES = ('dashboard/manifest.json', 'dashboard/plugin_api.py', 'dashboard/dist/library-v4.js',
+            'dashboard/dist/library-v3.css', 'desktop/plugin.js')
+SOURCE_UI = Path(__file__).resolve().parents[1] / 'integrations' / 'hermes' / 'ui'
 
 
 class HermesSetupTests(unittest.TestCase):
@@ -33,7 +36,7 @@ class HermesSetupTests(unittest.TestCase):
             token.chmod(0o600)
 
     def install(self, endpoint, *, version='0.0.0', select=None, activation_error=None,
-                real_activation=False):
+                real_activation=False, **options):
         """Install with stubbed host commands; pass *activation_error* to fail verification."""
         with ExitStack() as stack:
             stack.enter_context(patch('palimpsest.hermes_setup._verify_host'))
@@ -55,7 +58,14 @@ class HermesSetupTests(unittest.TestCase):
             return install_hermes(home=self.home, endpoint=endpoint, namespace='agent/default',
                                   workspace='profile', read_token_file=self.home / 'read.token',
                                   write_token_file=self.home / 'write.token', assets=self.files,
-                                  executable='hermes-fixture')
+                                  executable='hermes-fixture', **options)
+
+    def snapshot(self):
+        return {path.relative_to(self.target).as_posix(): path.read_bytes()
+                for path in sorted(self.target.rglob('*')) if path.is_file()}
+
+    def snapshot_names(self):
+        return sorted(path.relative_to(self.target).as_posix() for path in self.target.rglob('*'))
 
     @staticmethod
     def select(_, home, capabilities=None):
@@ -250,17 +260,18 @@ class HermesSetupTests(unittest.TestCase):
     def test_extension_directories_survive_upgrades(self):
         with authority_fixture() as (url, _):
             self.install(url, version='1.0.0')
-            panel = self.target / 'dashboard'
-            panel.mkdir()
-            (panel / 'manifest.json').write_text('{"panel": "memory"}')
+            (self.target / 'dashboard' / 'local-note.json').write_text('{"panel": "memory"}')
+            (self.target / 'extras').mkdir()
+            (self.target / 'extras' / 'keep.txt').write_text('keep')
             (self.files / 'hermes_authority.py').write_text('# upgraded authority\n')
             self.assertEqual(self.install(url, version='2.0.0'), self.target)
-            self.assertEqual((self.target / 'dashboard' / 'manifest.json').read_text(),
+            self.assertEqual((self.target / 'dashboard' / 'local-note.json').read_text(),
                              '{"panel": "memory"}')
             (self.files / 'hermes_authority.py').write_text('# upgraded twice\n')
             self.assertEqual(self.install(url, version='3.0.0'), self.target)
-            self.assertEqual((self.target / 'dashboard' / 'manifest.json').read_text(),
+            self.assertEqual((self.target / 'dashboard' / 'local-note.json').read_text(),
                              '{"panel": "memory"}')
+            self.assertEqual((self.target / 'extras' / 'keep.txt').read_text(), 'keep')
 
     def test_modified_managed_plugin_is_never_replaced(self):
         with authority_fixture() as (url, _):
@@ -284,7 +295,7 @@ class HermesSetupTests(unittest.TestCase):
         with authority_fixture() as (url, _):
             self.install(url, version='1.0.0')
             before_upgrade = cfg.read_text()
-            previous = {path.name: path.read_bytes() for path in self.target.iterdir()}
+            previous = self.snapshot()
             previous_receipt = self.receipt()['version']
             (self.files / 'hermes_authority.py').write_text('# upgraded authority\n')
 
@@ -292,8 +303,7 @@ class HermesSetupTests(unittest.TestCase):
                 self.install(url, version='2.0.0',
                              activation_error=HermesSetupError('not active'))
         self.assertEqual(cfg.read_text(), before_upgrade)
-        for name, contents in previous.items():
-            self.assertEqual((self.target / name).read_bytes(), contents)
+        self.assertEqual(self.snapshot(), previous)
         self.assertEqual(self.receipt()['version'], previous_receipt)
 
     def test_interrupted_swap_backup_is_recovered(self):
@@ -341,3 +351,194 @@ class HermesSetupTests(unittest.TestCase):
             self.assertEqual(self.install(url, version='1.0.0'), self.target)
         self.assertEqual(self.receipt()['version'], '1.0.0')
         self.assertIn('plugin.yaml', self.receipt()['files'])
+
+    # ---- dashboard and desktop assets ---------------------------------------------
+
+    def test_default_install_ships_every_ui_asset_with_exact_receipt_entries(self):
+        from scripts.build_hermes_plugin import _panel_manifest
+        report = {}
+        with authority_fixture() as (url, _):
+            self.install(url, version='4.5.6', ui_report=report)
+        self.assertEqual(report, {'dashboard': 'installed', 'desktop': 'installed'})
+        receipt = self.receipt()
+        self.assertTrue(set(UI_FILES) <= set(receipt['files']))
+        for name in UI_FILES:
+            data = (self.target / name).read_bytes()
+            self.assertEqual(receipt['files'][name], sha256(data).hexdigest())
+            if name != 'dashboard/manifest.json':
+                self.assertEqual(data, (SOURCE_UI / name).read_bytes())
+        self.assertEqual((self.target / 'dashboard/manifest.json').read_bytes(),
+                         _panel_manifest((SOURCE_UI / 'dashboard/manifest.json').read_bytes(), '4.5.6'))
+        for directory in (self.target, self.target / 'dashboard', self.target / 'dashboard' / 'dist',
+                          self.target / 'desktop'):
+            self.assertEqual(directory.stat().st_mode & 0o077, 0, directory)
+
+    def test_opt_out_installs_no_ui_and_reports_it(self):
+        report = {}
+        with authority_fixture() as (url, _):
+            self.install(url, ui=False, ui_report=report)
+        self.assertEqual(report, {'dashboard': 'opted out', 'desktop': 'opted out'})
+        self.assertFalse((self.target / 'dashboard').exists() or (self.target / 'desktop').exists())
+        self.assertFalse(any('/' in name for name in self.receipt()['files']))
+
+    def test_ui_upgrade_of_a_flat_receipt_install_keeps_a_backup(self):
+        with authority_fixture() as (url, _):
+            self.install(url, version='1.0.0', ui=False)
+            self.install(url, version='2.0.0')
+        self.assertTrue(set(UI_FILES) <= set(self.receipt()['files']))
+        retained = self.home / '.palimpsest-plugin-backup-1.0.0'
+        self.assertFalse(any('/' in name for name in json.loads((retained / RECEIPT).read_text())['files']))
+
+    def test_preexisting_unowned_files_are_preserved_and_only_that_component_is_skipped(self):
+        report = {}
+        with authority_fixture() as (url, _):
+            self.install(url, version='1.0.0', ui=False)
+            (self.target / 'dashboard').mkdir()
+            (self.target / 'dashboard' / 'manifest.json').write_text('{"mine": true}')
+            self.install(url, version='2.0.0', ui_report=report)
+            self.assertEqual(report['dashboard'], 'preserved: an existing file is not owned by Palimpsest')
+            self.assertEqual(report['desktop'], 'installed')
+            self.assertEqual((self.target / 'dashboard' / 'manifest.json').read_text(), '{"mine": true}')
+            self.assertFalse((self.target / 'dashboard' / 'plugin_api.py').exists())
+            self.assertFalse(any(name.startswith('dashboard/') for name in self.receipt()['files']))
+            self.assertTrue((self.target / 'desktop' / 'plugin.js').is_file())
+            self.install(url, version='3.0.0')
+            self.assertEqual((self.target / 'dashboard' / 'manifest.json').read_text(), '{"mine": true}')
+
+    def test_ui_upgrade_replaces_owned_files_and_carries_user_files(self):
+        with authority_fixture() as (url, _):
+            self.install(url, version='1.0.0')
+            (self.target / 'dashboard' / 'dist' / 'mine.css').write_text('keep')
+            cache = self.target / 'dashboard' / '__pycache__'
+            cache.mkdir()
+            (cache / 'plugin_api.cpython-314.pyc').write_bytes(b'cache')
+            changed = {name: b'// new ' + name.encode() for name in UI_FILES}
+            with patch('palimpsest.hermes_setup._ui_payload', return_value=changed):
+                self.install(url, version='2.0.0')
+        self.assertEqual((self.target / 'desktop/plugin.js').read_bytes(), changed['desktop/plugin.js'])
+        self.assertEqual((self.target / 'dashboard/dist/mine.css').read_text(), 'keep')
+        self.assertFalse((self.target / 'dashboard' / '__pycache__').exists())
+        self.assertEqual(self.receipt()['files']['desktop/plugin.js'],
+                         sha256(changed['desktop/plugin.js']).hexdigest())
+
+    def test_opting_out_later_removes_only_owned_ui_files_and_keeps_user_files(self):
+        with authority_fixture() as (url, _):
+            self.install(url, version='1.0.0')
+            (self.target / 'dashboard' / 'mine.json').write_text('keep')
+            self.install(url, version='2.0.0', ui=False)
+        self.assertEqual((self.target / 'dashboard' / 'mine.json').read_text(), 'keep')
+        self.assertFalse((self.target / 'desktop').exists())
+        self.assertFalse((self.target / 'dashboard' / 'manifest.json').exists())
+        self.assertFalse(any('/' in name for name in self.receipt()['files']))
+        retained = self.home / '.palimpsest-plugin-backup-1.0.0'
+        self.assertTrue((retained / 'desktop' / 'plugin.js').is_file())
+
+    def test_failed_activation_rolls_back_ui_on_first_install_and_upgrade(self):
+        with authority_fixture() as (url, _):
+            with self.assertRaises(HermesSetupError):
+                self.install(url, version='1.0.0', activation_error=HermesSetupError('no'))
+            self.assertFalse(self.target.exists())
+            self.install(url, version='1.0.0', ui=False)
+            before = self.snapshot()
+            with self.assertRaises(HermesSetupError):
+                self.install(url, version='2.0.0', activation_error=HermesSetupError('no'))
+            self.assertEqual(self.snapshot(), before)
+            self.install(url, version='2.0.0')
+            before = self.snapshot()
+            changed = {name: b'// next ' + name.encode() for name in UI_FILES}
+            with patch('palimpsest.hermes_setup._ui_payload', return_value=changed):
+                with self.assertRaises(HermesSetupError):
+                    self.install(url, version='3.0.0', activation_error=HermesSetupError('no'))
+            self.assertEqual(self.snapshot(), before)
+        self.assertEqual(sorted(path.name for path in self.home.glob('.palimpsest-plugin-*')),
+                         ['.palimpsest-plugin-backup-1.0.0'])
+
+    def test_ownership_drift_in_any_ui_file_blocks_replacement(self):
+        for name in UI_FILES:
+            with self.subTest(name=name), authority_fixture() as (url, _):
+                if self.target.exists():
+                    import shutil
+                    shutil.rmtree(self.target)
+                    for old in self.home.glob('.palimpsest-plugin-backup*'):
+                        shutil.rmtree(old)
+                self.install(url, version='1.0.0')
+                (self.target / name).write_text('// edited by hand\n')
+                with self.assertRaisesRegex(HermesSetupError, 'existing Hermes'):
+                    self.install(url, version='2.0.0')
+                self.assertEqual((self.target / name).read_text(), '// edited by hand\n')
+                self.assertFalse(list(self.home.glob('.palimpsest-plugin-backup*')))
+
+    def test_missing_owned_ui_file_blocks_replacement(self):
+        with authority_fixture() as (url, _):
+            self.install(url, version='1.0.0')
+            (self.target / 'desktop' / 'plugin.js').unlink()
+            with self.assertRaisesRegex(HermesSetupError, 'existing Hermes'):
+                self.install(url, version='2.0.0')
+
+    def test_links_are_never_followed_or_replaced(self):
+        outside = self.root / 'outside'
+        outside.mkdir()
+        (outside / 'plugin.js').write_text('// outside\n')
+        with authority_fixture() as (url, _):
+            self.install(url, version='1.0.0')
+            (self.target / 'desktop' / 'plugin.js').unlink()
+            (self.target / 'desktop' / 'plugin.js').symlink_to(outside / 'plugin.js')
+            with self.assertRaisesRegex(HermesSetupError, 'existing Hermes'):
+                self.install(url, version='2.0.0')
+            (self.target / 'desktop' / 'plugin.js').unlink()
+            (self.target / 'desktop').rmdir()
+            (self.target / 'desktop').symlink_to(outside)
+            with self.assertRaisesRegex(HermesSetupError, 'existing Hermes'):
+                self.install(url, version='2.0.0')
+        self.assertEqual((outside / 'plugin.js').read_text(), '// outside\n')
+        self.assertEqual(sorted(path.name for path in outside.iterdir()), ['plugin.js'])
+
+    def test_link_among_carried_user_files_aborts_before_any_change(self):
+        with authority_fixture() as (url, _):
+            self.install(url, version='1.0.0')
+            (self.target / 'dashboard' / 'mine').symlink_to(self.root)
+            before = self.snapshot_names()
+            with self.assertRaisesRegex(HermesSetupError, 'linked file'):
+                self.install(url, version='2.0.0')
+        self.assertEqual(self.snapshot_names(), before)
+        self.assertFalse(list(self.home.glob('.palimpsest-plugin-*')))
+        self.assertFalse((self.home / '.palimpsest-install.lock').exists())
+
+    def test_receipt_paths_must_be_exact_known_ui_paths(self):
+        from palimpsest.hermes_setup import _parse_receipt
+        digest = '0' * 64
+        base = {'plugin.yaml': digest, 'authority.json': digest}
+
+        def parse(extra):
+            return _parse_receipt(json.dumps({'schema': 1, 'owner': 'palimpsest', 'adapter': 'hermes',
+                                              'version': '1', 'files': {**base, **extra}}).encode())
+
+        for name in UI_FILES:
+            self.assertIsNotNone(parse({name: digest}), name)
+        for name in ('dashboard/evil.js', 'dashboard/../authority.json', '../dashboard/manifest.json',
+                     '/dashboard/manifest.json', 'dashboard//manifest.json', 'dashboard/', 'dashboard',
+                     'desktop/plugin.js/', './desktop/plugin.js', 'desktop/dist/plugin.js',
+                     'dashboard\\manifest.json', 'Dashboard/manifest.json', 'dashboard/dist/../plugin_api.py'):
+            self.assertIsNone(parse({name: digest}), name)
+
+    def test_cli_flag_and_installer_plumb_the_opt_out(self):
+        from palimpsest import installer, setup_cli
+        parser = setup_cli._parser()
+        self.assertTrue(parser.parse_args(['connect', '--endpoint', 'http://127.0.0.1:1/mcp',
+                                           '--client', 'hermes', '--no-hermes-ui']).no_hermes_ui)
+        self.assertFalse(parser.parse_args(['connect', '--client', 'hermes']).no_hermes_ui)
+        seen = {}
+
+        def fake(**arguments):
+            seen.update(arguments)
+            arguments['ui_report'].update({'dashboard': 'opted out'})
+            return self.target
+
+        with patch('palimpsest.hermes_setup.install_hermes', fake):
+            report = {}
+            installer.install('hermes', endpoint='http://127.0.0.1:1/mcp', namespace='n', workspace='w',
+                              hermes_home=self.home, read_token_file=self.home / 'read.token',
+                              write_token_file=self.home / 'write.token', hermes_ui=False,
+                              hermes_ui_report=report)
+        self.assertIs(seen['ui'], False)
+        self.assertEqual(report, {'dashboard': 'opted out'})

@@ -15,6 +15,7 @@ from mcp.server.fastmcp.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import Field, StrictInt
 
+from palimpsest.candidate_adjudication import public_provenance, vector_receipt
 from palimpsest.opensearch_candidates import CandidateState
 from palimpsest.opensearch_protected_review import (
     ProtectedReviewRefusal,
@@ -321,18 +322,38 @@ def register_candidate_tools(server: Any, candidate_service: Any = None, *,
                              expected_consent_actor=expected_consent_actor,
                              expected_consent_version=expected_consent_version)
 
+    def inspect_with_provenance(candidate_id: str) -> dict[str, Any]:
+        row = candidate_service.inspect(candidate_id)
+        return {**row, "provenance": public_provenance(
+            candidate_service, candidate_service.aggregates.get(candidate_id))}
+
     @server.tool(annotations=ToolAnnotations(readOnlyHint=False))
     async def candidate_inspect(candidate_id: str) -> dict:
-        """Inspect one proposal; content is available only to the write credential."""
-        return _inspection(await call(candidate_service.inspect, candidate_id, operation="candidate_inspect"))
+        """Inspect one proposal; content is available only to the write credential.
+
+        Also returns content-free capture provenance (owner, record time, automatic-capture
+        consent version and whether the stored source turn still verifies).
+        """
+        result = await call(inspect_with_provenance, candidate_id, operation="candidate_inspect")
+        return {**_inspection(result), "provenance": result["provenance"]}
+
+    def approve_with_vector_receipt(candidate_id: str, confirmed_content_sha256: str, request_id: str,
+                                    actor_label: str) -> dict[str, Any]:
+        result = candidate_service.approve_authoritative(
+            candidate_id, confirmed_content_sha256, authority_store, actor=actor_label, request_id=request_id)
+        try:
+            receipt = vector_receipt(authority_store, result["authority_memory_id"], result["content"])
+        except Exception:  # the commit stands; an unproven vector is reported as absent, never invented
+            receipt = None
+        return {**result, "vector_receipt": receipt}
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=False))
     async def candidate_approve(candidate_id: str, confirmed_content_sha256: str, request_id: str) -> dict:
         """Approve only the exact content confirmed by its SHA-256 digest."""
-        result = await call(partial(candidate_service.approve_authoritative, candidate_id, confirmed_content_sha256,
-                                    authority_store, actor=current_actor(), request_id=request_id),
-                           operation="candidate_approve")
-        return _summary(result)
+        result = await call(partial(approve_with_vector_receipt, candidate_id, confirmed_content_sha256,
+                                    request_id, current_actor()),
+                            operation="candidate_approve")
+        return {**_summary(result), "vector_receipt": result["vector_receipt"]}
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=False))
     async def candidate_recover(candidate_id: str, confirmed_content_sha256: str, request_id: str) -> dict:

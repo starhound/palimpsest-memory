@@ -126,7 +126,8 @@ recheck covers it.
 
 Limits: hooks see only changes made through the wrapped Store instance in this process. A different
 process, another Store instance or a direct database edit is found by the periodic recheck, not by a
-hook. Automatic capture through the remote authority/Hermes plugin path is not observed here.
+hook. Automatic capture through the remote authority/Hermes plugin path is not observed by these hooks;
+see [remote authority maintenance](cognition-remote-maintenance.md) for the polling, per-scope path.
 
 ## Command
 

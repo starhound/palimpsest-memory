@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "scope_note": "Semantic resolution of the five same-name schema differences between the SQLite public MCP surface and the default OpenSearch authority surface. A difference is not a parity failure when it encodes an authority-specific safety contract that the typed client enforces; it is a failure when a caller can silently receive SQLite behavior or an unchecked response.",
+  "scope_note": "Semantic resolution of the six same-name schema differences between the SQLite public MCP surface and the default OpenSearch authority surface. A difference is not a parity failure when it encodes an authority-specific safety contract that the typed client enforces; it is a failure when a caller can silently receive SQLite behavior or an unchecked response.",
   "shared_schema_differences": [
     {
       "tool": "memory_correct",
@@ -64,6 +64,19 @@
         "adapters/opensearch_authority_mcp.py:search_hybrid",
         "palimpsest/authority_client.py:AuthorityClient.search_hybrid",
         "palimpsest/authority_client.py:AuthorityClient.search_relationships"
+      ]
+    },
+    {
+      "tool": "memory_inspect",
+      "kind": "authority_content_free_retention_check",
+      "public_contract": "id",
+      "authority_contract": "id plus optional retention_only (default false)",
+      "resolution": "The authority accepts an optional retention_only flag that returns only whether the exact record is still retained, with no content, when exact-revision metadata is enabled; otherwise it refuses. The default call is unchanged. A refusal or an outage is never read as retention or deletion: the caller treats a record as gone only on an explicit retained=false answer after the scope verifies healthy, and older authorities without the option refuse rather than invalidate a working set. It is called only through the raw client by remote cognition maintenance.",
+      "client_method": "AuthorityClient.call",
+      "evidence": [
+        "adapters/opensearch_authority_mcp.py:memory_inspect",
+        "palimpsest/cognition.py:Authority",
+        "palimpsest/authority_client.py:AuthorityClient.call"
       ]
     }
   ]

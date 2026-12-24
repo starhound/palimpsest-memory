@@ -1,2 +1,4 @@
 # Unified diffs require a space on an empty context line.
 integrations/hermes/data/hermes-memory-provider-store-a428f534.patch whitespace=-blank-at-eol
+integrations/hermes/data/hermes-private-relay-064c0c9d.patch whitespace=-blank-at-eol
+integrations/hermes/data/hermes-private-turn-admission-064c0c9d.patch whitespace=-blank-at-eol

@@ -25,7 +25,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PACKAGE_MODULE = re.compile(r"(?:adapters|contracts|palimpsest)/[A-Za-z_][A-Za-z0-9_]*\.py\Z")
 DOMAIN_PACKAGES = {
     "bsc": "atlas_representations bsc_association bsc_association_projection bsc_binding_inspection bsc_binding_reconciliation bsc_projection bsc_role_binding_fixture bsc_sequence bsc_sequence_projection bsc_source_binding holographic native_hms".split(),
-    "cognition": "brain_map brain_overview cog_episodes cog_practice cog_router cog_timeline cog_token cognition_bridge cognition_output engine_lifecycle graph_activity materialization".split(),
+    "cognition": "brain_map brain_overview cog_episodes cog_practice cog_router cog_timeline cog_token cognition_bridge cognition_output engine_lifecycle graph_activity materialization remote_maintenance".split(),
     "evaluation": "coding_evaluation contract_benchmark embedding_experiment evaluation repository_evaluation seere_eval_v2 usefulness_evaluation value_benchmark".split(),
     "knowledge": "collection_stream document_entries google_source_oauth handoff_signatures improvements ingestion knowledge_accounts knowledge_connectors knowledge_git knowledge_service knowledge_sources microsoft_source_oauth research session_export_selection session_handoff source_policy source_refresh source_turns".split(),
     "lifecycle": "correction_diff explicit_corrections lifecycle_activity recovery recovery_current_state recovery_migration retention retired revision_retention_migration".split(),
@@ -68,7 +68,13 @@ FIXED_SOURCE = frozenset({
     "integrations/hermes/__init__.py", "integrations/hermes/README.md",
     "integrations/hermes/authority.py", "integrations/hermes/authority_store.py",
     "integrations/hermes/setup.py", "integrations/hermes/patch.py", "integrations/hermes/cli.py",
+    "integrations/hermes/admission.py",
     "integrations/hermes/data/hermes-memory-provider-store-a428f534.patch",
+    "integrations/hermes/data/hermes-private-turn-admission-064c0c9d.patch",
+    "integrations/hermes/data/hermes-private-relay-064c0c9d.patch",
+    "integrations/hermes/ui/dashboard/manifest.json", "integrations/hermes/ui/dashboard/plugin_api.py",
+    "integrations/hermes/ui/dashboard/dist/library-v4.js", "integrations/hermes/ui/dashboard/dist/library-v3.css",
+    "integrations/hermes/ui/desktop/plugin.js",
     "integrations/opencode/__init__.py", "integrations/opencode/config.py", "integrations/opencode/README.md",
     "integrations/claude_code/__init__.py", "integrations/claude_code/config.py", "integrations/claude_code/README.md",
     "integrations/codex/__init__.py", "integrations/codex/config.py", "integrations/codex/README.md",
@@ -285,6 +291,16 @@ assert openclaw_setup is legacy_openclaw_setup
 assert PATCH.is_file() and PATCH.is_relative_to(target / 'integrations' / 'hermes')
 for host in ('claude', 'codex', 'opencode'):
     assert config_path(host)
+ui_root = target / 'integrations' / 'hermes' / 'ui'
+assert tuple(sorted(hermes_setup._UI_FILES)) == tuple(sorted(
+    path.relative_to(ui_root).as_posix() for path in ui_root.rglob('*') if path.is_file() and '__pycache__' not in path.parts
+)), 'installed Hermes UI assets differ from the installer payload'
+ui_payload = hermes_setup._ui_payload('9.9.9')
+assert set(ui_payload) == set(hermes_setup._UI_FILES)
+assert json.loads(ui_payload['dashboard/manifest.json'])['version'] == '9.9.9'
+for ui_name in hermes_setup._UI_FILES:
+    if ui_name != 'dashboard/manifest.json':
+        assert ui_payload[ui_name] == (ui_root / ui_name).read_bytes(), ui_name
 
 for module in (ui, mcp, mcp_http, contracts, cli, engine, hermes_setup, openclaw_setup):
     if not Path(module.__file__).resolve().is_relative_to(target):

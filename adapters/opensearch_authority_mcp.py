@@ -741,8 +741,22 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
         return await run(lambda: store.browse(limit, offset, sources=sources), operation='browse')
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
-    async def memory_inspect(id: str) -> dict:
-        """Read an active memory and its current revision."""
+    async def memory_inspect(id: str, retention_only: StrictBool = False) -> dict:
+        """Read an active memory, or check retention without returning any content."""
+        if retention_only:
+            if not enable_exact_revision_metadata:
+                raise ToolError('retention check unavailable')
+
+            def retained():
+                from palimpsest.opensearch_revision import NotRetained
+                try:
+                    inspect_retained(store, id)
+                except NotRetained:
+                    store.verify()
+                    return {'id': id, 'retained': False}
+                return {'id': id, 'retained': True}
+
+            return await run(retained, operation='inspect')
         return await run(inspect_retained, store, id, operation='inspect')
 
     @server.tool(annotations=ToolAnnotations.model_validate({'readOnlyHint': True}))

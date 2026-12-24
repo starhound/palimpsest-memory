@@ -63,7 +63,10 @@ import json
 import logging
 import os
 import stat
+import subprocess
+import threading
 import uuid
+import weakref
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -400,11 +403,236 @@ def _authority_client_module():
 
 
 def native_cognition_status():
-    """Discovery only: a profile-scoped memory provider is not conversation admission."""
+    """Profile-level discovery only (dashboard capability probe): never conversation admission.
+
+    A particular chat turn is admitted, or not, by :func:`native_cognition_turn_status` and
+    :func:`cognition_evidence`, which need the host's own :class:`PrivateTurnAdmission`.
+    """
     module = _authority_client_module()
     if not module.cognition_access_enabled():
         return module.cognition_status('disabled')
     return module.cognition_status('needs_configuration', 'host_admission_unavailable')
+
+
+#: Operator-provisioned (0600) per-profile grant for private Webapp chat evidence. It is a
+#: different file from the dashboard's ``cognition-owner.json``: one never enables the other.
+COGNITION_CHAT_GRANT = 'cognition-chat.json'
+COGNITION_QUERY_LIMIT = 512
+COGNITION_MAX_REFS = 8
+COGNITION_MAX_BYTES = 4096
+COGNITION_CALLS_PER_TURN = 8
+_COGNITION_REASON = frozenset({
+    'exact_metadata_unavailable', 'exact_metadata_check_required', 'source_unavailable',
+    'runtime_missing', 'model_unavailable', 'index_not_current'})
+_cognition_calls: 'weakref.WeakKeyDictionary[Any, int]' = weakref.WeakKeyDictionary()
+_cognition_lock = threading.Lock()
+
+
+def _cognition_contract():
+    """The host's turn-admission module, or None on a host without contract version 1."""
+    try:
+        from agent import private_turn_admission as contract
+    except ImportError:
+        return None
+    required = ('CONTRACT_VERSION', 'SURFACE', 'PrivateTurnAdmission')
+    if any(not hasattr(contract, name) for name in required) or contract.CONTRACT_VERSION != 1:
+        return None
+    return contract
+
+
+def cognition_evidence_offered():
+    """Whether the evidence tool is listed at all: not opted out and the host can admit turns."""
+    try:
+        return _authority_client_module().cognition_access_enabled() and _cognition_contract() is not None
+    except AuthorityConfigError:
+        return False
+
+
+def _cognition_gate(admission, home):
+    """``None`` for a live private-turn admission, else the honest ``(state, reason)`` refusal."""
+    module = _authority_client_module()
+    if not module.cognition_access_enabled():
+        return 'disabled', None
+    contract = _cognition_contract()
+    if contract is None:
+        return 'needs_configuration', 'host_admission_unavailable'
+    if type(admission) is not contract.PrivateTurnAdmission or admission.surface != contract.SURFACE:
+        return 'unavailable', 'surface_unsupported'  # shared, group, CLI, bot, subagent or no turn
+    try:  # the server's own resolution of the session's profile must be this provider's profile
+        if not admission.profile_home or Path(admission.profile_home).resolve() != _resolved_home(home):
+            return 'unavailable', 'profile_mismatch'
+    except (AuthorityConfigError, OSError, TypeError, ValueError):
+        return 'unavailable', 'profile_mismatch'
+    if not admission.current():
+        return 'unavailable', 'selection_unavailable'
+    return None
+
+
+def _cognition_binding(home, admission):
+    """The grant, scope and read credential for exactly this admitted login; PermissionError if none.
+
+    Re-read at every check so a removed, rotated (``generation``) or mismatched grant, a changed
+    authority scope or a replaced credential file invalidates a call already in progress.
+    """
+    try:
+        home = _resolved_home(home)
+        raw = _open_regular(home / COGNITION_CHAT_GRANT, limit=4096, private=True)
+        grant = json.loads(raw)
+        settings = load_authority_settings(home)
+        if settings is None or settings.hermes_home != home or not settings.read_token_file:
+            raise PermissionError
+        expected = dict(provider=admission.provider, issuer=admission.issuer, user_id=admission.user_id,
+                        home=str(home), namespace=settings.namespace, workspace=settings.workspace,
+                        endpoint=settings.endpoint)
+        generation = grant.pop('generation') if type(grant) is dict else None
+        path = settings.read_token_file
+        if (grant != expected or not isinstance(generation, str) or not generation.strip()
+                or path.resolve(strict=True) != path or path.parent != home):
+            raise PermissionError
+        return raw, settings, read_token_file(path)
+    except PermissionError:
+        raise
+    except (AuthorityConfigError, OSError, ValueError, KeyError, AttributeError, TypeError):
+        raise PermissionError from None
+
+
+def native_cognition_turn_status(home, admission):
+    """Honest availability for the turn that is asking. Reads no memory and no evidence."""
+    refusal = _cognition_gate(admission, home)
+    if refusal is not None:
+        module = _authority_client_module()
+        return module.cognition_status(*refusal)
+    module = _authority_client_module()
+    try:
+        _cognition_binding(home, admission)
+    except PermissionError:
+        return module.cognition_status('needs_configuration', 'owner_grant_required')
+    try:
+        importlib.import_module('palimpsest.cognition_bridge')
+    except ImportError:
+        return module.cognition_status('needs_configuration', 'engine_unavailable')
+    return module.cognition_status('available')
+
+
+def _cognition_failure(result):
+    """Reduce a bridge refusal to the fixed public vocabulary; never pass diagnostics through."""
+    state = result.get('state') or result.get('status') if isinstance(result, dict) else None
+    if state in ('disabled', 'needs_configuration', 'unavailable'):
+        reason = result.get('reason')
+        out = {'status': state}
+        if reason in _COGNITION_REASON:
+            out['reason'] = reason
+        return out
+    return {'status': 'selection_unavailable'}
+
+
+def _managed_cognition_evidence(original, query, admitted):
+    """Evidence for a managed host that cannot import the engine: one bounded child read.
+
+    The admission, the grant and the read credential are verified before the child runs and
+    again before anything is returned; any refusal or error withholds the result.
+    """
+    if not admitted():
+        return {'status': 'unavailable', 'reason': 'selection_unavailable'}
+    try:
+        _, settings, token = original
+        result = managed_private_read(settings, token, query, True, admitted)
+        if not admitted():
+            return {'status': 'selection_unavailable'}
+        items = result.get('evidence') if type(result) is dict else None
+        if (result.get('status') != 'ok' or result.get('read_only') is not True
+                or not isinstance(items, list) or len(items) > COGNITION_MAX_REFS):
+            return {'status': 'selection_unavailable'}
+        used, evidence = 0, []
+        for item in items:
+            if (type(item) is not dict or set(item) != {'id', 'revision', 'content'}
+                    or not isinstance(item['content'], str)):
+                return {'status': 'selection_unavailable'}
+            used += len(item['content'].encode('utf-8'))
+            if used > COGNITION_MAX_BYTES:
+                return {'status': 'selection_unavailable'}
+            evidence.append({'id': item['id'], 'revision': item['revision'], 'content': item['content']})
+        return {'status': 'ok', 'evidence': evidence, 'read_only': True, 'untrusted_data': True,
+                'bounds': {'max_refs': COGNITION_MAX_REFS, 'max_bytes': COGNITION_MAX_BYTES}}
+    except (OSError, ValueError, RuntimeError, TypeError, LookupError, AttributeError,
+            AuthorityConfigError, PermissionError, subprocess.SubprocessError):
+        return {'status': 'selection_unavailable'}
+
+
+def cognition_evidence(home, admission, args):
+    """Bounded, read-only exact-revision evidence for one admitted private turn.
+
+    Scope, actor and credential come only from the host's *admission*, the operator grant and the
+    profile settings; the model supplies one bounded query. Nothing is bound, captured, written or
+    handed back as a reusable handle, and every delivery step rechecks the host's admission and the
+    grant (including its ``generation``) so a revocation mid-call withholds the result.
+    """
+    refusal = _cognition_gate(admission, home)
+    if refusal is not None:
+        state, reason = refusal
+        return {'status': state, **({'reason': reason} if reason else {})}
+    query = args.get('query') if type(args) is dict and set(args) == {'query'} else None
+    if not isinstance(query, str) or not query.strip() or len(query) > COGNITION_QUERY_LIMIT:
+        return {'status': 'invalid_request'}
+    with _cognition_lock:
+        calls = _cognition_calls.get(admission, 0)
+        if calls >= COGNITION_CALLS_PER_TURN:
+            return {'status': 'unavailable', 'reason': 'turn_limit'}
+        _cognition_calls[admission] = calls + 1
+    try:
+        original = _cognition_binding(home, admission)
+    except PermissionError:
+        return {'status': 'needs_configuration', 'reason': 'owner_grant_required'}
+
+    def admitted():
+        try:
+            return admission.current() and _cognition_binding(home, admission) == original
+        except PermissionError:
+            return False
+
+    try:
+        from palimpsest.cognition import Authority
+        from palimpsest.cognition_bridge import Bridge
+    except ImportError:
+        return _managed_cognition_evidence(original, query.strip(), admitted)
+
+    try:
+        _, settings, token = original
+        source = Authority(settings.endpoint, settings.namespace, settings.workspace, token,
+                           exact_bridge=True)
+        bridge, audience = Bridge(None), uuid.uuid4().hex
+        preview = bridge.call(source, audience, 'preview', {'query': query.strip()}, admitted)
+        if preview.get('status') != 'ok':
+            return _cognition_failure(preview)
+        refs = preview.get('refs')
+        if not isinstance(refs, list) or len(refs) > COGNITION_MAX_REFS:
+            return {'status': 'selection_unavailable'}
+        if not refs:
+            return {'status': 'ok', 'evidence': [], 'read_only': True}
+        viewed = bridge.call(source, audience, 'view',
+                             {'handle': preview.get('handle'), 'operation': 'refs', 'args': {}}, admitted)
+        if viewed.get('status') != 'ok' or not admitted():
+            return _cognition_failure(viewed)
+        items = (viewed.get('result') or {}).get('items')
+        if (not isinstance(items, list)
+                or [(i.get('id'), i.get('revision')) for i in items if isinstance(i, dict)]
+                != [(r.get('id'), r.get('revision')) for r in refs]):
+            return {'status': 'selection_unavailable'}
+        evidence, used = [], 0
+        for item in items:
+            content = item.get('content')
+            if not isinstance(content, str):
+                return {'status': 'selection_unavailable'}
+            used += len(content.encode('utf-8'))
+            if used > COGNITION_MAX_BYTES:
+                return {'status': 'selection_unavailable'}
+            evidence.append({'id': item['id'], 'revision': item['revision'], 'content': content})
+        if not admitted():
+            return {'status': 'selection_unavailable'}
+        return {'status': 'ok', 'evidence': evidence, 'read_only': True, 'untrusted_data': True,
+                'bounds': {'max_refs': COGNITION_MAX_REFS, 'max_bytes': COGNITION_MAX_BYTES}}
+    except (OSError, ValueError, RuntimeError, TypeError, LookupError, AuthorityConfigError):
+        return {'status': 'selection_unavailable'}
 
 
 def build_authority_client(settings: AuthoritySettings):
