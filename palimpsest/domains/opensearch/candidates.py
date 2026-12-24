@@ -10,6 +10,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from collections.abc import Callable
 from typing import Any, Literal
 
 from palimpsest.opensearch_aggregate import (
@@ -45,6 +46,38 @@ def promotion_source(candidate_id: str) -> str:
 class OpenSearchCandidateService:
     def __init__(self, aggregates: OpenSearchAggregate):
         self.aggregates = aggregates
+        self._capture_observers: list[Callable[[dict[str, Any]], None]] = []
+
+    def add_capture_observer(self, observer: Callable[[dict[str, Any]], None]) -> Callable[[], None]:
+        """Register an operator-owned callback for this instance; returns its remover.
+
+        Called only after a capture was admitted (consent checked) and every aggregate
+        write succeeded, with ``namespace``, ``workspace``, ``candidate_ids`` and
+        ``automatic``. A replay reports again. Observer failures never reach the caller
+        and an observer cannot change the capture result or grant anything.
+        """
+        if not callable(observer):
+            raise TypeError("observer must be callable")
+        self._capture_observers.append(observer)
+
+        def remove() -> None:
+            try:
+                self._capture_observers.remove(observer)
+            except ValueError:
+                pass
+
+        return remove
+
+    def _notify_captured(self, result: dict[str, Any], *, automatic: bool) -> None:
+        if not self._capture_observers:
+            return
+        event = {"namespace": self.aggregates.namespace, "workspace": self.aggregates.workspace,
+                 "candidate_ids": tuple(c["id"] for c in result["candidates"]), "automatic": automatic}
+        for observer in tuple(self._capture_observers):
+            try:
+                observer(dict(event))
+            except Exception:
+                pass
 
     @staticmethod
     def _consent_id(actor: str, version: int) -> str:
@@ -207,7 +240,9 @@ class OpenSearchCandidateService:
                 **binding,
             }, request_id="enqueue-" + hashlib.sha256((request_id + ":" + ident).encode()).hexdigest())
             result.append(self._candidate(row))
-        return {"turn_id": turn_id, "source_sha256": turn["payload"]["content_sha256"], "candidates": result}
+        captured = {"turn_id": turn_id, "source_sha256": turn["payload"]["content_sha256"], "candidates": result}
+        self._notify_captured(captured, automatic=consent_version is not None)
+        return captured
 
     @staticmethod
     def _candidate(row: dict[str, Any]) -> dict[str, Any]:
