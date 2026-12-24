@@ -15,7 +15,18 @@ env:
   RUFF_BIN: ${{ github.workspace }}/.venv-release/bin/ruff
 
 jobs:
+  acceptance:
+    uses: ./.github/workflows/pull-request.yml
+  browser-suite:
+    uses: ./.github/workflows/local-ui.yml
+    permissions:
+      contents: read
+      actions: read
+      attestations: read
+  native-suite:
+    uses: ./.github/workflows/hermes-native.yml
   release:
+    needs: [acceptance, browser-suite, native-suite]
     runs-on: ubuntu-latest
     timeout-minutes: 60
     defaults:
@@ -60,6 +71,11 @@ jobs:
         run: |
           .venv-release/bin/python -m unittest discover -s tests -p 'test_*.py' -q
           node --test integrations/openclaw/tests/*.test.js
+          .venv-release/bin/python -m unittest discover -s evaluation -p 'test_*.py' -q
+      - name: Build documentation strictly with locked dependencies
+        run: |
+          .venv-release/bin/python -m mkdocs build --strict
+          .venv-release/bin/python scripts/check_docs.py
       - name: Run deterministic evaluation
         run: env -u REMOTE_GPU_EMBEDDING_URL PYTHONPATH=. .venv-release/bin/python scripts/evaluate.py
       - name: Self-index the tagged revision

@@ -16,7 +16,8 @@ class ProtectedDeploymentIsolationCIContract(unittest.TestCase):
         self.assertEqual(
             job["if"],
             "github.event.pull_request.head.repo.full_name == github.repository "
-            "|| github.event_name == 'workflow_dispatch'")
+            "|| github.event_name == 'workflow_dispatch'"
+            " || (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v'))")
         steps = job["steps"]
         checkouts = [step for step in steps
                      if str(step.get("uses", "")).startswith("actions/checkout@")]

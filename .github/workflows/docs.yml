@@ -24,12 +24,23 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
         with:
           persist-credentials: false
+          fetch-depth: 2
+      - name: Check whether the PR changes docs inputs
+        id: impact
+        env:
+          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        shell: bash
+        run: python3 scripts/pr_lanes.py docs
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065  # v5.6.0
+        if: steps.impact.outputs.run_docs != 'false'
         with:
           python-version: '3.14'
       - name: Install documentation requirements
+        if: steps.impact.outputs.run_docs != 'false'
         run: python -m pip install -r requirements-docs.txt
       - name: Build the documentation strictly
+        if: steps.impact.outputs.run_docs != 'false'
         run: mkdocs build --strict
       - name: Check the documentation information architecture
+        if: steps.impact.outputs.run_docs != 'false'
         run: python scripts/check_docs.py

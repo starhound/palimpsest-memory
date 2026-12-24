@@ -1,4 +1,4 @@
-"""The local browser job skips only confidently docs-only pull requests."""
+"""The local browser job provisions a browser only for affected changes."""
 import unittest
 from pathlib import Path
 
@@ -11,11 +11,8 @@ class BrowserScopeWorkflowTests(unittest.TestCase):
         self.assertIn("fetch-depth: 2", text)
         self.assertIn("cancel-in-progress: true", text)
         self.assertIn("github.event.pull_request.number || github.run_id", text)
-        self.assertIn("git diff --no-renames --name-only -z", text)
-        self.assertIn('"$PR_BASE_SHA" "$GITHUB_SHA"', text)
-        self.assertIn("README.md|docs/*.md", text)
-        self.assertIn("run_browser=true", text)
-        self.assertIn("run_browser=false", text)
+        self.assertIn("python3 scripts/pr_lanes.py browser", text)
+        self.assertIn("PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}", text)
         self.assertIn("if: steps.browser_scope.outputs.run_browser != 'false'", text)
         self.assertLess(text.index("name: Check whether the PR changes browser inputs"),
                         text.index("name: Prepare rootless browser runtime"))
@@ -35,12 +32,12 @@ class BrowserScopeWorkflowTests(unittest.TestCase):
     def test_every_expensive_browser_step_is_scope_guarded(self):
         text = (ROOT / ".github/workflows/local-ui.yml").read_text()
         condition = "if: steps.browser_scope.outputs.run_browser != 'false'"
-        self.assertEqual(text.count(condition), 9)
+        self.assertEqual(text.count(condition), 10)
         for command in (
             "Prepare rootless browser runtime", "npm ci --ignore-scripts",
             "npx --no-install playwright install chromium",
             "node ui/test-browser-runtime-font.cjs",
-            "Install the local UI prerequisites", "npm test", "node test-settings.cjs",
+            "Install the local UI prerequisites", "npm test", "python3 ../scripts/pr_ui_tests.py", "node test-settings.cjs",
             "actions/setup-node@", "actions/setup-python@",
         ):
             with self.subTest(step=command):
