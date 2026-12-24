@@ -296,11 +296,11 @@ class HermesCognitionDiscovery(unittest.TestCase):
               patch.object(provider, '_authority', side_effect=AssertionError('must not resolve credentials'))):
             tools = {tool['name'] for tool in provider.get_tool_schemas()}
             self.assertEqual({t for t in tools if 'cognition' in t}, {'palimpsest_cognition_status'})
-            self.assertEqual(json.loads(provider.handle_tool_call('palimpsest_cognition_status', {})),
-                             {'state': 'needs_configuration', 'reason': 'host_admission_unavailable'})
+            # A provider that was never initialized for a profile has no turn to admit and no credentials.
+            unavailable = {'status': 'unavailable', 'reason': 'provider_unavailable'}
+            self.assertEqual(json.loads(provider.handle_tool_call('palimpsest_cognition_status', {})), unavailable)
             self.assertEqual(json.loads(provider.handle_tool_call('palimpsest_cognition_status',
-                             {'owner': 'fixture', 'session_id': 'fixture', 'confirm': True})),
-                             {'status': 'selection_unavailable'})
+                             {'owner': 'fixture', 'session_id': 'fixture', 'confirm': True})), unavailable)
         with patch.dict(os.environ, {'PALIMPSEST_COGNITION': '0'}):
             self.assertEqual(json.loads(provider.handle_tool_call('palimpsest_cognition_status', {})),
                              {'state': 'disabled'})

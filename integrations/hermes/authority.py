@@ -953,6 +953,9 @@ class PalimpsestProvider(MemoryProvider):
                 home, ready = self._home, self._available
             admission = kwargs.get("turn_admission")
             if not ready or home is None:
+                if native_cognition_status().get("state") == "disabled":  # an opt-out holds before anything else
+                    return json.dumps({"state": "disabled"} if tool_name == COGNITION_STATUS_TOOL
+                                      else {"status": "disabled"})
                 return json.dumps({"status": "unavailable", "reason": "provider_unavailable"})
             if tool_name == COGNITION_EVIDENCE_TOOL:
                 return json.dumps(cognition_evidence(home, admission, args), ensure_ascii=False)
