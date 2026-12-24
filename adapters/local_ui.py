@@ -267,7 +267,7 @@ class LoginLane:
 
 class Viewer(BoundedHTTPServer):
     daemon_threads = True
-    def __init__(self, port, backend, code_file, *, listen='127.0.0.1', cert=None, key=None, admin_backend=None, admin_code_file=None, projects=None, oidc=None, public_origin=None, public_cert=None, public_key=None, public_oidc=None, oidc_only=False, trusted_proxies=None, client_ip_header=None, cognition_store=None):
+    def __init__(self, port, backend, code_file, *, listen='127.0.0.1', cert=None, key=None, admin_backend=None, admin_code_file=None, projects=None, oidc=None, public_origin=None, public_cert=None, public_key=None, public_oidc=None, oidc_only=False, trusted_proxies=None, client_ip_header=None, cognition_store=None, cognition_lifecycle=None):
         import ipaddress
         address = ipaddress.ip_address(listen)
         if address.version != 4 or address.is_unspecified or address.is_multicast:
@@ -275,8 +275,14 @@ class Viewer(BoundedHTTPServer):
         if cognition_store is not None and (listen != '127.0.0.1' or public_origin
                                              or oidc or public_oidc or oidc_only or not admin_backend):
             raise ValueError('cognition management requires a private local dashboard and separate management login')
+        if cognition_lifecycle is not None:
+            from adapters.cognition_http import Lifecycle
+            if cognition_store is None or not isinstance(cognition_lifecycle, Lifecycle):
+                raise ValueError('cognition lifecycle management requires the private management store and wiring')
         from palimpsest.cognition_bridge import Bridge, default_sidecar
 
+        self.cognition_lifecycle=cognition_lifecycle
+        self.cognition_lifecycle_lock=threading.Lock()
         self.lock=threading.RLock()
         self.cognition = (Bridge(default_sidecar(cognition_store), writer_store=cognition_store,
                                  publication_guard=lambda: self.lock)
@@ -1023,6 +1029,8 @@ def main():
     ap.add_argument('--code-file',type=Path,default=Path.home()/'.local/state/palimpsest-ui/login-code')
     ap.add_argument('--admin-code-file',type=Path,help='Explicit separate admin capability; also requires server-side PALIMPSEST_UI_ADMIN_TOKEN')
     ap.add_argument('--cognition-db',type=Path,help='Existing personal SQLite authority for explicitly authorized local cognition management')
+    ap.add_argument('--cognition-state',type=Path,help='Private 0700 engine state directory for working-set lifecycle management; requires --cognition-db')
+    ap.add_argument('--cognition-policy',type=Path,help='Operator-owned 0600 maintenance policy JSON; without it no maintenance can run')
     ap.add_argument('--repository', action='append', default=[], metavar='NAME=/absolute/path', help='Allow read-only inspection of an already indexed repository; repeat up to 50 times')
     a=ap.parse_args()
     try:
@@ -1049,6 +1057,16 @@ def main():
             cognition_store=Store(a.cognition_db.expanduser().resolve(),
                                   os.environ.get('PALIMPSEST_NAMESPACE','cloud-hermes/default'),
                                   os.environ.get('PALIMPSEST_WORKSPACE','global'), initialize=False)
-    with Viewer(a.port,backend,a.code_file,listen=a.listen,cert=a.cert,key=a.key,admin_backend=admin_backend,admin_code_file=a.admin_code_file,projects=projects,oidc=oidc,public_origin=a.public_origin,public_cert=a.public_cert,public_key=a.public_key,public_oidc=public_oidc,trusted_proxies=a.trusted_proxy or None,client_ip_header=a.client_ip_header,cognition_store=cognition_store) as server:server.serve_forever()
+    lifecycle=None
+    if a.cognition_policy and not a.cognition_state:ap.error('--cognition-policy requires --cognition-state')
+    if a.cognition_state:
+        if cognition_store is None:ap.error('--cognition-state requires --cognition-db with cognition enabled')
+        from adapters.cognition_http import Lifecycle
+        policy=None
+        if a.cognition_policy:
+            from palimpsest.cognition_lifecycle import MaintenancePolicy
+            policy=MaintenancePolicy.from_file(a.cognition_policy)
+        lifecycle=Lifecycle(a.cognition_state.expanduser().resolve(),policy)
+    with Viewer(a.port,backend,a.code_file,listen=a.listen,cert=a.cert,key=a.key,admin_backend=admin_backend,admin_code_file=a.admin_code_file,projects=projects,oidc=oidc,public_origin=a.public_origin,public_cert=a.public_cert,public_key=a.public_key,public_oidc=public_oidc,trusted_proxies=a.trusted_proxy or None,client_ip_header=a.client_ip_header,cognition_store=cognition_store,cognition_lifecycle=lifecycle) as server:server.serve_forever()
 
 if __name__=='__main__':main()

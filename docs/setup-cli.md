@@ -262,7 +262,35 @@ the `--db`, `--namespace` and `--workspace` arguments exactly as they were.
 Uninstall works for both the legacy and the updated receipt because the receipt
 records whichever entry is currently managed.
 
+## Portable cognition CLI (`pal-cog`)
+
+The wheel installs `pal-cog` as a standalone, read-only profile diagnostic. It
+requires an explicit `--hermes-home` (or an already selected `HERMES_HOME`),
+reports that profile only, and never downloads model weights. `encoder_ready`
+means the declared ONNX runtime and encoder implementation are available; it
+is not a claim that weights are present. No operator approval or candidate
+mutation command is registered as a Hermes/model tool. The example under
+`examples/hermes-pal-cog` remains a reference, not the supported installation.
+
+```sh
+pal-cog doctor --hermes-home /home/me/.hermes/profiles/work
+```
+
+## Full and minimal installer profiles
+
+The shell installer defaults to `full`; `--minimal` or
+`PALIMPSEST_INSTALL_PROFILE=minimal` explicitly selects the minimal extra set.
+The selected profile is recorded in the managed venv. The installer refuses to
+reuse an existing destination; use the package's supported update workflow for
+an already managed runtime. Neither profile bundles encoder weights. A model/weight download is a separate operator action;
+install and diagnostics do not fetch one.
+
 ## Verification used for this change
+
+* `tests/test_pal_cog.py` exercises profile validation, profile-scoped
+  diagnostics, and the real command entry point with no model download.
+* Hermes host probes bind the runtime's reported `HERMES_HOME` to the selected
+  profile before setup can read authority credential files.
 
 * `tests/test_setup_cli.py` — disposable launch runtimes (two different paths),
   a throwaway authority HTTP fixture, a legacy-argv migration matrix, direct

@@ -30,6 +30,11 @@ import hermes_bootstrap
 from hermes_constants import get_hermes_home
 from hermes_cli.config import load_config_readonly
 from agent.memory_provider import MemoryProvider
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+
+require(get_hermes_home().resolve() == Path(sys.argv[2]).resolve(), 'Hermes home mismatch')
 memory = load_config_readonly().get('memory', {})
 native_store_api = callable(getattr(MemoryProvider, 'create_memory_store', None))
 try:
@@ -38,30 +43,30 @@ try:
 except ImportError:
     plugin_provider_api = False
 if sys.argv[3] == 'verify':
-    assert get_hermes_home().resolve() == Path(sys.argv[2]).resolve()
-    assert memory.get('provider') == 'palimpsest'
+    require(get_hermes_home().resolve() == Path(sys.argv[2]).resolve(), 'Hermes home mismatch')
+    require(memory.get('provider') == 'palimpsest', 'Palimpsest provider not selected')
     if native_store_api:
         from tools.memory_tool import make_memory_store
-        assert memory.get('provider_store') is True
+        require(memory.get('provider_store') is True, 'Hermes provider_store is not enabled')
         store = make_memory_store(hermes_home=sys.argv[2], memory_config=memory)
-        assert type(store).__name__ not in ('MemoryStore', 'UnavailableMemoryStore')
-        assert callable(getattr(store, 'allows_unattended_maintenance', None))
-        assert store.allows_unattended_maintenance() is True
+        require(type(store).__name__ not in ('MemoryStore', 'UnavailableMemoryStore'), 'Hermes memory store is unavailable')
+        require(callable(getattr(store, 'allows_unattended_maintenance', None)), 'Hermes store lacks maintenance safety API')
+        require(store.allows_unattended_maintenance() is True, 'Hermes store does not permit unattended maintenance')
     else:
         provider = load_memory_provider('palimpsest', register_skills=False)
-        assert isinstance(provider, MemoryProvider)
+        require(isinstance(provider, MemoryProvider), 'Hermes provider has wrong type')
         required = ('initialize', 'is_available', 'unavailable_reason', 'system_prompt_block',
                     'prefetch', 'queue_prefetch', 'recall_status', 'sync_turn',
                     'get_tool_schemas', 'handle_tool_call', 'shutdown', 'on_turn_start',
                     'on_session_end', 'on_session_switch', 'on_pre_compress', 'on_delegation',
                     'get_config_schema', 'save_config', 'on_memory_write', 'backup_paths',
                     'read_config_fields', 'write_config_fields')
-        assert all(callable(getattr(provider, hook, None)) for hook in required)
-        assert provider.is_available() or 'authority' in provider.unavailable_reason().lower()
+        require(all(callable(getattr(provider, hook, None)) for hook in required), 'Hermes provider API incomplete')
+        require(provider.is_available() or 'authority' in provider.unavailable_reason().lower(), 'Hermes provider unavailable')
         names = {item.get('name') for item in provider.get_tool_schemas()}
-        assert {'memory_health', 'memory_inspect', 'memory_search_hybrid'} <= names
-        assert not ({'memory_remember', 'memory_correct', 'memory_forget'} & names), \\
-            'provider must not expose authority write tools to the model'
+        require({'memory_health', 'memory_inspect', 'memory_search_hybrid'} <= names, 'Hermes read-only tools missing')
+        require(not ({'memory_remember', 'memory_correct', 'memory_forget'} & names),
+            'provider must not expose authority write tools to the model')
 print(json.dumps({'provider': memory.get('provider'), 'provider_store': memory.get('provider_store'),
                   'manual_approval': memory.get('write_approval'), 'native_store_api': native_store_api,
                   'plugin_provider_api': plugin_provider_api, 'memory': memory}))
