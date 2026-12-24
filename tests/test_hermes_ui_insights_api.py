@@ -36,6 +36,7 @@ def _load():
             return lambda fn: fn
         post = get
 
+    fastapi.Request = object
     fastapi.APIRouter = Router
     fastapi.HTTPException = FakeHTTPException
     fastapi.Query = lambda default=None, **_k: default
