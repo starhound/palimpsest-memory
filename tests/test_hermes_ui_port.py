@@ -24,7 +24,7 @@ class HermesUIPortTests(unittest.TestCase):
         routes = set(re.findall(r'@router\.(get|post)\("([^\"]+)"', bridge))
         self.assertEqual(routes, {
             ("get", "/library"), ("post", "/search"), ("get", "/health"),
-            ("get", "/cognition/status"), ("get", "/inspect"), ("get", "/usage"), ("get", "/view"),
+            ("post", "/cognition/preview"), ("get", "/cognition/status"), ("get", "/inspect"), ("get", "/usage"), ("get", "/view"),
         })
         self.assertIn("load_authority_settings(home)", bridge)
         self.assertIn("build_authority_client(settings)", bridge)

@@ -16,7 +16,7 @@ from datetime import datetime
 from html import escape
 from pathlib import Path
 
-from fastapi import APIRouter, HTTPException, Query, Response
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 from fastapi.responses import HTMLResponse
 
 PLUGIN_ROOT = Path(__file__).resolve().parents[1]
@@ -273,6 +273,71 @@ def search(body: dict, response: Response):
 @router.get("/health")
 def health(response: Response):
     return _public_health(_read("memory_health", {}, response))
+
+
+@router.post("/cognition/preview")
+def cognition_preview(request: Request, body: dict, response: Response):
+    """One authenticated dashboard interaction, never a chat or a durable binding."""
+    response.headers["Cache-Control"] = "no-store"
+    query = body.get("query")
+    if set(body) != {"query"} or not isinstance(query, str) or not query.strip() or len(query) > _MAX_QUERY:
+        raise HTTPException(422, "Expected a bounded query")
+    try:
+        import json
+        import secrets
+        import time
+        from hermes_cli.dashboard_auth.base import Session
+        from hermes_cli.dashboard_auth.registry import get_provider
+        from palimpsest.cognition import Authority
+        from palimpsest.cognition_bridge import Bridge, enabled
+
+        session = request.state.session
+        home = _active_home()
+        if (type(session) is not Session or not session.user_id or not session.provider
+                or not session.access_token or home is None or not enabled()):
+            raise PermissionError
+        provider = get_provider(session.provider)
+        module = _settings_module()
+
+        def binding():
+            if not enabled() or _active_home() != home or get_provider(session.provider) is not provider:
+                raise PermissionError
+            raw = module._open_regular(home / "cognition-owner.json", limit=4096, private=True)
+            grant = json.loads(raw)
+            settings = module.load_authority_settings(home)
+            if settings.hermes_home != home or not settings.read_token_file:
+                raise PermissionError
+            expected = dict(provider=session.provider, org_id=session.org_id, user_id=session.user_id,
+                            home=str(home), namespace=settings.namespace, workspace=settings.workspace,
+                            endpoint=settings.endpoint)
+            generation = grant.pop("generation")
+            if grant != expected or not isinstance(generation, str) or not generation.strip():
+                raise PermissionError
+            path = settings.read_token_file
+            if path.resolve(strict=True) != path or path.parent != home:
+                raise PermissionError
+            return raw, settings, module.read_token_file(path)
+
+        def verified():
+            if request.state.session is not session or session.expires_at <= time.time():
+                return False
+            fresh = provider.verify_session(access_token=session.access_token)
+            return (type(fresh) is Session and fresh.expires_at > time.time()
+                    and (fresh.provider, fresh.org_id, fresh.user_id, fresh.access_token)
+                    == (session.provider, session.org_id, session.user_id, session.access_token))
+
+        if not verified():
+            raise PermissionError
+        original = binding()
+        _, settings, token = original
+        source = Authority(settings.endpoint, settings.namespace, settings.workspace, token, exact_bridge=True)
+        result = Bridge(None).call(source, secrets.token_urlsafe(24), "preview", {"query": query},
+                                   lambda: binding() == original)
+        if result.get("status") != "ok" or not verified() or binding() != original:
+            raise PermissionError
+        return {"refs": [{"id": row["id"], "revision": row["revision"]} for row in result["refs"]]}
+    except Exception:  # Login, scope, optional runtime and evidence failures are indistinguishable.
+        raise HTTPException(403, "Preview unavailable", headers={"Cache-Control": "no-store"}) from None
 
 
 @router.get("/cognition/status")
