@@ -343,7 +343,7 @@ class Native:
         self._store.support_threshold = store.support_threshold
         self._store.threshold_version = store.threshold_version
 
-    def _snapshot_rows(self, db, store, actor, ids, *, partial=False):
+    def _snapshot_rows(self, db, store, actor, ids, *, partial=False, times=None):
         consent = None
         if db.execute(
             "SELECT 1 FROM sqlite_master WHERE name='capture_consent_events'"
@@ -421,15 +421,28 @@ class Native:
                 ),
             )
             result.append(dict(id=ident, revision=revision, content=row["content"]))
+            if times is not None:
+                # Bound to ``revision``: created_at, t_valid and t_invalid are digest inputs.
+                times[ident] = dict(
+                    occurred_at=row["t_valid"] or row["created_at"], expires_at=row["t_invalid"]
+                )
         return scope, result
 
     def snapshot(self, ids, *, partial=False):
+        return self.snapshot_times(ids, partial=partial)[:2]
+
+    def snapshot_times(self, ids, *, partial=False):
+        """One read session: (scope, rows, {id: stored times}). Times are source facts only."""
         store = self._store
+        times = {}
         with store.read_session(), store.read_connection() as db:
             credentials = CredentialRegistry(store)
             actor = credentials.authenticate(self._token, store.workspace)
             credentials.authorize(actor, "read", store.workspace)
-            return self._snapshot_rows(db, store, actor, ids, partial=partial)
+            scope, rows = self._snapshot_rows(
+                db, store, actor, ids, partial=partial, times=times
+            )
+        return scope, rows, times
 
     def select(self, query, budget, principal=None, *, hook=False):
         """Read-only ordered selection; never touches a sidecar or binds state."""
@@ -535,10 +548,15 @@ class Authority:
                 raise ExactMetadataUnavailable('authority identity changed')
 
     def snapshot(self, ids, *, partial=False):
+        return self.snapshot_times(ids, partial=partial)[:2]
+
+    def snapshot_times(self, ids, *, partial=False):
+        """Return active retained rows plus their exact revision-bound time fields."""
         client = self._client
         self._preflight()
         rows = []
         windows = []
+        times = {}
         for ident in ids:
             row = client.inspect(ident)
             # Only explicit negative evidence can be skipped. RPC refusals,
@@ -611,6 +629,8 @@ class Authority:
                     content=row["content"],
                 )
             )
+            times[ident] = dict(occurred_at=selected.get("t_valid"),
+                                expires_at=selected.get("t_invalid"))
             windows.append((start, end))
         if self._exact_bridge:
             self._preflight()
@@ -621,8 +641,10 @@ class Authority:
                        if start <= cutoff and (end is None or end > cutoff)]
             if not partial and len(current) != len(rows):
                 raise _Unavailable
+            current_ids = {row["id"] for row in current}
             rows = current
-        return self._scope, rows
+            times = {ident: value for ident, value in times.items() if ident in current_ids}
+        return self._scope, rows, times
 
     def select(self, query, budget, principal=None, *, hook=False):
         """Read-only ordered selection over the authority read credential."""
