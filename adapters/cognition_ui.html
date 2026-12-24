@@ -10,7 +10,7 @@
 </style>
 <script defer src="/local_ui_assets/cognition.js"></script>
 <main>
-<nav aria-label="Workspace"><a href="/">← Memory dashboard</a></nav>
+<nav aria-label="Workspace"><a href="/">← Memory dashboard</a> <button type="button" id="logout">Sign out</button></nav>
 <h1>Cognition</h1>
 <p>Preview a bounded set of source revisions. Nothing is captured, sent to a model, or saved when you preview or inspect it.</p>
 <p id="state" role="status">Checking availability…</p>
@@ -26,6 +26,9 @@
 <dt>Routing and prefetch</dt><dd>Run a lookup on demand. This page does not enable background recall.</dd>
 <dt>Contextual token search</dt><dd id="access-model">Checking local model availability.</dd>
 <dt>Save, feedback and transitions</dt><dd id="access-write">Checking management access.</dd>
+<dt>Decision and consolidation audit</dt><dd>Not exposed by the cognition bridge. No audit history is inferred from timelines or outcomes.</dd>
+<dt>Maintenance</dt><dd>Not exposed here. Model planning and explicit rebuild are scoped to the selected working set; they are not general maintenance.</dd>
+<dt>Scope</dt><dd>Scope is fixed by the authenticated host and exact selected revisions. This page cannot broaden namespace, workspace, or authority scope.</dd>
 <dt>Automatic capture and chat context</dt><dd>Previewing does not capture conversations or send selections to Hermes. Chat access requires separate host support.</dd></dl></details>
 <section id="review" hidden aria-labelledby="selection-heading">
 <h2 id="selection-heading">Selected source revisions</h2><ol id="refs"></ol>

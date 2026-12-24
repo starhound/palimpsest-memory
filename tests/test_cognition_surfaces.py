@@ -238,6 +238,49 @@ class CognitionSurfaces(unittest.TestCase):
                 page.get_by_role('button', name='Record helpful').click()
                 expect(page.locator('#notice')).to_have_text('Feedback recorded locally.')
                 self.assertEqual([a for _, a in requests if a].count('bind'), 2)
+                other = context.new_page()
+                other.on('pageerror', lambda error: failures.append(str(error)))
+                other.goto(origin + '/cognition')
+                other.get_by_label('Recall query').fill('cedar')
+                other.get_by_role('button', name='Preview exact revisions').click()
+                other.get_by_role('button', name='Review source text').click()
+                expect(other.locator('#result')).to_contain_text('Cedar release')
+                # Hold a real, successfully authorized response after transport.
+                # Aborting the fetch alone cannot stop a queued continuation.
+                page.set_viewport_size({'width': 1440, 'height': 900})
+                page.evaluate("""() => {
+                    const send = window.fetch.bind(window);
+                    window.fetch = async (...args) => {
+                        const response = await send(...args);
+                        if (args[0] === '/api/cognition') {
+                            const decode = response.json.bind(response);
+                            response.json = async () => {
+                                const data = await decode();
+                                await new Promise(resolve => { window.releaseView = resolve; document.body.dataset.held = 'yes'; });
+                                return data;
+                            };
+                        }
+                        return response;
+                    };
+                }""")
+                page.get_by_role('button', name='Review source text').click()
+                expect(page.locator('body')).to_have_attribute('data-held', 'yes')
+                expect(page.locator('#logout')).to_be_visible(timeout=2000)
+                page.locator('#logout').click()
+                expect(page.locator('#state')).to_have_text('Signed out.')
+                self.assertEqual(self.view({'action': 'status', 'args': {}})[0].status, 401)
+                # An already open tab still has its cookie, but the session was revoked.
+                other.get_by_role('button', name='Review source text').click()
+                expect(other.locator('#notice')).to_contain_text('Sign in again')
+                expect(other.locator('#review')).to_be_hidden()
+                self.assertEqual(other.locator('#refs').text_content(), '')
+                self.assertEqual(other.locator('#result').text_content(), '')
+                page.evaluate('window.releaseView()')
+                page.evaluate('new Promise(resolve => requestAnimationFrame(resolve))')
+                for selector in ('#result', '#refs', '#transition-from', '#transition-to'):
+                    self.assertEqual(page.locator(selector).text_content(), '')
+                self.assertEqual(page.locator('#query').input_value(), '')
+                self.assertTrue(page.locator('#preview-button').is_disabled())
                 self.assertEqual(failures, [])
             finally:
                 browser.close()
