@@ -50,8 +50,9 @@ SCHEMA = 'palimpsest-authority-v1'
 PREFIX = 'PALIMPSEST_OPENSEARCH_AUTHORITY_'
 _OPERATIONAL_SCHEMA = 'palimpsest-authority-v2'
 _HISTORICAL_LEXICAL_SCHEMA = 'palimpsest-authority-v3-historical-lexical'
-_CONFLICT_SCHEMA = 'palimpsest-authority-v4-conflict'
-_CONFLICT_FIELDS = ('conflict_status', 'conflict_group', 'conflict_members', 'conflict_events')
+_CONFLICT_SCHEMA = 'palimpsest-authority-v5-conflict-receipts'
+_CONFLICT_FIELDS = ('conflict_status', 'conflict_group', 'conflict_members', 'conflict_events',
+                    'conflict_receipts')
 _CATEGORIES = frozenset({'general', 'user_pref', 'fact', 'procedure', 'preference'})
 _OPERATIONAL_CATEGORIES = _CATEGORIES | {'operational'}
 _PREFETCH_CATEGORIES = _CATEGORIES
@@ -285,7 +286,8 @@ class OpenSearchAuthority:
             # stored-only events for the audit trail, never indexed content.
             fields.update(conflict_status={'type': 'keyword'}, conflict_group={'type': 'keyword'},
                           conflict_members={'type': 'keyword'},
-                          conflict_events={'type': 'object', 'enabled': False})
+                          conflict_events={'type': 'object', 'enabled': False},
+                          conflict_receipts={'type': 'object', 'enabled': False})
         return {'dynamic': 'strict', '_meta': {'schema': self.schema, 'model': self.model,
                                                 'revision_retention': _REVISION_RETENTION_SCHEMA,
                                                 **self.scope}, 'properties': fields}
@@ -331,13 +333,23 @@ class OpenSearchAuthority:
         observed_meta = mapping.get('_meta')
         legacy_meta = {key: value for key, value in expected['_meta'].items()
                        if key != 'revision_retention'}
+        prior_conflict_meta = {**expected['_meta'], 'schema': 'palimpsest-authority-v4-conflict'}
+        conflict_legacy = bool(
+            self._conflict_resolution
+            and fields == {key: value for key, value in expected['properties'].items()
+                           if key != 'conflict_receipts'}
+            and observed_meta == prior_conflict_meta)
         generation = (isinstance(observed_meta, dict)
                       and observed_meta.get('revision_retention') == _REVISION_RETENTION_SCHEMA)
         self._retention_generation = generation
-        if (observed_meta not in (expected['_meta'], legacy_meta)
+        allowed_meta = (expected['_meta'], legacy_meta)
+        if self._conflict_resolution and conflict_legacy:
+            allowed_meta = (*allowed_meta, prior_conflict_meta)
+        if (observed_meta not in allowed_meta
                 or mapping.get('dynamic') != 'strict'
-                or not (fields == expected['properties'] or legacy)):
+                or not (fields == expected['properties'] or legacy or conflict_legacy)):
             raise ValueError('OpenSearch authority index schema, model or scope does not match')
+        legacy = legacy or conflict_legacy
         derived_source = _verification_object(settings.get('knn.derived_source', {}))
         derived = settings.get('knn.derived_source.enabled', derived_source.get('enabled'))
         routing = _verification_object(mapping.get('_routing', {}))
@@ -404,6 +416,8 @@ class OpenSearchAuthority:
                                               'correction_events', 'revision_retention', 'revision_expiry',
                                               'revision_retention_request')
                                   if key not in existing_fields}
+                    if self._conflict_resolution and 'conflict_receipts' not in existing_fields:
+                        properties['conflict_receipts'] = self._mapping()['properties']['conflict_receipts']
                     existing_temporal = existing_fields.get('temporal_history', {})
                     existing_nested = (existing_temporal.get('properties', {})
                                        if isinstance(existing_temporal, dict) else {})
@@ -413,9 +427,8 @@ class OpenSearchAuthority:
                             properties['temporal_history'] = \
                                 self._mapping()['properties']['temporal_history']
                 body = {'properties': properties}
-                if not self._retention_generation:
-                    # Raising the mapping generation is explicit operator
-                    # initialization; it never happens on a read or write path.
+                if legacy or not self._retention_generation:
+                    # Explicit initialization publishes the verified mapping generation.
                     body['_meta'] = self._mapping()['_meta']
                 reply = self.backend._request('PUT', '/_mapping', body)
                 if not isinstance(reply, dict) or reply.get('acknowledged') is not True:

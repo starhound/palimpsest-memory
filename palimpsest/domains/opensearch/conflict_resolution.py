@@ -28,6 +28,24 @@ ALTERNATIVE = 'resolved_alternative'
 BLOCKED = ('unresolved', 'conflict', ALTERNATIVE)
 _RESOLVED = (WINNER, ALTERNATIVE)
 _MAX_EVENTS = 32
+_MAX_RECEIPTS = 1024
+_MAX_RECEIPT_BYTES = 16 * 1024
+_MAX_RECEIPT_LEDGER_BYTES = 2 * 1024 * 1024
+
+
+def _source_fingerprint(row):
+    """Hash a planned/current claim while omitting only receipt-containing fields."""
+    body = {key: value for key, value in row.items()
+            if key not in ('conflict_events', 'conflict_receipts')}
+    encoded = json.dumps(body, ensure_ascii=False, sort_keys=True,
+                         separators=(',', ':')).encode()
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _event_history_fingerprint(events):
+    encoded = json.dumps(events, ensure_ascii=False, sort_keys=True,
+                         separators=(',', ':')).encode()
+    return hashlib.sha256(encoded).hexdigest()
 
 
 def source_evidence(row):
@@ -110,11 +128,17 @@ class OpenSearchConflictResolution:
             raise ValueError('explicit authority and boolean confirmation are required')
         if not isinstance(request_id, str) or not request_id.strip():
             raise ValueError('request_id is required for conflict decisions')
+        for value, name, maximum in ((authority, 'authority', 256),
+                                     (reason, 'reason', 1024),
+                                     (request_id, 'request_id', 256)):
+            if len(value) > maximum:
+                raise ValueError(f'{name} is too long')
         if left == right or winner not in (left, right):
             raise ValueError('winner must be one of two distinct claims')
-        if (not isinstance(citations, list) or not citations
-                or not all(isinstance(item, str) and item.strip() for item in citations)):
-            raise ValueError('citations must be a non-empty list of non-empty strings')
+        if (not isinstance(citations, list) or not citations or len(citations) > 32
+                or not all(isinstance(item, str) and item.strip() and len(item) <= 512
+                           for item in citations)):
+            raise ValueError('citations must be 1..32 bounded non-empty strings')
         if (not isinstance(source_hashes, dict) or set(source_hashes) != {left, right}
                 or not all(isinstance(value, str) and re.fullmatch(r'[0-9a-f]{64}', value)
                            for value in source_hashes.values())):
@@ -124,9 +148,13 @@ class OpenSearchConflictResolution:
         return next((event for event in events if event.get('request_id') == request_id), None)
 
     def _event(self, left, right, winner, authority, reason, citations, evidence, actor,
-               request_id, group):
+               request_id, group, prior_states, write_versions,
+               expected_source_fingerprints, event_history_fingerprints):
         return {'event_id': uuid4().hex, 'conflict_group': group, **self._scope(),
                 'left_id': left, 'right_id': right, 'winner_id': winner,
+                'prior_states': prior_states, 'write_versions': write_versions,
+                'expected_source_fingerprints': expected_source_fingerprints,
+                'event_history_fingerprints': event_history_fingerprints,
                 'authority': authority, 'rationale': reason, 'citations': list(citations),
                 'source_snapshot': evidence, 'actor': actor, 'request_id': request_id,
                 'policy_version': POLICY_VERSION, 'created_at': _now()}
@@ -141,8 +169,25 @@ class OpenSearchConflictResolution:
         events = [item for item in row.get('conflict_events', [])
                   if item.get('event_id') != event['event_id']]
         events = [*events, event][-_MAX_EVENTS:]
+        stored = row.get('conflict_receipts')
+        if stored is None:
+            # v4 kept only its bounded event window. Preserve every retained
+            # event when promoting that window into the durable receipt ledger.
+            stored = row.get('conflict_events', [])
+        if (not isinstance(stored, list) or len(stored) > _MAX_RECEIPTS
+                or any(not isinstance(item, dict) for item in stored)):
+            raise ValueError('conflict receipt ledger is invalid')
+        receipts = [item for item in stored if item.get('request_id') != event['request_id']]
+        if len(receipts) >= _MAX_RECEIPTS or sum(
+                len(json.dumps(item, ensure_ascii=False, sort_keys=True,
+                               separators=(',', ':')).encode()) for item in receipts
+        ) + len(json.dumps(event, ensure_ascii=False, sort_keys=True,
+                           separators=(',', ':')).encode()) > _MAX_RECEIPT_LEDGER_BYTES:
+            raise RuntimeError('conflict receipt ledger capacity reached; inspect before retrying')
+        receipts = [*receipts, event]
         self.authority._write(ident, {**row, 'conflict_status': status, 'conflict_group': group,
-                                      'conflict_members': members, 'conflict_events': events}, doc)
+                                      'conflict_members': members, 'conflict_events': events,
+                                      'conflict_receipts': receipts}, doc)
         confirmed = self.authority._read(ident)
         if confirmed is None or any(confirmed['_source'].get(key) != value for key, value in
                                     (('conflict_status', status), ('conflict_group', group))):
@@ -153,7 +198,7 @@ class OpenSearchConflictResolution:
         """Record one reviewed decision, then require it to be visible on readback."""
         self._validated(left, right, winner, authority, confirmed, reason, citations,
                         source_hashes, request_id)
-        if not isinstance(actor, str) or not actor.strip():
+        if not isinstance(actor, str) or not actor.strip() or len(actor) > 256:
             raise ValueError('an authenticated conflict reviewer is required')
         claims = {}
         for ident in (left, right):
@@ -169,22 +214,65 @@ class OpenSearchConflictResolution:
             if evidence[ident]['evidence_hash'] != expected:
                 raise ValueError('source evidence changed; refresh conflict review')
         members = [left, right]
-        replay = {ident: self._stored(doc['_source'].get('conflict_events', []), request_id)
+        replay = {ident: self._stored(doc['_source'].get('conflict_receipts',
+                                                          doc['_source'].get('conflict_events', [])), request_id)
                   for ident, doc in claims.items()}
         stored = replay[left] or replay[right]
+        if replay[left] is not None and replay[right] is not None and replay[left] != replay[right]:
+            raise RuntimeError('conflicting stored decision receipts; inspect before retrying')
         if stored is not None:
             if (stored['winner_id'] != winner or stored['authority'] != authority
                     or stored['rationale'] != reason or stored['citations'] != list(citations)
-                    or stored['source_snapshot'] != evidence):
+                    or stored['source_snapshot'] != evidence or stored.get('actor') != actor):
                 raise ValueError('conflict resolution replay conflict')
-            # An exact replay returns the original receipt and completes a
-            # decision that only reached one claim.
-            for ident, doc in claims.items():
-                status = WINNER if ident == winner else ALTERNATIVE
-                if (replay[ident] is None or doc['_source'].get('conflict_status') != status
-                        or doc['_source'].get('conflict_group') != stored['conflict_group']):
-                    self._write_claim(ident, status, stored['conflict_group'], members, stored,
-                                      (doc['_seq_no'], doc['_primary_term']))
+            # A receipt acknowledges a fully committed decision, while a
+            # one-sided receipt may only complete a provably untouched peer.
+            if replay[left] is None or replay[right] is None:
+                if (replay[left] is not None) == (replay[right] is not None):
+                    raise RuntimeError('conflicting stored decision receipts; inspect before retrying')
+                recorded = left if replay[left] is not None else right
+                missing = right if recorded == left else left
+                prior = stored.get('prior_states')
+                versions = stored.get('write_versions')
+                fingerprints = stored.get('expected_source_fingerprints')
+                history_fingerprints = stored.get('event_history_fingerprints')
+                if (not isinstance(prior, dict) or set(prior) != {left, right}
+                        or not isinstance(versions, dict) or set(versions) != {left, right}
+                        or not isinstance(fingerprints, dict) or set(fingerprints) != {left, right}
+                        or not isinstance(history_fingerprints, dict)
+                        or set(history_fingerprints) != {left, right}):
+                    raise RuntimeError('partial conflict receipt lacks recovery proof; inspect before retrying')
+                recorded_doc, peer_doc = claims[recorded], claims[missing]
+                recorded_version, peer_version = versions[recorded], versions[missing]
+                if any(not isinstance(version, dict) or version.keys() != {'seq_no', 'primary_term'}
+                       or type(version.get('seq_no')) is not int
+                       or type(version.get('primary_term')) is not int
+                       for version in (recorded_version, peer_version)):
+                    raise RuntimeError('partial conflict receipt has invalid write-version proof; inspect before retrying')
+                current = recorded_doc['_source']
+                peer = peer_doc['_source']
+                expected_peer = prior[missing]
+                events = current.get('conflict_events')
+                receipts = current.get('conflict_receipts')
+                expected_history = history_fingerprints[recorded]
+                expected_fingerprint = fingerprints[recorded]
+                if (recorded_doc['_seq_no'] <= recorded_version['seq_no']
+                        or recorded_doc['_primary_term'] != recorded_version['primary_term']
+                        or not isinstance(expected_fingerprint, str)
+                        or _source_fingerprint(current) != expected_fingerprint
+                        or not isinstance(events, list) or not events or events[-1] != stored
+                        or not isinstance(receipts, list) or not receipts or receipts[-1] != stored
+                        or not isinstance(expected_history, str)
+                        or _event_history_fingerprint(events[:-1]) != expected_history
+                        or peer_doc['_seq_no'] != peer_version['seq_no']
+                        or peer_doc['_primary_term'] != peer_version['primary_term']
+                        or not isinstance(expected_peer, dict)
+                        or expected_peer != {'conflict_status': peer.get('conflict_status'),
+                                             'conflict_group': peer.get('conflict_group')}):
+                    raise RuntimeError('conflict state advanced after partial decision; inspect before retrying')
+                self._write_claim(missing, WINNER if missing == winner else ALTERNATIVE,
+                                  stored['conflict_group'], members, stored,
+                                  (peer_doc['_seq_no'], peer_doc['_primary_term']))
             return {'status': 'resolved', 'winner': winner, 'alternatives': members,
                     'authority': stored['authority'], 'reason': stored['rationale'],
                     'citations': stored['citations'], 'conflict_group': stored['conflict_group'],
@@ -198,8 +286,47 @@ class OpenSearchConflictResolution:
             if recorded is not None and sorted(recorded) != sorted(members):
                 raise ValueError('review the complete conflict group before resolving')
         group = uuid4().hex
+        prior_states = {ident: {'conflict_status': claims[ident]['_source'].get('conflict_status'),
+                                'conflict_group': claims[ident]['_source'].get('conflict_group')}
+                        for ident in members}
+        write_versions = {ident: {'seq_no': claims[ident]['_seq_no'],
+                                  'primary_term': claims[ident]['_primary_term']}
+                          for ident in members}
+        expected_source_fingerprints = {}
+        event_history_fingerprints = {}
+        for ident, doc in claims.items():
+            row = doc['_source']
+            expected_row = {**row,
+                            'conflict_status': WINNER if ident == winner else ALTERNATIVE,
+                            'conflict_group': group, 'conflict_members': members}
+            expected_source_fingerprints[ident] = _source_fingerprint(expected_row)
+            prior_events = row.get('conflict_events', [])
+            if (not isinstance(prior_events, list)
+                    or any(not isinstance(item, dict) for item in prior_events)):
+                raise ValueError('conflict event history is invalid')
+            event_history_fingerprints[ident] = _event_history_fingerprint(
+                prior_events[-(_MAX_EVENTS - 1):])
         event = self._event(left, right, winner, authority, reason, citations, evidence,
-                            actor, request_id, group)
+                            actor, request_id, group, prior_states, write_versions,
+                            expected_source_fingerprints, event_history_fingerprints)
+        if len(json.dumps(event, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode()) > _MAX_RECEIPT_BYTES:
+            raise ValueError('conflict decision exceeds the receipt size limit')
+        for ident, doc in claims.items():
+            receipts = doc['_source'].get(
+                'conflict_receipts', doc['_source'].get('conflict_events', []))
+            if (not isinstance(receipts, list) or len(receipts) > _MAX_RECEIPTS
+                    or any(not isinstance(item, dict) for item in receipts)):
+                raise ValueError('conflict receipt ledger is invalid')
+            receipt_bytes = sum(
+                len(json.dumps(item, ensure_ascii=False, sort_keys=True,
+                               separators=(',', ':')).encode()) for item in receipts
+                if item.get('request_id') != request_id)
+            if (not any(item.get('request_id') == request_id for item in receipts)
+                    and (len(receipts) >= _MAX_RECEIPTS
+                         or receipt_bytes + len(json.dumps(
+                             event, ensure_ascii=False, sort_keys=True,
+                             separators=(',', ':')).encode()) > _MAX_RECEIPT_LEDGER_BYTES)):
+                raise RuntimeError('conflict receipt ledger capacity reached; inspect before retrying')
         written = []
         for ident in (left, right):
             doc = claims[ident]
