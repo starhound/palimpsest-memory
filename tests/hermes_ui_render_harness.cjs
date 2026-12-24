@@ -65,8 +65,9 @@ async function run(browser, name, mode = 'dashboard') {
       if (key === '/cognition/preview') {
         const body = JSON.parse(init.body);
         if (init.method !== 'POST' || Object.keys(body).join() !== 'query') throw new Error('bad request');
-        if (body.query === 'denied') throw new Error('private details');
-        if (body.query === 'delay') await new Promise(resolve => { window.releasePreview = resolve; });
+        if (body.query === 'paper' && window.paperSeen) throw new Error('private details');
+        if (body.query === 'paper') window.paperSeen = true;
+        if (body.query === 'delay') await new Promise((resolve, reject) => { window.gate = {resolve, reject}; });
         return {refs: [{id: 'ab'.repeat(16), revision: 'cd'.repeat(32)}]};
       }
       if (answer === 'FAIL') throw new Error('unavailable');
@@ -92,6 +93,7 @@ async function run(browser, name, mode = 'dashboard') {
     await page.addScriptTag({content: bundle});
     await page.evaluate(() => {
       const root = __req('react-dom/client').createRoot(document.getElementById('root'));
+      window.dashboardRoot = root;
       root.render(window.__HERMES_PLUGIN_SDK__.React.createElement(window.__component));
     });
   }
@@ -118,12 +120,26 @@ async function run(browser, name, mode = 'dashboard') {
     await page.evaluate(() => [...document.querySelectorAll('button')].filter(x => x.textContent === 'Inspect revisions')[2].click());
     await stable(); out.afterFirstInspect = await snap();
     const input = page.getByLabel('Cognition preview query');
-    await input.fill('paper'); await clickButton('Preview'); await stable(); out.preview = await snap();
-    await input.fill('denied'); await clickButton('Preview'); await stable(); out.denial = await snap();
-    await input.fill('delay'); await clickButton('Preview');
-    await page.waitForFunction(() => !!window.releasePreview);
-    await input.fill('different'); await page.evaluate(() => window.releasePreview());
-    await stable(); out.late = await snap();
+    const box = page.getByRole('region', {name: 'Cognition preview'});
+    const startDelayed = async () => {
+      await page.evaluate(() => { window.gate = null; });
+      await input.fill('delay'); await clickButton('Preview');
+      await page.waitForFunction(() => !!window.gate);
+    };
+    const flush = () => page.evaluate(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
+    await input.fill('paper'); await clickButton('Preview');
+    await box.locator('li').waitFor(); out.preview = await snap();
+    // Retry without editing: clearing on edit must not mask a failed retry.
+    await clickButton('Preview'); await box.getByRole('status').waitFor(); out.denial = await snap();
+    await clickButton('Browse all'); await box.getByRole('status').waitFor({state:'detached'});
+    await startDelayed(); await input.fill('different'); await page.evaluate(() => window.gate.resolve());
+    await flush(); out.late = await snap();
+    await startDelayed(); await clickButton('Browse all'); await settle();
+    await page.evaluate(() => window.gate.resolve()); await flush(); out.reload = await snap();
+    await startDelayed(); await input.fill('edited'); await page.evaluate(() => window.gate.reject(new Error('late')));
+    await flush(); out.lateError = await snap();
+    await startDelayed(); await page.evaluate(() => { window.dashboardRoot.unmount(); window.gate.resolve(); });
+    await flush(); out.unmounted = await page.locator('#root').innerHTML();
   }
   if (name === 'search') {
     await page.fill('input[aria-label="Search memories"]', 'tea');

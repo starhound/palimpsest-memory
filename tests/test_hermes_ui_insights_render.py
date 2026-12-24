@@ -56,7 +56,10 @@ class RenderedInsightTests(unittest.TestCase):
         self.assertEqual(run['preview']['calls'][-1], 'POST /cognition/preview')
         self.assertIn('ab' * 16 + ' · revision ' + 'cd' * 32, run['preview']['body'])
         self.assertIn('Preview unavailable', run['denial']['body'])
-        for state in ('denial', 'late'):
+        self.assertEqual(run['unmounted'], '')
+        for state in ('late', 'reload', 'lateError'):
+            self.assertNotIn('Preview unavailable', run[state]['body'])
+        for state in ('denial', 'late', 'reload', 'lateError'):
             self.assertNotIn('ab' * 16, run[state]['body'])
             self.assertNotIn('private details', run[state]['body'])
 
