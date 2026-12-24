@@ -21,6 +21,7 @@ SEMANTIC_KINDS = {
     "authority_revision_guard_and_field_rename",
     "backend_specific_policy_version",
     "authority_narrowed_control_surface",
+    "authority_content_free_retention_check",
 }
 
 
@@ -139,7 +140,7 @@ class SharedSchemaSemanticsTests(unittest.TestCase):
 
     def test_every_live_shared_difference_has_one_resolution(self):
         self.assertEqual(set(self.live), set(self.entries))
-        self.assertEqual(len(self.entries), 5)
+        self.assertEqual(len(self.entries), 6)
 
     def test_resolutions_are_known_semantic_kinds_with_existing_evidence(self):
         for tool, row in self.entries.items():

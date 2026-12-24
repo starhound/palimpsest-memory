@@ -558,7 +558,19 @@ class Authority:
         windows = []
         times = {}
         for ident in ids:
-            row = client.inspect(ident)
+            try:
+                row = client.inspect(ident)
+            except AuthorityClientError:
+                # A healthy service can still have an unavailable inspect route.
+                # Only a scoped, explicit negative response permits invalidation.
+                if not partial:
+                    raise
+                client.health()
+                proof = client.call('memory_inspect', {'id': ident, 'retention_only': True})
+                if (isinstance(proof, dict) and set(proof) == {'id', 'retained'}
+                        and proof['id'] == ident and proof['retained'] is False):
+                    continue
+                raise
             # Only explicit negative evidence can be skipped. RPC refusals,
             # malformed snapshots and unavailable revision tools fail closed.
             if (

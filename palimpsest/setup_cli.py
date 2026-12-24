@@ -334,6 +334,7 @@ def _wire_host(args, credentials):
             "OpenClaw wiring reads PALIMPSEST_READ_TOKEN and PALIMPSEST_WRITE_TOKEN "
             "from the environment"
         )
+    ui_report: dict = {}
     try:
         written = host_install(
             args.client,
@@ -345,10 +346,15 @@ def _wire_host(args, credentials):
             write_token_file=args.write_token_file,
             hermes_home=args.hermes_home,
             host_command=args.host_command,
+            hermes_ui=not getattr(args, "no_hermes_ui", False),
+            hermes_ui_report=ui_report,
         )
     except HostInstallConflict as error:
         _fail(str(error))
-    return {"client": args.client, "path": str(written)}
+    result = {"client": args.client, "path": str(written)}
+    if ui_report:
+        result["ui"] = ui_report
+    return result
 
 
 def _authority_overlay(args):
@@ -955,6 +961,12 @@ def _parser():
     connect.add_argument("--config", type=Path)
     connect.add_argument("--hermes-home", type=Path)
     connect.add_argument("--host-command")
+    connect.add_argument(
+        "--no-hermes-ui",
+        action="store_true",
+        help="with --client hermes, do not install the dashboard panel and desktop "
+        "plugin (installed by default)",
+    )
     connect.add_argument(
         "--probe",
         dest="probe",

@@ -55,10 +55,13 @@ the scoped read role verifies the concrete authority identity and advertises
 option). Missing or withdrawn metadata never falls back to inspect-only recall.
 OpenSearch requests recheck current evidence, but do not provide a cross-record
 transaction or remote durable bind. Hermes exposes `palimpsest_cognition_status`
-and a status indicator; its current provider interface does not provide a
-trusted owner/conversation admission, so **no cognition sources, handles or
-writes are shared with a native conversation**. General Hermes recall is
-unchanged.
+and a status indicator. Upstream Hermes has no trusted owner/conversation
+admission, so by default **no cognition sources, handles or writes are shared
+with a native conversation**. A host prepared with the shipped, revision-pinned
+admission patch lets a private signed-in Webapp turn call the read-only
+`palimpsest_cognition_evidence` tool under an operator grant; see
+`integrations/hermes/NATIVE_COGNITION.md` for the supported path, the relayed
+path that stays refused, and opt-out. General Hermes recall is unchanged.
 
 ## Start from existing sources
 

@@ -28,6 +28,7 @@ palimpsest = "palimpsest.installer:main"
 palimpsest-setup = "palimpsest.setup_cli:main"
 palimpsest-cli = "palimpsest.cli:main"
 palimpsest-cognition = "palimpsest.cognition:main"
+pal-cog = "palimpsest.pal_cog:main"
 palimpsest-mcp = "adapters.palimpsest_mcp:main"
 palimpsest-mcp-http = "adapters.palimpsest_mcp_http:main"
 palimpsest-global = "adapters.global_http:main"
@@ -50,7 +51,7 @@ packages = ["palimpsest", "palimpsest.domains", "palimpsest.domains.opensearch",
 [tool.setuptools.package-data]
 palimpsest = ["data/*.json"]
 integrations = ["README.md"]
-"integrations.hermes" = ["README.md", "data/hermes-memory-provider-store-a428f534.patch"]
+"integrations.hermes" = ["README.md", "data/hermes-memory-provider-store-a428f534.patch", "data/hermes-private-turn-admission-064c0c9d.patch", "data/hermes-private-relay-064c0c9d.patch", "ui/dashboard/manifest.json", "ui/dashboard/plugin_api.py", "ui/dashboard/dist/library-v4.js", "ui/dashboard/dist/library-v3.css", "ui/desktop/plugin.js"]
 "integrations.opencode" = ["README.md"]
 "integrations.claude_code" = ["README.md"]
 "integrations.codex" = ["README.md"]

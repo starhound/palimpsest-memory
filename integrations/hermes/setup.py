@@ -8,6 +8,7 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 import tempfile
 from contextlib import contextmanager
 from hashlib import sha256
@@ -29,6 +30,11 @@ import hermes_bootstrap
 from hermes_constants import get_hermes_home
 from hermes_cli.config import load_config_readonly
 from agent.memory_provider import MemoryProvider
+def require(condition, message):
+    if not condition:
+        raise RuntimeError(message)
+
+require(get_hermes_home().resolve() == Path(sys.argv[2]).resolve(), 'Hermes home mismatch')
 memory = load_config_readonly().get('memory', {})
 native_store_api = callable(getattr(MemoryProvider, 'create_memory_store', None))
 try:
@@ -37,30 +43,30 @@ try:
 except ImportError:
     plugin_provider_api = False
 if sys.argv[3] == 'verify':
-    assert get_hermes_home().resolve() == Path(sys.argv[2]).resolve()
-    assert memory.get('provider') == 'palimpsest'
+    require(get_hermes_home().resolve() == Path(sys.argv[2]).resolve(), 'Hermes home mismatch')
+    require(memory.get('provider') == 'palimpsest', 'Palimpsest provider not selected')
     if native_store_api:
         from tools.memory_tool import make_memory_store
-        assert memory.get('provider_store') is True
+        require(memory.get('provider_store') is True, 'Hermes provider_store is not enabled')
         store = make_memory_store(hermes_home=sys.argv[2], memory_config=memory)
-        assert type(store).__name__ not in ('MemoryStore', 'UnavailableMemoryStore')
-        assert callable(getattr(store, 'allows_unattended_maintenance', None))
-        assert store.allows_unattended_maintenance() is True
+        require(type(store).__name__ not in ('MemoryStore', 'UnavailableMemoryStore'), 'Hermes memory store is unavailable')
+        require(callable(getattr(store, 'allows_unattended_maintenance', None)), 'Hermes store lacks maintenance safety API')
+        require(store.allows_unattended_maintenance() is True, 'Hermes store does not permit unattended maintenance')
     else:
         provider = load_memory_provider('palimpsest', register_skills=False)
-        assert isinstance(provider, MemoryProvider)
+        require(isinstance(provider, MemoryProvider), 'Hermes provider has wrong type')
         required = ('initialize', 'is_available', 'unavailable_reason', 'system_prompt_block',
                     'prefetch', 'queue_prefetch', 'recall_status', 'sync_turn',
                     'get_tool_schemas', 'handle_tool_call', 'shutdown', 'on_turn_start',
                     'on_session_end', 'on_session_switch', 'on_pre_compress', 'on_delegation',
                     'get_config_schema', 'save_config', 'on_memory_write', 'backup_paths',
                     'read_config_fields', 'write_config_fields')
-        assert all(callable(getattr(provider, hook, None)) for hook in required)
-        assert provider.is_available() or 'authority' in provider.unavailable_reason().lower()
+        require(all(callable(getattr(provider, hook, None)) for hook in required), 'Hermes provider API incomplete')
+        require(provider.is_available() or 'authority' in provider.unavailable_reason().lower(), 'Hermes provider unavailable')
         names = {item.get('name') for item in provider.get_tool_schemas()}
-        assert {'memory_health', 'memory_inspect', 'memory_search_hybrid'} <= names
-        assert not ({'memory_remember', 'memory_correct', 'memory_forget'} & names), \\
-            'provider must not expose authority write tools to the model'
+        require({'memory_health', 'memory_inspect', 'memory_search_hybrid'} <= names, 'Hermes read-only tools missing')
+        require(not ({'memory_remember', 'memory_correct', 'memory_forget'} & names),
+            'provider must not expose authority write tools to the model')
 print(json.dumps({'provider': memory.get('provider'), 'provider_store': memory.get('provider_store'),
                   'manual_approval': memory.get('write_approval'), 'native_store_api': native_store_api,
                   'plugin_provider_api': plugin_provider_api, 'memory': memory}))
@@ -72,7 +78,7 @@ RECEIPT = '.palimpsest-ownership.json'
 _HOST_TIMEOUT = 120
 _BACKUP = '.palimpsest-plugin-backup'
 _PYTHON_CACHE_FILE = re.compile(
-    r'(?:__init__|authority_client|hermes_authority_store|capture_redaction|relationship_policy|retrieval)'
+    r'(?:__init__|cli|authority_client|hermes_authority_store|capture_redaction|relationship_policy|retrieval)'
     r'\.cpython-[0-9]+t?(?:\.opt-[12])?\.pyc\Z'
 )
 _RECEIPT_OWNER = 'palimpsest'
@@ -82,6 +88,13 @@ _SAFE_NAME = re.compile(r'^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$')
 _LEGACY_MANIFEST = re.compile(rb'^name:[ \t]*["\']?palimpsest["\']?[ \t]*$', re.M)
 _LEGACY_VERSION = re.compile(rb'^version:[ \t]*["\']?([0-9A-Za-z._-]{1,32})["\']?[ \t]*$', re.M)
 _DIGEST = re.compile(r'^[0-9a-f]{64}$')
+# Dashboard panel and desktop plugin shipped inside the wheel. These exact relative
+# paths are the only nested names a receipt may list; they mirror
+# scripts/build_hermes_plugin.py UI_SOURCES (the panel manifest is version-stamped).
+_UI_FILES = ('dashboard/manifest.json', 'dashboard/plugin_api.py', 'dashboard/dist/library-v4.js',
+             'dashboard/dist/library-v3.css', 'desktop/plugin.js')
+_UI_COMPONENTS = ('dashboard', 'desktop')
+_MAX_FILE = 2_097_152
 
 
 def _host(executable: str, home: Path, *args: str) -> str:
@@ -234,10 +247,35 @@ def _asset(assets: Path, *names: str) -> bytes:
     raise HermesSetupError(f'The Hermes payload asset {names[0]} is missing.')
 
 
-def _payload(assets: Path, settings: dict, build_version: str) -> dict[str, bytes]:
+def _panel_manifest(source: bytes, build_version: str) -> bytes:
+    """Stamp the panel manifest with this build's version (mirrors build_hermes_plugin)."""
+    document = json.loads(source.decode('utf-8'))
+    document['version'] = build_version
+    return (json.dumps(document, sort_keys=True) + '\n').encode('utf-8')
+
+
+def _ui_payload(build_version: str) -> dict[str, bytes]:
+    root = Path(__file__).with_name('ui')
+    payload: dict[str, bytes] = {}
+    for name in _UI_FILES:
+        path = root / name
+        try:
+            if path.is_symlink() or not path.is_file():
+                raise OSError
+            payload[name] = path.read_bytes()
+        except OSError:
+            raise HermesSetupError(f'The Hermes UI asset {name} is missing from this package.') from None
+    payload['dashboard/manifest.json'] = _panel_manifest(payload['dashboard/manifest.json'], build_version)
+    return payload
+
+
+def _payload(assets: Path, settings: dict, build_version: str, ui: bool = True) -> dict[str, bytes]:
     engine = Path(__file__).parents[2] / 'palimpsest'
-    return {
+    return {**(_ui_payload(build_version) if ui else {}), **{
         '__init__.py': _asset(assets, 'hermes_authority.py', 'authority.py'),
+        'cli.py': Path(__file__).with_name('cli.py').read_bytes().replace(
+            b'_RUNTIME = None  # pinned by the managed installer',
+            f'_RUNTIME = {sys.executable!r}'.encode(), 1),
         'hermes_authority_store.py': _asset(assets, 'hermes_authority_store.py',
                                             'authority_store.py'),
         'authority_client.py': _asset(assets, 'authority_client.py'),
@@ -246,7 +284,7 @@ def _payload(assets: Path, settings: dict, build_version: str) -> dict[str, byte
         'capture_redaction.py': _asset(engine, 'redaction.py'),
         'plugin.yaml': f'name: palimpsest\nkind: memory\nversion: {build_version}\ndescription: Palimpsest OpenSearch native memory\n'.encode(),
         'authority.json': (json.dumps(settings, sort_keys=True, indent=2) + '\n').encode(),
-    }
+    }}
 
 
 def _ownership_receipt(files: dict[str, bytes], build_version: str) -> bytes:
@@ -279,9 +317,13 @@ def _parse_receipt(data: bytes | None) -> dict | None:
         return None
     clean: dict[str, str] = {}
     for name, digest in files.items():
-        if (not isinstance(name, str) or name in {RECEIPT, '.', '..'}
-                or not _SAFE_NAME.match(name) or not isinstance(digest, str)
-                or not _DIGEST.match(digest)):
+        if not isinstance(name, str) or not isinstance(digest, str) or not _DIGEST.match(digest):
+            return None
+        # Flat names as before; the only nested names are the exact packaged UI paths.
+        if '/' in name:
+            if name not in _UI_FILES:
+                return None
+        elif name in {RECEIPT, '.', '..', *_UI_COMPONENTS} or not _SAFE_NAME.fullmatch(name):
             return None
         clean[name] = digest
     # A managed Hermes plugin always carries these two files.
@@ -303,8 +345,35 @@ def _ordinary_bytecode_cache(path: Path, *, private_parent: bool) -> bool:
     return True
 
 
-def _read_directory(target: Path) -> dict[str, bytes] | None:
-    """Read the owned payload, excluding only recognized Python-generated bytecode."""
+def _read_nested(target: Path, name: str) -> bytes | None:
+    """Read one owned UI file; ``None`` when absent, ``ValueError`` when anything on the way is unsafe."""
+    current = target
+    parts = name.split('/')
+    for part in parts[:-1]:
+        current = current / part
+        try:
+            state = current.lstat()
+        except FileNotFoundError:
+            return None
+        if not stat.S_ISDIR(state.st_mode) or state.st_uid != os.getuid() or state.st_mode & 0o022:
+            raise ValueError('unsafe directory')
+    path = current / parts[-1]
+    try:
+        state = path.lstat()
+    except FileNotFoundError:
+        return None
+    if (not stat.S_ISREG(state.st_mode) or state.st_uid != os.getuid() or state.st_mode & 0o022
+            or state.st_size > _MAX_FILE or state.st_nlink != 1):
+        raise ValueError('unsafe file')
+    return path.read_bytes()
+
+
+def _read_directory(target: Path, nested: tuple[str, ...] | list[str] | set[str] = ()) -> dict[str, bytes] | None:
+    """Read the owned payload, excluding only recognized Python-generated bytecode.
+
+    *nested* names exact UI paths below the plugin directory that are part of the
+    owned payload; every other nested file is a host extension and is never read.
+    """
     if target.is_symlink() or not target.is_dir():
         return None
     entries: dict[str, bytes] = {}
@@ -326,10 +395,16 @@ def _read_directory(target: Path) -> dict[str, bytes] | None:
             # desktop assets); they are carried across swaps, never read as ours.
             if entry.is_dir():
                 continue
-            if not entry.is_file() or entry.stat().st_size > 2_097_152:
+            if not entry.is_file() or entry.stat().st_size > _MAX_FILE:
                 return None
             entries[entry.name] = entry.read_bytes()
-    except OSError:
+        for name in sorted(nested):
+            if name not in _UI_FILES:
+                return None
+            data = _read_nested(target, name)
+            if data is not None:
+                entries[name] = data
+    except (OSError, ValueError):
         return None
     return entries
 
@@ -340,6 +415,9 @@ def _managed_entries(target: Path) -> tuple[dict[str, bytes], dict] | None:
         return None
     receipt = _parse_receipt(entries.get(RECEIPT))
     if receipt is None:
+        return None
+    entries = _read_directory(target, [name for name in receipt['files'] if '/' in name])
+    if entries is None or _parse_receipt(entries.get(RECEIPT)) != receipt:
         return None
     content = {name: data for name, data in entries.items() if name != RECEIPT}
     # Extra files stay a refusal: a stray module beside the payload can shadow an
@@ -380,7 +458,7 @@ def _classify(target: Path, files: dict[str, bytes], home: Path | None = None) -
     """``missing``, ``current`` (exact new payload), ``managed`` (owned older install), or ``unowned``."""
     if not target.exists() and not target.is_symlink():
         return 'missing'
-    entries = _read_directory(target)
+    entries = _read_directory(target, [name for name in files if '/' in name])
     if entries is None:
         return 'managed' if _legacy_owned(target, home) is not None else 'unowned'
     content = {name: data for name, data in entries.items() if name != RECEIPT}
@@ -395,21 +473,81 @@ def _receipt_matches(target: Path, receipt: bytes) -> bool:
     return entries is not None and entries.get(RECEIPT) == receipt
 
 
-def _carry_extensions(target: Path, staged: Path, files: dict[str, bytes], receipt: bytes) -> None:
-    """Copy host-profile extensions (directories beside our payload) into the swap.
+def _carry_extensions(target: Path, staged: Path, skip: set[str]) -> None:
+    """Copy host-profile extensions (everything beside our payload) into the swap.
 
-    Only entries outside the managed payload and receipt are carried; nothing we
-    own is preserved from the replaced directory.
+    Files named in *skip* (the new payload, the receipt, and anything the replaced
+    install owned) are never carried; regenerable bytecode is dropped. A link is
+    refused rather than silently dropped or followed.
     """
-    ours = set(files) | {RECEIPT}
-    for entry in target.iterdir():
-        name = entry.name
-        if name in ours or name == '__pycache__' or entry.is_symlink():
+    def walk(source: Path, prefix: str) -> None:
+        children = sorted(source.iterdir())
+        if not children and prefix:
+            (staged / prefix).mkdir(mode=0o700, parents=True, exist_ok=True)
+        for entry in children:
+            relative = prefix + entry.name
+            if entry.name == '__pycache__':
+                continue
+            if entry.is_symlink():
+                raise HermesSetupError('Refusing to move a linked file inside the Hermes plugin directory.')
+            if entry.is_dir():
+                walk(entry, relative + '/')
+            elif entry.is_file():
+                if relative in skip:
+                    continue
+                destination = staged / relative
+                destination.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+                shutil.copy2(entry, destination)
+            else:
+                raise HermesSetupError('Refusing to move a special file inside the Hermes plugin directory.')
+
+    walk(target, '')
+
+
+def _owned_names(target: Path) -> set[str]:
+    managed = _managed_entries(target) if target.is_dir() and not target.is_symlink() else None
+    return set(managed[1]['files']) if managed is not None else set()
+
+
+def _plan_ui(target: Path, files: dict[str, bytes]) -> tuple[dict[str, bytes], dict[str, str]]:
+    """Drop each UI component that would overwrite or traverse something we do not own.
+
+    A component (``dashboard``, ``desktop``) is installed whole or not at all. It is
+    skipped, and its existing files left alone, when any of its paths already exists
+    without being listed in this directory's verified ownership receipt, or when a
+    parent is not a plain directory.
+    """
+    owned = _owned_names(target)
+    chosen = {name: data for name, data in files.items() if '/' not in name}
+    report: dict[str, str] = {}
+    for component in _UI_COMPONENTS:
+        names = [name for name in files if name.split('/')[0] == component]
+        if not names:
             continue
-        if entry.is_dir():
-            shutil.copytree(entry, staged / name, symlinks=False, dirs_exist_ok=False)
-        elif entry.is_file():
-            shutil.copy2(entry, staged / name)
+        reason = ''
+        for name in names:
+            parts = name.split('/')
+            current = target
+            for index, part in enumerate(parts):
+                current = current / part
+                try:
+                    state = current.lstat()
+                except FileNotFoundError:
+                    break
+                if index < len(parts) - 1:
+                    if not stat.S_ISDIR(state.st_mode):
+                        reason = 'an existing parent is not a plain directory'
+                        break
+                elif name not in owned:
+                    reason = 'an existing file is not owned by Palimpsest'
+            if reason:
+                break
+        if reason:
+            report[component] = 'preserved: ' + reason
+        else:
+            chosen.update({name: files[name] for name in names})
+            report[component] = 'installed'
+    return chosen, report
 
 
 def _stage_plugin(home: Path, files: dict[str, bytes], receipt: bytes) -> Path:
@@ -418,6 +556,7 @@ def _stage_plugin(home: Path, files: dict[str, bytes], receipt: bytes) -> Path:
         staging.chmod(0o700)
         for name, data in files.items():
             path = staging / name
+            path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
             path.write_bytes(data)
             path.chmod(0o600)
         path = staging / RECEIPT
@@ -427,6 +566,11 @@ def _stage_plugin(home: Path, files: dict[str, bytes], receipt: bytes) -> Path:
     except OSError:
         shutil.rmtree(staging, ignore_errors=True)
         raise
+
+
+def _private_directories(root: Path) -> None:
+    for directory in (root, *(path for path in root.rglob('*') if path.is_dir() and not path.is_symlink())):
+        directory.chmod(0o700)
 
 
 def _plugin_backup(home: Path) -> Path:
@@ -510,7 +654,14 @@ def _config_snapshot(path: Path) -> tuple[bytes | None, int]:
 
 
 def install_hermes(*, home: Path, endpoint: str, namespace: str, workspace: str,
-                   read_token_file: Path, write_token_file: Path, assets: Path, executable: str = 'hermes') -> Path:
+                   read_token_file: Path, write_token_file: Path, assets: Path, executable: str = 'hermes',
+                   ui: bool = True, ui_report: dict | None = None) -> Path:
+    """Install the managed provider, CLI and (unless ``ui=False``) dashboard and desktop assets.
+
+    *ui_report*, when given, is filled with ``{component: outcome}`` so callers can show
+    which UI components were installed and which were preserved because the profile
+    already holds files there that Palimpsest does not own.
+    """
     home = home.absolute()
     _safe_root(home)
     plugins = home / 'plugins'
@@ -533,11 +684,13 @@ def install_hermes(*, home: Path, endpoint: str, namespace: str, workspace: str,
             if plugins.exists():
                 _safe_root(plugins)
             build_version = _build_version()
-            files = _payload(assets, settings, build_version)
-            receipt = _ownership_receipt(files, build_version)
+            full = _payload(assets, settings, build_version, ui)
+            files, report = _plan_ui(target, full)
             if _classify(target, files, home) == 'unowned':
                 raise HermesSetupError('Refusing to replace an existing Hermes plugin that Palimpsest does not own.')
             _recover_backup(home, target)
+            files, report = _plan_ui(target, full)
+            receipt = _ownership_receipt(files, build_version)
             state = _classify(target, files, home)
             if state == 'unowned':
                 raise HermesSetupError('Refusing to replace an existing Hermes plugin that Palimpsest does not own.')
@@ -572,10 +725,12 @@ def install_hermes(*, home: Path, endpoint: str, namespace: str, workspace: str,
                             raise HermesSetupError('A retained Palimpsest version backup already exists; inspect it before retrying.')
                     if not plugins.exists():
                         plugins.mkdir(mode=0o700)
+                    previously_owned = _owned_names(target) if target.exists() else set()
                     staged = _stage_plugin(home, files, receipt)
-                    if target.exists():
-                        _carry_extensions(target, staged, files, receipt)
                     try:
+                        if target.exists():
+                            _carry_extensions(target, staged, set(files) | previously_owned | {RECEIPT})
+                        _private_directories(staged)
                         backup = _exchange(staged, target, home)
                     finally:
                         if staged.exists():
@@ -602,6 +757,8 @@ def install_hermes(*, home: Path, endpoint: str, namespace: str, workspace: str,
             for stale in home.glob('.palimpsest-setup-*'):
                 if stale.is_dir() and not stale.is_symlink():
                     shutil.rmtree(stale, ignore_errors=True)
+            if ui_report is not None:
+                ui_report.update(report if ui else {name: 'opted out' for name in _UI_COMPONENTS})
             return target
         except (AuthorityClientError, OSError):
             raise HermesSetupError('Hermes setup could not confirm the authority or complete the profile install.') from None

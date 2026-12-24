@@ -17,6 +17,7 @@ SHARED = (
     "pyproject.toml",
     "integrations/claude_code/icon.png",
     "integrations/hermes/authority.py",
+    "integrations/hermes/cli.py",
     "integrations/hermes/authority_store.py",
     "palimpsest/authority_client.py",
     "palimpsest/relationship_policy.py",

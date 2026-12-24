@@ -39,10 +39,7 @@ from palimpsest.cognition import (
     validate_bind_selection,
 )
 from palimpsest.domains.cognition.materialization import Features, Materializer
-from palimpsest.domains.review.candidate_adjudication import (
-    CandidateAdjudicator,
-    PersonalPolicy,
-)
+from palimpsest.domains.review.candidate_adjudication import PersonalPolicy
 from palimpsest.opensearch_aggregate import AggregateConflict, AggregateNotFound
 from palimpsest.security import AuthenticationError
 
@@ -131,6 +128,14 @@ class State:
             CREATE TABLE IF NOT EXISTS cog_lc_requests(
               set_id TEXT NOT NULL, request_id TEXT NOT NULL, digest TEXT NOT NULL,
               revision INTEGER NOT NULL, PRIMARY KEY(set_id, request_id));
+            CREATE TABLE IF NOT EXISTS cog_lc_meta(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS cog_lc_reviews(
+              candidate_id TEXT PRIMARY KEY, revision INTEGER NOT NULL, policy TEXT NOT NULL,
+              outcome TEXT NOT NULL, reviewed_at REAL NOT NULL);
+            CREATE TABLE IF NOT EXISTS cog_lc_intents(
+              candidate_id TEXT PRIMARY KEY, revision INTEGER NOT NULL, action TEXT NOT NULL,
+              policy_digest TEXT NOT NULL, content_sha256 TEXT NOT NULL, target TEXT,
+              outcome TEXT);
             """)
 
     def close(self) -> None:
@@ -227,6 +232,74 @@ class State:
     def ack(self, job: str, key: str) -> None:
         with self._tx():
             self.db.execute("DELETE FROM cog_lc_queue WHERE job=? AND key=?", (job, key))
+
+    # -- scope identity, review ledger and commit intents (durable per-scope recovery) --------
+    def bind_identity(self, identity: str) -> bool:
+        """Pin this state directory to one source identity; False when it already serves another."""
+        with self._tx():
+            row = self.db.execute("SELECT value FROM cog_lc_meta WHERE key='identity'").fetchone()
+            if row is None:
+                self.db.execute("INSERT INTO cog_lc_meta VALUES('identity',?)", (identity,))
+                return True
+            return row[0] == identity
+
+    def reviewed(self, candidate_id: str, revision: int, policy: str, now: float, ttl: float) -> bool:
+        """True when this exact revision was reviewed under this exact policy within ``ttl``."""
+        row = self.db.execute("SELECT revision, policy, reviewed_at FROM cog_lc_reviews WHERE candidate_id=?",
+                              (candidate_id,)).fetchone()
+        return bool(row and row[0] == revision and row[1] == policy and now - row[2] < ttl)
+
+    def record_review(self, candidate_id: str, revision: int, policy: str, outcome: str, now: float) -> None:
+        with self._tx():
+            self.db.execute("INSERT OR REPLACE INTO cog_lc_reviews VALUES(?,?,?,?,?)",
+                            (candidate_id, revision, policy, outcome, now))
+
+    def intent(self, candidate_id: str) -> dict[str, Any] | None:
+        row = self.db.execute("SELECT * FROM cog_lc_intents WHERE candidate_id=?", (candidate_id,)).fetchone()
+        return dict(row) if row else None
+
+    def write_intent(self, candidate_id: str, revision: int, action: str, policy_digest: str,
+                     content_sha256: str, target: str | None) -> dict[str, Any]:
+        """Record the decision before any remote change; an existing intent is never replaced."""
+        with self._tx():
+            self.db.execute("INSERT OR IGNORE INTO cog_lc_intents VALUES(?,?,?,?,?,?,NULL)",
+                            (candidate_id, revision, action, policy_digest, content_sha256, target))
+        return self.intent(candidate_id)  # type: ignore[return-value]
+
+    def open_intents(self, limit: int) -> list[tuple[str, int]]:
+        """Decisions recorded but not yet completed, oldest identity first; resumed before new work."""
+        return [(r[0], r[1]) for r in self.db.execute(
+            "SELECT candidate_id, revision FROM cog_lc_intents WHERE outcome IS NULL "
+            "ORDER BY candidate_id LIMIT ?", (limit,))]
+
+    def finish_intent(self, candidate_id: str, outcome: dict[str, Any]) -> None:
+        with self._tx():
+            self.db.execute("UPDATE cog_lc_intents SET outcome=? WHERE candidate_id=?",
+                            (json.dumps(outcome, sort_keys=True), candidate_id))
+
+    def counts(self) -> dict[str, Any]:
+        """Content-free local totals for operator status. No ids, names or text."""
+        now_sets: dict[str, int] = {}
+        for (payload,) in self.db.execute("SELECT payload FROM cog_lc_sets"):
+            state = json.loads(payload).get("state", "unknown")
+            now_sets[state] = now_sets.get(state, 0) + 1
+        statuses: dict[str, int] = {}
+        for status, count in self.db.execute(
+                "SELECT COALESCE(last_status,'unchecked'), COUNT(*) FROM cog_lc_schedule GROUP BY 1"):
+            statuses[status] = count
+        reviews = {row[0]: row[1] for row in self.db.execute(
+            "SELECT outcome, COUNT(*) FROM cog_lc_reviews GROUP BY 1")}
+        return {
+            "sets": now_sets, "schedule": statuses,
+            "failing": self.db.execute("SELECT COUNT(*) FROM cog_lc_schedule WHERE failures>0").fetchone()[0],
+            "queued": {row[0]: row[1] for row in self.db.execute(
+                "SELECT job, COUNT(*) FROM cog_lc_queue GROUP BY 1")},
+            "reviews": reviews,
+            "intents": {"open": self.db.execute(
+                "SELECT COUNT(*) FROM cog_lc_intents WHERE outcome IS NULL").fetchone()[0],
+                        "done": self.db.execute(
+                "SELECT COUNT(*) FROM cog_lc_intents WHERE outcome IS NOT NULL").fetchone()[0]},
+        }
 
 
 # --------------------------------------------------------------------------------------
@@ -447,10 +520,16 @@ class Engine:
     """Explicit working-set operations plus bounded maintenance over one source scope."""
 
     def __init__(self, source: Any, store: Any, state: State, *, policy: MaintenancePolicy | None = None,
-                 adjudicator: CandidateAdjudicator | None = None, clock=time.time,
-                 default_interval_s: int = 300, materializer: Materializer | None = None):
+                 adjudicator: Any = None, clock=time.time,
+                 default_interval_s: int = 300, materializer: Materializer | None = None,
+                 review_ttl_s: int | None = None):
         if type(source) not in (Native, Authority):
             raise TypeError("trusted source adapter required")
+        if review_ttl_s is not None and (type(review_ttl_s) is not int or review_ttl_s < 1):
+            raise ValueError("review_ttl_s must be a positive integer")
+        # When set, a pending candidate already reviewed at the same revision under the same
+        # policy is not reviewed again until the TTL passes (durable in the private state).
+        self.review_ttl_s = review_ttl_s
         self.source, self.store, self.state = source, store, state
         self.policy, self.adjudicator, self.clock = policy, adjudicator, clock
         self.materializer = materializer
@@ -728,7 +807,9 @@ class Engine:
         ids = [r["id"] for r in record["refs"]]  # type: ignore[index]
         times: dict[str, Any] = {}
         try:
-            if hasattr(self.source, "snapshot_times"):
+            # A remote authority stamps an un-dated record's valid_from with its own write
+            # instant, which is not an event time; only a native source's stored times are used.
+            if type(self.source) is Native and hasattr(self.source, "snapshot_times"):
                 scope, rows, times = self.source.snapshot_times(ids, partial=True)
             else:
                 scope, rows = self.source.snapshot(ids, partial=True)
@@ -766,19 +847,37 @@ class Engine:
         service = self.adjudicator.service  # type: ignore[union-attr]
         cursor, due = self.state.cursor("adjudicate")
         queued = self.state.dequeue("adjudicate", policy.max_items)
-        if not queued and due > now:
+        personal = policy.personal()
+        # A decision recorded before an interruption is finished first, whatever the cursor says.
+        ledger_key = _digest("review", policy.adjudicate, policy.approve_unique,
+                             policy.consolidate_duplicates, policy.personal_owner)
+        resumed = self.state.open_intents(policy.max_items) if personal is not None else []
+        if self.review_ttl_s is not None:  # a refused decision rests for the ledger window
+            resumed = [(cid, rev) for cid, rev in resumed
+                       if not self.state.reviewed(cid, rev, ledger_key, now, self.review_ttl_s)]
+        if not queued and not resumed and due > now:
             return []
         results: list[dict[str, Any]] = []
+        revisions: dict[str, Any] = dict(resumed)
         try:
             if queued:
                 batch, next_after = queued, cursor
+            elif len(resumed) >= policy.max_items:
+                batch, next_after = [], cursor  # the window is spent on recovery; the cursor stays put
             else:
-                page = service.list("pending", limit=min(policy.max_items, 50), after=cursor)
+                page = service.list("pending", limit=min(policy.max_items - len(resumed), 50), after=cursor)
                 batch, next_after = [c["id"] for c in page["candidates"]], page["next_after"]
+                revisions.update({c["id"]: c.get("revision") for c in page["candidates"]})
         except Exception as exc:
             return [{"status": "error:" + type(exc).__name__}]
-        personal = policy.personal()
+        resumed_ids = [cid for cid, _ in resumed]
+        listing_spent = not queued and not batch and len(resumed) >= policy.max_items
+        batch = resumed_ids + [cid for cid in batch if cid not in resumed_ids]
         for candidate_id in batch:
+            revision = None if queued and candidate_id not in resumed_ids else revisions.get(candidate_id)
+            if (self.review_ttl_s is not None and type(revision) is int
+                    and self.state.reviewed(candidate_id, revision, ledger_key, now, self.review_ttl_s)):
+                continue  # already reviewed at this revision under this policy; revisited after the TTL
             try:
                 if personal is None:
                     outcome = {"status": "evaluated",
@@ -792,8 +891,12 @@ class Engine:
             else:
                 if queued:
                     self.state.ack("adjudicate", candidate_id)
+                elif (self.review_ttl_s is not None and type(revision) is int
+                      and outcome["status"] in ("evaluated", "held", "adjudicated")):
+                    self.state.record_review(candidate_id, revision, ledger_key,
+                                             outcome.get("recommendation") or outcome["status"], now)
             results.append({"candidate_id": candidate_id, **outcome})
-        if not queued:
+        if not queued and not listing_spent:
             # Resume where the last bounded window stopped; rest a full interval after a full pass.
             self.state.set_cursor("adjudicate", next_after, now if next_after else now + policy.interval_s)
         return results

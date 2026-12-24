@@ -22,7 +22,12 @@ const messages = new Map([
   ['insufficient_space', 'Not enough local disk space. The index was not replaced.'],
   ['download_failed', 'The model download failed. The index was not replaced.'],
   ['verification_failed', 'The downloaded files did not match the pins. The index was not replaced.'],
+  ['conflict', 'That name or request conflicts with stored state. Nothing was changed.'],
+  ['lifecycle_not_configured', 'Working-set lifecycle management is not configured on this host.'],
 ]);
+const LIFECYCLE_WRITES = ['lifecycle.bind', 'lifecycle.recheck', 'lifecycle.forget', 'lifecycle.tick'];
+const NAME = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
+let lifecycleOn = false;
 let handle = null;
 let generation = 0;
 let request = null;
@@ -53,11 +58,120 @@ function resetSelection() {
   byId('model-rebuild').hidden = true;
   byId('review').hidden = true;
   byId('transition').hidden = true;
+  byId('lifecycle-bind').hidden = true;
+  byId('lifecycle-bind-confirm').checked = false;
+  byId('lifecycle-bind-button').disabled = true;
+  byId('lifecycle-name').value = '';
   selectedRefs = [];
   byId('refs').replaceChildren();
   for (const id of ['transition-from', 'transition-to']) byId(id).replaceChildren();
   byId('options').value = '';
   resetResult();
+}
+function clearLifecycle() {
+  lifecycleOn = false;
+  byId('lifecycle').hidden = true;
+  for (const id of ['lifecycle-sets', 'lifecycle-maintenance', 'lifecycle-history']) byId(id).replaceChildren();
+  byId('lifecycle-history-state').textContent = '';
+  byId('lifecycle-tick-confirm').checked = false;
+  byId('lifecycle-tick').disabled = true;
+  byId('access-audit').textContent = 'Session closed.';
+  byId('access-maintenance').textContent = 'Session closed.';
+}
+function item(tag, text) {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  return node;
+}
+function when(epoch) { return epoch ? new Date(epoch * 1000).toISOString() : 'not scheduled'; }
+function renderSets(data) {
+  const list = byId('lifecycle-sets');
+  list.replaceChildren();
+  if (!data.sets.length) list.append(item('li', 'No working sets are recorded for this scope.'));
+  for (const set of data.sets) {
+    const li = document.createElement('li');
+    const sched = set.schedule ? `last check ${set.schedule.last_status || 'never'} at ${set.schedule.last_checked ? when(set.schedule.last_checked) : 'never'}; next due ${when(set.schedule.next_due)}; ${set.schedule.failures} failure(s)` : 'not scheduled';
+    li.append(item('strong', set.set_id), item('span', ` · ${set.state} · generation ${set.generation} · ${sched}`));
+    const refs = document.createElement('ul');
+    for (const ref of set.refs) refs.append(item('li', `${ref.id} · revision ${ref.revision}`));
+    for (const bad of set.invalid) refs.append(item('li', `invalid ${bad.id_digest}: ${bad.reason}`));
+    li.append(refs);
+    if (set.state === 'active') {
+      const recheck = item('button', 'Recheck exactly');
+      recheck.type = 'button';
+      recheck.addEventListener('click', () => lifecycleAct('lifecycle.recheck', {set_id: set.set_id}, (r) => `Recheck of ${set.set_id}: ${r.status}.`));
+      li.append(recheck);
+    }
+    if (set.state !== 'forgotten') {
+      const forget = item('button', 'Forget');
+      forget.type = 'button';
+      forget.addEventListener('click', () => {
+        if (!window.confirm(`Forget working set ${set.set_id}? Derived state is removed.`)) return;
+        lifecycleAct('lifecycle.forget', {set_id: set.set_id, request_id: crypto.randomUUID()}, (r) => `Forget of ${set.set_id}: ${r.status}.`);
+      });
+      li.append(forget);
+    }
+    list.append(li);
+  }
+  if (data.truncated) list.append(item('li', 'List truncated at 256 sets.'));
+}
+function renderMaintenance(m) {
+  const dl = byId('lifecycle-maintenance');
+  dl.replaceChildren();
+  const rows = [['Policy', !m.configured ? 'None. No maintenance can run.' : m.active ? `Active, authorized by ${m.authorized_by}; up to ${m.max_items} item(s) every ${m.interval_s}s.` : 'Configured but expired or inactive. Nothing runs.']];
+  if (m.configured) {
+    rows.push(['Allowed', Object.entries(m.switches).filter(([, on]) => on).map(([name]) => name).join(', ') || 'nothing']);
+    if (m.personal_owner) rows.push(['Personal owner', m.personal_owner]);
+    if (m.expires_at) rows.push(['Expires', when(m.expires_at)]);
+  }
+  rows.push(['Candidate adjudicator', m.adjudicator_configured ? `Configured; ${m.queued_candidates} queued.` : 'Not configured.']);
+  rows.push(['Adjudication resume', m.adjudicate.resume_pending ? 'Pending' : 'None', 'Materialization resume', m.materialize.resume_pending ? 'Pending' : 'None']);
+  for (const [name, value, name2, value2] of rows) {
+    dl.append(item('dt', name), item('dd', value));
+    if (name2) dl.append(item('dt', name2), item('dd', value2));
+  }
+  byId('access-maintenance').textContent = m.configured && m.active ? 'Operator policy is active. A pass runs only when you confirm it.' : 'No active operator policy; no maintenance runs.';
+  byId('lifecycle-tick').disabled = !(m.configured && m.active) || !byId('lifecycle-tick-confirm').checked;
+}
+function renderHistory(h) {
+  const list = byId('lifecycle-history');
+  list.replaceChildren();
+  const state = byId('lifecycle-history-state');
+  if (h.state !== 'ok') {
+    state.textContent = h.state === 'not_configured' ? 'No candidate adjudicator is configured; no decision history is recorded here.' : 'History unavailable for this scope.';
+    byId('access-audit').textContent = state.textContent;
+    return;
+  }
+  state.textContent = h.entries.length ? `${h.entries.length} recorded decision(s)${h.truncated ? '; older candidates were not scanned' : ''}.` : 'No decisions have been recorded.';
+  byId('access-audit').textContent = state.textContent;
+  for (const entry of h.entries) {
+    const outcome = entry.outcome ? `${entry.outcome.decision}${entry.outcome.duplicate_of ? ' of ' + entry.outcome.duplicate_of : ''}` : 'intent recorded, outcome pending';
+    list.append(item('li', `${entry.candidate_id} · ${entry.action} · ${outcome} · authorized by ${entry.authorized_by} · policy ${entry.policy_version}`));
+  }
+}
+function loadLifecycle() {
+  if (!lifecycleOn) return;
+  void run('lifecycle.status', {}, (data) => {
+    if (data.status !== 'ok' || !Array.isArray(data.sets) || !data.maintenance) return false;
+    renderSets(data);
+    renderMaintenance(data.maintenance);
+    void run('lifecycle.history', {}, (reply) => {
+      if (reply.status !== 'ok' || !reply.history) return false;
+      renderHistory(reply.history);
+      return true;
+    });
+    return true;
+  });
+}
+function lifecycleAct(action, args, describe) {
+  if (!lifecycleOn || mutation) return;
+  void run(action, {...args, confirm: true}, (data) => {
+    const done = ['bound', 'ok', 'forgotten', 'invalidated', 'unavailable', 'scope_mismatch', 'not_found', 'disabled'].includes(data.status);
+    if (!done) return false;
+    notice.textContent = describe(data);
+    setTimeout(loadLifecycle, 0);
+    return true;
+  });
 }
 let closed = false;
 function closeWorkspace() {
@@ -66,6 +180,7 @@ function closeWorkspace() {
   if (request) request.abort();
   resetSelection();
   canBind = false;
+  clearLifecycle();
   byId('query').value = '';
   byId('operator').hidden = true;
   byId('preview-button').disabled = true;
@@ -92,7 +207,8 @@ byId('logout').addEventListener('click', async () => {
 async function run(action, args, onOk) {
   if (closed) return;
   if (mutation) return;
-  const writes = ['bind', 'feedback', 'transition', 'model.rebuild'].includes(action);
+  const writes = ['bind', 'feedback', 'transition', 'model.rebuild', ...LIFECYCLE_WRITES].includes(action);
+  const managing = action.startsWith('lifecycle.');
   mutation = writes;
   const seq = ++generation;
   if (request) request.abort();
@@ -113,6 +229,12 @@ async function run(action, args, onOk) {
     }
     const data = await response.json();
     if (seq !== generation) return;
+    if (managing && data.status === 'selection_unavailable') {
+      // Fail closed: management data is withheld, not replaced by a guess.
+      clearLifecycle();
+      notice.textContent = 'Management request refused or unavailable. Nothing was changed or shown; sign in again if this persists.';
+      return;
+    }
     if (data.status === 'selection_changed' || data.status === 'selection_unavailable' ||
         data.state === 'disabled' || data.reason === 'source_unavailable') resetSelection();
     if (!onOk(data)) {
@@ -132,6 +254,9 @@ void run('status', {}, (data) => {
   byId('access-write').textContent = canBind ? 'Local management available. Saving requires confirmation.' : 'Unavailable in this session. Local management access is required.';
   byId('bind').hidden = !canBind;
   byId('operator').hidden = !canBind;
+  lifecycleOn = canBind && data.lifecycle === true;
+  byId('lifecycle').hidden = !lifecycleOn;
+  if (lifecycleOn) setTimeout(loadLifecycle, 0);
   byId('preview-button').disabled = data.state !== 'available' && data.can_preview !== true;
   byId('state').textContent = data.state === 'available'
     ? `Available. Contextual tokens: ${messages.get(data.contextual_token?.reason) || 'Needs configuration.'}`
@@ -173,8 +298,35 @@ byId('review-sources').addEventListener('click', () => {
     if (data.status !== 'ok') return false;
     show(data.result);
     byId('bind').disabled = !canBind || didBind;
+    byId('lifecycle-bind').hidden = !lifecycleOn;
+    syncLifecycleBind();
     return true;
   });
+});
+function syncLifecycleBind() {
+  byId('lifecycle-bind-button').disabled = !(handle && lifecycleOn && NAME.test(byId('lifecycle-name').value) &&
+    byId('lifecycle-bind-confirm').checked);
+}
+byId('lifecycle-name').addEventListener('input', syncLifecycleBind);
+byId('lifecycle-bind-confirm').addEventListener('change', syncLifecycleBind);
+byId('lifecycle-bind-button').addEventListener('click', () => {
+  const setId = byId('lifecycle-name').value;
+  if (!handle || !lifecycleOn || !NAME.test(setId) || !byId('lifecycle-bind-confirm').checked) return;
+  byId('lifecycle-bind-button').disabled = true;
+  byId('lifecycle-bind-confirm').checked = false;
+  lifecycleAct('lifecycle.bind', {handle, set_id: setId, request_id: crypto.randomUUID()}, (data) =>
+    data.status === 'bound' ? `Working set ${setId} pinned to the exact reviewed revisions.` : 'Working set was not pinned. Review a new preview and try again.');
+});
+byId('lifecycle-refresh').addEventListener('click', loadLifecycle);
+byId('lifecycle-tick-confirm').addEventListener('change', () => {
+  byId('lifecycle-tick').disabled = !byId('lifecycle-tick-confirm').checked || byId('access-maintenance').textContent.startsWith('No active');
+});
+byId('lifecycle-tick').addEventListener('click', () => {
+  if (!lifecycleOn || !byId('lifecycle-tick-confirm').checked) return;
+  byId('lifecycle-tick-confirm').checked = false;
+  byId('lifecycle-tick').disabled = true;
+  lifecycleAct('lifecycle.tick', {}, (data) => data.status === 'disabled' ? 'No active operator policy; nothing ran.' :
+    `Maintenance pass finished: ${(data.recheck || []).length} recheck(s), ${(data.adjudicate || []).length} adjudication(s).`);
 });
 byId('bind').addEventListener('click', () => {
   if (!handle || !canBind || didBind) return;

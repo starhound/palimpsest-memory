@@ -33,7 +33,24 @@ function nextStep(state,d){
 export default {id:'palimpsest',name:'Palimpsest',register(ctx){
   function Library(){
     const [text,setText]=useState(''),[data,update]=useState({busy:true}),[cognition,setCognition]=useState(null),[inspected,setInspected]=useState({}),seq=useRef(0);
+    const [previewQuery,setPreviewQuery]=useState(''),[preview,setPreview]=useState({state:'idle',refs:[]}),previewRequest=useRef(0);
+    async function runPreview(event) {
+      event.preventDefault();
+      const term = previewQuery.trim(), id = ++previewRequest.current;
+      setPreview({state:'loading', refs:[]});
+      if (!term || term.length > 512) { setPreview({state:'error', refs:[]}); return; }
+      try {
+        const result = await ctx.rest('/cognition/preview', {method:'POST', body:{query:term}});
+        if (id !== previewRequest.current) return;
+        if (!Array.isArray(result?.refs) || result.refs.length > 8 || !result.refs.every(x =>
+          typeof x?.id === 'string' && /^[a-f0-9]{32,64}$/.test(x.id) &&
+          typeof x.revision === 'string' && /^[a-f0-9]{64}$/.test(x.revision))) throw new Error('Invalid references');
+        const refs = result.refs.map(({id, revision}) => ({id, revision}));
+        setPreview({state:'ok', refs});
+      } catch (_) { if (id === previewRequest.current) setPreview({state:'error', refs:[]}); }
+    }
     async function load(query='',offset=0){
+      ++previewRequest.current; setPreview({state:'idle',refs:[]});
       const n=++seq.current; update({busy:true}); setInspected({});
       try{
         const result=await (query?ctx.rest('/search',{method:'POST',body:{query}}):ctx.rest('/library?offset='+offset));
@@ -45,7 +62,7 @@ export default {id:'palimpsest',name:'Palimpsest',register(ctx){
       try{const record=await ctx.rest('/inspect?id='+encodeURIComponent(id));setInspected(p=>({...p,[id]:{state:'ok',record}}));}
       catch(e){setInspected(p=>({...p,[id]:{state:'error'}}));}
     }
-    useEffect(()=>{let live=true;load();ctx.rest('/cognition/status').then(result=>{if(live)setCognition(result?.state==='disabled'?'Disabled':result?.state==='needs_configuration'?'Needs configuration':'Unavailable');}).catch(()=>{if(live)setCognition('Unavailable');});return()=>{live=false;++seq.current;};},[]);
+    useEffect(()=>{let live=true;load();ctx.rest('/cognition/status').then(result=>{if(live)setCognition(result?.state==='available'?'Available':result?.state==='disabled'?'Disabled':result?.state==='needs_configuration'?'Needs configuration':'Unavailable');}).catch(()=>{if(live)setCognition('Unavailable');});return()=>{live=false;++seq.current;++previewRequest.current;};},[]);
     const button=(name,props={})=>h('button',{className:'rounded-md border px-3 py-1',type:'button',...props},name);
     const state=availability(data), step=nextStep(state,data);
     const run=a=>({retry:()=>load(data.query||'',data.offset||0),browse:()=>{setText('');load();},next:()=>load('',data.next),inspect:()=>data.rows?.[0]&&inspect(data.rows[0].id)})[a]();
@@ -58,6 +75,14 @@ export default {id:'palimpsest',name:'Palimpsest',register(ctx){
     return h('section',{className:'flex min-h-0 flex-1 flex-col gap-4 overflow-auto p-5'},
       h('div',null,h('h1',{className:'text-2xl font-semibold'},'Palimpsest'),h('p',null,'Memory library · read-only')),
       h('p',{'aria-live':'polite'},`Cognition in Hermes: ${cognition || 'Checking…'}`),
+      cognition==='Disabled'?null:h('section', {className:'rounded-lg border p-3 space-y-2', 'aria-label':'Cognition preview'},
+        h('h2', null, 'Cognition preview'),
+        h('p', {className:'pm-muted'}, 'Preview shows memory references only. It does not enable cognition in Hermes chat.'),
+        h('form', {className:'flex flex-wrap gap-2', onSubmit:runPreview},
+          h('input', {className:'min-w-0 flex-1 rounded-md border bg-transparent px-3 py-1', 'aria-label':'Cognition preview query', placeholder:'Enter a query to preview exact references', value:previewQuery, maxLength:512, onChange:e => {setPreviewQuery(e.target.value); ++previewRequest.current; setPreview({state:'idle', refs:[]});}}),
+          h('button', {className:'rounded-md border px-3 py-1', type:'submit', disabled:preview.state === 'loading'}, preview.state === 'loading' ? 'Previewing…' : 'Preview')),
+        preview.state === 'error' ? h('p', {role:'status'}, 'Preview unavailable. No references were retained; session or scope access may have changed.') : null,
+        preview.state === 'ok' ? h('ul', {'aria-live':'polite'}, preview.refs.length ? preview.refs.map(ref => h('li', {key:`${ref.id}:${ref.revision}`, style:{overflowWrap:'anywhere'}}, `${ref.id} · revision ${ref.revision}`)) : h('li', null, 'No exact references returned.')) : null),
       h('form',{className:'flex flex-wrap gap-2',onSubmit:e=>{e.preventDefault();load(text.trim());}},
         h('input',{'aria-label':'Search memories',className:'min-w-48 rounded-md border bg-transparent px-3 py-1',placeholder:'Search memories…',value:text,maxLength:512,onChange:e=>setText(e.target.value)}),button('Search',{type:'submit'}),button('Browse all',{onClick:()=>{setText('');load();}})),
       h('p',{'aria-live':'polite','data-state':state.kind},state.text),

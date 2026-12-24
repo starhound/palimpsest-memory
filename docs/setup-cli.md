@@ -70,6 +70,15 @@ palimpsest-setup connect --endpoint http://127.0.0.1:15301/mcp \
 * `--client hermes` or `--client openclaw` additionally wires that host through
   the existing installer. Coding clients keep the supported stdio local mode;
   this tool does not invent an authority transport for them.
+* `--client hermes` installs the Hermes dashboard panel and desktop plugin from the
+  wheel alongside the provider and CLI (`plugins/palimpsest/dashboard/…` and
+  `desktop/plugin.js`), recorded in the same ownership receipt. Pass
+  `--no-hermes-ui` (`palimpsest install hermes --no-ui`) to install the provider
+  and CLI only. A component whose paths already hold files Palimpsest does not own
+  is left untouched and reported as `preserved`; links are never followed, and an
+  edited or missing owned file blocks replacement exactly like the rest of the
+  plugin. Opting out on a later upgrade removes only the files the previous
+  receipt listed (the prior version is kept as `.palimpsest-plugin-backup-<version>`).
 
 ## `create-opensearch`: a new self-hosted authority
 
@@ -262,7 +271,63 @@ the `--db`, `--namespace` and `--workspace` arguments exactly as they were.
 Uninstall works for both the legacy and the updated receipt because the receipt
 records whichever entry is currently managed.
 
+## Portable cognition CLI (`pal-cog`)
+
+The wheel installs `pal-cog` as a standalone, read-only profile diagnostic. It
+requires an explicit `--hermes-home` (or an already selected `HERMES_HOME`),
+reports that profile only, and never downloads model weights. `encoder_ready`
+requires a profile configuration, a ready runtime and locally verified model files.
+`authority_bound` checks local binding metadata and credential-file permissions, not
+credential validity; it does not contact the authority. Neither flag proves chat access. No operator approval or candidate
+mutation command is registered as a Hermes/model tool. The example under
+`examples/hermes-pal-cog` remains a reference, not the supported installation.
+
+```sh
+pal-cog doctor --hermes-home /home/me/.hermes/profiles/work
+```
+
+### Inside Hermes
+
+With the managed provider selected, `hermes palimpsest cognition status` checks
+exact-revision support on the selected profile. Run `hermes palimpsest cognition --help`
+for the operations. Take JSON input from stdin, not shell arguments. For example:
+
+```sh
+printf '%s\n' '{"query":"deployment checklist"}' | hermes palimpsest cognition select
+```
+
+Inspect the selection before binding. Send an object with `ids` (the selected IDs)
+and `selection` (the complete selection response) to `bind --confirm --set work`.
+Read it with `refs --set work` and `{}` as input. Sets are private to this profile;
+binding does not enroll them in any remote maintenance schedule.
+
+Private chat and Library previews have **separate** operator grants. From a trusted
+local terminal, verify the account against the configured identity provider, then
+supply the exact identity object on stdin to `hermes palimpsest cognition grant-preview
+--confirm` (`provider`, `user_id`, `org_id`) or `grant-chat --confirm` (`provider`,
+`user_id`, `issuer`). Include the empty string for an absent organization or issuer.
+Never use values suggested by a model. The server must independently verify the
+session and scope; grants alone cannot enable unsupported hosts or shared turns.
+Existing grants cannot be overwritten. `revoke-preview --confirm` or `revoke-chat
+--confirm` retires one grant to a private file even when the authority is offline.
+Set `PALIMPSEST_COGNITION=0` in the host environment to turn off access without
+deleting sets, changing ordinary recall or approving any candidate.
+
+## Full and minimal installer profiles
+
+The shell installer defaults to `full`; `--minimal` or
+`PALIMPSEST_INSTALL_PROFILE=minimal` explicitly selects the minimal extra set.
+The selected profile is recorded in the managed venv. The installer refuses to
+reuse an existing destination; use the package's supported update workflow for
+an already managed runtime. Neither profile bundles encoder weights. A model/weight download is a separate operator action;
+install and diagnostics do not fetch one.
+
 ## Verification used for this change
+
+* `tests/test_pal_cog.py` exercises profile validation, profile-scoped
+  diagnostics, and the real command entry point with no model download.
+* Hermes host probes bind the runtime's reported `HERMES_HOME` to the selected
+  profile before setup can read authority credential files.
 
 * `tests/test_setup_cli.py` — disposable launch runtimes (two different paths),
   a throwaway authority HTTP fixture, a legacy-argv migration matrix, direct

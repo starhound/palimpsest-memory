@@ -26,14 +26,28 @@
 <dt>Routing and prefetch</dt><dd>Run a lookup on demand. This page does not enable background recall.</dd>
 <dt>Contextual token search</dt><dd id="access-model">Checking local model availability.</dd>
 <dt>Save, feedback and transitions</dt><dd id="access-write">Checking management access.</dd>
-<dt>Decision and consolidation audit</dt><dd>Not exposed by the cognition bridge. No audit history is inferred from timelines or outcomes.</dd>
-<dt>Maintenance</dt><dd>Not exposed here. Model planning and explicit rebuild are scoped to the selected working set; they are not general maintenance.</dd>
+<dt>Decision and consolidation audit</dt><dd id="access-audit">Not exposed to this session. No audit history is inferred from timelines or outcomes.</dd>
+<dt>Maintenance</dt><dd id="access-maintenance">Not exposed to this session. Model planning and explicit rebuild are scoped to the selected working set; they are not general maintenance.</dd>
 <dt>Scope</dt><dd>Scope is fixed by the authenticated host and exact selected revisions. This page cannot broaden namespace, workspace, or authority scope.</dd>
 <dt>Automatic capture and chat context</dt><dd>Previewing does not capture conversations or send selections to Hermes. Chat access requires separate host support.</dd></dl></details>
+<section id="lifecycle" hidden aria-labelledby="lifecycle-heading">
+<h2 id="lifecycle-heading">Working-set lifecycle (local management)</h2>
+<p>Stored state only. Nothing here binds automatically; every action below needs your explicit confirmation and is rechecked against your management session and scope.</p>
+<button id="lifecycle-refresh" type="button">Refresh stored state</button>
+<h3>Working sets</h3><ul id="lifecycle-sets"></ul>
+<h3>Maintenance status</h3><dl id="lifecycle-maintenance"></dl>
+<label><input id="lifecycle-tick-confirm" type="checkbox" style="width:auto"> I confirm one maintenance pass under the operator policy</label>
+<button id="lifecycle-tick" type="button" disabled>Run one maintenance pass</button>
+<h3>Recorded decisions and consolidations</h3><p id="lifecycle-history-state"></p><ul id="lifecycle-history"></ul>
+</section>
 <section id="review" hidden aria-labelledby="selection-heading">
 <h2 id="selection-heading">Selected source revisions</h2><ol id="refs"></ol>
 <button id="review-sources" type="button">Review source text</button>
 <button id="bind" type="button" hidden disabled>Save this exact working set</button>
+<fieldset id="lifecycle-bind" hidden><legend>Pin as a named lifecycle working set</legend>
+<label for="lifecycle-name">Working-set name</label><input id="lifecycle-name" maxlength="128" pattern="[A-Za-z0-9][A-Za-z0-9._:\-]{0,127}" autocomplete="off">
+<label><input id="lifecycle-bind-confirm" type="checkbox" style="width:auto"> I reviewed the source text and confirm pinning exactly these revisions</label>
+<button id="lifecycle-bind-button" type="button" disabled>Pin working set</button></fieldset>
 <form id="operation"><fieldset><legend>Inspect the working set</legend>
 <label for="view-kind">Operation</label>
 <select id="view-kind">
