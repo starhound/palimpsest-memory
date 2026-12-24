@@ -36,19 +36,22 @@ class PrivatePreview(unittest.TestCase):
         self.enterContext(patch.object(api, '_active_home', return_value=root))
         owner = Session('owner', '', '', 'tenant', 'fixture', 9999999999, 'test-only', '')
         current = [owner]
-        provider = self.enterContext(patch.object(registry, 'get_provider')).return_value
-        provider.verify_session.side_effect = lambda **kw: current[0]
+        from hermes_cli.dashboard_auth.middleware import gated_auth_middleware
+        from unittest.mock import Mock
+        provider = Mock()
+        provider.name = 'fixture'
+        provider.supports_session = True
+        provider.verify_session.side_effect = lambda *, access_token: current[0] if access_token == 'test-only' else None
+        self.enterContext(patch.dict(registry._providers, {'fixture': provider}, clear=True))
         app = FastAPI()
-        app.include_router(api.router)
-
-        @app.middleware('http')
-        async def local_login(request, call_next):
-            request.state.session = owner
-            return await call_next(request)
-
+        app.state.auth_required = True
+        app.middleware('http')(gated_auth_middleware)
+        app.include_router(api.router, prefix='/api/plugins/palimpsest')
         client = self.enterContext(TestClient(app))
+        self.assertEqual(client.post('/api/plugins/palimpsest/cognition/preview', json={'query': 'paper'}).status_code, 401)
+        client.cookies.set('hermes_session_at', 'test-only')
         def preview(**extra):
-            return client.post('/cognition/preview', json={'query': 'paper', **extra})
+            return client.post('/api/plugins/palimpsest/cognition/preview', json={'query': 'paper', **extra})
 
         store = OpenSearchAuthority(OpenSearchFixture(), Embeddings(), 'demo', 'desk')
         store.initialize()
