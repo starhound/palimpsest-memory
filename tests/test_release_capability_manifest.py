@@ -22,7 +22,7 @@ def evidence(**overrides):
         "source": {"commit": SOURCE, "image_digest": IMAGE},
         "code": {
             "sqlite": {"paths": ["palimpsest/store.py"]},
-            "opensearch": {"paths": ["palimpsest/native_search_backends.py"]},
+            "opensearch": {"paths": ["palimpsest/domains/vectors/native_search_backends.py"]},
         },
         "build_defaults": {"providers": {"sqlite": True, "opensearch": False}},
         "production_config": {"providers": {"sqlite": True, "opensearch": True}},

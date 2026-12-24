@@ -11,6 +11,25 @@
 
 **Why did we choose SQLite?** Ask your agent next week, follow the answer back to the original decision, and correct the record when your team changes course.
 
+## Code layout
+
+The package is organized by domain. The main packages are:
+
+- `domains/opensearch/` — authority, document sync, retrieval, revisions and recovery.
+- `domains/retrieval/`, `domains/vectors/` — query preparation, freshness, temporal reads and vector backends.
+- `domains/knowledge/`, `domains/repositories/` — source ingestion, connectors, code and repository intelligence.
+- `domains/bsc/`, `domains/cognition/` — association/sequence models and opt-in cognition features.
+- `domains/review/`, `domains/lifecycle/` — capture/review flows, corrections, retention and recovery.
+- `domains/storage/`, `domains/operations/` — identity/schema/migrations and clients, setup, service/operator tooling.
+- `domains/evaluation/` — evaluation harnesses and benchmarks.
+
+Existing public imports such as `palimpsest.opensearch_authority` and
+`palimpsest.vector_invalidation` remain available as aliases to canonical modules;
+they do not maintain duplicate implementations. Host setup imports such as
+`palimpsest.hermes_setup` and `palimpsest.openclaw_setup` remain aliases to the
+unchanged integration payloads. New code should import from the relevant
+`palimpsest.domains.<domain>` package.
+
 ## Top features
 
 | Capability | What you can do | Where to start |

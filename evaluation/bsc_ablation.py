@@ -247,8 +247,8 @@ def run():
         "evaluation/bsc_ablation.py",
         "scripts/benchmark_bsc_ablation.py",
         "palimpsest/store.py",
-        "palimpsest/native_hms.py",
-        "palimpsest/holographic.py",
+        "palimpsest/domains/bsc/native_hms.py",
+        "palimpsest/domains/bsc/holographic.py",
     )
     report = {
         "version": "direct-store-bsc-ablation-v1",

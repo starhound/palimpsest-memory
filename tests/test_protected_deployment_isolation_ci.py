@@ -46,7 +46,7 @@ class ProtectedDeploymentIsolationCIContract(unittest.TestCase):
                 "database-file-write", "authority-parent-directory-write"):
             self.assertIn(marker, script)
         helper = (ROOT / "scripts/protected_deployment_isolation_helper.py").read_text()
-        self.assertIn("protected_review_grants", (ROOT / "palimpsest/security.py").read_text())
+        self.assertIn("protected_review_grants", (ROOT / "palimpsest/domains/storage/security.py").read_text())
         self.assertIn("probe-agent", helper)
         gate = (ROOT / "tests/test_separate_identity_deployment.py").read_text()
         self.assertNotIn("skipTest", gate)

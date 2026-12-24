@@ -25,7 +25,7 @@ from contracts import operations
 from contracts.operations import REGISTRY, RETIRED_OPERATIONS, RetiredOperation, UnknownOperation, describe, resolve, validate
 from palimpsest import retired
 from palimpsest.retired import RETIREMENTS, RetiredIntegration, check_environment
-from palimpsest.service import Service
+from palimpsest.domains.operations.service import Service
 from palimpsest.store import Store
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -102,7 +102,7 @@ class RetirementInventoryTests(unittest.TestCase):
     def test_engine_source_has_no_upstream_imports_or_subprocess_hot_path(self):
         banned = re.compile(r'^\s*(?:from|import)\s+(?:langfuse|mem0|graphiti_core|neo4j|openai|qdrant_client)\b', re.M)
         spawns = re.compile(r'^\s*(?:from\s+subprocess\s+import|import\s+subprocess)\b|subprocess\.(?:run|Popen|check_output|call)\(', re.M)
-        for path in sorted((ROOT / 'palimpsest').glob('*.py')) + sorted((ROOT / 'adapters').glob('*.py')) + sorted((ROOT / 'contracts').glob('*.py')):
+        for path in sorted((ROOT / 'palimpsest').rglob('*.py')) + sorted((ROOT / 'adapters').glob('*.py')) + sorted((ROOT / 'contracts').glob('*.py')):
             text = path.read_text()
             with self.subTest(file=path.name):
                 self.assertIsNone(banned.search(text), f'{path.name} imports a retired SDK')
@@ -111,11 +111,11 @@ class RetirementInventoryTests(unittest.TestCase):
                 self.assertNotIn("'node'", text)
         # Process spawning is only legitimate for local git metadata (code_index.py,
         # coding.py) and installer/CLI helpers, never in retrieval, capture, handoff or tracing.
-        for name in ('store.py', 'research.py', 'retrieval.py', 'service.py', 'coding_search.py', 'candidate_capture.py',
-                     'session_handoff.py', 'tracing.py', 'contract_benchmark.py', 'retired.py'):
+        for name in ('store.py', 'domains/knowledge/research.py', 'retrieval.py', 'domains/operations/service.py', 'domains/repositories/coding_search.py', 'domains/review/candidate_capture.py',
+                     'domains/knowledge/session_handoff.py', 'domains/operations/tracing.py', 'domains/evaluation/contract_benchmark.py', 'domains/lifecycle/retired.py'):
             with self.subTest(file=name):
                 self.assertIsNone(spawns.search((ROOT / 'palimpsest' / name).read_text()), f'{name} spawns a process')
-        for name in ('code_index.py', 'coding.py'):
+        for name in ('domains/repositories/code_index.py', 'domains/repositories/coding.py'):
             text = (ROOT / 'palimpsest' / name).read_text()
             with self.subTest(file=name):
                 for match in re.finditer(r'subprocess\.(?:run|Popen|check_output|call)\(\[([^\]]*)', text):
@@ -241,7 +241,7 @@ class RetiredOperationContractTests(unittest.TestCase):
         self.assertEqual(health['version'], package_version)
         # The health version is runtime-derived; a literal cannot drift from the
         # declared package version again.
-        source = (ROOT / 'palimpsest/service.py').read_text()
+        source = (ROOT / 'palimpsest/domains/operations/service.py').read_text()
         self.assertIsNone(re.search(r'version="\d+\.\d+\.\d+"', source),
                           'engine health version must be derived, not hardcoded')
         self.assertIn('version=_engine_version(),', source)

@@ -130,7 +130,7 @@ def run():
         "source_sha256": {
             p: hashlib.sha256((root / p).read_bytes()).hexdigest()
             for p in (
-                "palimpsest/holographic.py",
+                "palimpsest/domains/bsc/holographic.py",
                 "evaluation/bsc_interference.py",
                 "scripts/benchmark_bsc_interference.py",
             )

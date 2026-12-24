@@ -210,7 +210,8 @@ class BrowserRuntimeWorkflowTests(unittest.TestCase):
         for command in ("npm test", "node test-settings.cjs"):
             step = next(step for step in browser["steps"] if step.get("run") == command)
             self.assertNotIn("continue-on-error", step)
-            self.assertNotIn("if", step)
+            # Setup and both gates must share the same docs-only decision.
+            self.assertEqual(step["if"], "steps.browser_scope.outputs.run_browser != 'false'")
 
     def test_browser_runtime_preparation_uses_runner_scratch_not_small_shm(self):
         workflow = (ROOT / ".github/workflows/local-ui.yml").read_text(encoding="utf-8")

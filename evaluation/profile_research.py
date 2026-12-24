@@ -117,7 +117,7 @@ def main():
                       'cache': 'application-cold; OS cache uncontrolled',
                       'note': 'cProfile/tracing overhead included; sequential, not load percentiles',
                       'source_sha256': {p: hashlib.sha256(Path(p).read_bytes()).hexdigest()
-                                        for p in ('palimpsest/research.py', 'palimpsest/store.py', 'evaluation/load.py')},
+                                        for p in ('palimpsest/domains/knowledge/research.py', 'palimpsest/store.py', 'evaluation/load.py')},
                       'profiles': [profile_size(size, args.repeats, args.rerank_only) for size in args.sizes]}, indent=2, sort_keys=True))
 
 
@@ -128,7 +128,7 @@ def compare_same_fixture(sizes, revision):
     across source revisions. Candidate admission is the unchanged real Store.
     """
     from palimpsest.research import ResearchLayer
-    source = subprocess.check_output(['git', 'show', revision + ':palimpsest/research.py'], text=True)
+    source = subprocess.check_output(['git', 'show', revision + ':palimpsest/domains/knowledge/research.py'], text=True)
     baseline_module = types.ModuleType('palimpsest._profile_baseline')
     baseline_module.__package__ = 'palimpsest'
     exec(compile(source, 'baseline_research.py', 'exec'), baseline_module.__dict__)
@@ -184,7 +184,7 @@ def compare_same_fixture(sizes, revision):
                                                          'wall_ms': elapsed, 'hits': len(rows),
                                                          'corpus_sha256': corpus.hexdigest()})
     return {'kind': 'same-db-offline-rerank-comparison', 'baseline_revision': revision,
-            'current_research_sha256': hashlib.sha256(Path('palimpsest/research.py').read_bytes()).hexdigest(),
+            'current_research_sha256': hashlib.sha256(Path('palimpsest/domains/knowledge/research.py').read_bytes()).hexdigest(),
             'instrumentation': 'none; retrieval admission/setup excluded; not full-load latency',
             'cache': 'warm includes first miss; application caches only, OS uncontrolled',
             'observations': observations}

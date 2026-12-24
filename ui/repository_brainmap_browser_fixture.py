@@ -59,7 +59,13 @@ def _source_body(path: str) -> bytes:
     it uses the current snapshot so the browser coverage remains available when
     the optional private ancestry is absent.
     """
-    return (ROOT / path).read_bytes()
+    # The frozen study uses stable document IDs. Only the public fixture's
+    # source locations changed; never rewrite the historical study or labels.
+    physical_path = {
+        "palimpsest/client.py": "palimpsest/domains/operations/client.py",
+        "palimpsest/improvements.py": "palimpsest/domains/knowledge/improvements.py",
+    }.get(path, path)
+    return (ROOT / physical_path).read_bytes()
 
 
 def _seed_service(database: Path, token: str):

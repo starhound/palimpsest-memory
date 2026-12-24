@@ -20,6 +20,8 @@ from pathlib import Path
 # coordinator and fresh worker interpreters must discover this exact source.
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from scripts.affected_tests import select_affected_tests
+
 
 def leaves(suite):
     for item in suite:
@@ -43,6 +45,11 @@ def worker(start, manifest, index):
     cases = discover(start)
     if [case.id() for case in cases] != plan["all_ids"]:
         raise RuntimeError("incomplete or changed worker discovery inventory")
+    selected_ids = plan["selected_ids"]
+    selected_set = set(selected_ids)
+    cases = [case for case in cases if case.id() in selected_set]
+    if [case.id() for case in cases] != selected_ids:
+        raise RuntimeError("incomplete or changed selected worker inventory")
     receipt = {
         "ids": [],
         "modules": [],
@@ -87,11 +94,22 @@ def worker(start, manifest, index):
     return 0 if receipt["passed"] else 1
 
 
-def coordinate(start, workers, deadline, report):
+def coordinate(start, workers, deadline, report, base_sha=None, head_sha=None):
     expires = time.monotonic() + deadline
-    cases = discover(start)
-    if not cases:
+    all_cases = discover(start)
+    if not all_cases:
         raise RuntimeError("empty discovery cannot certify success")
+    decision = None
+    cases = all_cases
+    if base_sha is not None:
+        decision = select_affected_tests(base_sha, head_sha, cwd=start.parent)
+        if decision["mode"] == "subset":
+            # discover(start_dir=tests) imports test_x, not tests.test_x.
+            selected = {name.removeprefix("tests.") for name in decision["tests"]}
+            if selected and selected <= {case.__class__.__module__ for case in all_cases}:
+                cases = [case for case in all_cases if case.__class__.__module__ in selected]
+            else:
+                decision = {"mode": "full", "reason": "unmatched test module"}
     modules = {}
     for case in cases:
         modules.setdefault(case.__class__.__module__, []).append(case.id())
@@ -108,7 +126,9 @@ def coordinate(start, workers, deadline, report):
                 {
                     "modules": ordered,
                     "ids": ids,
-                    "all_ids": [case.id() for case in cases],
+                    "all_ids": [case.id() for case in all_cases],
+                    "selected_ids": [case.id() for case in cases],
+                    "selection": decision or {"mode": "full", "reason": "default exhaustive"},
                 }
             )
         )
@@ -175,7 +195,9 @@ def coordinate(start, workers, deadline, report):
                 "schema": "palimpsest-complete-discovery-v1",
                 "complete": True,
                 "passed": all(row["passed"] for row in receipts),
-                "discovered": len(cases),
+                "discovered": len(all_cases),
+                "selected": len(cases),
+                "selection": decision or {"mode": "full", "reason": "default exhaustive"},
                 "workers": count,
                 "executed_ids": [
                     identifier for row in receipts for identifier in row["ids"]
@@ -226,7 +248,11 @@ def main(argv=None):
     parser.add_argument("--report", type=Path, default=Path("discovery-result.json"))
     parser.add_argument("--manifest", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--worker-index", type=int, help=argparse.SUPPRESS)
+    parser.add_argument("--base-sha")
+    parser.add_argument("--head-sha")
     args = parser.parse_args(argv)
+    if (args.base_sha is None) != (args.head_sha is None):
+        parser.error("--base-sha and --head-sha must be supplied together")
     if not math.isfinite(args.deadline) or args.deadline <= 0 or args.deadline > 870:
         parser.error("deadline must be finite and within (0,870]")
     if args.manifest is not None:
@@ -235,7 +261,8 @@ def main(argv=None):
         parser.error("report already exists; preserve previous evidence")
     try:
         return coordinate(
-            args.start.resolve(), args.workers, args.deadline, args.report
+            args.start.resolve(), args.workers, args.deadline, args.report,
+            args.base_sha, args.head_sha,
         )
     except Exception as exc:
         print(str(exc), file=sys.stderr)

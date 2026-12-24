@@ -626,8 +626,8 @@ def run_suite(fixture_path: Path = FIXTURE_PATH) -> dict:
             if (ROOT / name).is_file()
             else None
             for name in (
-                "palimpsest/code_index.py",
-                "palimpsest/parsers.py",
+                "palimpsest/domains/repositories/code_index.py",
+                "palimpsest/domains/operations/parsers.py",
                 "palimpsest/parser_worker.py",
             )
         },

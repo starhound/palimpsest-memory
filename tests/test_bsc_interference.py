@@ -138,7 +138,7 @@ class BSCInterferenceTests(unittest.TestCase):
         self.assertEqual(
             set(provenance["source_sha256"]),
             {
-                "palimpsest/holographic.py",
+                "palimpsest/domains/bsc/holographic.py",
                 "evaluation/bsc_interference.py",
                 "scripts/benchmark_bsc_interference.py",
             },

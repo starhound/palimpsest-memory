@@ -10,7 +10,7 @@
       "resolution": "The authority replaces a concrete document only when the caller's inspected revision still matches. SQLite correct() reads the current row inside its write transaction, so it needs no caller revision. The typed client requires expected_revision and the server returns a WriteConflict refusal on mismatch; it never retries or falls back.",
       "client_method": "AuthorityClient.correct",
       "evidence": [
-        "palimpsest/opensearch_authority.py:OpenSearchAuthority.correct",
+        "palimpsest/domains/opensearch/authority.py:OpenSearchAuthority.correct",
         "adapters/opensearch_authority_mcp.py:memory_correct",
         "palimpsest/authority_client.py:AuthorityClient.correct"
       ]
@@ -23,7 +23,7 @@
       "resolution": "The authority tombstone is bound to the inspected revision so a concurrent correction cannot be forgotten under an older handle; the server requires expected_revision. An optional request_id is committed atomically with the payload-free tombstone as a content-free operation receipt bound to the authenticated actor, operation, scope, target and revision. Only an authorized identical replay confirms the committed operation once; mismatches, newer revisions and unrelated tombstones refuse without another mutation. The typed client exposes the revision-guarded form and omits request_id when absent for older-authority compatibility.",
       "client_method": "AuthorityClient.forget",
       "evidence": [
-        "palimpsest/opensearch_authority.py:OpenSearchAuthority.forget",
+        "palimpsest/domains/opensearch/authority.py:OpenSearchAuthority.forget",
         "adapters/opensearch_authority_mcp.py:memory_forget",
         "palimpsest/authority_client.py:AuthorityClient.forget"
       ]
@@ -36,7 +36,7 @@
       "resolution": "The authority names the record id and guards the expiry write with the inspected revision. It has one retention mechanism, expiry tombstones; the SQLite delete policy has no authority equivalent. The typed client maps ident to id, requires expected_revision, and does not send policy, so an unsupported policy never becomes a silent SQLite delete.",
       "client_method": "AuthorityClient.set_retention",
       "evidence": [
-        "palimpsest/opensearch_authority.py:OpenSearchAuthority.set_retention",
+        "palimpsest/domains/opensearch/authority.py:OpenSearchAuthority.set_retention",
         "adapters/opensearch_authority_mcp.py:memory_set_retention",
         "palimpsest/authority_client.py:AuthorityClient.set_retention"
       ]
@@ -49,7 +49,7 @@
       "resolution": "Policy versions name backend-specific preview/execute contracts. The authority validates its version and refuses any other value before selecting candidates, so a SQLite preview hash can never be replayed against OpenSearch. The typed client always sends the authority version returned by the server.",
       "client_method": "AuthorityClient.retention_preview",
       "evidence": [
-        "palimpsest/opensearch_authority.py:OpenSearchAuthority.retention_preview",
+        "palimpsest/domains/opensearch/authority.py:OpenSearchAuthority.retention_preview",
         "adapters/opensearch_authority_mcp.py:memory_retention_preview"
       ]
     },
