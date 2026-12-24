@@ -35,6 +35,18 @@ class ProviderCLI(unittest.TestCase):
                 self.call(*args)
         self.assertFalse((self.home / 'cognition-local').exists())
 
+    def test_private_read_rechecks_owner_and_never_sends_login_to_runtime(self):
+        from types import SimpleNamespace
+        settings = SimpleNamespace(endpoint='http://127.0.0.1:15301/mcp', namespace='demo', workspace='work')
+        with patch.object(cli, '_RUNTIME', '/synthetic/bin/python'), patch.object(cli.subprocess, 'run') as run:
+            run.return_value.returncode = 0
+            run.return_value.stdout = b'{"status":"ok","refs":[]}'
+            checks = iter([True, False])
+            with self.assertRaises(PermissionError):
+                cli.private_read(settings, 'r'*32, 'paper', False, lambda: next(checks))
+            self.assertEqual(set(json.loads(run.call_args.kwargs['input'])),
+                             {'endpoint', 'namespace', 'workspace', 'reader', 'query', 'evidence'})
+
     def test_grants_are_explicit_private_separate_and_revocable(self):
         with patch.object(cli, '_settings', return_value=('http://127.0.0.1:15301/mcp', 'demo', 'work', 'r'*32)):
             data = b'{"provider":"mock","user_id":"owner","org_id":""}'

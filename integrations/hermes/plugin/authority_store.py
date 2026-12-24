@@ -368,6 +368,20 @@ def load_authority_settings(hermes_home: str | Path) -> Optional[AuthoritySettin
         write_token_file=write_token, auto_approve_background=auto_approve, hermes_home=home)
 
 
+def managed_private_read(settings, token, query, evidence, admitted):
+    """Load the sibling managed adapter, never an unrelated top-level cli module."""
+    from importlib.util import module_from_spec, spec_from_file_location
+    path = Path(__file__).resolve().with_name('cli.py')
+    if path.resolve(strict=True) != path or path.stat().st_mode & 0o022:
+        raise PermissionError
+    spec = spec_from_file_location('_palimpsest_managed_read', path)
+    if spec is None or spec.loader is None:
+        raise PermissionError
+    adapter = module_from_spec(spec)
+    spec.loader.exec_module(adapter)
+    return adapter.private_read(settings, token, query, evidence, admitted)
+
+
 def _authority_client_module():
     """Use only the deployed sibling, except for the canonical source integration."""
     if __package__ == "integrations.hermes":

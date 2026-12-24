@@ -288,8 +288,12 @@ def cognition_preview(request: Request, body: dict, response: Response):
         import time
         from hermes_cli.dashboard_auth.base import Session
         from hermes_cli.dashboard_auth.registry import get_provider
-        from palimpsest.cognition import Authority
-        from palimpsest.cognition_bridge import Bridge, enabled
+        try:
+            from palimpsest.cognition import Authority
+            from palimpsest.cognition_bridge import Bridge, enabled
+        except ImportError:
+            Authority = None
+            enabled = _settings_module()._authority_client_module().cognition_access_enabled
 
         session = request.state.session
         home = _active_home()
@@ -330,9 +334,13 @@ def cognition_preview(request: Request, body: dict, response: Response):
             raise PermissionError
         original = binding()
         _, settings, token = original
-        source = Authority(settings.endpoint, settings.namespace, settings.workspace, token, exact_bridge=True)
-        result = Bridge(None).call(source, secrets.token_urlsafe(24), "preview", {"query": query},
-                                   lambda: binding() == original)
+        if Authority is None:
+            result = module.managed_private_read(settings, token, query, False,
+                                                 lambda: verified() and binding() == original)
+        else:
+            source = Authority(settings.endpoint, settings.namespace, settings.workspace, token, exact_bridge=True)
+            result = Bridge(None).call(source, secrets.token_urlsafe(24), "preview", {"query": query},
+                                       lambda: binding() == original)
         if result.get("status") != "ok" or not verified() or binding() != original:
             raise PermissionError
         return {"refs": [{"id": row["id"], "revision": row["revision"]} for row in result["refs"]]}

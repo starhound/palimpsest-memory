@@ -72,7 +72,7 @@ def _grant(op, home, data):
 
 def invoke(args, home, stream):
     op = args.operation
-    if not op.startswith('revoke-') and os.environ.get('PALIMPSEST_COGNITION', '1').strip().lower() not in ('1', 'true', 'yes', 'on'):
+    if not op.startswith('revoke-') and os.environ.get('PALIMPSEST_COGNITION', '1') not in ('1', 'true', 'on'):
         if op == 'status':
             return {'state': 'disabled'}
         raise PermissionError
@@ -117,6 +117,51 @@ def palimpsest_command(args):
         print('Cognition unavailable: check the profile, installed runtime, request and confirmation.', file=sys.stderr)
         return 2
     return int(result.get('status') in ('error', 'unavailable', 'not_found') or result.get('state') == 'needs_configuration')
+
+
+def private_read(settings, reader, query, evidence, admitted):
+    """For a managed Hermes host without Palimpsest imports. No login leaves the host."""
+    if (not _RUNTIME or not os.path.isabs(_RUNTIME) or not admitted()
+            or os.environ.get('PALIMPSEST_COGNITION', '1') not in ('1', 'true', 'on')):
+        raise PermissionError
+    request = dict(endpoint=settings.endpoint, workspace=settings.workspace, namespace=settings.namespace,
+                   reader=reader, query=query, evidence=evidence)
+    child = subprocess.run([_RUNTIME, '-I', '-m', 'integrations.hermes.cli', '--private-read'],
+                           env={}, input=json.dumps(request).encode(), capture_output=True, timeout=20, check=False)
+    if child.returncode or len(child.stdout) > 65536:
+        raise PermissionError
+    result = json.loads(child.stdout)
+    if not admitted():
+        raise PermissionError
+    return result
+
+
+def _private_read(req):
+    from palimpsest.cognition import Authority
+    from palimpsest.cognition_bridge import Bridge
+    source = Authority(req['endpoint'], req['namespace'], req['workspace'], req['reader'], exact_bridge=True)
+    bridge, audience = Bridge(None), secrets.token_urlsafe(24)
+    # This one-shot process has no session or listener. The invoking host gates both ends of the pipe.
+    def alive():
+        return os.getppid() == parent
+    parent = os.getppid()
+    result = bridge.call(source, audience, 'preview', {'query': req['query']}, alive)
+    if result.get('status') != 'ok':
+        raise PermissionError
+    refs = [{'id': r['id'], 'revision': r['revision']} for r in result['refs']]
+    if not req['evidence']:
+        return {'status': 'ok', 'refs': refs}
+    items = []
+    if refs:
+        view = bridge.call(source, audience, 'view', {'handle': result['handle'], 'operation': 'refs', 'args': {}}, alive)
+        if view.get('status') != 'ok':
+            raise PermissionError
+        items = [dict(id=i['id'], revision=i['revision'], content=i['content']) for i in view['result']['items']]
+        if ([{'id': i['id'], 'revision': i['revision']} for i in items] != refs or len(items) > 8
+                or sum(len(i['content'].encode()) for i in items) > 4096):
+            raise PermissionError
+    return {'status': 'ok', 'evidence': items, 'read_only': True, 'untrusted_data': True,
+            'bounds': {'max_refs': 8, 'max_bytes': 4096}}
 
 
 def _execute(req):
@@ -167,6 +212,7 @@ def _execute(req):
 if __name__ == '__main__':
     os.umask(0o077)
     try:
-        print(json.dumps(_execute(json.load(sys.stdin)), allow_nan=False))
+        operation = _private_read if sys.argv[1:] == ['--private-read'] else _execute
+        print(json.dumps(operation(json.load(sys.stdin)), allow_nan=False))
     except Exception:
         raise SystemExit(2) from None

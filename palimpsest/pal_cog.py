@@ -36,7 +36,7 @@ def diagnose(home: Path) -> dict[str, object]:
         "encoder_model_state": "not_checked",
         "encoder_ready": False,
     }
-    if os.environ.get("PALIMPSEST_COGNITION", "1").strip().lower() in {"0", "false", "no", "off"}:
+    if os.environ.get("PALIMPSEST_COGNITION", "1") not in ("1", "true", "on"):
         result["cognition_enabled"] = False
         result["ok"] = False
         return result
