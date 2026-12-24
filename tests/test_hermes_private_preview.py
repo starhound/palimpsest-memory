@@ -93,6 +93,7 @@ class PrivatePreview(unittest.TestCase):
         self.assertEqual(response.headers['cache-control'], 'no-store')
         refs = response.json()['refs']
         self.assertEqual(refs[0]['id'], ident)
+        self.assertRegex(refs[0]['revision'], r'^[a-f0-9]{64}$')
         self.assertEqual(set(refs[0]), {'id', 'revision'})
         self.assertEqual(set(response.json()), {'refs'})
         self.assertIn('memory_select_retained_revision', calls)

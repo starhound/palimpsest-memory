@@ -51,6 +51,15 @@ class RenderedInsightTests(unittest.TestCase):
             raise AssertionError(f"render harness failed: {done.stderr[-2000:]}")
         cls.out = json.loads(done.stdout)
 
+    def test_explicit_preview_shows_digest_and_discards_denied_or_late_results(self):
+        run = self.out['browse']
+        self.assertEqual(run['preview']['calls'][-1], 'POST /cognition/preview')
+        self.assertIn('ab' * 16 + ' · revision ' + 'cd' * 32, run['preview']['body'])
+        self.assertIn('Preview unavailable', run['denial']['body'])
+        for state in ('denial', 'late'):
+            self.assertNotIn('ab' * 16, run[state]['body'])
+            self.assertNotIn('private details', run[state]['body'])
+
     def test_no_page_errors_in_any_scenario(self):
         for name, result in self.out.items():
             self.assertEqual(result["errors"], [], name)

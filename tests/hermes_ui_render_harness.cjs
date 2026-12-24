@@ -62,6 +62,13 @@ async function run(browser, name, mode = 'dashboard') {
       let answer = scenario.routes[key];
       if (key === '/cognition/status') answer = cognition;
       window.__calls.push({path: clean, method: (init && init.method) || 'GET'});
+      if (key === '/cognition/preview') {
+        const body = JSON.parse(init.body);
+        if (init.method !== 'POST' || Object.keys(body).join() !== 'query') throw new Error('bad request');
+        if (body.query === 'denied') throw new Error('private details');
+        if (body.query === 'delay') await new Promise(resolve => { window.releasePreview = resolve; });
+        return {refs: [{id: 'ab'.repeat(16), revision: 'cd'.repeat(32)}]};
+      }
       if (answer === 'FAIL') throw new Error('unavailable');
       if (answer === 'FAIL_ONCE') { if (!window.__failed[key]) { window.__failed[key] = true; throw new Error('unavailable'); } answer = scenario.okLibrary; }
       if (answer === undefined) throw new Error('unrouted ' + clean);
@@ -110,6 +117,13 @@ async function run(browser, name, mode = 'dashboard') {
     await page.evaluate(() => { const d = [...document.querySelectorAll('.pm-grid > details')][2]; d.open = true; });
     await page.evaluate(() => [...document.querySelectorAll('button')].filter(x => x.textContent === 'Inspect revisions')[2].click());
     await stable(); out.afterFirstInspect = await snap();
+    const input = page.getByLabel('Cognition preview query');
+    await input.fill('paper'); await clickButton('Preview'); await stable(); out.preview = await snap();
+    await input.fill('denied'); await clickButton('Preview'); await stable(); out.denial = await snap();
+    await input.fill('delay'); await clickButton('Preview');
+    await page.waitForFunction(() => !!window.releasePreview);
+    await input.fill('different'); await page.evaluate(() => window.releasePreview());
+    await stable(); out.late = await snap();
   }
   if (name === 'search') {
     await page.fill('input[aria-label="Search memories"]', 'tea');

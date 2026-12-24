@@ -78,10 +78,14 @@
     const [view, setView] = R.useState({kind:'browse', rows:[], next:null, offset:0, pending:true});
     const [health, setHealth] = R.useState(null);
     const [cognition, setCognition] = R.useState(null);
+    const [previewQuery, setPreviewQuery] = R.useState('');
+    const [preview, setPreview] = R.useState({state:'idle', refs:[]});
+    const previewRequest = R.useRef(0);
     const [usage, setUsage] = R.useState(null);
     const [inspected, setInspected] = R.useState({});
     const request = R.useRef(0);
     async function load(kind = 'browse', offset = 0, term = '') {
+      ++previewRequest.current; setPreview({state:'idle', refs:[]});
       const id = ++request.current;
       setView({kind, rows:[], next:null, offset, pending:true, term});
       setInspected({});
@@ -106,13 +110,28 @@
         setInspected(prev => ({...prev, [rowId]:{state:'ok', record:{...record, revisions:Array.isArray(record.revisions) ? record.revisions : []}}}));
       } catch (_) { setInspected(prev => ({...prev, [rowId]:{state:'error'}})); }
     }
+    async function runPreview(event) {
+      event.preventDefault();
+      const term = previewQuery.trim(), id = ++previewRequest.current;
+      setPreview({state:'loading', refs:[]});
+      if (!term || term.length > 512) { setPreview({state:'error', refs:[]}); return; }
+      try {
+        const result = await sdk.fetchJSON(`${api}/cognition/preview`, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({query:term})});
+        if (id !== previewRequest.current) return;
+        if (!Array.isArray(result?.refs) || result.refs.length > 8 || !result.refs.every(x =>
+          typeof x?.id === 'string' && /^[a-f0-9]{32,64}$/.test(x.id) &&
+          typeof x.revision === 'string' && /^[a-f0-9]{64}$/.test(x.revision))) throw new Error('Invalid references');
+        const refs = result.refs.map(({id, revision}) => ({id, revision}));
+        setPreview({state:'ok', refs});
+      } catch (_) { if (id === previewRequest.current) setPreview({state:'error', refs:[]}); }
+    }
     R.useEffect(() => {
       let live = true; load();
       const fetchUsage = () => sdk.fetchJSON(`${api}/usage`).then(x => {if (live) setUsage(x);}).catch(() => {if (live) setUsage(false);});
       sdk.fetchJSON(`${api}/health`).then(x => {if (live) setHealth(x);}).catch(() => {if (live) setHealth(false);});
       sdk.fetchJSON(`${api}/cognition/status`).then(x => {if (live) setCognition(x?.state === 'disabled' ? 'Disabled' : x?.state === 'needs_configuration' ? 'Needs configuration' : 'Unavailable');}).catch(() => {if (live) setCognition('Unavailable');});
       fetchUsage(); const timer = setInterval(fetchUsage, 30000);
-      return () => {live = false; ++request.current; clearInterval(timer);};
+      return () => {live = false; ++request.current; ++previewRequest.current; clearInterval(timer);};
     }, []);
     const state = availability(view, health, usage);
     const step = nextStep(state, view);
@@ -127,7 +146,15 @@
         h('p', {className:'pm-muted'}, 'Browse and search the durable memories indexed for this Hermes VM.')),
         h('span', {className:'pm-badge'}, health ? (health.status === 'ok' ? 'Authority available' : 'Authority status unavailable') : health === false ? 'Authority unavailable' : 'Checking authority…')),
       h(Usage, {report:usage}),
-      h('p', {className:'pm-muted', 'aria-live':'polite'}, `Cognition in Hermes: ${cognition || 'Checking…'}`),
+      h('p', {className:'pm-muted', 'aria-live':'polite'}, `Chat cognition: ${cognition || 'Checking…'}`),
+      h('section', {className:'pm-card', 'aria-label':'Cognition preview'},
+        h('h2', null, 'Cognition preview'),
+        h('p', {className:'pm-muted'}, 'Preview shows memory references only. It does not enable cognition in Hermes chat.'),
+        h('form', {className:'pm-controls', onSubmit:runPreview},
+          h('input', {'aria-label':'Cognition preview query', placeholder:'Enter a query to preview exact references', value:previewQuery, maxLength:512, onChange:e => {setPreviewQuery(e.target.value); ++previewRequest.current; setPreview({state:'idle', refs:[]});}}),
+          h('button', {type:'submit', disabled:preview.state === 'loading'}, preview.state === 'loading' ? 'Previewing…' : 'Preview')),
+        preview.state === 'error' ? h('p', {role:'status'}, 'Preview unavailable. No references were retained; session or scope access may have changed.') : null,
+        preview.state === 'ok' ? h('ul', {'aria-live':'polite'}, preview.refs.length ? preview.refs.map(ref => h('li', {key:`${ref.id}:${ref.revision}`, style:{overflowWrap:'anywhere'}}, `${ref.id} · revision ${ref.revision}`)) : h('li', null, 'No exact references returned.')) : null),
       h('form', {className:'pm-controls', onSubmit:e => {e.preventDefault(); const q = query.trim(); if (q) load('search', 0, q); else load();}},
         h('input', {'aria-label':'Search memories', placeholder:'Search memories by topic or meaning…', value:query, maxLength:512, onChange:e => setQuery(e.target.value)}),
         h('button', {type:'submit'}, 'Search'), h('button', {type:'button', onClick:() => {setQuery(''); load();}}, 'Browse all')),
