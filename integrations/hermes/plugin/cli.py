@@ -5,11 +5,14 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
+import stat
 import subprocess
 import sys
 
 _RUNTIME = None  # pinned by the managed installer
-_WRITES = frozenset('bind forget timeline.put timeline.retract episodes.event_append episodes.rebuild practice.put_procedure practice.record_outcome token.index feedback undo transition'.split())
+_GRANTS = frozenset({'grant-chat', 'grant-preview', 'revoke-chat', 'revoke-preview'})
+_WRITES = _GRANTS | frozenset('bind forget timeline.put timeline.retract episodes.event_append episodes.rebuild practice.put_procedure practice.record_outcome token.index feedback undo transition'.split())
 _READS = frozenset('status select refs timeline.query timeline.range episodes.recall episodes.separate practice.get_procedure practice.get_outcome practice.assess token.search retrieve prefetch'.split())
 
 
@@ -33,9 +36,43 @@ def _settings(home):
     return settings.endpoint, settings.namespace, settings.workspace, store.read_token_file(settings.read_token_file)
 
 
+def _grant(op, home, data):
+    chat = op.endswith('-chat')
+    path = home / ('cognition-chat.json' if chat else 'cognition-owner.json')
+    generation = secrets.token_hex(24)
+    if home.stat().st_uid != os.getuid() or home.stat().st_mode & 0o022:
+        raise PermissionError
+    if op.startswith('revoke-'):
+        info = path.lstat()
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
+            raise PermissionError
+        path.rename(home / ('.revoked-' + generation))
+        return {'status': 'revoked'}
+    optional = 'issuer' if chat else 'org_id'
+    if (set(data) != {'provider', 'user_id', optional}
+            or any(not isinstance(v, str) or len(v) > 256 or v.strip() != v for v in data.values())
+            or not data['provider'] or not data['user_id']):
+        raise ValueError
+    endpoint, namespace, workspace, _ = _settings(home)
+    raw = json.dumps(dict(data, home=str(home), endpoint=endpoint, namespace=namespace,
+                          workspace=workspace, generation=generation)).encode()
+    if len(raw) > 4096:
+        raise ValueError
+    tmp = home / ('.grant-' + generation)
+    with os.fdopen(os.open(tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), 'wb') as fp:
+        try:
+            fp.write(raw)
+            fp.flush()
+            os.fsync(fp.fileno())
+            os.link(tmp, path)
+        finally:
+            tmp.unlink()
+    return {'status': 'granted'}
+
+
 def invoke(args, home, stream):
     op = args.operation
-    if os.environ.get('PALIMPSEST_COGNITION', '1') not in ('1', 'true', 'on'):
+    if not op.startswith('revoke-') and os.environ.get('PALIMPSEST_COGNITION', '1').strip().lower() not in ('1', 'true', 'yes', 'on'):
         if op == 'status':
             return {'state': 'disabled'}
         raise PermissionError
@@ -46,7 +83,7 @@ def invoke(args, home, stream):
     if not home.is_absolute() or home.resolve(strict=True) != home:
         raise PermissionError
     data = {}
-    if op != 'status':
+    if op != 'status' and not op.startswith('revoke-'):
         raw = stream.read(1048577)
         if len(raw) > 1048576:
             raise ValueError
@@ -55,6 +92,8 @@ def invoke(args, home, stream):
             raise ValueError
         if op == 'select' and (set(data) - {'query', 'budget'} or 'query' not in data):
             raise ValueError
+    if op in _GRANTS:
+        return _grant(op, home, data)
     endpoint, namespace, workspace, reader = _settings(home)
     request = dict(operation=op, namespace=namespace, workspace=workspace, endpoint=endpoint,
                    reader=reader, home=str(home), label=args.label, payload=data,

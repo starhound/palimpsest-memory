@@ -267,14 +267,42 @@ records whichever entry is currently managed.
 The wheel installs `pal-cog` as a standalone, read-only profile diagnostic. It
 requires an explicit `--hermes-home` (or an already selected `HERMES_HOME`),
 reports that profile only, and never downloads model weights. `encoder_ready`
-means the declared ONNX runtime and encoder implementation are available; it
-is not a claim that weights are present. No operator approval or candidate
+requires a profile configuration, a ready runtime and locally verified model files.
+`authority_bound` checks local binding metadata and credential-file permissions, not
+credential validity; it does not contact the authority. Neither flag proves chat access. No operator approval or candidate
 mutation command is registered as a Hermes/model tool. The example under
 `examples/hermes-pal-cog` remains a reference, not the supported installation.
 
 ```sh
 pal-cog doctor --hermes-home /home/me/.hermes/profiles/work
 ```
+
+### Inside Hermes
+
+With the managed provider selected, `hermes palimpsest cognition status` checks
+exact-revision support on the selected profile. Run `hermes palimpsest cognition --help`
+for the operations. Take JSON input from stdin, not shell arguments. For example:
+
+```sh
+printf '%s\n' '{"query":"deployment checklist"}' | hermes palimpsest cognition select
+```
+
+Inspect the selection before binding. Send an object with `ids` (the selected IDs)
+and `selection` (the complete selection response) to `bind --confirm --set work`.
+Read it with `refs --set work` and `{}` as input. Sets are private to this profile;
+binding does not enroll them in any remote maintenance schedule.
+
+Private chat and Library previews have **separate** operator grants. From a trusted
+local terminal, verify the account against the configured identity provider, then
+supply the exact identity object on stdin to `hermes palimpsest cognition grant-preview
+--confirm` (`provider`, `user_id`, `org_id`) or `grant-chat --confirm` (`provider`,
+`user_id`, `issuer`). Include the empty string for an absent organization or issuer.
+Never use values suggested by a model. The server must independently verify the
+session and scope; grants alone cannot enable unsupported hosts or shared turns.
+Existing grants cannot be overwritten. `revoke-preview --confirm` or `revoke-chat
+--confirm` retires one grant to a private file even when the authority is offline.
+Set `PALIMPSEST_COGNITION=0` in the host environment to turn off access without
+deleting sets, changing ordinary recall or approving any candidate.
 
 ## Full and minimal installer profiles
 

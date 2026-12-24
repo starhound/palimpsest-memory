@@ -35,6 +35,27 @@ class ProviderCLI(unittest.TestCase):
                 self.call(*args)
         self.assertFalse((self.home / 'cognition-local').exists())
 
+    def test_grants_are_explicit_private_separate_and_revocable(self):
+        with patch.object(cli, '_settings', return_value=('http://127.0.0.1:15301/mcp', 'demo', 'work', 'r'*32)):
+            data = b'{"provider":"mock","user_id":"owner","org_id":""}'
+            with self.assertRaises(PermissionError):
+                self.call('grant-preview', data=data)
+            self.call('grant-preview', '--confirm', data=data)
+            grant = self.home / 'cognition-owner.json'
+            self.assertEqual(grant.stat().st_mode & 0o777, 0o600)
+            saved = grant.read_bytes()
+            self.assertNotIn(b'r'*32, saved)
+            with self.assertRaises(FileExistsError):
+                self.call('grant-preview', '--confirm', data=data)
+            with self.assertRaises(ValueError):
+                self.call('grant-chat', '--confirm', data=data)
+            self.assertFalse((self.home / 'cognition-chat.json').exists())
+            self.call('grant-chat', '--confirm', data=b'{"provider":"mock","user_id":"owner","issuer":""}')
+            self.call('revoke-preview', '--confirm')
+            self.assertFalse(grant.exists())
+            self.assertEqual(next(self.home.glob('.revoked-*')).read_bytes(), saved)
+            self.assertTrue((self.home / 'cognition-chat.json').exists())
+
     def test_runtime_only_receives_active_scope_and_fixed_operations(self):
         with patch.object(cli, '_settings', return_value=('http://127.0.0.1:15301/mcp', 'demo', 'work', 'r'*32)), patch.object(cli.subprocess, 'run') as run:
             run.return_value.returncode = 0
