@@ -20,9 +20,16 @@ class LiveScope(unittest.TestCase):
         self.assertEqual(steps[0]['with']['fetch-depth'], 2)
         self.assertEqual(steps[1]['id'], f'{scope}_scope')
         for step in steps[2:]:
-            self.assertEqual(step.get('if'), f"steps.{scope}_scope.outputs.run_{scope} != 'false'")
+            guard = f"steps.{scope}_scope.outputs.run_{scope} != 'false'"
+            if step.get('run') == 'npm test':
+                guard += " && github.event_name != 'pull_request'"
+            elif step.get('run') == 'python3 ../scripts/pr_ui_tests.py':
+                guard += " && github.event_name == 'pull_request'"
+            self.assertEqual(step.get('if'), guard)
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
+            (root / 'scripts').mkdir()
+            (root / 'scripts/pr_lanes.py').write_bytes((workflow.parents[2] / 'scripts/pr_lanes.py').read_bytes())
             def git(*args):
                 return subprocess.check_output(['git', *args], cwd=root, text=True).strip()
             git('init', '-q')
@@ -50,7 +57,7 @@ class LiveScope(unittest.TestCase):
             check(docs, 'true')
             commit('ui/src/Page.jsx')
             check(base, ui_expected)
-            commit('tests/test_opensearch.py')
+            commit('palimpsest/domains/operations/service.py')
             check(base, 'true')
             original = git('rev-parse', 'HEAD')
             git('mv', 'palimpsest/store.py', 'docs/site/store.md')

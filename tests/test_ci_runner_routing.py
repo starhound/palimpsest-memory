@@ -92,7 +92,7 @@ class KubernetesWorkflowTests(unittest.TestCase):
    with self.subTest(name=name):
     workflow=yaml.safe_load((ROOT/f'.github/workflows/{name}.yml').read_text())
     self.assertEqual(workflow['concurrency'],{
-      'group':'${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}',
+      'group':{'pull-request':'acceptance-', 'hermes-native':'native-'}.get(name,'')+'${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}',
       'cancel-in-progress':True})
 
  def test_smoke_does_not_duplicate_topic_push_and_pr(self):

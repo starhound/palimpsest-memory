@@ -575,14 +575,29 @@ configuration, trickle and idle refusal, zero-dispatch/zero-row timeout, initial
 
 ## Complete PR test discovery
 
-The PR core job runs each selected module on one worker, without a second
-serial run. Only additions or edits confined to top-level `tests/test_*.py`
-files can select a subset. Deletions, an unavailable diff, and unmatched
-modules retain the full suite. The browser job avoids setup only for README.md
-and Markdown-only changes under docs. A broad change, including an engine or CI change, requires full
-discovery. The live OpenSearch job avoids provisioning only for a nonempty
-diff confined to README.md, Markdown under docs, or JSX and CSS under ui/src.
-Missing diff evidence and manual runs use the full live job.
+PRs compare the tested merge tree with its base before installing dependencies.
+`scripts/pr_lanes.py` combines the checks for every changed path. Each required
+job reports its decision; a green routing decision is not a claim that the
+underlying integration suite ran. Lint and the final PR base check still run.
+
+- Documentation changes run documentation checks without provisioning Chrome,
+  live OpenSearch, or the Hermes checkout.
+- A change to one ordinary Python test runs the affected tests. Integration
+  tests also activate their matching job. An isolated browser test runs in the
+  browser job, not the backend matrix.
+- Product changes select their consumers and relevant integration checks. For
+  example, an OpenSearch conflict change gets live coverage while an isolated
+  Codex change does not need a cluster.
+- Changes to shared infrastructure, workflows, or dependency manifests, unknown
+  paths, deletion or rename, missing diff evidence, and manual validation use
+  the broad checks. The release suite is not filtered by PR paths.
+
+A `v*` tag invokes full browser, live OpenSearch, benchmark, isolation and
+native Hermes validation at the same revision before release packaging. The
+release job runs serial discovery, OpenClaw tests, the evaluation suite and
+strict documentation checks. The separate promotion evidence requirements
+still apply. For a full pre-release run without a tag, dispatch the individual
+validation workflows; manual runs ignore PR selection.
 
 Full PR discovery uses Python 3.14 and two subprocess cohorts, with whole
 modules kept together and every test from ordinary `unittest discover -s tests`

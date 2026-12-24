@@ -5,6 +5,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 TEST_RUNNER = "${{ vars.PALIMPSEST_CI_RUNNER || 'ubuntu-24.04' }}"
 BUILD_RUNNER = "ubuntu-latest"
+RELEASE_CALLS = {
+    'acceptance': '    uses: ./.github/workflows/pull-request.yml',
+    'browser-suite': '    uses: ./.github/workflows/local-ui.yml\n    permissions:\n      contents: read\n      actions: read\n      attestations: read',
+    'native-suite': '    uses: ./.github/workflows/hermes-native.yml',
+}
 
 
 def routing_errors(name, text):
@@ -24,6 +29,12 @@ def routing_errors(name, text):
         block = body[match.end():jobs[index + 1].start() if index + 1 < len(jobs) else len(body)]
         runners = re.findall(r"^    runs-on:\s*([^\n]+)$", block, re.MULTILINE)
         label = f"{name}/{match.group(1)}"
+        # Only literal local reusable workflows at the same revision. Each
+        # referenced file is independently checked for its own runner boundaries.
+        if name == "release-gates.yml" and match.group(1) in RELEASE_CALLS:
+            if block.strip() != RELEASE_CALLS[match.group(1)].strip():
+                errors.append(f"{label}: unexpected release workflow call")
+            continue
         if len(runners) != 1:
             errors.append(f"{label}: require one explicit runner")
             continue

@@ -207,11 +207,14 @@ class BrowserRuntimeWorkflowTests(unittest.TestCase):
         self.assertIn("npm test", commands)
         self.assertIn("node test-settings.cjs", commands)
         self.assertLess(commands.index("npm test"), commands.index("node test-settings.cjs"))
-        for command in ("npm test", "node test-settings.cjs"):
+        self.assertLess(commands.index("python3 ../scripts/pr_ui_tests.py"), commands.index("node test-settings.cjs"))
+        for command in ("npm test", "python3 ../scripts/pr_ui_tests.py", "node test-settings.cjs"):
             step = next(step for step in browser["steps"] if step.get("run") == command)
             self.assertNotIn("continue-on-error", step)
             # Setup and both gates must share the same docs-only decision.
-            self.assertEqual(step["if"], "steps.browser_scope.outputs.run_browser != 'false'")
+            suffix = {"npm test": " && github.event_name != 'pull_request'",
+                      "python3 ../scripts/pr_ui_tests.py": " && github.event_name == 'pull_request'"}
+            self.assertEqual(step["if"], "steps.browser_scope.outputs.run_browser != 'false'" + suffix.get(command, ""))
 
     def test_browser_runtime_preparation_uses_runner_scratch_not_small_shm(self):
         workflow = (ROOT / ".github/workflows/local-ui.yml").read_text(encoding="utf-8")
