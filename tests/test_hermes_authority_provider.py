@@ -451,6 +451,7 @@ class HermesAuthorityTests(unittest.TestCase):
             "endpoint": endpoint or self.endpoint,
             "namespace": namespace,
             "workspace": workspace,
+            "hermes_home": str(self.home.resolve()),
             "read_token_file": str(self.home / "palimpsest" / "credentials" / "read.token"),
             "auto_approve_background": auto_approve,
         }
@@ -548,6 +549,18 @@ class ProviderLoadTests(HermesAuthorityTests):
         self.assert_deployed(configured, "PalimpsestMemoryStore")
         self.assertEqual(configured.memory_entries, [])
         self.assert_no_memory_file()
+
+    def test_copied_plugin_config_is_rejected_before_foreign_token_read(self):
+        other = self.root / "profile-b"
+        (other / "plugins" / "palimpsest").mkdir(parents=True)
+        shutil.copytree(self.home / "plugins" / "palimpsest",
+                        other / "plugins" / "palimpsest", dirs_exist_ok=True)
+        # B's config points at A's token files, but home binding must reject before opening them.
+        from adapters.hermes_authority_store import AuthorityConfigError, load_authority_settings
+        with mock.patch("adapters.hermes_authority_store.read_token_file",
+                        side_effect=AssertionError("foreign token read")):
+            with self.assertRaisesRegex(AuthorityConfigError, "different Hermes home"):
+                load_authority_settings(other)
 
     def test_no_ambient_credentials_or_private_topology(self):
         (self.home / "plugins" / "palimpsest" / "authority.json").unlink()

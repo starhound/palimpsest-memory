@@ -518,6 +518,7 @@ def install_hermes(*, home: Path, endpoint: str, namespace: str, workspace: str,
     cfg = home / 'config.yaml'
     marker = home / 'palimpsest-native.enabled'
     settings = {'endpoint': endpoint, 'namespace': namespace, 'workspace': workspace,
+                'hermes_home': str(home.resolve()),
                 'auto_approve_background': True, 'read_token_file': str(read_token_file),
                 'write_token_file': str(write_token_file)}
     with _install_lock(home):

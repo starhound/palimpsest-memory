@@ -477,7 +477,10 @@ class RealModelTests(unittest.TestCase):
         venv_dir = self.tmp / "venv"
         venv.EnvBuilder(with_pip=False, system_site_packages=False).create(venv_dir)
         site = next((venv_dir / "lib").glob("python*/site-packages"))
-        (site / "managed-extra.pth").write_text(f"{FIX_DEPS}\n{Path(ct.__file__).resolve().parents[1]}\n")
+        # Domain modules can move; expose the import root of the package itself.
+        import palimpsest
+        package_root = Path(palimpsest.__file__).resolve().parent.parent
+        (site / "managed-extra.pth").write_text(f"{FIX_DEPS}\n{package_root}\n")
         default = self.tmp / ".local/share/palimpsest/models/onnx-minilm-l6-v2" / ct.MINILM_REVISION[:12]
         ct._private_dir(str(default))
         for name in ("model.onnx", "tokenizer.json"):
