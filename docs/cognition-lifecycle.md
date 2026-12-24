@@ -3,7 +3,7 @@
 Code: `palimpsest/domains/cognition/engine_lifecycle.py` (import alias
 `palimpsest.cognition_lifecycle`), `palimpsest/domains/review/candidate_adjudication.py`
 (`palimpsest.candidate_adjudication`), `adapters/cognition_lifecycle_mcp.py`.
-Tests: `python -m unittest tests.test_cognition_engine_lifecycle tests.test_candidate_adjudication -v`.
+Tests: `python -m unittest tests.test_cognition_engine_lifecycle tests.test_candidate_adjudication tests.test_cognition_host_hooks -v`.
 
 This extends [opt-in cognition](site/cognition.md). It adds no automatic capture, no
 implicit consent and no source write.
@@ -91,9 +91,42 @@ passes resumable after a crash and replays no-ops; each pass is one transaction.
 `tick` also sweeps files of sets that are no longer registered. `Engine.derived(set_id)` returns
 ledger counts only, after an exact verification.
 
-`Hooks.install(store)` wraps one Store instance's `forget` and `correct` so each calls
-`evidence_changed`, making the pinning sets due on the next `tick`. MCP tools cannot enable any
-of this: policy comes only from the operator-owned engine construction.
+## Host wiring (operator-provisioned)
+
+`LifecycleHost(engine)` is built by operator code that already owns the `Engine`; MCP tools cannot
+enable, configure or attach any of it, and policy comes only from the engine's `MaintenancePolicy`.
+Construction enrolls nothing. The operator names each object explicitly:
+
+- `attach_store(store)` (`Hooks.install`) wraps that one writable native `Store` instance's `forget`
+  and `correct` (instance attributes only; no class patch). The Store must be writable, and in the
+  engine source's namespace, workspace and database file; a read-only Store, another scope or another
+  database is refused with `PermissionError`, as is any non-native source. Only a call that returned
+  is reported: the id, plus every id a cascading `forget` affected. The Store call's result and
+  exceptions are unchanged and a failing hook is swallowed (the periodic recheck still finds the
+  change). A second install through the same `Hooks` is refused.
+- `attach_candidates(service)` (`Hooks.install_candidates`) registers an observer on that one
+  `OpenSearchCandidateService` instance (`add_capture_observer`). It needs an engine adjudicator and a
+  service in the same namespace and workspace as the source and the adjudicator. A `capture` or
+  `capture_automatic` that passed the service's own consent admission and fully committed reports its
+  candidate ids as `candidate_captured`; events naming another scope or a malformed id are dropped.
+  Refused, paused, revoked, stale-consent and failed captures report nothing, and a replay re-reports
+  an id that the queue already holds (queueing is idempotent). Reporting only queues an id; whether
+  anything is evaluated or committed is still the policy's `adjudicate`, `approve_unique` and
+  `personal_owner`.
+- `close()` (also the context manager) removes exactly what the host attached, newest first,
+  idempotently. A wrapper someone else added on top is left in place and becomes an inert pass-through;
+  a wrapper that was on the instance before is restored.
+
+Thread ownership: the engine's private SQLite state belongs to the thread that built it. A hook that
+fires on another thread (a Store caller, a capture worker) only appends to a bounded, locked inbox;
+`tick` (also `Engine.drain`) on the owning thread applies it, before the policy check, which makes it
+bookkeeping only. `LifecycleHost.tick` from another thread raises. If the inbox overflows (4096) every
+set is made due rather than dropping work. A crash loses the inbox, never the pins: the periodic
+recheck covers it.
+
+Limits: hooks see only changes made through the wrapped Store instance in this process. A different
+process, another Store instance or a direct database edit is found by the periodic recheck, not by a
+hook. Automatic capture through the remote authority/Hermes plugin path is not observed here.
 
 ## Command
 

@@ -22,7 +22,9 @@ import os
 import re
 import sqlite3
 import stat
+import threading
 import time
+from collections import deque
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -47,6 +49,8 @@ from palimpsest.security import AuthenticationError
 SCHEMA = "cognition-working-set-v1"
 POLICY_VERSION = "cognition-maintenance-v1"
 MAX_BACKOFF_S = 86400
+MAX_INBOX = 4096
+_CANDIDATE_ID = re.compile(r"candidate-[0-9a-f]{64}\Z")
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\Z")
 # Outages and unreadable authority state are not evidence of revocation.
 _TRANSIENT = (AuthenticationError, AuthorityClientError, _Unavailable, TimeoutError,
@@ -167,6 +171,10 @@ class State:
             for set_id in marked:
                 self.db.execute("UPDATE cog_lc_schedule SET next_due=? WHERE set_id=?", (now, set_id))
         return marked
+
+    def mark_all_due(self, now: float) -> None:
+        with self._tx():
+            self.db.execute("UPDATE cog_lc_schedule SET next_due=?", (now,))
 
     def due(self, owner: str, now: float, limit: int) -> list[str]:
         return [r[0] for r in self.db.execute(
@@ -447,11 +455,59 @@ class Engine:
         self.policy, self.adjudicator, self.clock = policy, adjudicator, clock
         self.materializer = materializer
         self.interval = policy.interval_s if policy else default_interval_s
+        # The private SQLite connection belongs to the constructing thread. Host callbacks
+        # from other threads only append to this bounded inbox; the owner applies them.
+        self.owner_thread = threading.get_ident()
+        self._inbox: deque[tuple[str, Any]] = deque()
+        self._inbox_lock = threading.Lock()
+        self._inbox_overflow = False
 
     # -- identity ---------------------------------------------------------------------------
     def owner(self) -> str:
         scope, _ = self.source.snapshot([])
         return _digest(scope)
+
+    def scope(self) -> tuple[str, str]:
+        """(namespace, workspace) of the configured source; no source contact."""
+        if type(self.source) is Native:
+            return (self.source._store.namespace, self.source._store.workspace)
+        return tuple(self.source._scope[:2])  # type: ignore[return-value]
+
+    # -- host inbox (thread ownership) -------------------------------------------------------
+    def defer(self, kind: str, value: Any) -> None:
+        """Thread-safe: queue a hook notification for the owning thread's next ``drain``."""
+        with self._inbox_lock:
+            if len(self._inbox) >= MAX_INBOX:
+                self._inbox_overflow = True  # every set becomes due; nothing is silently lost
+                return
+            self._inbox.append((kind, value))
+
+    def drain(self) -> int:
+        """Apply deferred notifications. Owning thread only; any other thread is a no-op."""
+        if threading.get_ident() != self.owner_thread:
+            return 0
+        with self._inbox_lock:
+            items, overflow = list(self._inbox), self._inbox_overflow
+            self._inbox.clear()
+            self._inbox_overflow = False
+        applied = 0
+        try:
+            if overflow:
+                self.state.mark_all_due(self.clock())
+            for position, (kind, value) in enumerate(items):
+                if kind == "evidence":
+                    self.state.mark_due(list(value), self.clock())
+                else:
+                    self.state.enqueue("adjudicate", value)
+                applied = position + 1
+        except Exception:
+            with self._inbox_lock:  # keep the unapplied rest; the periodic recheck still covers it
+                remaining = items[applied:]
+                room = max(0, MAX_INBOX - len(self._inbox))
+                self._inbox.extendleft(reversed(remaining[:room]))
+                self._inbox_overflow = self._inbox_overflow or overflow or len(remaining) > room
+            raise
+        return len(items)
 
     # -- explicit commands ------------------------------------------------------------------
     def bind(self, set_id: str, ids: list[str], *, confirm: bool, request_id: str,
@@ -613,6 +669,10 @@ class Engine:
     # -- maintenance ------------------------------------------------------------------------
     def tick(self) -> dict[str, Any]:
         """One bounded maintenance pass. Does nothing without an active explicit policy."""
+        try:
+            self.drain()  # bookkeeping only: marks sets due / queues candidates, authorizes nothing
+        except Exception:
+            pass
         now = self.clock()
         policy = self.policy
         if policy is None or not policy.active(now):
@@ -740,52 +800,188 @@ class Engine:
 
 
 class Hooks:
-    """Narrow callbacks for the host engine. They schedule work; they never grant consent."""
+    """Narrow callbacks for the host engine. They schedule work; they never grant consent.
+
+    Callbacks may arrive on any thread (a Store caller, a capture worker). The engine's
+    private SQLite state belongs to the thread that built it, so a call from another
+    thread is deferred to the engine inbox and applied by the owner's next ``tick``.
+    """
 
     def __init__(self, engine: Engine):
         self.engine = engine
 
     def evidence_changed(self, ids: list[str]) -> list[str]:
-        """A memory was corrected, revoked or forgotten: make every set pinning it due now."""
-        return self.engine.state.mark_due([i for i in ids if isinstance(i, str)], self.engine.clock())
+        """A memory was corrected, revoked or forgotten: make every set pinning it due now.
+
+        Returns the sets marked due; ``[]`` when deferred from a non-owner thread.
+        """
+        clean = [i for i in ids if isinstance(i, str)]
+        if threading.get_ident() != self.engine.owner_thread:
+            self.engine.defer("evidence", tuple(clean))
+            return []
+        self.engine.drain()
+        return self.engine.state.mark_due(clean, self.engine.clock())
 
     evidence_revoked = evidence_changed
 
     def candidate_captured(self, candidate_id: str) -> None:
         """Queue a candidate for evaluation. Whether anything is decided is policy-controlled."""
-        self.engine.state.enqueue("adjudicate", _name(candidate_id, "candidate id"))
+        candidate_id = _name(candidate_id, "candidate id")
+        if threading.get_ident() != self.engine.owner_thread:
+            self.engine.defer("candidate", candidate_id)
+            return
+        self.engine.drain()
+        self.engine.state.enqueue("adjudicate", candidate_id)
 
     def guarded_output(self, set_id: str) -> dict[str, Any]:
         """The only way a host should obtain working-set content."""
         return self.engine.output(set_id)
 
+    # -- operator-provisioned wiring -------------------------------------------------------
+    def _check_store(self, store: Any) -> None:
+        source = self.engine.source
+        if type(source) is not Native:
+            raise TypeError("store hooks need a native source")
+        if getattr(store, "read_only", True) is not False:
+            raise PermissionError("a writable Store is required")  # a read-only Store never changes evidence
+        if (getattr(store, "namespace", None), getattr(store, "workspace", None)) != self.engine.scope():
+            raise PermissionError("store scope does not match the engine source")
+        if Path(store._path).resolve() != Path(source._store._path).resolve():
+            raise PermissionError("store is not the engine source's database")
+
     def install(self, store: Any) -> Any:
         """Wrap ``store.forget`` / ``store.correct`` (this instance only) to call ``evidence_changed``.
 
-        The wrapped call's result and exceptions are unchanged; a failing hook is swallowed,
-        because the periodic recheck still finds the change. Returns a function that restores
-        the original methods. Affects no other Store instance, process or class.
+        ``store`` must be the actual writable native Store of the engine's own source scope
+        and database. Only a call that returned is reported (a refusal or failure changes
+        nothing), for the id and for every id a cascading forget affected. The wrapped
+        call's result and exceptions are unchanged; a failing hook is swallowed, because
+        the periodic recheck still finds the change. Returns an idempotent teardown that
+        restores exactly what this call replaced. Affects no other Store instance, process
+        or class, and installing twice on one Store through the same Hooks is refused.
         """
-        originals = {name: getattr(store, name) for name in ("forget", "correct")}
+        self._check_store(store)
+        missing = object()
+        installed: dict[str, tuple[Any, Any]] = {}
+        active = [True]
 
-        def wrap(method):
-            def hooked(ident, *args, **kwargs):
-                result = method(ident, *args, **kwargs)
-                try:
-                    self.evidence_changed([ident])
-                except Exception:
-                    pass
+        def wrap(name: str, method: Any):
+            def hooked(*args, **kwargs):
+                result = method(*args, **kwargs)
+                if active[0]:
+                    try:
+                        ident = args[0] if args else kwargs.get("id")
+                        ids = [ident]
+                        if name == "forget" and isinstance(result, dict):
+                            ids += [i for i in result.get("affected_ids") or ()
+                                    if isinstance(i, str) and i != ident]
+                        self.evidence_changed(ids)
+                    except Exception:
+                        pass
                 return result
+            hooked._lifecycle_hooks = self  # type: ignore[attr-defined]
             return hooked
 
-        for name, method in originals.items():
-            setattr(store, name, wrap(method))
+        for name in ("forget", "correct"):
+            if getattr(getattr(store, name), "_lifecycle_hooks", None) is self:
+                raise RuntimeError("lifecycle hooks are already installed on this store")
+        for name in ("forget", "correct"):
+            prior = vars(store).get(name, missing)
+            wrapper = wrap(name, getattr(store, name))
+            setattr(store, name, wrapper)
+            installed[name] = (prior, wrapper)
 
         def uninstall() -> None:
-            for name in originals:
-                store.__dict__.pop(name, None)
+            active[0] = False
+            for name, (prior, wrapper) in installed.items():
+                if vars(store).get(name) is not wrapper:
+                    continue  # someone wrapped on top; this layer is now an inert pass-through
+                if prior is missing:
+                    del store.__dict__[name]
+                else:
+                    setattr(store, name, prior)
+            installed.clear()
 
         return uninstall
+
+    def install_candidates(self, service: Any) -> Any:
+        """Report successful captures of ``service`` (this instance only) as ``candidate_captured``.
+
+        Needs an engine with a candidate adjudicator and a service in the same
+        namespace/workspace as both it and the source. Only captures that passed the
+        service's own consent admission and fully committed are reported, and an event whose
+        scope differs is dropped. Reporting only queues the id; policy decides what follows.
+        Returns an idempotent teardown.
+        """
+        adjudicator = self.engine.adjudicator
+        add = getattr(service, "add_capture_observer", None)
+        if adjudicator is None or add is None:
+            raise TypeError("a candidate service and an engine adjudicator are required")
+        scope = (service.aggregates.namespace, service.aggregates.workspace)
+        held = adjudicator.service.aggregates
+        if scope != self.engine.scope() or scope != (held.namespace, held.workspace):
+            raise PermissionError("candidate service scope does not match the engine")
+
+        def observe(event: dict[str, Any]) -> None:
+            if (event.get("namespace"), event.get("workspace")) != scope:
+                return
+            for candidate_id in event.get("candidate_ids", ()):
+                if isinstance(candidate_id, str) and _CANDIDATE_ID.match(candidate_id):
+                    self.candidate_captured(candidate_id)
+
+        return add(observe)
+
+
+class LifecycleHost:
+    """Operator-owned wiring of one engine into the host process.
+
+    Nothing is enrolled by construction: the operator calls ``attach_store`` and
+    ``attach_candidates`` for the exact objects it owns. Authorization and policy come only
+    from the engine's ``MaintenancePolicy``; no tool argument reaches this class. ``tick`` and
+    ``close`` belong to the thread that built the engine.
+    """
+
+    def __init__(self, engine: Engine):
+        if not isinstance(engine, Engine):
+            raise TypeError("lifecycle Engine required")
+        self.engine, self.hooks = engine, Hooks(engine)
+        self._teardowns: list[Any] = []
+        self._closed = False
+
+    def _require_open(self) -> None:
+        if self._closed:
+            raise RuntimeError("lifecycle host is closed")
+
+    def attach_store(self, store: Any) -> LifecycleHost:
+        self._require_open()
+        self._teardowns.append(self.hooks.install(store))
+        return self
+
+    def attach_candidates(self, service: Any) -> LifecycleHost:
+        self._require_open()
+        self._teardowns.append(self.hooks.install_candidates(service))
+        return self
+
+    def tick(self) -> dict[str, Any]:
+        self._require_open()
+        if threading.get_ident() != self.engine.owner_thread:
+            raise RuntimeError("tick must run on the thread that owns the engine state")
+        return self.engine.tick()
+
+    def close(self) -> None:
+        """Remove every attachment this host made, newest first. Idempotent; never raises."""
+        self._closed = True
+        while self._teardowns:
+            try:
+                self._teardowns.pop()()
+            except Exception:
+                pass
+
+    def __enter__(self) -> LifecycleHost:
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
 
 
 # --------------------------------------------------------------------------------------
