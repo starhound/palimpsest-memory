@@ -55,9 +55,42 @@ function resetSelection() {
   byId('transition').hidden = true;
   selectedRefs = [];
   byId('refs').replaceChildren();
+  for (const id of ['transition-from', 'transition-to']) byId(id).replaceChildren();
+  byId('options').value = '';
   resetResult();
 }
+let closed = false;
+function closeWorkspace() {
+  closed = true;
+  ++generation;
+  if (request) request.abort();
+  resetSelection();
+  canBind = false;
+  byId('query').value = '';
+  byId('operator').hidden = true;
+  byId('preview-button').disabled = true;
+  byId('access-read').textContent = 'Session closed.';
+  byId('access-write').textContent = 'Session closed.';
+  byId('state').textContent = 'Session closed.';
+}
+byId('logout').addEventListener('click', async () => {
+  closeWorkspace();
+  byId('logout').disabled = true;
+  try {
+    const response = await fetch('/api/logout', {
+      method: 'POST', credentials: 'same-origin', cache: 'no-store',
+      headers: {'Content-Type': 'application/json', 'X-Palimpsest-UI': '1'}, body: '{}',
+    });
+    if (response.ok && (await response.json()).ok === true) {
+      byId('state').textContent = 'Signed out.';
+      return;
+    }
+  } catch { /* Keep evidence hidden even if the server is unreachable. */ }
+  byId('state').textContent = 'Sign-out not confirmed. Try again.';
+  byId('logout').disabled = false;
+});
 async function run(action, args, onOk) {
+  if (closed) return;
   if (mutation) return;
   const writes = ['bind', 'feedback', 'transition', 'model.rebuild'].includes(action);
   mutation = writes;
@@ -71,14 +104,17 @@ async function run(action, args, onOk) {
       headers: {'Content-Type': 'application/json', 'X-Palimpsest-UI': '1'},
       body: JSON.stringify({action, args}),
     });
-    const data = await response.json();
     if (seq !== generation) return;
     if (!response.ok) {
-      if (response.status === 401) resetSelection();
+      if (response.status === 401 || response.status === 403) closeWorkspace();
+      else resetSelection();
       notice.textContent = response.status === 401 ? 'Sign in again from the memory dashboard.' : 'Request refused.';
       return;
     }
-    if (data.status === 'selection_changed' || data.status === 'selection_unavailable') resetSelection();
+    const data = await response.json();
+    if (seq !== generation) return;
+    if (data.status === 'selection_changed' || data.status === 'selection_unavailable' ||
+        data.state === 'disabled' || data.reason === 'source_unavailable') resetSelection();
     if (!onOk(data)) {
       notice.textContent = messages.get(data.reason) || messages.get(data.status) || messages.get(data.state) || 'Operation unavailable.';
     }

@@ -37,13 +37,17 @@ explicit browser actions; prefetch is a read of same-login transition evidence,
 not background retrieval or a push into model context. Use the CLI to populate
 and maintain timeline, episode and procedure materializations.
 
-The local manager can review the pinned MiniLM revision, download size and
-free-space estimate, then explicitly request a model download and rebuild of
-the still-authorized bound records. No memory text is sent with the model
-download. A verified matching index plus a successful contextual query makes
-the encoder fingerprint visible; a hash index or verified files alone do not.
-Without the runtime, model or index, contextual tokens need configuration;
-ordinary recall remains independent.
+The dashboard's Access and opt-ins section distinguishes fixed host scope from
+user-selectable working-set content and labels unsupported audit/maintenance
+surfaces as unavailable. It does not synthesize a decision or consolidation log
+from timeline facts, episodes, feedback or outcomes. General maintenance is not
+exposed by the cognition bridge. The local manager can review the pinned MiniLM
+revision, download size and free-space estimate, then explicitly request a model
+download and rebuild of the still-authorized bound records. No memory text is
+sent with the model download. A verified matching index plus a successful
+contextual query makes the encoder fingerprint visible; a hash index or verified
+files alone do not. Without the runtime, model or index, contextual tokens need
+configuration; ordinary recall remains independent.
 
 A single-owner OpenSearch dashboard can perform a **read-only** preview when
 the scoped read role verifies the concrete authority identity and advertises
