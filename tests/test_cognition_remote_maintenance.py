@@ -242,6 +242,12 @@ class CandidateReview(Base):
             self.assertEqual(runtime.engine.bind("ws", [mid], confirm=True, request_id="bind-ws")["status"], "bound")
         self.clock.now += 61
         self.assertEqual(rm.tick_scope(scope, self.root, env, clock=self.clock)["recheck"], {"ok": 1})
+        duplicate = remote.capture("duplicate", "Pots on the terrace are blue.")
+        self.clock.now += 61
+        merge = remote.scope(adjudicate=True, consolidate_duplicates=True, personal_owner=WRITER)
+        rm.tick_scope(merge, self.root, env, clock=self.clock)
+        self.assertNotIn(duplicate, remote.pending())
+        self.assertEqual(remote.memories(), ["Pots on the terrace are blue."])
         remote.write = pair["maintenance_write_token"]
         with self.assertRaises(AuthorityClientError):
             remote.capture("scoped-two", "Untrusted upload.")
