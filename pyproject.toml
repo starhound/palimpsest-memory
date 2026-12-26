@@ -51,7 +51,7 @@ packages = ["palimpsest", "palimpsest.domains", "palimpsest.domains.opensearch",
 [tool.setuptools.package-data]
 palimpsest = ["data/*.json"]
 integrations = ["README.md"]
-"integrations.hermes" = ["README.md", "data/hermes-memory-provider-store-a428f534.patch", "data/hermes-private-turn-admission-064c0c9d.patch", "data/hermes-private-relay-064c0c9d.patch", "ui/dashboard/manifest.json", "ui/dashboard/plugin_api.py", "ui/dashboard/dist/library-v4.js", "ui/dashboard/dist/library-v3.css", "ui/desktop/plugin.js"]
+"integrations.hermes" = ["README.md", "data/hermes-memory-provider-store-a428f534.patch", "data/hermes-private-turn-admission-064c0c9d.patch", "data/hermes-private-relay-064c0c9d.patch", "data/hermes-private-turn-admission-4f198968.patch", "data/hermes-private-relay-4f198968.patch", "ui/dashboard/manifest.json", "ui/dashboard/plugin_api.py", "ui/dashboard/dist/library-v4.js", "ui/dashboard/dist/library-v3.css", "ui/desktop/plugin.js"]
 "integrations.opencode" = ["README.md"]
 "integrations.claude_code" = ["README.md"]
 "integrations.codex" = ["README.md"]

@@ -1,0 +1,13 @@
+[Unit]
+Description=Alert when Palimpsest cognition maintenance is stale, failing or near expiry (read only)
+After=palimpsest-cognition-maintenance.service
+
+[Service]
+Type=oneshot
+UMask=0077
+NoNewPrivileges=true
+TimeoutStartSec=60
+PrivateTmp=true
+ProtectSystem=strict
+ReadOnlyPaths=%h/palimpsest-nine/cognition-maintenance
+ExecStart=%h/palimpsest-nine/cognition-live/venv/bin/python -I -m palimpsest.domains.cognition.maintenance_operator health --root %h/palimpsest-nine/cognition-maintenance

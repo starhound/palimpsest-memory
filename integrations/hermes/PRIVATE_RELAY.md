@@ -1,8 +1,13 @@
 # Private cognition behind the dashboard's gateway relay
 
-`hermes-private-relay-064c0c9d.patch` is the **second, additive** Hermes host patch. Apply it to Hermes
-`064c0c9df2d1df27a813b5978bcd11fd757dcb2d` **after** `hermes-private-turn-admission-064c0c9d.patch`
+`hermes-private-relay-064c0c9d.patch` and `hermes-private-relay-4f198968.patch` are the **second, additive**
+Hermes host patches, one per supported revision (the two are the same change; only `index` lines differ). Apply
+the one for your revision to Hermes `064c0c9df2d1df27a813b5978bcd11fd757dcb2d` or
+`4f19896848cf7d09d934ec99c12f1c2e6c7de6ec` **after** that revision's `hermes-private-turn-admission-<rev>.patch`
 (it amends `tui_gateway/private_turn_admission.py`, which the base creates; it does not apply alone).
+`prepare_admission_host(path, relay=True)` selects and orders the pair from the checkout's revision and refuses
+every other revision, a checkout with untracked files or tracked edits, and a relay patch without its base. The
+relay patch does not touch the per-turn binding (`4f198968`'s `ContextVar`); it adds no grant.
 The base patch admits a turn on a direct Webapp socket and answers
 `UnsupportedTurn("relayed_login_unverifiable")` for a chat a standalone dashboard relays
 (`hermes_cli.web_server_session_relay`) because the gateway there sees only a native ticket. This patch
@@ -51,13 +56,12 @@ verbs, `TicketStore`, `GatewayRuntimeAPI` redemption, `WSTransport`, `admit_turn
 network hops, browser socket, identity provider and agent are synthetic):
 
 ```
-PALIMPSEST_HERMES_RELAY_SOURCE=<hermes checkout> \
-PALIMPSEST_PRIVATE_TURN_BASE_PATCH=<path to hermes-private-turn-admission-064c0c9d.patch> \
+PALIMPSEST_HERMES_RELAY_SOURCE=<hermes checkout containing the pinned commits> \
 PALIMPSEST_HERMES_RELAY_PYTHON=<python with Hermes' dependencies, pytest, pytest-asyncio, ruamel.yaml, python-multipart> \
 python -m unittest tests.test_hermes_private_relay -v
 ```
 
-It archives Hermes at the pinned commit into a temporary directory, applies both patches in order, and runs
-19 cases: positive admission and late revocation (sign-out and lease lapse), disconnect/reconnect, egress,
+It archives Hermes at each pinned commit into a temporary directory, applies that revision's two patches in
+order, and runs 19 cases per revision: positive admission and late revocation (sign-out and lease lapse), disconnect/reconnect, egress,
 native/bootstrap-only, non-owner, group and room, other profile, forged references, an older gateway, and the
 verbs' envelope rules.

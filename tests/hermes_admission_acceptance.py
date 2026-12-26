@@ -196,8 +196,11 @@ class Fixture(unittest.TestCase):
 
     def turn(self, transport=None, *, calls=(('palimpsest_cognition_evidence', {'query': 'paper'}),),
              path='invoke', before=None, session=None, agent=None, text='what paper label',
-             turn_author=None, display_kind=None):
-        """Run one real host prompt turn whose model makes *calls*; return their JSON outputs."""
+             turn_author=None, display_kind=None, reuse_agent=False):
+        """Run one real host prompt turn whose model makes *calls*; return their JSON outputs.
+
+        ``reuse_agent`` runs the turn on the agent object of the previous turn (a session's agent outlives
+        its turns), so a later turn is bound on the very agent an earlier turn's tool thread still holds."""
         from agent import private_turn_admission as contract
         from agent.inline_tool_executors import resolve_invoke_tool_executor
 
@@ -218,11 +221,15 @@ class Fixture(unittest.TestCase):
                 outputs.append(json.loads(out))
             return {'final_response': 'done'}
 
-        agent = types.SimpleNamespace(session_id='agent-sid', _memory_manager=self.manager,
-                                      _gateway_session_key='', run_conversation=run_conversation,
-                                      clear_interrupt=lambda: None,
-                                      _should_emit_quiet_tool_messages=lambda *a, **k: False,
-                                      **(agent or {}))
+        if reuse_agent:
+            agent = self.agent
+            agent.run_conversation = run_conversation
+        else:
+            agent = types.SimpleNamespace(session_id='agent-sid', _memory_manager=self.manager,
+                                          _gateway_session_key='', run_conversation=run_conversation,
+                                          clear_interrupt=lambda: None,
+                                          _should_emit_quiet_tool_messages=lambda *a, **k: False,
+                                          **(agent or {}))
         self.agent = agent
         record = self.session(transport, agent, **(session or {}))
         with mock.patch.dict(self.server._sessions, {'ui-sid': record}):
@@ -452,6 +459,230 @@ class UnsupportedSurfaces(Fixture):
             outputs, _ = self.turn(calls=(('palimpsest_cognition_status', {}),))
             self.assertEqual(outputs[0], {'state': 'disabled'})
         self.assertNoAuthorityTraffic()
+
+
+def _binds_by_dispatch_context():
+    """Whether this host's contract module binds the admission in the dispatching context (4f198968)."""
+    try:
+        from agent import private_turn_admission as contract
+    except ImportError:
+        return False
+    return hasattr(contract, '_BOUND')
+
+
+@unittest.skipUnless(_binds_by_dispatch_context(), 'the 064c0c9d patch binds on the agent; this gap is closed from 4f198968')
+class LateToolThreads(Fixture):
+    """A tool thread can only ever act under the turn that dispatched it.
+
+    Workers are started the way Hermes' executors start them: ``propagate_context_to_thread`` (a copy of the
+    dispatching thread's context, taken at submit) on a real thread pool, and the call is *resolved inside the
+    worker* (``resolve_invoke_tool_executor`` / ``_resolve_sequential_dispatch``), which is what
+    ``_dispatch_worker`` and the terminal approval batch do. Only the pool and the gating events are the test's.
+    """
+
+    QUERY = {'query': 'paper'}
+    NAME = 'palimpsest_cognition_evidence'
+
+    def setUp(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        super().setUp()
+        self.pool = self.enterContext(ThreadPoolExecutor(max_workers=8))
+        self.go = threading.Event()
+
+    def worker(self, agent, path='invoke', *, gate=True):
+        """What one tool worker does: wait, resolve the call itself, run it. Returns the JSON result."""
+        from agent.inline_tool_executors import resolve_invoke_tool_executor
+        from agent.tool_executor import _ToolCallRef, _resolve_sequential_dispatch
+
+        if gate:
+            assert self.go.wait(60)
+        if path == 'invoke':
+            return json.loads(resolve_invoke_tool_executor(agent, self.NAME)(agent, dict(self.QUERY), None))
+        ref = _ToolCallRef(self.NAME, dict(self.QUERY), 'task', 'call-1', [])
+        return json.loads(_resolve_sequential_dispatch(agent, ref, []).execute(dict(self.QUERY)))
+
+    def dispatch(self, agent, *paths, gate=True):
+        from tools.context import propagate_context_to_thread
+
+        return [self.pool.submit(propagate_context_to_thread(self.worker), agent, path, gate=gate)
+                for path in paths]
+
+    def test_a_worker_resolving_after_its_turn_ended_during_a_later_turn_is_refused(self):
+        for path in ('invoke', 'sequential'):
+            with self.subTest(path=path):
+                self.calls.clear()
+                self.go.clear()
+                late = []
+                self.turn(calls=(), before=lambda: late.extend(self.dispatch(self.agent, path)))
+                self.assertEqual(len(late), 1)
+                seen = []
+
+                def during_the_later_turn():
+                    seen.append(self.dispatch(self.agent, path, gate=False)[0].result(60))  # the later turn's own
+                    self.calls.clear()  # only the late call's traffic is asserted below
+                    self.go.set()
+                    seen.append(late[0].result(60))
+
+                outputs, admission = self.turn(calls=(), before=during_the_later_turn, reuse_agent=True)
+                from agent import private_turn_admission as contract
+                self.assertIs(type(admission), contract.PrivateTurnAdmission)  # the later turn really was admitted
+                own, stale = seen
+                self.assertEqual(own['status'], 'ok', own)  # the later turn is not collateral damage
+                self.assertRefused(stale, 'unavailable', 'surface_unsupported')
+                self.assertNoAuthorityTraffic()
+
+    def test_a_late_worker_never_regains_a_turn_even_when_the_later_turn_is_still_running_its_own_tools(self):
+        late = []
+        self.turn(calls=(), before=lambda: late.extend(self.dispatch(self.agent, 'invoke', 'sequential')))
+        results = []
+
+        def later():
+            own = self.dispatch(self.agent, 'invoke', 'sequential', 'invoke', gate=False)
+            results.extend(f.result(60) for f in own)
+            self.calls.clear()
+            self.go.set()
+            results.extend(f.result(60) for f in late)
+
+        self.turn(calls=(), before=later, reuse_agent=True)
+        self.assertEqual([r['status'] for r in results[:3]], ['ok'] * 3, results)
+        for stale in results[3:]:
+            self.assertRefused(stale, 'unavailable', 'surface_unsupported')
+        self.assertNoAuthorityTraffic()
+
+    def test_a_late_worker_is_refused_when_no_turn_is_running_at_all(self):
+        late = []
+        self.turn(calls=(), before=lambda: late.extend(self.dispatch(self.agent, 'invoke', 'sequential')))
+        self.go.set()
+        for future in late:
+            self.assertRefused(future.result(60), 'unavailable', 'surface_unsupported')
+        self.assertNoAuthorityTraffic()
+
+    def test_a_thread_started_without_the_turns_context_has_no_admission(self):
+        results = []
+
+        def during():
+            thread = threading.Thread(target=lambda: results.append(self.worker(self.agent, gate=False)))
+            thread.start()
+            thread.join(60)
+
+        self.turn(calls=(), before=during)
+        self.assertRefused(results[0], 'unavailable', 'surface_unsupported')
+        self.assertNoAuthorityTraffic()
+
+    def test_concurrent_tool_batches_each_see_their_own_turn_only(self):
+        from agent import private_turn_admission as contract
+
+        batches = []
+
+        def batch():
+            admission = contract.of(self.agent)
+            futures = self.dispatch(self.agent, 'invoke', 'sequential', 'invoke', 'sequential', gate=False)
+            batches.append((admission, [f.result(60) for f in futures]))
+
+        for _ in range(2):  # two turns, each with its own batch of four concurrent workers
+            self.turn(calls=(), before=batch, reuse_agent=bool(batches))
+        first, second = batches
+        self.assertIsNot(first[0], second[0])  # a new turn, a new admission
+        for _, results in batches:
+            self.assertEqual([r['status'] for r in results], ['ok'] * 4, results)
+        # And the same batch dispatched in turn one, resolving only once turn two runs, is refused.
+        late, replies = [], []
+        self.turn(calls=(), before=lambda: late.extend(self.dispatch(self.agent, 'invoke', 'sequential', 'invoke')),
+                  reuse_agent=True)
+
+        def later():
+            self.go.set()
+            replies.extend(f.result(60) for f in late)
+
+        self.calls.clear()
+        self.turn(calls=(), before=later, reuse_agent=True)
+        self.assertEqual(len(replies), 3)
+        for stale in replies:
+            self.assertRefused(stale, 'unavailable', 'surface_unsupported')
+        self.assertNoAuthorityTraffic()
+
+    def test_the_per_turn_call_limit_is_shared_by_a_concurrent_batch(self):
+        results = []
+
+        def batch():
+            results.extend(f.result(60) for f in self.dispatch(self.agent, *(['invoke'] * 10), gate=False))
+
+        self.turn(calls=(), before=batch)
+        self.assertEqual(sorted(r['status'] for r in results), ['ok'] * 8 + ['unavailable'] * 2)
+
+    def test_an_interrupted_turn_leaves_nothing_for_its_abandoned_workers_or_the_retry(self):
+        late = []
+
+        def interrupted():
+            late.extend(self.dispatch(self.agent, 'invoke', 'sequential'))
+            raise RuntimeError('the turn is cut short while its tool workers are still queued')
+
+        outputs, admission = self.turn(calls=(), before=interrupted)
+        self.assertIsNone(self.agent.__dict__.get('_private_turn_admission'))
+        retried, stale = [], []
+
+        def retry():
+            retried.extend(f.result(60) for f in self.dispatch(self.agent, 'invoke', 'sequential', gate=False))
+            self.calls.clear()
+            self.go.set()
+            stale.extend(f.result(60) for f in late)
+
+        _, second = self.turn(calls=(), before=retry, reuse_agent=True)
+        self.assertIsNot(second, admission)  # the retry is a new turn with a new admission
+        self.assertEqual([r['status'] for r in retried], ['ok', 'ok'], retried)
+        for result in stale:
+            self.assertRefused(result, 'unavailable', 'surface_unsupported')
+        self.assertNoAuthorityTraffic()
+
+    def test_a_call_retried_inside_one_turn_keeps_that_turns_admission(self):
+        outputs, admission = self.turn(calls=(('palimpsest_cognition_evidence', {'query': 'paper'}),) * 2)
+        self.assertEqual([o['status'] for o in outputs], ['ok', 'ok'])
+
+    def test_a_subagent_object_and_its_workers_never_borrow_the_parents_turn(self):
+        from agent import private_turn_admission as contract
+
+        child = types.SimpleNamespace(_memory_manager=self.manager, _gateway_session_key='', _parent_agent=object(),
+                                      _delegate_depth=1)
+        seen = []
+
+        def during():
+            self.assertIs(type(contract.of(self.agent)), contract.PrivateTurnAdmission)
+            seen.append(contract.of(child))
+            seen.extend(f.result(60) for f in self.dispatch(child, 'invoke', 'sequential', gate=False))
+
+        outputs, _ = self.turn(calls=(), before=during)
+        self.assertIsNone(seen[0])
+        for result in seen[1:]:
+            self.assertRefused(result, 'unavailable', 'surface_unsupported')
+        self.assertNoAuthorityTraffic()
+
+    def test_a_group_session_refuses_in_the_turn_and_in_its_workers(self):
+        results = []
+        outputs, admission = self.turn(
+            calls=(), session={'_group': True},
+            before=lambda: results.extend(f.result(60) for f in self.dispatch(self.agent, 'invoke', 'sequential',
+                                                                                gate=False)))
+        self.assertEqual(admission.reason, 'not_a_webapp_login')
+        for result in results:
+            self.assertRefused(result, 'unavailable', 'surface_unsupported')
+        self.assertNoAuthorityTraffic()
+
+    def test_nothing_is_stored_on_the_agent_and_a_forged_binding_is_ignored(self):
+        from agent import private_turn_admission as contract
+
+        agent = types.SimpleNamespace()
+        contract._BOUND.set((agent, object()))
+        self.addCleanup(contract._BOUND.set, None)
+        self.assertIsNone(contract.of(agent))
+        contract._BOUND.set(('not-the-agent', contract.UnsupportedTurn('x')))
+        self.assertIsNone(contract.of(agent))
+        contract._BOUND.set(None)
+
+        def during():
+            self.assertFalse([k for k in vars(self.agent) if 'admission' in k])
+
+        self.turn(before=during)
 
 
 class Grants(Fixture):

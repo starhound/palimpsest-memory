@@ -2,21 +2,27 @@
 
 Palimpsest's cognition evidence tool needs the host to say, per turn, *who* a turn serves and that
 the surface is a private, signed-in Webapp chat (``agent.private_turn_admission``). Upstream Hermes
-at the pinned revision has no such API, so this repository ships the host extension as a reviewed
-patch. Like :mod:`integrations.hermes.patch`, preparation only touches a clean checkout the caller
-selected, at exactly the supported revision; it never edits a running installation in place.
+at the supported revisions has no such API, so this repository ships the host extension as reviewed
+patches, one pair per supported revision (see :data:`REVISIONS`). Like :mod:`integrations.hermes.patch`,
+preparation only touches a clean checkout the caller selected, at exactly a supported revision; it never
+edits a running installation in place, and it refuses every other revision by name.
+
+A checkout is "at" a revision when its ``HEAD`` commit is the pinned commit, or when its ``HEAD`` tree is
+byte-identical to the pinned commit's tree (a re-committed ``git archive`` of it). Local changes in the
+tracked tree, and *any* untracked file, make a checkout something other than the pin: preparation refuses
+it, so a live installation with local overlay files is never patched in place.
 """
 from __future__ import annotations
 
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 
 from .patch import HermesPatchError, _exact_prepared_state, _git, _patch_paths
 
-#: The Hermes revision the admission patch was written, applied and tested against.
-ADMISSION_BASE = '064c0c9df2d1df27a813b5978bcd11fd757dcb2d'
-ADMISSION_PATCH = Path(__file__).parent / 'data' / 'hermes-private-turn-admission-064c0c9d.patch'
-#: Exactly the host files the patch may add or change.
+_DATA = Path(__file__).parent / 'data'
+
+#: Exactly the host files the base patch may add or change (the same set at every revision).
 ADMISSION_PATHS = frozenset({
     'agent/private_turn_admission.py',
     'tui_gateway/private_turn_admission.py',
@@ -26,7 +32,6 @@ ADMISSION_PATHS = frozenset({
 })
 #: The second, additive patch: carries a verified dashboard login across the gateway relay. It amends a file
 #: the base patch creates, so it applies only after the base.
-RELAY_PATCH = Path(__file__).parent / 'data' / 'hermes-private-relay-064c0c9d.patch'
 RELAY_PATHS = frozenset({
     'gateway/relayed_login.py',
     'gateway/run_api.py',
@@ -36,6 +41,59 @@ RELAY_PATHS = frozenset({
     'hermes_cli/web_server_session_relay.py',
     'tui_gateway/private_turn_admission.py',
 })
+
+
+@dataclass(frozen=True)
+class HermesRevision:
+    """One supported Hermes revision and the patch pair written, applied and tested against it."""
+
+    commit: str
+    tree: str
+    base_patch: Path
+    relay_patch: Path
+
+
+REVISIONS: dict[str, HermesRevision] = {revision.commit: revision for revision in (
+    HermesRevision(
+        commit='064c0c9df2d1df27a813b5978bcd11fd757dcb2d',
+        tree='cafe8345752c572fa74e948fd2df5e61d61eed22',
+        base_patch=_DATA / 'hermes-private-turn-admission-064c0c9d.patch',
+        relay_patch=_DATA / 'hermes-private-relay-064c0c9d.patch'),
+    # v1.1.1 plus carried commits. Its tracked tree is what the patches apply to; the untracked room and
+    # memory-store overlay files of a live installation are not part of the pin.
+    HermesRevision(
+        commit='4f19896848cf7d09d934ec99c12f1c2e6c7de6ec',
+        tree='7855a0fa8d9dd1c9bf3c375fcc4838068df1daf3',
+        base_patch=_DATA / 'hermes-private-turn-admission-4f198968.patch',
+        relay_patch=_DATA / 'hermes-private-relay-4f198968.patch'),
+)}
+
+#: The original revision's names, kept for callers that predate the table.
+ADMISSION_BASE = '064c0c9df2d1df27a813b5978bcd11fd757dcb2d'
+ADMISSION_PATCH = REVISIONS[ADMISSION_BASE].base_patch
+RELAY_PATCH = REVISIONS[ADMISSION_BASE].relay_patch
+
+
+def revision_of(source: Path) -> HermesRevision:
+    """The supported revision *source* is exactly at, else a refusal naming every supported one."""
+    source = Path(source).resolve()
+    if not source.is_dir():
+        raise HermesPatchError('The Hermes checkout or the packaged admission patch is missing.')
+    root = _git(source, 'rev-parse', '--show-toplevel')
+    head = _git(source, 'rev-parse', '--verify', 'HEAD^{commit}')
+    tree = _git(source, 'rev-parse', '--verify', 'HEAD^{tree}')
+    if root.returncode or Path(root.stdout.strip()).resolve() != source or head.returncode or tree.returncode:
+        raise HermesPatchError('Choose the root of a Hermes Git checkout.')
+    commit, tree_id = head.stdout.strip(), tree.stdout.strip()
+    revision = REVISIONS.get(commit)
+    if revision is None:
+        revision = next((r for r in REVISIONS.values() if r.tree == tree_id), None)
+    if revision is None:
+        supported = ', '.join(sorted(REVISIONS))
+        raise HermesPatchError(
+            f'The admission patch requires clean Hermes source at a supported revision ({supported}); '
+            f'this checkout is at {commit}. No changes were made.')
+    return revision
 
 
 def _patch_names(patch: Path) -> set[str]:
@@ -61,13 +119,13 @@ def _exact_sequence(source: Path, patches: list[str]) -> bool:
         return not (changed.returncode or changed.stdout.strip() or untracked.returncode or untracked.stdout.strip())
 
 
-def _prepare_relay_host(source: Path, check: bool) -> dict:
+def _prepare_relay_host(source: Path, check: bool, revision: HermesRevision) -> dict:
     """Base then relay patch, in that order, on a clean (or exactly base-prepared) pinned checkout."""
-    if not RELAY_PATCH.is_file() or _patch_names(RELAY_PATCH) != RELAY_PATHS:
+    if not revision.relay_patch.is_file() or _patch_names(revision.relay_patch) != RELAY_PATHS:
         raise HermesPatchError('The packaged relay patch is missing or names unexpected files; refusing to apply it.')
-    base, relay = str(ADMISSION_PATCH.resolve()), str(RELAY_PATCH.resolve())
+    base, relay = str(revision.base_patch.resolve()), str(revision.relay_patch.resolve())
     result = {'ok': True, 'applied': False, 'already_prepared': False, 'relay': True,
-              'source': str(source), 'base': ADMISSION_BASE}
+              'source': str(source), 'base': revision.commit}
     if _exact_sequence(source, [base, relay]):
         return {**result, 'already_prepared': True}
     if _exact_sequence(source, [base]):
@@ -99,35 +157,25 @@ def _prepare_relay_host(source: Path, check: bool) -> dict:
 def prepare_admission_host(source: Path, *, check: bool = False, relay: bool = False) -> dict:
     """Apply (or, with ``check``, only verify) the admission patch to a clean pinned checkout.
 
-    ``relay=True`` applies the base patch and then the additive relay patch, in that order.
+    The patch pair is chosen by the checkout's own revision (:data:`REVISIONS`); an unknown revision is
+    refused before anything is read from the patches. ``relay=True`` applies the base patch and then the
+    additive relay patch, in that order.
     """
     source = Path(source).resolve()
-    if not source.is_dir() or not ADMISSION_PATCH.is_file():
+    revision = revision_of(source)
+    if not revision.base_patch.is_file():
         raise HermesPatchError('The Hermes checkout or the packaged admission patch is missing.')
-    root = _git(source, 'rev-parse', '--show-toplevel')
-    head = _git(source, 'rev-parse', '--verify', 'HEAD^{commit}')
-    if root.returncode or Path(root.stdout.strip()).resolve() != source or head.returncode:
-        raise HermesPatchError('Choose the root of a Hermes Git checkout.')
-    if head.stdout.strip() != ADMISSION_BASE:
-        raise HermesPatchError(
-            f'The admission patch requires clean Hermes source at {ADMISSION_BASE}; no changes were made.')
-    try:
-        text = ADMISSION_PATCH.read_text(encoding='utf-8')
-    except (OSError, UnicodeError):
-        raise HermesPatchError('The packaged admission patch could not be read.') from None
-    names = {path for path in _patch_paths(text)}
-    names |= {line[len('+++ b/'):] for line in text.splitlines() if line.startswith('+++ b/')}
-    if names != ADMISSION_PATHS:
+    if _patch_names(revision.base_patch) != ADMISSION_PATHS:
         raise HermesPatchError('The packaged admission patch names unexpected files; refusing to apply it.')
     if relay:
-        return _prepare_relay_host(source, check)
-    patch = str(ADMISSION_PATCH.resolve())
+        return _prepare_relay_host(source, check, revision)
+    patch = str(revision.base_patch.resolve())
     if not _git(source, 'apply', '--check', '--reverse', patch).returncode:
         if not _exact_prepared_state(source, patch):
             raise HermesPatchError('Refusing to modify a Hermes checkout with local changes. '
                                    'Use a separate clean checkout.')
         return {'ok': True, 'already_prepared': True, 'applied': False,
-                'source': str(source), 'base': ADMISSION_BASE}
+                'source': str(source), 'base': revision.commit}
     state = _git(source, 'status', '--porcelain=v1', '--untracked-files=all')
     if state.returncode or state.stdout.strip():
         raise HermesPatchError('Refusing to modify a Hermes checkout with local changes. '
@@ -141,4 +189,4 @@ def prepare_admission_host(source: Path, *, check: bool = False, relay: bool = F
         if _git(source, 'apply', '--check', '--reverse', patch).returncode:
             raise HermesPatchError('The admission patch did not pass post-apply verification.')
     return {'ok': True, 'already_prepared': False, 'applied': not check,
-            'source': str(source), 'base': ADMISSION_BASE}
+            'source': str(source), 'base': revision.commit}

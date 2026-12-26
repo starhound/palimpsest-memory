@@ -1,0 +1,10 @@
+[Unit]
+Description=Run Palimpsest cognition maintenance every 5 minutes
+
+[Timer]
+OnStartupSec=3min
+OnUnitInactiveSec=300s
+AccuracySec=30s
+
+[Install]
+WantedBy=timers.target

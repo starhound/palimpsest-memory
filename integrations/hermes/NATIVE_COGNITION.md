@@ -8,20 +8,54 @@ actor, surface, profile and scope never come from tool arguments, the provider c
 
 ## Host contract (not in upstream Hermes)
 
-Upstream Hermes at `064c0c9df2d1df27a813b5978bcd11fd757dcb2d` has no per-turn identity for memory providers,
-so this repository ships it as a patch: `integrations/hermes/data/hermes-private-turn-admission-064c0c9d.patch`
-(`agent/private_turn_admission.py`, `tui_gateway/private_turn_admission.py`, three call sites). Apply it to a
-**clean separate checkout** of exactly that revision, never to a running installation:
+Upstream Hermes has no per-turn identity for memory providers, so this repository ships it as a patch pair
+per supported revision (`integrations.hermes.admission.REVISIONS`):
+
+| Hermes revision | base patch | relay patch |
+| --- | --- | --- |
+| `064c0c9df2d1df27a813b5978bcd11fd757dcb2d` | `hermes-private-turn-admission-064c0c9d.patch` | `hermes-private-relay-064c0c9d.patch` |
+| `4f19896848cf7d09d934ec99c12f1c2e6c7de6ec` (v1.1.1 + carried commits) | `hermes-private-turn-admission-4f198968.patch` | `hermes-private-relay-4f198968.patch` |
+
+Each base patch adds `agent/private_turn_admission.py`, `tui_gateway/private_turn_admission.py` and three call
+sites. Apply it to a **clean separate checkout** of exactly a supported revision, never to a running installation:
 
 ```sh
 python -c "from pathlib import Path; from integrations.hermes.admission import prepare_admission_host as p; print(p(Path('HERMES_CHECKOUT'), check=True))"
 ```
 
-Drop `check=True` to apply; a second run reports `already_prepared`. Any other revision, a dirty tree or an
-unexpected patch file is refused. The host mints a `PrivateTurnAdmission` per turn in
-`prompt_turn._run_prompt_submit`, passes it to provider tool calls as the `turn_admission` keyword, and ends it
-when the turn ends (a tool that captured it earlier can no longer use it). Its `current()` re-asks the host
-whether the same login, browser-credential generation, live socket and session are still in force.
+Drop `check=True` to apply; a second run reports `already_prepared`. The preparer picks the patch pair from the
+checkout's own revision. **What a revision is:** a `HEAD` commit equal to the pinned commit, or a `HEAD` whose tree
+is byte-identical to that commit's tree (a re-committed `git archive`; the trees are pinned in `REVISIONS`). So the
+patches apply to the *tracked tree* of `4f19896` only. A live installation at that commit that carries untracked
+local files (the room, delegation and memory-store overlay) or edited tracked files is **not** the pin: the
+preparer refuses it ("local changes"), leaves it untouched, and the supported route is a separate clean
+`git archive 4f19896 | tar -x` copy. None of the patched paths is one of those overlay files, but the patch is
+only qualified against the pinned tree, not against any particular overlay. Any other revision, a dirty tree or
+an unexpected patch file is refused, naming the supported revisions.
+
+The host mints a `PrivateTurnAdmission` per turn in `prompt_turn._run_prompt_submit`, passes it to provider tool
+calls as the `turn_admission` keyword, and ends it when the turn ends (a tool that captured it earlier can no
+longer use it). Its `current()` re-asks the host whether the same login, browser-credential generation, live
+socket and session are still in force.
+
+### Which turn a tool call belongs to (4f198968) and the stale-tool-thread gap
+
+Hermes dispatches tool calls on worker threads (`ToolExecutor.submit_all`, `_dispatch_worker`, the terminal approval
+batch) and resolves the memory-provider call *inside* the worker. At `064c0c9d` the admission is stamped on the
+agent for the turn's duration and read when the call is resolved, so a worker that outlives its turn (an abandoned
+or interrupted batch) and resolves during a **later** turn on the same agent reads the later turn's stamp. That is
+a known residual risk of the `064c0c9d` patch and is not changed there.
+
+The `4f198968` patch closes it by deciding the turn at dispatch: `bind()` puts `(agent, admission)` in a
+`ContextVar` on the turn's own thread (nothing is stored on the agent); Hermes starts every tool worker with
+`propagate_context_to_thread`, a copy of the dispatching context taken at submit. A worker therefore holds the
+admission of the turn that dispatched it, `release()` ends that admission with its turn, and a late worker sees an
+ended admission (`UnsupportedTurn("turn_ended")`, answered `unavailable / surface_unsupported`) even while a later
+turn is bound. A thread started without that context, a subagent (a different agent object) and any other
+turn see nothing. The retry after an interrupt is a new turn with a new admission. No grant is added, the provider
+and `memory_manager.caller_scope` checks are unchanged, and identity still comes only from the host. Limit: a
+tool worker that Hermes starts *without* copying the context loses the admission and is refused (fail closed); it
+never gains one.
 
 Admitted: a turn whose attached sockets are all live gateway WebSockets that the Webapp browser credential admitted
 (`web_session_sockets.admission_of`, current per `webapp_sign_in.is_current`), carrying one server-minted
@@ -37,7 +71,7 @@ an `UnsupportedTurn` and the tool answers `unavailable / surface_unsupported`.
   login's provider/issuer/user nor its browser-credential generation, and cannot ask the web process whether
   the sign-in is still valid. The base patch classifies it `relayed_login_unverifiable` and the tool answers
   `unavailable / surface_unsupported`. Nothing is inferred from the `relayed_login` mark.
-* **Supported with the additive relay patch:** `hermes-private-relay-064c0c9d.patch`, applied after the base
+* **Supported with the additive relay patch:** `hermes-private-relay-<revision>.patch`, applied after the base
   (`prepare_admission_host(path, relay=True)` applies both, in order, to a clean pinned checkout). The dashboard
   carries the login it verified for a browser-credential-bound sign-in across the relay under a short lease
   that sign-out revokes at once and that lapses within about 10 s if the dashboard stops. A standalone
@@ -68,9 +102,29 @@ per turn.
 
 ## Verification
 
-`python -m unittest tests.test_hermes_private_turn_admission` always checks the patch, preparer and contract.
-With `PALIMPSEST_HERMES_ADMISSION_SOURCE=<Hermes checkout at the pinned revision>` (cloned, never modified) and,
-if needed, `PALIMPSEST_ADMISSION_SITE=<host site-packages>`, it applies the patch and runs
-`tests/hermes_admission_acceptance.py` in a subprocess: a real `_run_prompt_submit` turn, real `WSTransport`,
-browser-credential tracking and rotation, tool dispatch, `MemoryManager`, this provider, the cognition bridge
-and a real MCP authority app (synthetic in-memory OpenSearch fixture, synthetic browser socket and model).
+`python -m unittest tests.test_hermes_private_turn_admission` always checks the revision table, patches, preparer
+and contract modules for every supported revision.
+With `PALIMPSEST_HERMES_ADMISSION_SOURCE=<Hermes checkout containing the pinned commits>` (read only through
+`git archive`, never cloned into or modified) and, if needed, `PALIMPSEST_ADMISSION_SITE=<host site-packages>`,
+it applies each revision's patches to a private re-committed copy and runs `tests/hermes_admission_acceptance.py`
+in a subprocess: a real `_run_prompt_submit` turn, real `WSTransport`, browser-credential tracking and
+rotation, tool dispatch, `MemoryManager`, this provider, the cognition bridge and a real MCP authority app
+(synthetic in-memory OpenSearch fixture, synthetic browser socket and model). On `4f198968` it also runs
+`LateToolThreads`: workers started with `propagate_context_to_thread` on a real thread pool that resolve the call
+themselves, covering a late call during a later turn (both dispatch paths), a late call with no turn running,
+concurrent batches across turns, the per-turn call limit under concurrency, an interrupted turn and its retry,
+a subagent object, a group session and a context-less thread. `PALIMPSEST_ADMISSION_REVISIONS=4f1989,064c0c`
+limits the real-host run to revisions by commit prefix. `tests.test_hermes_private_relay` does the same for the
+relay patches (`PALIMPSEST_HERMES_RELAY_SOURCE`, `PALIMPSEST_HERMES_RELAY_PYTHON` with pytest, pytest-asyncio,
+ruamel.yaml and python-multipart).
+
+### Contract check of Hermes `4f198968` against `064c0c9d`
+
+Diffed with `git archive` copies of both trees: `tui_gateway/prompt_turn.py` (turn-start payload and a background
+notice wire id; the `run_body` / `_invoke_agent` structure is unchanged), `agent/inline_tool_executors.py` (video
+replay only), `hermes_cli/webapp_sign_in.py` (`gave_native_app` now returns `(login, in_body)`; `is_current` is
+unchanged) differ. `agent/tool_executor.py`, `agent/memory_manager.py` (`handle_tool_call(..., **kwargs)` with
+`caller_scope`), `hermes_cli/web_server_session_relay.py`, `hermes_cli/web_session_sockets.py`,
+`tui_gateway/ws.py`, `tui_gateway/hosted_room_driver.py`, `gateway/session_identity.py`, `gateway/run_api.py`,
+`gateway/run_bootstrap.py` and `gateway/runtime_bootstrap.py` are byte-identical. The relay patch is therefore the
+same change on both revisions (only `index` lines differ).

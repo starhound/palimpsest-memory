@@ -1,0 +1,681 @@
+diff --git a/gateway/relayed_login.py b/gateway/relayed_login.py
+new file mode 100644
+index 00000000..631ea02c
+--- /dev/null
++++ b/gateway/relayed_login.py
+@@ -0,0 +1,219 @@
++"""Gateway half of the verified dashboard login a relayed chat carries (private Webapp cognition).
++
++A standalone dashboard relays a signed-in client's ``/api/ws`` to this gateway behind a native
++ticket (``hermes_cli.web_server_session_relay``). The ticket alone names nobody: the redeeming socket
++is a ``local`` native grant that only says "the dashboard relayed a login" (``relayed_login``). Whether
++that login is *still* the one the dashboard verified can only be answered by the dashboard, so the
++dashboard keeps a short **lease** here for each relayed socket:
++
++* ``relayed-login-mint`` (control socket, same-OS-user peer only) records the login the dashboard
++  verified (provider, issuer, user) and mints the interactive ticket bound to it. The answer carries
++  the lease secret to the dashboard only; the ticket's grant carries a one-way digest of it
++  (``relay_login_ref``), so nothing that reaches the redeeming socket, a model or a log can renew it.
++* ``relayed-login-renew`` is sent every few seconds, and only while the dashboard still finds the
++  browser credential the login is bound to current. A lease that is not renewed within ``LEASE_TTL_S``
++  lapses: an unreachable, stopped or crashed dashboard is a revocation.
++* ``relayed-login-revoke`` ends it at once (sign-out, credential rotation, the client leaving).
++
++Nothing here is read from a client frame, an RPC parameter or a model argument, and no value that can
++renew or reuse a lease is ever put on the socket's identity, in a log or on disk (memory only).
++"""
++from __future__ import annotations
++
++import contextlib
++import hashlib
++import secrets
++import threading
++import time
++from dataclasses import dataclass
++from typing import Any, Callable, Final, Optional
++
++MINT_VERB: Final = "relayed-login-mint"
++RENEW_VERB: Final = "relayed-login-renew"
++REVOKE_VERB: Final = "relayed-login-revoke"
++#: How long a lease vouches without a renewal; the dashboard renews well inside it.
++LEASE_TTL_S: Final = 10.0
++MAX_LEASES: Final = 256
++_FIELD_MAX = 256
++#: Providers that are never a person's Webapp login.
++_NOT_A_LOGIN = frozenset({"local", "server-internal", "bot-desktop"})
++
++
++@dataclass(frozen=True, slots=True, repr=False)
++class RelayedLogin:
++    """What the dashboard verified for one relayed socket, as the owner's control channel recorded it."""
++
++    provider: str
++    issuer: str
++    user_id: str
++    #: The principal the ticket's grant names (the host owner's own subject).
++    subject: str
++    profile_id: str
++    instance_id: str
++    ref: str
++
++    def __repr__(self) -> str:  # no identity values in logs
++        return "RelayedLogin()"
++
++
++def _ref_of(lease: str) -> str:
++    return hashlib.sha256(b"relay-login-ref:" + lease.encode()).hexdigest()[:32]
++
++
++class RelayedLogins:
++    """Live leases, in memory only. Thread-safe: the control channel and the agent threads share it."""
++
++    def __init__(self, clock: Callable[[], float] = time.monotonic) -> None:
++        self._clock = clock
++        self._lock = threading.Lock()
++        self._entries: dict[str, tuple[RelayedLogin, float]] = {}
++
++    def register(self, **fields: str) -> tuple[str, RelayedLogin]:
++        """A new lease for the login; ``(lease secret, record)``. Raises when at capacity."""
++        lease = secrets.token_urlsafe(32)
++        record = RelayedLogin(ref=_ref_of(lease), **fields)
++        with self._lock:
++            now = self._clock()
++            self._entries = {ref: entry for ref, entry in self._entries.items() if entry[1] > now}
++            if len(self._entries) >= MAX_LEASES:
++                raise PermissionError("relayed login capacity exhausted")
++            self._entries[record.ref] = (record, now + LEASE_TTL_S)
++        return lease, record
++
++    def renew(self, lease: object) -> bool:
++        """Extend a lease that is still in force; False when it is unknown, ended or lapsed."""
++        if not isinstance(lease, str) or not lease or len(lease) > _FIELD_MAX:
++            return False
++        ref = _ref_of(lease)
++        with self._lock:
++            now = self._clock()
++            entry = self._entries.get(ref)
++            if entry is None or entry[1] <= now:
++                self._entries.pop(ref, None)
++                return False
++            self._entries[ref] = (entry[0], now + LEASE_TTL_S)
++            return True
++
++    def revoke(self, lease: object) -> bool:
++        if not isinstance(lease, str) or not lease or len(lease) > _FIELD_MAX:
++            return False
++        return self.revoke_ref(_ref_of(lease))
++
++    def revoke_ref(self, ref: object) -> bool:
++        with self._lock:
++            return isinstance(ref, str) and self._entries.pop(ref, None) is not None
++
++    def verified(self, ref: object) -> Optional[RelayedLogin]:
++        """The login behind *ref* while its lease is in force, else None."""
++        if not isinstance(ref, str):
++            return None
++        with self._lock:
++            entry = self._entries.get(ref)
++            if entry is None:
++                return None
++            if entry[1] <= self._clock():
++                del self._entries[ref]
++                return None
++            return entry[0]
++
++    def clear(self) -> None:
++        with self._lock:
++            self._entries.clear()
++
++
++#: The gateway process's one registry.
++REGISTRY: Final = RelayedLogins()
++
++
++def carried(grant: dict) -> dict:
++    """The identity keys a redeemed ticket's grant adds for a relayed, lease-backed login.
++
++    Only the one-way reference: the lease secret never leaves the dashboard.
++    """
++    ref = grant.get("relay_ref")
++    return {"relay_login_ref": ref} if isinstance(ref, str) and ref and grant.get("via") else {}
++
++
++@contextlib.contextmanager
++def lease_scope(grant: dict, registry: Optional[RelayedLogins] = None):
++    """Around one relayed socket: its lease ends with the socket, however the socket ends."""
++    try:
++        yield
++    finally:
++        (registry or REGISTRY).revoke_ref(grant.get("relay_ref"))
++
++
++def verified_login(identity: Any, registry: Optional[RelayedLogins] = None) -> Optional[RelayedLogin]:
++    """The login a socket's gateway-stamped identity stands for, or None.
++
++    Requires every mark the gateway itself put on a relayed native socket (``native_bootstrap``,
++    ``relayed_login``, the ``local`` provider) and a lease still in force whose recorded subject,
++    profile and runtime instance equal the socket's. A native ticket alone, a bare ``relayed_login``
++    or a reference that was never minted all return None.
++    """
++    if not isinstance(identity, dict):
++        return None
++    if (identity.get("native_bootstrap") is not True or identity.get("relayed_login") is not True
++            or identity.get("provider") != "local"):
++        return None
++    login = (registry or REGISTRY).verified(identity.get("relay_login_ref"))
++    if login is None:
++        return None
++    if (identity.get("user_id") != login.subject or identity.get("profile_id") != login.profile_id
++            or identity.get("instance_id") != login.instance_id):
++        return None
++    return login
++
++
++def _text(value: object, *, required: bool) -> str:
++    if not isinstance(value, str) or len(value) > _FIELD_MAX or (required and not value.strip()):
++        raise PermissionError("invalid relayed login")
++    return value
++
++
++def control_handlers(ticket_store: Callable[[], Any], registry: Optional[RelayedLogins] = None) -> dict:
++    """The control socket's private verbs (the peer is the same OS user; the envelope is strict).
++
++    *ticket_store* returns the runtime's ``TicketStore`` at call time.
++    """
++    leases = registry or REGISTRY
++
++    def mint(params: dict, peer_subject: str) -> dict:
++        from gateway.owner_identity import host_owner_subject, principal_subject
++        from gateway.runtime_bootstrap import DASHBOARD_LOGIN
++        store = ticket_store()
++        if store is None or set(params) != {"profile_id", "instance_id", "login"}:
++            raise PermissionError("invalid relayed login parameters")
++        login = params["login"]
++        if not isinstance(login, dict) or set(login) != {"provider", "issuer", "user_id"}:
++            raise PermissionError("invalid relayed login")
++        who = {"provider": _text(login["provider"], required=True), "issuer": _text(login["issuer"], required=False),
++               "user_id": _text(login["user_id"], required=True)}
++        if params["instance_id"] != store.instance_id:
++            raise PermissionError("stale runtime instance")
++        # Private cognition serves the machine owner only: a login that is not the owner (an unknown
++        # provider, anyone the dashboard cannot map to the owner) gets no lease. The dashboard then
++        # dials as before and the turn stays unsupported.
++        if (who["provider"] in _NOT_A_LOGIN or peer_subject != host_owner_subject()
++                or principal_subject(who) != host_owner_subject()):
++            raise PermissionError("relayed login is not the owner")
++        lease, record = leases.register(subject=peer_subject, profile_id=str(params["profile_id"]),
++                                        instance_id=str(params["instance_id"]), **who)
++        try:
++            ticket = store.mint(profile_id=params["profile_id"], subject=peer_subject, purpose="interactive",
++                                scope="host", via=DASHBOARD_LOGIN, relay_ref=record.ref)
++        except BaseException:
++            leases.revoke_ref(record.ref)
++            raise
++        return {"ticket": ticket, "lease": lease, "expires_in_seconds": 30, "lease_seconds": LEASE_TTL_S,
++                "instance_id": store.instance_id, "profile_id": params["profile_id"], "runtime_protocol": 1}
++
++    def lease_verb(act: Callable[[object], bool], key: str) -> Callable[[dict, str], dict]:
++        def handle(params: dict, peer_subject: str) -> dict:
++            if set(params) != {"lease"}:
++                raise PermissionError("invalid relayed login parameters")
++            return {key: act(params["lease"])}
++        return handle
++
++    return {MINT_VERB: mint, RENEW_VERB: lease_verb(leases.renew, "renewed"),
++            REVOKE_VERB: lease_verb(leases.revoke, "revoked")}
+diff --git a/gateway/run_api.py b/gateway/run_api.py
+index 35993efe..95455dfd 100644
+--- a/gateway/run_api.py
++++ b/gateway/run_api.py
+@@ -701,6 +701,7 @@ class GatewayRuntimeAPI:
+             return
+         # The ticket names the served profile; this connection binds to that home's authority.
+         scope['hermes.session_authority'] = authority
++        from gateway.relayed_login import carried as relayed_login_carried, lease_scope
+         from gateway.runtime_bootstrap import DASHBOARD_LOGIN
+         from gateway.session_contract import CANONICAL_GATEWAY_PROTOCOL
+         from gateway.session_authorities import owner_scope
+@@ -711,7 +712,8 @@ class GatewayRuntimeAPI:
+             if refused():  # a drain or stop that began while the handler loaded
+                 await ws.close(code=1013)
+                 return
+-            with owner_scope(authority):
++            # A relayed login's lease ends with this socket (a reconnect is a new ticket and lease).
++            with owner_scope(authority), lease_scope(grant):
+                 await handle_ws(ws, auth_identity={'user_id': grant['subject'], 'provider': 'local',
+                                                   'profile_id': grant['profile_id'],
+                                                   'instance_id': grant['instance_id'],
+@@ -719,6 +721,6 @@ class GatewayRuntimeAPI:
+                                                   'profile_scope': grant.get('scope', 'profile'),
+                                                   # The dashboard relays this socket for a client signed in
+                                                   # to it (the grant's ``via``, set at the mint).
+-                                                  **({'relayed_login': True}
++                                                  **({'relayed_login': True, **relayed_login_carried(grant)}
+                                                      if grant.get('via') == DASHBOARD_LOGIN else {})},
+                                 subprotocol=CANONICAL_GATEWAY_PROTOCOL, operator=operator)
+diff --git a/gateway/run_bootstrap.py b/gateway/run_bootstrap.py
+index bdd36c72..6955b149 100644
+--- a/gateway/run_bootstrap.py
++++ b/gateway/run_bootstrap.py
+@@ -511,6 +511,10 @@ async def _start_gateway_start_control_socket(runner):
+                            RUN_NOW_VERB: cron_run_now_verb(runner, _main_loop)})
+         _control_server.ticket_store = runner.session_ticket_store
+         _control_server.private_handlers["replace-listener"] = replace_listener_verb(runner, _main_loop)
++        # The standalone dashboard's verified login for a relayed chat (private Webapp cognition).
++        from gateway.relayed_login import control_handlers as relayed_login_handlers
++        _control_server.private_handlers.update(
++            relayed_login_handlers(lambda: getattr(_control_server, "ticket_store", None)))
+         # The public client lookup answers from the same descriptor ``identify`` does.
+         from gateway.control_resolve import resolve_profile_handler
+         _control_server.resolve_handler = resolve_profile_handler(_identify_runtime)
+diff --git a/gateway/runtime_bootstrap.py b/gateway/runtime_bootstrap.py
+index 59c2cc4a..28b9ee3f 100644
+--- a/gateway/runtime_bootstrap.py
++++ b/gateway/runtime_bootstrap.py
+@@ -37,16 +37,19 @@ class TicketStore:
+         self._entries: dict[str, tuple[float, dict]] = {}
+         self._lock = threading.Lock()
+ 
+-    def mint(self, *, profile_id, subject, purpose, scope='profile', refuse_restart_wait=False, via=None) -> str:
++    def mint(self, *, profile_id, subject, purpose, scope='profile', refuse_restart_wait=False, via=None,
++             relay_ref=None) -> str:
+         """``scope='host'`` lets an interactive connection select every profile this process
+         serves (the Desktop's one shared socket); the default binds exactly ``profile_id``.
+         ``refuse_restart_wait``: the socket redeeming it is refused while a restart's after-turn
+         wait is open, however long after the mint that wait began (a machine poller, never a human).
+         ``via``: ``DASHBOARD_LOGIN`` when the dashboard mints an interactive ticket for a signed-in
+-        client's relayed chat; the grant then carries it."""
++        client's relayed chat; the grant then carries it. ``relay_ref``: the digest of the lease the
++        dashboard holds for that login (``gateway.relayed_login``); only together with ``via``."""
+         if (profile_id not in self.profile_ids or purpose not in _PURPOSE_CAPABILITIES or not subject
+                 or scope not in _SCOPES or (scope == 'host' and purpose != 'interactive')
+-                or (via is not None and (via != DASHBOARD_LOGIN or purpose != 'interactive'))):
++                or (via is not None and (via != DASHBOARD_LOGIN or purpose != 'interactive'))
++                or (relay_ref is not None and (via is None or not isinstance(relay_ref, str) or not relay_ref))):
+             raise PermissionError('bootstrap binding rejected')
+         with self._lock:
+             now = time.monotonic()
+@@ -58,7 +61,8 @@ class TicketStore:
+                 now + self.TTL_SECONDS,
+                 {'instance_id': self.instance_id, 'profile_id': profile_id, 'subject': subject,
+                  'purpose': purpose, 'capabilities': _PURPOSE_CAPABILITIES[purpose], 'scope': scope,
+-                 'refuse_restart_wait': bool(refuse_restart_wait), **({'via': via} if via else {})})
++                 'refuse_restart_wait': bool(refuse_restart_wait), **({'via': via} if via else {}),
++                 **({'relay_ref': relay_ref} if relay_ref else {})})
+             return ticket
+ 
+     def redeem(self, ticket, *, profile_id, purpose) -> dict:
+diff --git a/hermes_cli/relayed_login.py b/hermes_cli/relayed_login.py
+new file mode 100644
+index 00000000..c99044b2
+--- /dev/null
++++ b/hermes_cli/relayed_login.py
+@@ -0,0 +1,176 @@
++"""Dashboard half of the verified login a relayed chat carries to the gateway (private Webapp cognition).
++
++``hermes_cli.web_server_session_relay`` pipes a signed-in client's ``/api/ws`` to the gateway behind a
++native ticket, which by itself names nobody. For a login this process itself verified (a socket the
++browser credential admitted, ``web_session_sockets.admission_of``) the relay also tells the gateway,
++over the control socket only the same OS user can reach, who that login is and keeps a short lease
++alive for as long as this process still finds the login current (``gateway.relayed_login``). Nothing
++travels to the browser, the model or a log: the lease secret lives in this object and in memory.
++
++Not claimed (the chat still relays exactly as before, and the gateway refuses private cognition for it
++as ``relayed_login_unverifiable``): a native login, a socket the browser credential did not admit, a
++login that is not the machine owner, a gateway that does not know the verbs.
++"""
++from __future__ import annotations
++
++import asyncio
++import contextlib
++import json
++import logging
++import threading
++import weakref
++from dataclasses import dataclass
++from pathlib import Path
++from typing import Any, Final, Optional
++
++_log = logging.getLogger("hermes_cli.web_server")
++
++MINT_VERB: Final = "relayed-login-mint"
++RENEW_VERB: Final = "relayed-login-renew"
++REVOKE_VERB: Final = "relayed-login-revoke"
++#: How often a lease is renewed (the gateway's ``LEASE_TTL_S`` is 10 s).
++RENEW_INTERVAL_S: Final = 3.0
++_CALL_TIMEOUT_S: Final = 3.0
++#: What a client whose login ended is closed with (``web_session_sockets.SIGNED_OUT_CODE``).
++SIGNED_OUT_CODE: Final = 4401
++
++
++@dataclass(frozen=True, slots=True, repr=False)
++class VerifiedLogin:
++    """The login this process verified for one socket, and the browser credential it is bound to."""
++
++    provider: str
++    issuer: str
++    user_id: str
++    binding: str
++
++    def __repr__(self) -> str:
++        return "VerifiedLogin()"
++
++
++def verified_login(identity: Optional[dict], admitted: Optional[str]) -> Optional[VerifiedLogin]:
++    """The login to carry for a socket admitted with *identity* under browser credential *admitted*.
++
++    None unless this process can vouch for it now: a sign-in (not native, not the server's own TUI
++    child) the browser credential admitted and still holds.
++    """
++    from hermes_cli.web_server_session_relay import signed_in
++    if not signed_in(identity) or not admitted or admitted.startswith("native:"):
++        return None
++    assert identity is not None
++    provider, user_id, issuer = identity.get("provider"), identity.get("user_id"), identity.get("issuer") or ""
++    if not all(isinstance(value, str) for value in (provider, user_id, issuer)) or not provider or not user_id:
++        return None
++    from hermes_cli.webapp_sign_in import is_current
++    if not is_current(admitted):
++        return None
++    return VerifiedLogin(provider, issuer, user_id, admitted)
++
++
++def _query(home: Path, endpoint: Any, verb: str, params: dict) -> dict:
++    from hermes_cli import gateway_client
++    from hermes_cli.gateway_runtime import control_home_for
++    from hermes_cli.gateway_runtime_discovery import _identify_response
++    request = json.dumps({"protocol": 1, "id": 1, "verb": verb, "params": params}).encode() + b"\n"
++    return _identify_response(gateway_client.private_control_query(
++        control_home_for(home, endpoint), request, _CALL_TIMEOUT_S))
++
++
++#: Every lease this process holds, so a credential replacement can end them all without waiting for
++#: each socket's own close.
++_live: "weakref.WeakSet[Lease]" = weakref.WeakSet()
++_live_lock = threading.Lock()
++
++
++class Lease:
++    """One relayed socket's lease at the gateway. The secret never leaves this object."""
++
++    def __init__(self, home: Path, endpoint: Any, secret: str, login: VerifiedLogin) -> None:
++        self._home, self._endpoint, self._secret, self._login = home, endpoint, secret, login
++        self.ended = False
++        with _live_lock:
++            _live.add(self)
++
++    def __repr__(self) -> str:
++        return "Lease()"
++
++    def current(self) -> bool:
++        """Whether this process still finds the login current: not ended, credential unchanged."""
++        from hermes_cli.webapp_sign_in import is_current
++        return not self.ended and is_current(self._login.binding)
++
++    def renew(self) -> str:
++        """``ok`` (renewed), ``signed_out`` (this process no longer vouches: revoked now) or ``gone``
++        (the gateway no longer knows the lease). A gateway that cannot be reached is ``ok``: the lease
++        simply lapses there."""
++        if not self.current():
++            self.revoke()
++            return "signed_out"
++        try:
++            answer = _query(self._home, self._endpoint, RENEW_VERB, {"lease": self._secret})
++        except Exception:  # noqa: BLE001 - unreachable now; the gateway's lease lapses on its own
++            return "ok"
++        if answer.get("renewed") is not True:
++            self.ended = True
++            return "gone"
++        if self.current():  # re-read after the round trip: a sign-out that raced it still ends the lease now
++            return "ok"
++        self.revoke()
++        return "signed_out"
++
++    def revoke(self) -> None:
++        """End the lease at the gateway now (idempotent; never raises)."""
++        self.ended = True
++        with contextlib.suppress(Exception):
++            _query(self._home, self._endpoint, REVOKE_VERB, {"lease": self._secret})
++
++    def revoke_in_background(self) -> None:
++        threading.Thread(target=self.revoke, name="relayed-login-revoke", daemon=True).start()
++
++
++def mint_ticket(home: Path, endpoint: Any, login: VerifiedLogin) -> tuple[str, Lease]:
++    """A ticket for the gateway at *endpoint* bound to *login*, and the lease that keeps it vouching.
++
++    Raises when the gateway refuses (an older gateway, a login that is not the owner): the caller
++    then dials as it always did.
++    """
++    result = _query(home, endpoint, MINT_VERB, {
++        "profile_id": endpoint.profile_id, "instance_id": endpoint.instance_id,
++        "login": {"provider": login.provider, "issuer": login.issuer, "user_id": login.user_id}})
++    ticket, secret = result.get("ticket"), result.get("lease")
++    if (not isinstance(ticket, str) or not ticket or not isinstance(secret, str) or not secret
++            or result.get("profile_id") != endpoint.profile_id or result.get("instance_id") != endpoint.instance_id
++            or result.get("runtime_protocol") != 1):
++        raise ValueError("relayed login answer rejected")
++    return ticket, Lease(home, endpoint, secret, login)
++
++
++async def keep_lease(ws: Any, lease: Lease, interval: Optional[float] = None) -> None:
++    """Renew *lease* while this process vouches; when the login ends, end the client's socket too."""
++    interval = RENEW_INTERVAL_S if interval is None else interval
++    while True:
++        state = await asyncio.to_thread(lease.renew)
++        if state == "signed_out":
++            with contextlib.suppress(Exception):
++                await ws.close(code=SIGNED_OUT_CODE, reason="Signed out")
++            return
++        if state == "gone":
++            return
++        await asyncio.sleep(interval)
++
++
++def revoke_all() -> int:
++    """Credential replaced: end every lease this process holds. Returns how many were asked to end."""
++    with _live_lock:
++        leases = [lease for lease in _live if not lease.ended]
++    for lease in leases:
++        lease.revoke()
++    return len(leases)
++
++
++def _register() -> None:
++    from hermes_cli import browser_credential
++    browser_credential.on_rotate("relayed-logins", revoke_all)
++
++
++_register()
+diff --git a/hermes_cli/web_server_session_relay.py b/hermes_cli/web_server_session_relay.py
+index 56e8c478..3ea7eb5b 100644
+--- a/hermes_cli/web_server_session_relay.py
++++ b/hermes_cli/web_server_session_relay.py
+@@ -132,6 +132,9 @@ def ticket_subject(identity: dict | None) -> str | None:
+ #: inside it tells the gateway so (``gateway.runtime_bootstrap.DASHBOARD_LOGIN``). The keeper's dial
+ #: and every other caller of ``dial_gateway`` mint a plain ticket.
+ _LOGIN_DIAL: contextvars.ContextVar[bool] = contextvars.ContextVar("session_relay_login_dial", default=False)
++#: Set beside it when this process itself verified the login (``hermes_cli.relayed_login``): the dial then
++#: mints a ticket the gateway binds to that login and keeps a lease alive for it.
++_RELAY_LOGIN: contextvars.ContextVar[Any] = contextvars.ContextVar("session_relay_verified_login", default=None)
+ 
+ 
+ def signed_in(identity: dict | None) -> bool:
+@@ -289,24 +292,42 @@ def _local_owner(found) -> bool:
+ async def dial_gateway(home: Path, subject: str | None, *, start: bool = True):
+     """Ensure (only discover when ``start`` is False), mint a host-scoped ticket for ``subject`` and open
+     the gateway's ``/api/ws``."""
+-    from websockets.asyncio.client import connect
+-
+     from gateway.runtime_bootstrap import DASHBOARD_LOGIN
+-    from hermes_cli.gateway_client import GATEWAY_WS_PROTOCOL, _session_ticket, gateway_ws_target
++    from hermes_cli.gateway_client import _session_ticket, gateway_ws_target
+     from hermes_cli.gateway_runtime import attachable, gateway_profile_home
+-    from hermes_cli.web_server_boundary import _DESKTOP_ATTACHMENT_WS_MAX_BYTES
+ 
+     found = await asyncio.to_thread(_resolve_gateway, home, _dial_left(_SETTLE_S), start=start)
+     if not attachable(found):
+         raise GatewayUnavailable(f"gateway_{found.state}:{found.reason_code or 'not_ready'}", found.detail,
+                                  local=_local_owner(found))
++    ticket = lease = None
++    if (verified := _RELAY_LOGIN.get()) is not None:
++        from hermes_cli.relayed_login import mint_ticket
++        try:  # a gateway that will not vouch for the login (older, or not the owner) serves it as before
++            ticket, lease = await asyncio.to_thread(mint_ticket, gateway_profile_home(home), found.endpoint, verified)
++        except Exception as exc:  # health: allow BLE001 -- the plain ticket below is the fallback
++            _log.info("session relay: login not carried to the gateway (%s)", type(exc).__name__)
+     try:
+-        ticket = await asyncio.to_thread(_session_ticket, gateway_profile_home(home), found.endpoint,
+-                                         scope="host", subject=subject,
+-                                         **({"via": DASHBOARD_LOGIN} if _LOGIN_DIAL.get() else {}))
++        if ticket is None:
++            ticket = await asyncio.to_thread(_session_ticket, gateway_profile_home(home), found.endpoint,
++                                             scope="host", subject=subject,
++                                             **({"via": DASHBOARD_LOGIN} if _LOGIN_DIAL.get() else {}))
+     except (OSError, ValueError) as exc:  # DiscoveryError/GatewayClientError are ValueErrors
+         raise GatewayUnavailable("ticket_unavailable", type(exc).__name__) from exc
+     url, protocols = gateway_ws_target(found.endpoint, ticket)
++    try:
++        return await _connect_gateway(found, url, protocols, lease)
++    except BaseException:
++        if lease is not None:
++            lease.revoke_in_background()  # the dial failed or was cut off: nothing is left to vouch for
++        raise
++
++
++async def _connect_gateway(found, url, protocols, lease):
++    from websockets.asyncio.client import connect
++
++    from hermes_cli.gateway_client import GATEWAY_WS_PROTOCOL
++    from hermes_cli.web_server_boundary import _DESKTOP_ATTACHMENT_WS_MAX_BYTES
+     try:
+         # Frames the client may send here (``ws_max_size``) must fit the other way too: a whole-history
+         # ``session.resume`` answer can be as large as an attachment upload.
+@@ -324,6 +345,7 @@ async def dial_gateway(home: Path, subject: str | None, *, start: bool = True):
+         await gateway.close()
+         raise GatewayUnavailable("protocol_mismatch")
+     gateway.hermes_api_origin = found.endpoint.api_origin  # a display ticket it mints is dialed here
++    setattr(gateway, "hermes_relay_lease", lease)  # the lease behind its ticket, or None
+     return gateway
+ 
+ 
+@@ -544,6 +566,7 @@ class SessionRelay:
+         """Accept the client, dial the gateway for its profile and pipe frames both ways until either
+         end closes; the closing end's code is passed to the other. ``local``: the in-process path (an
+         awaitable factory), taken instead when no gateway runs and none may be started here."""
++        from hermes_cli.relayed_login import keep_lease
+         from hermes_cli.web_session_sockets import admission_of
+ 
+         # Read once, now: a sign-out clears the live record before it closes this socket, and a
+@@ -567,9 +590,12 @@ class SessionRelay:
+                 raise home_error or GatewayUnavailable("profile_unknown")
+             # The dial runs as a task, which copies this context when it is created.
+             login = _LOGIN_DIAL.set(signed_in(identity))
++            from hermes_cli.relayed_login import verified_login
++            carried = _RELAY_LOGIN.set(verified_login(identity, admitted))  # None unless this process vouches
+             try:
+                 dialed = await _dial_with_client_watch(ws, home, ticket_subject(identity))
+             finally:
++                _RELAY_LOGIN.reset(carried)
+                 _LOGIN_DIAL.reset(login)
+         except GatewayUnavailable as exc:
+             if is_launch:
+@@ -586,12 +612,20 @@ class SessionRelay:
+         if is_launch:
+             self._note(None)
+         watch = self.display_admissions.watch(getattr(gateway, "hermes_api_origin", None), admitted)
++        lease = getattr(gateway, "hermes_relay_lease", None)
++        # While this process still vouches for the login, the gateway's lease for it stays alive; when
++        # the login ends, the lease is revoked and the client's socket closed with it.
++        keeper = (asyncio.create_task(keep_lease(ws, lease), name="relayed-login-lease")
++                  if lease is not None else None)
+         try:
+             # The pipe owns the early frames and the pending read from here: an upload forwarded from
+             # either is not held for the life of the socket.
+             pipe, reader = self._pipe(ws, gateway, watch, early=early, reader=reader), None
+             await pipe
+         finally:
++            await _cancel_task(keeper)
++            if lease is not None:  # however the socket ended, its login stops vouching for it now
++                lease.revoke_in_background()
+             await _cancel_task(reader)
+             with contextlib.suppress(Exception):  # cancelled mid-pipe (shutdown): never leak the gateway socket
+                 await asyncio.shield(gateway.close())
+diff --git a/tui_gateway/private_turn_admission.py b/tui_gateway/private_turn_admission.py
+index d1c3c4be..3e1b3ed8 100644
+--- a/tui_gateway/private_turn_admission.py
++++ b/tui_gateway/private_turn_admission.py
+@@ -48,12 +48,17 @@ def _admit(sid, session, agent, turn_author, display_kind, registered):
+     identity = peers[0].auth_identity
+     if not is_authenticated_identity(identity) or any(peer.auth_identity != identity for peer in peers):
+         return UnsupportedTurn("identity_not_single_login")
++    relayed = None
+     if identity.get("relayed_login"):
+-        # A gateway behind ``web_server_session_relay`` sees only a native ticket the dashboard minted
+-        # for the login: not the login's provider/issuer/user, not its browser-credential generation,
+-        # and it cannot ask the web process whether that sign-in is still valid.
+-        return UnsupportedTurn("relayed_login_unverifiable")
+-    if str(identity.get("provider")) in ("local", "bot-desktop") or session.get("_group"):
++        # A gateway behind ``web_server_session_relay`` sees a native ticket the dashboard minted. It
++        # names the login only if the dashboard recorded, over the control socket, the login it verified
++        # and keeps vouching for it (``gateway.relayed_login``): never from this identity's own claims.
++        from gateway.relayed_login import verified_login
++        relayed = verified_login(identity)
++        if relayed is None:
++            return UnsupportedTurn("relayed_login_unverifiable")
++    provider = relayed.provider if relayed else str(identity.get("provider"))
++    if provider in ("local", "server-internal", "bot-desktop") or session.get("_group"):
+         return UnsupportedTurn("not_a_webapp_login")
+     from agent.secret_scope import is_multiplex_active
+     profile_home = str(session.get("profile_home") or "")
+@@ -62,6 +67,8 @@ def _admit(sid, session, agent, turn_author, display_kind, registered):
+             return UnsupportedTurn("profile_unresolved")
+         from hermes_constants import get_hermes_home
+         profile_home = str(get_hermes_home())
++    if relayed is not None:
++        return _admit_relayed(sid, session, agent, registered, peers, identity, relayed, profile_home)
+     from hermes_cli import web_session_sockets
+     from hermes_cli.webapp_sign_in import is_current
+     bindings = {id(peer): web_session_sockets.admission_of(peer._ws) for peer in peers}
+@@ -87,3 +94,41 @@ def _admit(sid, session, agent, turn_author, display_kind, registered):
+         provider=str(identity["provider"]), issuer=str(identity.get("issuer") or ""),
+         user_id=str(identity["user_id"]), session_id=str(session.get("session_key") or sid),
+         turn_id=secrets.token_urlsafe(18), profile_home=profile_home, _recheck=recheck)
++
++
++def _same_home(left: str, right: str) -> bool:
++    from pathlib import Path
++    try:
++        return Path(left).resolve() == Path(right).resolve()
++    except (OSError, RuntimeError):
++        return False
++
++
++def _admit_relayed(sid, session, agent, registered, peers, identity, relayed, profile_home):
++    """A turn on a socket the standalone dashboard relayed, for the login it verified and still vouches for.
++
++    The verified provider/issuer/user and the profile come from the dashboard's recorded lease
++    (``gateway.relayed_login``), bound to this one socket's ticket, never from the socket's identity
++    keys or any client frame. The serving profile must be the one the lease was minted for. The lease
++    is re-read at every delivery: a sign-out, a lapse (the dashboard stopped renewing) or the socket
++    closing ends the admission, and a reconnect is a new ticket with a new lease that no earlier
++    admission can use.
++    """
++    from gateway.relayed_login import REGISTRY
++    if len(peers) != 1 or not _same_home(profile_home, relayed.profile_id):
++        return UnsupportedTurn("relayed_profile_mismatch")
++    peer, snapshot, bound_home = peers[0], dict(identity), session.get("profile_home")
++
++    def recheck() -> bool:
++        if not registered() or session.get("_closing") or session.get("agent") is not agent:
++            return False
++        if getattr(peer, "_closed", True) or dict(getattr(peer, "auth_identity", None) or {}) != snapshot:
++            return False
++        if session.get("profile_home") != bound_home or REGISTRY.verified(relayed.ref) is not relayed:
++            return False
++        return True
++
++    return PrivateTurnAdmission(
++        provider=relayed.provider, issuer=relayed.issuer, user_id=relayed.user_id,
++        session_id=str(session.get("session_key") or sid), turn_id=secrets.token_urlsafe(18),
++        profile_home=profile_home, _recheck=recheck)

@@ -1,0 +1,287 @@
+diff --git a/agent/inline_tool_executors.py b/agent/inline_tool_executors.py
+index dc72ed8f..b8f50e22 100644
+--- a/agent/inline_tool_executors.py
++++ b/agent/inline_tool_executors.py
+@@ -15,6 +15,7 @@ from dataclasses import dataclass
+ from importlib import import_module
+ from typing import Any, Callable, Dict, Optional, Tuple
+ 
++from agent import private_turn_admission as _private_turn_admission
+ from agent.prompt_cache_scope import conversation_id
+ from tools.arg_coercion import coerce_tool_args
+ from tools.arg_validation import call_with_arg_checks
+@@ -463,9 +464,12 @@ def resolve_invoke_tool_executor(agent, function_name: str) -> Optional[InlineTo
+     if function_name in INVOKE_TOOL_PRE_MEMORY_MANAGER_NAMES:
+         return INLINE_TOOL_EXECUTORS[function_name]
+     if is_memory_provider_tool(agent, function_name):
++        # The turn this call was dispatched under (context copied at dispatch); it ends with that turn.
++        resolved = _private_turn_admission.of(agent)
+         return lambda agent, args, ctx: agent._memory_manager.handle_tool_call(
+             function_name, args,
+             caller_gsk=(getattr(agent, "_gateway_session_key", "") or ""),
++            turn_admission=resolved,
+         )
+     if function_name == "message_agent":
+         return None
+diff --git a/agent/private_turn_admission.py b/agent/private_turn_admission.py
+new file mode 100644
+index 00000000..c374205a
+--- /dev/null
++++ b/agent/private_turn_admission.py
+@@ -0,0 +1,109 @@
++"""Server-owned admission of one private, authenticated Webapp turn for memory-provider tools.
++
++A memory provider cannot learn who a turn serves from its constructor, the environment, or the
++model's tool arguments: all three are either provider-wide or model-controlled. The host binds
++this value for the duration of one turn it has itself authenticated, and passes it to
++provider tool calls as the ``turn_admission`` keyword (a provider whose ``handle_tool_call`` takes
++``**kwargs`` or declares that name receives it). It is never sent to the model, never persisted,
++and never present on a CLI, platform-gateway, group, room, bot, subagent or cron turn: those carry
++:class:`UnsupportedTurn` or nothing at all.
++
++``current()`` re-asks the host, at the moment of delivery, whether the very login, browser
++credential generation and live socket the turn was admitted under are still in force.
++
++Which turn a tool call belongs to is decided when the call is *dispatched*, not when a worker thread
++happens to resolve it. The host binds the admission in a ``ContextVar`` on the turn's own thread, next
++to the agent it was minted for. Tool workers are started with a copy of that context
++(``propagate_context_to_thread``), taken in the dispatching thread, so a worker holds the admission of
++the turn that dispatched it for as long as it lives. A worker that resolves after its own turn ended,
++while a *later* turn is bound on the same agent, therefore sees its own ended admission (refused),
++never the later turn's. A thread started without a copy of the context, a subagent (another agent
++object) and any other turn see nothing. Nothing is stored on the agent, so there is no slot a later
++turn could overwrite or a stale reader could pick up.
++"""
++from __future__ import annotations
++
++import contextvars
++from dataclasses import dataclass, field
++from typing import Callable, Final, Union
++
++CONTRACT_VERSION: Final = 1
++SURFACE: Final = "webapp-private"
++
++
++@dataclass(frozen=True, slots=True, eq=False, repr=False, weakref_slot=True)
++class PrivateTurnAdmission:
++    """One authenticated Webapp login's own, non-shared turn. Equality is identity."""
++
++    provider: str
++    issuer: str
++    user_id: str
++    session_id: str
++    turn_id: str
++    #: The profile home the session serves, as the server resolved it (never the provider's guess).
++    profile_home: str = ""
++    surface: str = SURFACE
++    _recheck: Callable[[], bool] = field(default=lambda: False, repr=False)
++    _ended: list = field(default_factory=list, repr=False)
++
++    def __repr__(self) -> str:  # no identity values in logs
++        return f"PrivateTurnAdmission(surface={self.surface!r})"
++
++    def end(self) -> None:
++        """The turn is over: this value never vouches again, even to a tool still holding it."""
++        self._ended.append(True)
++
++    def current(self) -> bool:
++        """True only while the host still vouches for this exact login, credential and socket."""
++        if self._ended:
++            return False
++        try:
++            return self._recheck() is True
++        except Exception:  # noqa: BLE001 - an unanswerable recheck is a revocation
++            return False
++
++
++@dataclass(frozen=True, slots=True)
++class UnsupportedTurn:
++    """The host knows this turn's surface and does not admit it (shared, group, CLI, bot...)."""
++
++    reason: str
++    surface: str = "unsupported"
++
++
++Admission = Union[PrivateTurnAdmission, UnsupportedTurn]
++
++
++#: ``(agent, admission)`` of the turn running in this context; copied into tool workers at dispatch.
++_BOUND: contextvars.ContextVar = contextvars.ContextVar("private_turn_admission", default=None)
++
++
++def bind(agent: object, admission: Admission | None) -> None:
++    """Bind *admission* to *agent* in the calling (turn) context (``None`` clears)."""
++    if admission is not None and not isinstance(admission, (PrivateTurnAdmission, UnsupportedTurn)):
++        raise TypeError("a turn admission must be minted by the host")
++    _BOUND.set(None if admission is None else (agent, admission))
++
++
++def release(agent: object, admission: Admission | None) -> None:
++    """End the turn's admission for every holder, and unbind it if it is still this turn's."""
++    if isinstance(admission, PrivateTurnAdmission):
++        admission.end()  # a tool that captured it earlier can no longer use it
++    held = _BOUND.get()
++    if isinstance(held, tuple) and held[0] is agent and held[1] is admission:
++        _BOUND.set(None)
++
++
++def of(agent: object) -> Admission | None:
++    """What the host bound for the turn this context was dispatched under, for exactly *agent*.
++
++    ``None`` for any other agent (a subagent), any context without a bound turn and any forged value;
++    ``UnsupportedTurn("turn_ended")`` for a turn that already ended.
++    """
++    held = _BOUND.get()
++    if not (isinstance(held, tuple) and len(held) == 2 and held[0] is agent):
++        return None
++    value = held[1]
++    if isinstance(value, PrivateTurnAdmission):
++        return UnsupportedTurn("turn_ended") if value._ended else value
++    return value if isinstance(value, UnsupportedTurn) else None
+diff --git a/agent/tool_executor.py b/agent/tool_executor.py
+index bbf796ff..d98ebe40 100644
+--- a/agent/tool_executor.py
++++ b/agent/tool_executor.py
+@@ -36,6 +36,7 @@ from agent.interrupt_control import _REASON_USER_INTERRUPT, cancellation_cause,
+ from session_rules.turns import coalesce_tool_call_id
+ from agent.onboarding import observe_tool_result as observe_onboarding_result
+ from agent import plugin_live_notes, session_worktrees
++from agent import private_turn_admission as _private_turn_admission
+ from agent import turn_tool_tally
+ from agent.lsp import deferred as lsp_deferred
+ from agent.prompt_cache_scope import conversation_id
+@@ -1733,10 +1734,13 @@ def _resolve_sequential_dispatch(agent, ref: _ToolCallRef, messages: list) -> _S
+         )
+     if is_memory_provider_tool(agent, function_name):
+         # Memory-provider tools (hindsight_retain, honcho_search, ...) are not in the registry.
++        # The admission of the turn this call was dispatched under (context copied at dispatch); it ends with it.
++        turn_admission = _private_turn_admission.of(agent)
+         return _SequentialDispatch(
+             execute=lambda next_args: agent._memory_manager.handle_tool_call(
+                 function_name, next_args,
+                 caller_gsk=(getattr(agent, "_gateway_session_key", "") or ""),
++                turn_admission=turn_admission,
+             ),
+             spinner=_start_quiet_tool_spinner(agent, function_name, function_args),
+             error_result=lambda e: json.dumps({"error": f"Memory tool '{function_name}' failed: {e}"}),
+diff --git a/tui_gateway/private_turn_admission.py b/tui_gateway/private_turn_admission.py
+new file mode 100644
+index 00000000..d1c3c4be
+--- /dev/null
++++ b/tui_gateway/private_turn_admission.py
+@@ -0,0 +1,89 @@
++"""Admit a Webapp chat turn for memory-provider cognition tools, or name why it is refused.
++
++Only a turn whose every attached socket is a live gateway WebSocket that the Webapp's browser
++credential admitted (``hermes_cli.web_session_sockets``), carrying one server-minted login that is
++not native/internal, on a session with no author, room, bot or group provenance, is admitted. The
++identity comes from ``WSTransport.auth_identity`` (stamped at WebSocket upgrade; RPC parameters can
++never populate it), never from a client frame, the environment or a provider constructor.
++"""
++from __future__ import annotations
++
++import secrets
++from typing import Any, Callable
++
++from agent.private_turn_admission import PrivateTurnAdmission, UnsupportedTurn
++
++
++def _peers(transport: Any) -> list[Any]:
++    from tui_gateway.transport import FanoutTransport
++    peers = transport.transports() if isinstance(transport, FanoutTransport) else [transport]
++    return [peer for peer in peers if peer is not None]
++
++
++def admit_turn(sid: str, session: dict, agent: Any, *, turn_author: Any, display_kind: Any,
++               registered: Callable[[], bool]) -> PrivateTurnAdmission | UnsupportedTurn:
++    """Classify the turn that is about to run; never raises."""
++    try:
++        return _admit(sid, session, agent, turn_author, display_kind, registered)
++    except Exception:  # noqa: BLE001 - an unclassifiable turn is unsupported, not private
++        return UnsupportedTurn("classification_failed")
++
++
++def _admit(sid, session, agent, turn_author, display_kind, registered):
++    from gateway.session_identity import is_authenticated_identity
++    from tui_gateway.hosted_room_driver import ROOM_SESSION_SOURCE
++    from tui_gateway.ws import WSTransport
++
++    if turn_author:
++        return UnsupportedTurn("turn_has_author")
++    if display_kind not in (None, "", "user"):
++        return UnsupportedTurn("synthetic_turn")
++    if session.get("_hosted_room_task") or str(session.get("source") or "") == ROOM_SESSION_SOURCE:
++        return UnsupportedTurn("shared_room")
++    if getattr(agent, "_parent_agent", None) is not None or getattr(agent, "_delegate_depth", 0):
++        return UnsupportedTurn("subagent")
++    peers = _peers(session.get("transport"))
++    if not peers or any(type(peer) is not WSTransport or getattr(peer, "_closed", True) for peer in peers):
++        return UnsupportedTurn("not_a_webapp_socket")
++    identity = peers[0].auth_identity
++    if not is_authenticated_identity(identity) or any(peer.auth_identity != identity for peer in peers):
++        return UnsupportedTurn("identity_not_single_login")
++    if identity.get("relayed_login"):
++        # A gateway behind ``web_server_session_relay`` sees only a native ticket the dashboard minted
++        # for the login: not the login's provider/issuer/user, not its browser-credential generation,
++        # and it cannot ask the web process whether that sign-in is still valid.
++        return UnsupportedTurn("relayed_login_unverifiable")
++    if str(identity.get("provider")) in ("local", "bot-desktop") or session.get("_group"):
++        return UnsupportedTurn("not_a_webapp_login")
++    from agent.secret_scope import is_multiplex_active
++    profile_home = str(session.get("profile_home") or "")
++    if not profile_home:
++        if is_multiplex_active():
++            return UnsupportedTurn("profile_unresolved")
++        from hermes_constants import get_hermes_home
++        profile_home = str(get_hermes_home())
++    from hermes_cli import web_session_sockets
++    from hermes_cli.webapp_sign_in import is_current
++    bindings = {id(peer): web_session_sockets.admission_of(peer._ws) for peer in peers}
++    if any(not b or b.startswith("native:") or not is_current(b) for b in bindings.values()):
++        return UnsupportedTurn("credential_not_current")
++    snapshot = dict(identity)
++    admitted = [(peer, peer._ws, bindings[id(peer)]) for peer in peers]
++
++    def recheck() -> bool:
++        if not registered() or session.get("_closing") or session.get("agent") is not agent:
++            return False
++        live = 0
++        for peer, ws, binding in admitted:
++            if getattr(peer, "_closed", True):
++                continue  # a window that closed is no longer an attached login
++            if (web_session_sockets.admission_of(ws) != binding or not is_current(binding)
++                    or dict(getattr(peer, "auth_identity", None) or {}) != snapshot):
++                return False
++            live += 1
++        return live > 0
++
++    return PrivateTurnAdmission(
++        provider=str(identity["provider"]), issuer=str(identity.get("issuer") or ""),
++        user_id=str(identity["user_id"]), session_id=str(session.get("session_key") or sid),
++        turn_id=secrets.token_urlsafe(18), profile_home=profile_home, _recheck=recheck)
+diff --git a/tui_gateway/prompt_turn.py b/tui_gateway/prompt_turn.py
+index d517e4ba..5cde0e29 100644
+--- a/tui_gateway/prompt_turn.py
++++ b/tui_gateway/prompt_turn.py
+@@ -1384,6 +1384,13 @@ def _run_prompt_submit(
+         st.marker_key = _record_turn_marker(session, text, auto_continue=terminal_callback is None,
+             notification_category=(display_metadata or {}).get("notification_category"))
+         goal_followup = None
++        # The host's own classification of this turn for memory-provider tools (never client input).
++        from agent import private_turn_admission as _turn_admission
++        from tui_gateway.private_turn_admission import admit_turn
++        turn_admission = admit_turn(
++            sid, session, st.agent, turn_author=turn_author, display_kind=display_kind,
++            registered=lambda: _sessions.get(sid) is session)
++        _turn_admission.bind(st.agent, turn_admission)
+         try:
+             prepared = _prepare_turn_input(sid, session, st, text, images, display_metadata)
+             if prepared is None:
+@@ -1417,6 +1424,7 @@ def _run_prompt_submit(
+         except Exception as e:
+             _recover_turn_exception(sid, session, st, e)
+         finally:
++            _turn_admission.release(st.agent, turn_admission)
+             _release_turn_scopes(sid, session, st)
+             try:  # a raising settle step must not skip the trim / HERMES_HOME reset
+                 _current_runtime_session_record.reset(runtime_session_token)
