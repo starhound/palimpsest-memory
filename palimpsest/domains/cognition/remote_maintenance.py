@@ -299,6 +299,10 @@ class RemoteAdjudicator:
         if row["provenance"] is None:
             report["recommendation"] = "provenance_invalid"
             return report
+        from palimpsest.redaction import redact
+        if len(row["content"]) > 512 or redact(row["content"])[1]:
+            report["recommendation"] = "manual_check"
+            return report
         peers, memories, truncated = self._scans()
         report["duplicates"], report["conflicts"] = match_content(
             row["content"], (row["provenance"]["created_at"], candidate_id),

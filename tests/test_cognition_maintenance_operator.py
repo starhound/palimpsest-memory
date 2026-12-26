@@ -168,6 +168,14 @@ class Maintenance(Operator):
         self.assertEqual(self.transport.tools[len(before):].count("candidate_approve"), 0)
         self.assertEqual(claude.memories(), ["Orchid shelf is green.", "Reading lamp is brass.", "Tea cup is blue."])
 
+    def test_oversize_candidate_does_not_bypass_the_personal_review_limit(self):
+        self.build(profiles=("claude",))
+        remote = self.remotes["claude"]
+        candidate = remote.capture("t1", "Synthetic review. " * 31)
+        self.pass_()
+        self.assertEqual(remote.pending(), [candidate])
+        self.assertEqual(remote.memories(), [])
+
     def test_conflicts_other_owners_and_unverifiable_candidates_are_held_for_review(self):
         self.build(profiles=("claude",))
         remote = self.remotes["claude"]
