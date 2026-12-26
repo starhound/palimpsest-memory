@@ -1950,10 +1950,69 @@ class OpenSearchAuthority:
         return [row for row, _ in self._search_chunk(
             query, limit, prefetch=prefetch, channel_cap=_LITERAL_CANDIDATE_MAX, literal=literal)[:limit]]
 
+    def _project_keyword_packet(self, query):
+        """A technical keyword list may name two facets of one explicit entity.
+
+        No predicate inference: only identifier lists, exact token coverage, and
+        two independently current witnesses that each add a distinct keyword.
+        Never use a partial packet to fill a short result window.
+        """
+        words = query.split()
+        if not 3 <= len(words) <= 10 or not re.fullmatch(r'[A-Z][A-Za-z0-9_]{2,47}', words[0]):
+            return []
+        if not all(re.fullmatch(r'[A-Z][A-Za-z0-9_]{0,47}(?:#|\+\+)?', w) for w in words[1:]):
+            return []
+        if not any(re.search(r'[a-z][A-Z]|#|\+\+', w) for w in words[1:]):
+            return []
+        anchor = words[0].casefold()
+        required = {w.casefold() for w in words}
+        if len(required) != len(words) or required & {'and', 'or', 'not', 'who', 'what', 'where', 'why',
+                'how', 'when', 'which', 'owns', 'owner', 'manager', 'member', 'role', 'is', 'does', 'has'}:
+            return []
+
+        def coverage(row):
+            if anchor not in row['entities']:
+                return set()
+            return required.intersection(re.findall(r'(?<![\w+#])[\w]+(?:#|\+\+)?(?![\w+#])',
+                                                     row['content'].casefold()))
+
+        # Rank with the normal four channels, then require exact shared entity
+        # and lexical coverage. The anchor query alone never admits a result.
+        options = []
+        for row, version in self._search_chunk(words[0], 8):
+            terms = coverage(row)
+            if anchor in terms and 1 < len(terms) < len(required):
+                options.append((row, version, terms))
+        for i, (a, av, left) in enumerate(options):
+            for b, bv, right in options[i + 1:]:
+                if left | right != required:
+                    continue
+                ids = [a['id'], b['id']]
+                docs = self._recall_docs(ids)
+                observed = _now()
+                packet = []
+                for row, version, doc in zip((a, b), (av, bv), docs, strict=True):
+                    if not self._current_hybrid_eligible(doc, row['id'], prefetch=False, observed=observed):
+                        return []
+                    if (doc['_seq_no'], doc['_primary_term']) != version:
+                        return []
+                    current = self._public(row['id'], doc['_source'])
+                    if any(row.get(k) != v for k, v in current.items()):
+                        return []
+                    packet.append(row)
+                if not query_support_decision(query, [r['content'] for r in packet], ordinary=True).supported:
+                    return []
+                self.verify()
+                return packet
+        return []
+
     def _search_current(self, query, limit, *, prefetch):
         chunks = _query_chunks(query)
         if len(chunks) == 1:
-            return [row for row, _ in self._search_chunk(chunks[0], limit, prefetch=prefetch)[:limit]]
+            hits = self._search_chunk(chunks[0], limit, prefetch=prefetch)
+            if hits or prefetch or limit < 2:
+                return [row for row, _ in hits[:limit]]
+            return self._project_keyword_packet(query)
 
         # Combine the strongest evidence per revision, without rewarding repeat
         # mentions. Re-read after the fan-out so an early hit cannot resurrect a
