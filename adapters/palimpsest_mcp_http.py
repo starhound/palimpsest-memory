@@ -999,9 +999,14 @@ def main():
                 )
                 credentials = OpenSearchAuthorityCredentialAdapter(registry)
             else:
-                credentials = AuthorityCredentials(os.environ.get(PREFIX + 'READ_TOKEN'),
-                                                   os.environ.get(PREFIX + 'WRITE_TOKEN'), store.workspace,
-                                                   writer_label=os.environ.get(PREFIX + 'WRITER_LABEL', 'authority-writer'))
+                maintenance_read = os.environ.get(PREFIX + 'MAINTENANCE_READ_TOKEN')
+                maintenance_write = os.environ.get(PREFIX + 'MAINTENANCE_WRITE_TOKEN')
+                credentials = AuthorityCredentials(
+                    os.environ.get(PREFIX + 'READ_TOKEN'), os.environ.get(PREFIX + 'WRITE_TOKEN'),
+                    store.workspace,
+                    writer_label=os.environ.get(PREFIX + 'WRITER_LABEL', 'authority-writer'),
+                    maintenance_read_token=maintenance_read,
+                    maintenance_write_token=maintenance_write)
             attribution = _authority_attribution(store, attribution_config)
             if attribution is not None:
                 attribution.verify()

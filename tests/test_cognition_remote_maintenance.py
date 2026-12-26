@@ -224,6 +224,32 @@ class CandidateReview(Base):
         self.assertNotIn("candidate_approve", self.transport.tools)
         self.assertNotIn("candidate_reject", self.transport.tools)
 
+    def test_dedicated_pair_can_adjudicate_and_recheck_but_cannot_capture_or_edit(self):
+        pair = {"maintenance_read_token": "q" * 42, "maintenance_write_token": "z" * 42}
+        from palimpsest.authority_client import AuthorityClientError
+        factory = AuthorityCredentials
+        with patch(__name__ + ".AuthorityCredentials", side_effect=lambda *a: factory(*a, **pair)):
+            remote = self.remote()
+        ident = remote.capture("scoped-one", "Pots on the terrace are blue.")
+        scope = remote.scope(adjudicate=True, approve_unique=True, recheck=True, personal_owner=WRITER)
+        env = dict(zip(remote.env(), pair.values(), strict=True))
+        report = rm.tick_scope(scope, self.root, env, clock=self.clock)
+        self.assertEqual(report["adjudicate"], {"adjudicated": 1})
+        self.assertEqual(remote.approved(), [ident])
+        mid = remote.authority.request_ident("candidate-promotion:" + ident)
+        with rm.ScopeRuntime(scope, self.root, env, clock=self.clock) as runtime:
+            assert runtime.engine is not None
+            self.assertEqual(runtime.engine.bind("ws", [mid], confirm=True, request_id="bind-ws")["status"], "bound")
+        self.clock.now += 61
+        self.assertEqual(rm.tick_scope(scope, self.root, env, clock=self.clock)["recheck"], {"ok": 1})
+        remote.write = pair["maintenance_write_token"]
+        with self.assertRaises(AuthorityClientError):
+            remote.capture("scoped-two", "Untrusted upload.")
+        limited = AuthorityClient(remote.endpoint, remote.namespace, remote.workspace, *pair.values())
+        with self.assertRaises(AuthorityClientError):
+            limited.remember("Unreviewed input.", "user", category="general")
+        self.assertEqual(remote.pending(), [])
+
     def test_personal_commit_is_gated_and_keeps_the_vector_computed_at_commit(self):
         remote = self.remote()
         mine = remote.capture("t1", "Orchid shelf is green.")
