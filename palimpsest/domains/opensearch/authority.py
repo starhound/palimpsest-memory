@@ -38,6 +38,7 @@ from palimpsest.retrieval import (
     LiteralQuerySupport,
     normalize_query_support_input,
     phrase_match,
+    project_keywords,
     query_candidate_tokens,
     query_support_decision,
     query_support_tokens,
@@ -1957,24 +1958,12 @@ class OpenSearchAuthority:
         two independently current witnesses that each add a distinct keyword.
         Never use a partial packet to fill a short result window.
         """
+        spec = project_keywords(query)
+        if not spec:
+            return []
+        required, coverage = spec
         words = query.split()
-        if not 3 <= len(words) <= 10 or not re.fullmatch(r'[A-Z][A-Za-z0-9_]{2,47}', words[0]):
-            return []
-        if not all(re.fullmatch(r'[A-Z][A-Za-z0-9_]{0,47}(?:#|\+\+)?', w) for w in words[1:]):
-            return []
-        if not any(re.search(r'[a-z][A-Z]|#|\+\+', w) for w in words[1:]):
-            return []
         anchor = words[0].casefold()
-        required = {w.casefold() for w in words}
-        if len(required) != len(words) or required & {'and', 'or', 'not', 'who', 'what', 'where', 'why',
-                'how', 'when', 'which', 'owns', 'owner', 'manager', 'member', 'role', 'is', 'does', 'has'}:
-            return []
-
-        def coverage(row):
-            if anchor not in row['entities']:
-                return set()
-            return required.intersection(re.findall(r'(?<![\w+#])[\w]+(?:#|\+\+)?(?![\w+#])',
-                                                     row['content'].casefold()))
 
         # Rank with the normal four channels, then require exact shared entity
         # and lexical coverage. The anchor query alone never admits a result.

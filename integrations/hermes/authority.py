@@ -759,7 +759,11 @@ class PalimpsestProvider(MemoryProvider):
                 ranked = _retrieval.rank_recall(chain, match="relationship", bounds={}, prefetch=prefetch)
                 return ranked if len(ranked) == len(chain) else []
             support = _retrieval.RequestQuerySupport(question, prepare=True)
-            admitted = [row for row in admitted if support.decision(support.query, [row["content"]]).supported]
+            singles = [row for row in admitted if support.decision(support.query, [row["content"]]).supported]
+            if (not singles and not bounds and not prefetch and question == query
+                    and len(rows) == len(admitted) == 2 and _retrieval.complete_project_pair(question, admitted)):
+                return _retrieval.rank_recall(admitted, match="direct", bounds={}, prefetch=False)
+            admitted = singles
             match = "direct" if question == query else "paraphrase"
             return _retrieval.rank_recall(admitted, match=match, bounds=bounds, prefetch=prefetch)
         return []

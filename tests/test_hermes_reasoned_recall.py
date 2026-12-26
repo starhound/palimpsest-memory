@@ -59,6 +59,21 @@ class HermesRecall(unittest.TestCase):
     def recall(self, query, **kwargs):
         return json.loads(self.provider.handle_tool_call("palimpsest_recall", dict(query=query, **kwargs)))
 
+    def test_project_packet(self):
+        q = 'Topaz RenderCore WidgetTests'
+        a = row('a', 'Topaz uses RenderCore.', entities=['topaz'])
+        b = row('b', 'Topaz runs WidgetTests.', entities=['topaz'])
+        self.client.call.side_effect = None
+        self.client.call.return_value = {'results': [a, b]}
+        self.assertEqual(self.recall(q)['count'], 2)
+        self.assertEqual(self.recall(q, limit=1)['count'], 0)
+        self.assertEqual(self.recall(q + ' PhantomTests')['count'], 0)
+        self.assertEqual(self.provider.prefetch(q), '')
+        for change in ({'source': 'canary'}, {'workspace': 'elsewhere'}, {'entities': []},
+                       {'stale_status': 'superseded'}, {'id': 'a'}, {'content': 'Jasper runs WidgetTests.'}):
+            self.client.call.return_value = {'results': [a, dict(b, **change)]}
+            self.assertEqual(self.recall(q)['count'], 0, change)
+
     def test_bounded_paraphrase_preserves_subject_and_modifiers(self):
         query = "When is the Orchid rollout slot?"
         self.assertIn("Thursday", self.provider.prefetch(query))
