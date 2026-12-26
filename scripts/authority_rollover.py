@@ -53,20 +53,28 @@ def _read_all(cluster: Any, index: str) -> tuple[str, int]:
     completed = False
     try:
         conn.execute("CREATE TABLE docs (id TEXT PRIMARY KEY, digest TEXT NOT NULL)")
-        page = cluster.call("POST", f"/{index}/_search?scroll=2m", {"size": 500, "sort": ["_doc"], "query": {"match_all": {}}})
+        page = cluster.call("POST", f"/{index}/_search?scroll=2m&allow_partial_search_results=false",
+                            {"size": 500, "sort": ["_doc"], "track_total_hits": True,
+                             "query": {"match_all": {}}})
         while True:
-            shards = page.get("_shards")
+            shards = page.get("_shards") if isinstance(page, dict) else None
+            hits_container = page.get("hits") if isinstance(page, dict) else None
             if (not isinstance(shards, dict)
                     or any(type(shards.get(key)) is not int or shards[key] < 0
-                           for key in ("total", "successful", "failed"))
-                    or shards["failed"] != 0
-                    or shards["successful"] != shards["total"]
-                    or page.get("timed_out") is True):
+                           for key in ("total", "successful", "failed", "skipped"))
+                    or shards["failed"] != 0 or shards["skipped"] != 0
+                    or shards["successful"] != shards["total"] or shards["total"] < 1
+                    or page.get("timed_out") is not False
+                    or ("terminated_early" in page and page["terminated_early"] is not False)
+                    or not isinstance(hits_container, dict)
+                    or not isinstance(hits_container.get("hits"), list)):
                 raise RolloverError("document reconciliation search incomplete")
-            hits = page.get("hits", {}).get("hits", [])
+            hits = hits_container["hits"]
             scroll_id = page.get("_scroll_id", scroll_id)
             for hit in hits:
-                if hit.get("_index") != index or not isinstance(hit.get("_source"), dict) or not isinstance(hit.get("_id"), str):
+                if (not isinstance(hit, dict) or hit.get("_index") != index
+                        or not isinstance(hit.get("_source"), dict)
+                        or not isinstance(hit.get("_id"), str) or not hit["_id"]):
                     raise RolloverError("missing or wrong-index document in reconciliation")
                 digest = hashlib.sha256(json.dumps(hit["_source"], sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()).hexdigest()
                 try:
@@ -76,7 +84,7 @@ def _read_all(cluster: Any, index: str) -> tuple[str, int]:
                 count += 1
             if not hits:
                 break
-            if not scroll_id:
+            if not isinstance(scroll_id, str) or not scroll_id:
                 raise RolloverError("document reconciliation missing scroll ID")
             page = cluster.call("POST", "/_search/scroll", {"scroll": "2m", "scroll_id": scroll_id})
         conn.commit()

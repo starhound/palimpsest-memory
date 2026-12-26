@@ -164,6 +164,7 @@ class _NativeSearchVectorStore:
                  username=None, password=None, ca_file=None):
         self.base_url = _endpoint(base_url, allow_remote)
         self.index = _index_name(index)
+        self._response_index = self.index
         if type(dimension) is not int or dimension < 1:
             raise ValueError('dimension must be a positive integer')
         self.dimension = dimension
@@ -231,6 +232,10 @@ class _NativeSearchVectorStore:
             raise ValueError('vector response exceeded byte limit')
         payload = _decode_response(raw, with_status=with_status) if raw else None
         return _JSONResponse(status, payload) if with_status else payload
+
+    def _accept_verified_concrete_index(self, index):
+        """Bind alias response validation to the concrete index pinned by authority.verify()."""
+        self._response_index = _index_name(index)
 
     def inspect(self):
         """Read-only readiness check; never initializes or changes an index."""
@@ -304,7 +309,7 @@ class _NativeSearchVectorStore:
                                  {self.vector_field: list(values),
                                   'metadata': {} if metadata is None else metadata})
         if (not isinstance(document, dict)
-                or document.get('_id') != key or document.get('_index') != self.index
+                or document.get('_id') != key or document.get('_index') != self._response_index
                 or document.get('result') not in ('created', 'updated')):
             raise ValueError('malformed vector acknowledgement')
 
@@ -315,7 +320,7 @@ class _NativeSearchVectorStore:
         if isinstance(document, dict):
             if 'error' in document:
                 raise RuntimeError(f'{self.backend} vector request failed')
-            if document.get('_id') != key or document.get('_index') != self.index:
+            if document.get('_id') != key or document.get('_index') != self._response_index:
                 raise ValueError('vector document binding mismatch')
             if document.get('found') is True:
                 if isinstance(document.get('_source'), dict):
@@ -340,7 +345,7 @@ class _NativeSearchVectorStore:
         if isinstance(document, dict):
             if 'error' in document:
                 raise RuntimeError(f'{self.backend} vector request failed')
-            if document.get('_id') != key or document.get('_index') != self.index:
+            if document.get('_id') != key or document.get('_index') != self._response_index:
                 raise ValueError('vector document binding mismatch')
             if document.get('result') in ('deleted', 'not_found'):
                 return
@@ -376,7 +381,7 @@ class _NativeSearchVectorStore:
                         or not 0.0 <= score <= 1.0
                         or not isinstance(source, dict)):
                     raise ValueError('malformed vector match')
-                if row.get('_index') != self.index:
+                if row.get('_index') != self._response_index:
                     raise ValueError('vector search index mismatch')
                 metadata = source.get('metadata', {})
                 self._validated(source.get(self.vector_field), metadata)
@@ -455,12 +460,23 @@ class NativeOpenSearchVectorStore(_NativeSearchVectorStore):
                 return None
             cluster_uuid = cluster['cluster_uuid']
             document = self._request('GET', '')
-            if set(document) != {self.index}:
+            if set(document) != {self._response_index}:
                 return None
-            info = document[self.index]
+            info = document[self._response_index]
             settings = info['settings']['index']
             index_uuid = settings['uuid']
-            if info.get('aliases') != {} or settings.get('knn') not in (True, 'true'):
+            configured_aliases = info.get('aliases', {})
+            if self.index == self._response_index:
+                if configured_aliases != {}:
+                    return None
+            else:
+                alias_config = configured_aliases.get(self.index) if isinstance(configured_aliases, dict) else None
+                alias_state = self._request('GET', '/_alias/' + self.index, root=True)
+                if (set(configured_aliases) != {self.index} or not isinstance(alias_config, dict)
+                        or alias_config.get('is_write_index') is not True
+                        or not isinstance(alias_state, dict) or set(alias_state) != {self._response_index}):
+                    return None
+            if settings.get('knn') not in (True, 'true'):
                 return None
             if info['mappings'].get('_routing', {}).get('required', False):
                 return None
@@ -470,8 +486,8 @@ class NativeOpenSearchVectorStore(_NativeSearchVectorStore):
                 if (not isinstance(value, str) or not value or value == '_na_'
                         or len(value) > 128 or any(c not in 'abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-' for c in value)):
                     return None
-            binding = (self.base_url, self.index, self.vector_field, self.dimension,
-                       cluster_uuid, index_uuid)
+            binding = (self.base_url, self.index, self._response_index, self.vector_field,
+                       self.dimension, cluster_uuid, index_uuid)
             if self._lifecycle_pin is None:
                 self._lifecycle_pin = binding
             if self._lifecycle_pin != binding:
@@ -486,7 +502,8 @@ class NativeOpenSearchVectorStore(_NativeSearchVectorStore):
             raise RuntimeError('vector_backend_identity_mismatch')
 
     def _lifecycle_ack(self, document, key, results):
-        if (not isinstance(document, dict) or document.get('_index') != self.index
+        expected_index = getattr(self, '_response_index', self.index)
+        if (not isinstance(document, dict) or document.get('_index') != expected_index
                 or document.get('_id') != key or document.get('result') not in results):
             raise ValueError('malformed lifecycle acknowledgement')
         shards = document.get('_shards', {})
@@ -542,7 +559,7 @@ class NativeOpenSearchVectorStore(_NativeSearchVectorStore):
                 raise RuntimeError('vector audit shard outcome unknown')
         if document.get('found') is False:
             return None
-        if (document.get('found') is not True or document.get('_index') != self.index
+        if (document.get('found') is not True or document.get('_index') != self._response_index
                 or document.get('_id') != key
                 or not isinstance(document.get('_source'), dict)):
             raise RuntimeError('vector audit document binding unknown')

@@ -43,16 +43,18 @@ class Cluster:
         if path.endswith("/_count"):
             return {"count": len(self.docs[path.split("/")[1]])}
         if method == "POST" and path == "/_search/scroll":
-            return self.page_override.get("later", {"_shards": {"total": 1, "successful": 1, "failed": 0}, "hits": {"hits": []}})
-        if path.endswith("/_search?scroll=2m"):
-            name = path.split("/")[1]
+            return self.page_override.get("later", {"_shards": {"total": 1, "successful": 1, "failed": 0, "skipped": 0}, "timed_out": False, "hits": {"hits": []}})
+        if "/_search?scroll=2m" in path:
+            name = path.split("/")[1].split("?")[0]
             if name == "old" and "first" in self.page_override:
                 return self.page_override["first"]
             docs = self.docs[name]
             if name == "new" and self.changed:
                 docs = {"a": {"scope": "s", "text": "tampered"}}
             hits = [{"_index": name, "_id": key, "_source": value} for key, value in docs.items()]
-            return {"_shards": {"total": 1, "successful": 1, "failed": 0}, "hits": {"hits": hits}, "_scroll_id": "scroll"}
+            return {"_shards": {"total": 1, "successful": 1, "failed": 0, "skipped": 0},
+                    "timed_out": False, "terminated_early": False,
+                    "hits": {"hits": hits}, "_scroll_id": "scroll"}
         if method == "DELETE" and path == "/_search/scroll":
             if self.clear_fails:
                 return {"succeeded": False}
@@ -157,9 +159,28 @@ class RolloverTests(unittest.TestCase):
             rollover_concrete_generation(cluster, "old", "new", authority_id="auth-1", expected_uuid="uuid-old", target_shards=3, operator_authorizer=lambda: True)
         self.assertFalse(any("/_split/" in path for _, path, _ in cluster.calls))
 
+    def test_scroll_requires_explicit_complete_response_envelope(self):
+        for field in ("timed_out", "skipped"):
+            with self.subTest(field=field):
+                cluster = Cluster()
+                response = {"_shards": {"total": 1, "successful": 1, "failed": 0, "skipped": 0},
+                            "timed_out": False,
+                            "hits": {"hits": [{"_index": "old", "_id": "a",
+                                               "_source": {"scope": "s", "text": "vector payload"}}]},
+                            "_scroll_id": "scroll"}
+                if field == "timed_out":
+                    response.pop("timed_out")
+                else:
+                    response["_shards"]["skipped"] = 1
+                cluster.page_override["first"] = response
+                with self.assertRaisesRegex(RolloverError, "reconciliation search incomplete"):
+                    rollover_concrete_generation(cluster, "old", "new", authority_id="auth-1",
+                        expected_uuid="uuid-old", target_shards=8, operator_authorizer=lambda: True)
+                self.assertFalse(any("/_split/" in path for _, path, _ in cluster.calls))
+
     def test_missing_later_scroll_accounting_refuses_handoff(self):
         cluster = Cluster()
-        cluster.page_override["first"] = {"_shards": {"total": 1, "successful": 1, "failed": 0}, "hits": {"hits": [{"_index": "old", "_id": "a", "_source": {"scope": "s", "text": "vector payload"}}]}, "_scroll_id": "scroll"}
+        cluster.page_override["first"] = {"_shards": {"total": 1, "successful": 1, "failed": 0, "skipped": 0}, "timed_out": False, "hits": {"hits": [{"_index": "old", "_id": "a", "_source": {"scope": "s", "text": "vector payload"}}]}, "_scroll_id": "scroll"}
         cluster.page_override["later"] = {"hits": {"hits": []}}
         with self.assertRaisesRegex(RolloverError, "incomplete"):
             rollover_concrete_generation(cluster, "old", "new", authority_id="auth-1", expected_uuid="uuid-old", target_shards=8, operator_authorizer=lambda: True)
