@@ -259,6 +259,32 @@ class Maintenance(Operator):
         self.assertEqual(self.by(result)["claude"]["reason"], "scope_not_authorized")
         self.assertEqual(self.remotes["claude"].memories(), [])
 
+    def test_missing_protected_review_flag_fails_closed_without_candidate_calls(self):
+        self.build(profiles=("claude",))
+        remote = self.remotes["claude"]
+        candidate = remote.capture("t1", "Synthetic personal memory.")
+        original_health = AuthorityClient.health
+
+        def missing_flag(client, *args, **kwargs):
+            result = original_health(client, *args, **kwargs)
+            result.pop("protected_review", None)
+            return result
+
+        self.transport.tools.clear()
+        with patch.object(AuthorityClient, "health", missing_flag):
+            result = self.pass_()
+        row = self.by(result)["claude"]
+        self.assertEqual((row["outcome"], row["reason"]), ("held", "protected_scope_refused"))
+        self.assertEqual(self.transport.tools, ["memory_health"])
+        self.assertEqual(remote.pending(), [candidate])
+        self.assertEqual(remote.memories(), [])
+
+    def test_authority_personal_health_explicitly_reports_review_off(self):
+        self.build(profiles=("claude",))
+        client = self.remotes["claude"].client
+        health = client.health()
+        self.assertIs(health.get("protected_review"), False)
+
     def test_protected_scope_and_pending_precutover_are_untouched(self):
         env = ProtectedEnvironment()
         remote = Remote(self, self.transport, 15490, namespace=env.namespace, workspace=env.workspace,

@@ -282,7 +282,7 @@ def tick_profile(root: Path, profile: str, env: dict[str, str] | None = None, *,
         except (AuthorityClientError, ValueError):
             out["reason"] = "authority_unavailable"  # an outage proves nothing and changes nothing
             return out
-        if health.get("protected_review") is True:
+        if health.get("protected_review") is not False:
             out.update(outcome="held", reason="protected_scope_refused")
             return out
         result = rm.tick_scope(scope, state_root, env, clock=clock)

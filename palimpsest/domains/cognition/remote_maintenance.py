@@ -199,7 +199,7 @@ class _RemoteQueue:
         self._client = client
 
     def list(self, state: str, limit: int, after: str | None = None) -> dict[str, Any]:
-        if self._client.health(write=True).get("protected_review") is True:
+        if self._client.health(write=True).get("protected_review") is not False:
             # The queue belongs to independent reviewers; the maintenance credential never reads it.
             raise ProtectedReviewHold("protected review")
         return self._client.candidate_list(state=state, limit=limit, after=after)
@@ -226,7 +226,7 @@ class RemoteAdjudicator:
 
     # -- evidence ---------------------------------------------------------------------------
     def _protected(self) -> bool:
-        return self.client.health(write=True).get("protected_review") is True
+        return self.client.health(write=True).get("protected_review") is not False
 
     def _inspect(self, candidate_id: str) -> dict[str, Any]:
         row = self.client.candidate_inspect(candidate_id)
