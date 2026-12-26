@@ -164,7 +164,7 @@ class _NativeSearchVectorStore:
                  username=None, password=None, ca_file=None):
         self.base_url = _endpoint(base_url, allow_remote)
         self.index = _index_name(index)
-        self._response_index = self.index
+        self._verified_response_binding = None
         if type(dimension) is not int or dimension < 1:
             raise ValueError('dimension must be a positive integer')
         self.dimension = dimension
@@ -233,9 +233,16 @@ class _NativeSearchVectorStore:
         payload = _decode_response(raw, with_status=with_status) if raw else None
         return _JSONResponse(status, payload) if with_status else payload
 
+    @property
+    def _response_index(self):
+        # Document and attribution clients copy a backend and select another index.
+        # An authority's verified alias is valid only for the original request target.
+        binding = self._verified_response_binding
+        return binding[1] if binding and binding[0] == self.index else self.index
+
     def _accept_verified_concrete_index(self, index):
         """Bind alias response validation to the concrete index pinned by authority.verify()."""
-        self._response_index = _index_name(index)
+        self._verified_response_binding = (self.index, _index_name(index))
 
     def inspect(self):
         """Read-only readiness check; never initializes or changes an index."""

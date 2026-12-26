@@ -189,6 +189,19 @@ class SearchNode(BaseHTTPRequestHandler):
 
 
 class NativeSearchBackendTests(unittest.TestCase):
+    def test_copied_client_retargeted_to_document_index_does_not_trust_authority_alias(self):
+        from copy import copy
+        from palimpsest.domains.vectors.native_search_backends import NativeOpenSearchVectorStore
+        authority = NativeOpenSearchVectorStore('http://127.0.0.1:9200', 'authority', 4)
+        authority._accept_verified_concrete_index('generation-one')
+        document = copy(authority)
+        document.index = 'documents'
+        self.assertEqual(document._response_index, 'documents')
+        self.assertEqual(authority._response_index, 'generation-one')
+        with self.assertRaisesRegex(ValueError, 'malformed lifecycle acknowledgement'):
+            document._lifecycle_ack({'_id': 'a', '_index': 'generation-one', 'result': 'created'},
+                                    'a', ('created',))
+
     INDEX = 'native-vectors'
 
     def stop_server(self):
