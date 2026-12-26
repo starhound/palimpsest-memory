@@ -166,14 +166,14 @@ def recommend(provenance_verified: bool, duplicates: list, conflicts: list,
     canonical = [d for d in duplicates if d["canonical"]]
     if not provenance_verified:
         return {"recommendation": "provenance_invalid"}
+    if truncated:
+        return {"recommendation": "scan_incomplete"}
     if conflicts:
         return {"recommendation": "conflict_hold"}
     if canonical:
         kind = "memory" if any(d["kind"] == "memory" for d in canonical) else "candidate"
         return {"recommendation": f"duplicate_of_{kind}",
                 "duplicate_of": sorted(canonical, key=lambda d: (d["kind"] != "memory", d["id"]))[0]["id"]}
-    if truncated:
-        return {"recommendation": "scan_incomplete"}
     return {"recommendation": "unique"}
 
 

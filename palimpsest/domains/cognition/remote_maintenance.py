@@ -215,14 +215,13 @@ class RemoteAdjudicator:
     supplied from here; the receipt it returns is checked and kept.
     """
 
-    def __init__(self, client: AuthorityClient, state: State, *, scan_limit: int = 100,
+    def __init__(self, client: AuthorityClient, state: State, *, scan_limit: int | None = None,
                  cache_s: float = 30.0, monotonic=time.monotonic):
-        if type(scan_limit) is not int or not 1 <= scan_limit <= 400:
-            raise ValueError("scan_limit must be 1 through 400")
+        if scan_limit is not None and (type(scan_limit) is not int or scan_limit < 1):
+            raise ValueError("scan_limit must be a positive integer or None")
         self.client, self.state, self.scan_limit = client, state, scan_limit
         self.service = _RemoteQueue(client)
         self._cache_s, self._monotonic = cache_s, monotonic
-        self._scan: tuple[float, list, list, bool] | None = None
 
     # -- evidence ---------------------------------------------------------------------------
     def _protected(self) -> bool:
@@ -240,45 +239,107 @@ class RemoteAdjudicator:
                  and type(provenance.get("turn_verified")) is bool)
         return {**row, "provenance": provenance if valid else None}
 
-    def _scan_peers(self) -> tuple[list[tuple[str, str, Any]], bool]:
-        ids: list[str] = []
+    def _scan_peers(self, content: str, own_created: Any, own_id: str):
+        """Stream peer pages and retain only exact-match witnesses, never a peer corpus."""
+        from palimpsest.domains.review.candidate_adjudication import _conflicts, _signature
+
+        duplicate = None
+        conflict = None
+        inspected = 0
         truncated = False
+        mine = _signature(content)
         for state in ("pending", "approved"):
             cursor = None
-            while not truncated:
+            while True:
                 page = self.client.candidate_list(state=state, limit=50, after=cursor)
-                ids.extend(item["id"] for item in page["candidates"])
-                cursor = page["next_after"]
-                if cursor is None:
+                items = page.get("candidates")
+                next_after = page.get("next_after")
+                if (not isinstance(items, list) or "next_after" not in page
+                        or (next_after is not None and not isinstance(next_after, str))):
+                    raise AuthorityClientError("incomplete candidate page")
+                previous = cursor
+                previous_item = cursor
+                for item in items:
+                    if not isinstance(item, dict) or not isinstance(item.get("id"), str):
+                        raise AuthorityClientError("invalid candidate page row")
+                    ident = item["id"]
+                    if previous_item is not None and ident <= previous_item:
+                        raise AuthorityClientError("candidate IDs did not increase")
+                    previous_item = ident
+                    if (item.get("status") != state or type(item.get("revision")) is not int
+                            or not isinstance(item.get("confirmation_sha256"), str)):
+                        raise AuthorityClientError("invalid candidate page evidence")
+                    if self.scan_limit is not None and inspected >= self.scan_limit:
+                        truncated = True
+                        break
+                    row = self._inspect(ident)
+                    if (row["status"] != state or row["revision"] != item["revision"]
+                            or row["confirmation_sha256"] != item["confirmation_sha256"]):
+                        raise AuthorityClientError("candidate page evidence changed")
+                    inspected += 1
+                    if row["provenance"] is None:
+                        raise AuthorityClientError("candidate peer provenance is invalid")
+                    if ident != own_id:
+                        if mine is not None and _signature(row["content"]) == mine:
+                            created = (row["provenance"]["created_at"], ident)
+                            witness = {"kind": "candidate", "id": ident, "canonical": created < own_created}
+                            if duplicate is None or (witness["canonical"] and not duplicate["canonical"]) or (witness["canonical"] == duplicate["canonical"] and ident < duplicate["id"]):
+                                duplicate = witness
+                        elif conflict is None and _conflicts(content, row["content"]):
+                            conflict = {"kind": "candidate", "id": ident}
+                if truncated:
                     break
-                truncated = len(ids) >= self.scan_limit
+                if next_after is None:
+                    break
+                if (not isinstance(next_after, str) or (previous is not None and next_after <= previous)
+                        or (items and next_after != items[-1]["id"])):
+                    raise AuthorityClientError("candidate cursor did not match checked page")
+                cursor = next_after
             if truncated:
                 break
-        peers = []
-        for ident in ids[:self.scan_limit]:
-            row = self._inspect(ident)
-            if row["provenance"] is not None:
-                peers.append((ident, row["content"], (row["provenance"]["created_at"], ident)))
-        return peers, truncated or len(ids) > self.scan_limit
+        return ([duplicate] if duplicate else [], [conflict] if conflict else [], inspected, truncated)
 
-    def _scan_memories(self) -> tuple[list[tuple[str, str]], bool]:
-        rows: list[tuple[str, str]] = []
+    def _scan_memories(self, content: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]], int, bool]:
+        """Page memories and retain bounded exact duplicate/conflict witnesses."""
+        from palimpsest.domains.review.candidate_adjudication import _conflicts, _signature
+
+        duplicate = None
+        conflict = None
+        seen = 0
         offset: int | None = 0
+        mine = _signature(content)
         while offset is not None:
-            if len(rows) >= self.scan_limit:
-                return rows, True
             page = self.client.browse(limit=25, offset=offset)
-            rows.extend((m["id"], m["content"]) for m in page["results"])
-            offset = page.get("next_offset")
-        return rows, False
+            rows = page.get("results")
+            next_offset = page.get("next_offset")
+            if (not isinstance(rows, list) or "next_offset" not in page
+                    or type(next_offset) not in (int, type(None))
+                    or (next_offset is not None and (next_offset != offset + len(rows) or not rows))):
+                raise AuthorityClientError("incomplete authority browse")
+            if self.scan_limit is not None and seen + len(rows) > self.scan_limit:
+                rows = rows[:max(0, self.scan_limit - seen)]
+                truncated = True
+            else:
+                truncated = False
+            for memory in rows:
+                if (not isinstance(memory, dict) or not isinstance(memory.get("id"), str)
+                        or not isinstance(memory.get("content"), str)):
+                    raise AuthorityClientError("invalid authority browse row")
+                seen += 1
+                if mine is not None and _signature(memory["content"]) == mine:
+                    if duplicate is None or memory["id"] < duplicate["id"]:
+                        duplicate = {"kind": "memory", "id": memory["id"], "canonical": True}
+                elif conflict is None and _conflicts(content, memory["content"]):
+                    conflict = {"kind": "memory", "id": memory["id"]}
+            if truncated:
+                return ([duplicate] if duplicate else [], [conflict] if conflict else [], seen, True)
+            offset = next_offset
+        return ([duplicate] if duplicate else [], [conflict] if conflict else [], seen, False)
 
-    def _scans(self):
-        now = self._monotonic()
-        if self._scan is None or now - self._scan[0] > self._cache_s:
-            peers, peers_truncated = self._scan_peers()
-            memories, memories_truncated = self._scan_memories()
-            self._scan = (now, peers, memories, peers_truncated or memories_truncated)
-        return self._scan[1:]
+    def _scans(self, content: str, own_created: Any, own_id: str):
+        peers = self._scan_peers(content, own_created, own_id)
+        memories = self._scan_memories(content)
+        return peers, memories
 
     def evaluate(self, candidate_id: str) -> dict[str, Any]:
         """Read-only report over exact matching. Never writes and needs no policy."""
@@ -303,11 +364,14 @@ class RemoteAdjudicator:
         if len(row["content"]) > 512 or redact(row["content"])[1]:
             report["recommendation"] = "manual_check"
             return report
-        peers, memories, truncated = self._scans()
-        report["duplicates"], report["conflicts"] = match_content(
-            row["content"], (row["provenance"]["created_at"], candidate_id),
-            [p for p in peers if p[0] != candidate_id], memories)
-        report["scan"] = {"candidates": len(peers), "memories": len(memories), "truncated": truncated}
+        own_created = (row["provenance"]["created_at"], candidate_id)
+        (peer_duplicates, peer_conflicts, candidate_count, peers_truncated), \
+            (memory_duplicates, memory_conflicts, memory_count, memories_truncated) = self._scans(
+                row["content"], own_created, candidate_id)
+        report["duplicates"] = peer_duplicates + memory_duplicates
+        report["conflicts"] = peer_conflicts + memory_conflicts
+        truncated = peers_truncated or memories_truncated
+        report["scan"] = {"candidates": candidate_count, "memories": memory_count, "truncated": truncated}
         report.update(recommend(row["provenance"]["turn_verified"], report["duplicates"],
                                 report["conflicts"], truncated))
         return report

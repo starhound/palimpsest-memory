@@ -22,7 +22,7 @@ from starlette.testclient import TestClient
 
 from adapters.opensearch_authority_mcp import AuthorityCredentials, create_authority_app
 from palimpsest import cognition as c
-from palimpsest.authority_client import AuthorityClient
+from palimpsest.authority_client import AuthorityClient, AuthorityClientError
 from palimpsest.domains.cognition import remote_maintenance as rm
 from palimpsest.domains.cognition.engine_lifecycle import (
     Engine,
@@ -205,6 +205,158 @@ class DeploymentFile(Base):
 
 
 class CandidateReview(Base):
+    def test_candidate_scan_finds_exact_peer_beyond_one_hundred(self):
+        remote = self.remote()
+        for n in range(101):
+            remote.capture(f"unrelated-{n}", f"Unrelated candidate fact {n}.")
+        duplicates = {remote.capture(f"repeat-{n}", "Orchid shelf is green.") for n in range(110)}
+        target = remote.capture("target", "Orchid shelf is green.")
+        client = AuthorityClient(remote.endpoint, remote.namespace, remote.workspace,
+                                 remote.read, remote.write)
+        state = State(open_private_db(self.root / "direct"))
+        self.addCleanup(state.close)
+        ids = []
+        cursor = None
+        while True:
+            page = client.candidate_list(state="pending", limit=50, after=cursor)
+            ids.extend(item["id"] for item in page["candidates"])
+            cursor = page["next_after"]
+            if cursor is None:
+                break
+        peer_ids = [ident for ident in ids if ident != target]
+        self.assertTrue(set(peer_ids[100:]) & duplicates)
+        report = rm.RemoteAdjudicator(client, state).evaluate(target)
+        self.assertEqual(report["recommendation"], "duplicate_of_candidate")
+        self.assertIn(report["duplicate_of"], duplicates)
+        self.assertGreater(report["scan"]["candidates"], 100)
+        self.assertFalse(report["scan"]["truncated"])
+
+    def test_candidate_conflict_on_later_page_holds_for_manual_review(self):
+        remote = self.remote()
+        conflicts = {remote.capture(f"conflict-{n}", "I don't like green tea") for n in range(110)}
+        target = remote.capture("target", "I like green tea")
+        client = AuthorityClient(remote.endpoint, remote.namespace, remote.workspace,
+                                 remote.read, remote.write)
+        state = State(open_private_db(self.root / "conflict"))
+        self.addCleanup(state.close)
+        ids = []
+        cursor = None
+        while True:
+            page = client.candidate_list(state="pending", limit=50, after=cursor)
+            ids.extend(item["id"] for item in page["candidates"])
+            cursor = page["next_after"]
+            if cursor is None:
+                break
+        peer_ids = [ident for ident in ids if ident != target]
+        self.assertTrue(set(peer_ids[100:]) & conflicts)
+        report = rm.RemoteAdjudicator(client, state).evaluate(target)
+        self.assertEqual(report["recommendation"], "conflict_hold")
+        self.assertIn(report["conflicts"][0]["id"], conflicts)
+
+    def test_candidate_nonterminal_cursor_must_equal_last_listed_id(self):
+        remote = self.remote()
+        for n in range(55):
+            remote.capture(f"cursor-{n}", f"Unrelated cursor fact {n}.")
+        target = remote.capture("target", "Orchid shelf is green.")
+        state = State(open_private_db(self.root / "bad-cursor"))
+        self.addCleanup(state.close)
+        client = AuthorityClient(remote.endpoint, remote.namespace, remote.workspace,
+                                 remote.read, remote.write)
+        original = client.candidate_list
+        def malformed(*args, **kwargs):
+            page = original(*args, **kwargs)
+            if page["candidates"] and page["next_after"] is not None:
+                page = {**page, "next_after": page["next_after"] + "-skipped"}
+            return page
+        with patch.object(client, "candidate_list", side_effect=malformed):
+            with self.assertRaises(AuthorityClientError):
+                rm.RemoteAdjudicator(client, state).evaluate(target)
+
+    def test_candidate_page_metadata_must_match_inspected_evidence(self):
+        remote = self.remote()
+        remote.capture("peer", "Unrelated peer fact.")
+        target = remote.capture("target", "Orchid shelf is green.")
+        state = State(open_private_db(self.root / "stale-evidence"))
+        self.addCleanup(state.close)
+        client = AuthorityClient(remote.endpoint, remote.namespace, remote.workspace,
+                                 remote.read, remote.write)
+        original = client.candidate_inspect
+        def stale(candidate_id):
+            row = original(candidate_id)
+            if candidate_id != target:
+                row = {**row, "confirmation_sha256": "0" * 64}
+            return row
+        with patch.object(client, "candidate_inspect", side_effect=stale):
+            with self.assertRaises(AuthorityClientError):
+                rm.RemoteAdjudicator(client, state).evaluate(target)
+
+    def test_incomplete_scan_cannot_act_on_early_duplicate(self):
+        remote = self.remote()
+        duplicate = remote.capture("early", "Orchid shelf is green.")
+        target = remote.capture("target", "Orchid shelf is green.")
+        state = State(open_private_db(self.root / "limited-duplicate"))
+        self.addCleanup(state.close)
+        client = AuthorityClient(remote.endpoint, remote.namespace, remote.workspace,
+                                 remote.read, remote.write)
+        policy = rm.PersonalPolicy(authorized_by="operator", personal_owner=WRITER,
+                                   consolidate_duplicates=True)
+        adjudicator = rm.RemoteAdjudicator(client, state, scan_limit=1)
+        with patch.object(adjudicator, "_scans", return_value=(
+                ([{"kind": "candidate", "id": duplicate, "canonical": True}], [], 1, True),
+                ([], [{"kind": "memory", "id": "late-conflict"}], 1, False))):
+            report = adjudicator.evaluate(target)
+            self.assertEqual(report["recommendation"], "scan_incomplete")
+            result = adjudicator.adjudicate(target, policy)
+        self.assertEqual(result["status"], "held")
+        self.assertIsNone(state.intent(target))
+        self.assertIn(target, remote.pending())
+        self.assertIn(duplicate, remote.pending())
+
+    def test_candidate_stream_fails_closed_when_page_is_interrupted(self):
+        remote = self.remote()
+        target = remote.capture("target", "Orchid shelf is green.")
+        state = State(open_private_db(self.root / "interrupt"))
+        self.addCleanup(state.close)
+        client = AuthorityClient(remote.endpoint, remote.namespace, remote.workspace,
+                                 remote.read, remote.write)
+        original = client.candidate_list
+        calls = 0
+        def interrupted(*args, **kwargs):
+            nonlocal calls
+            calls += 1
+            if calls > 1:
+                raise AuthorityClientError("interrupted synthetic page")
+            return original(*args, **kwargs)
+        with patch.object(client, "candidate_list", side_effect=interrupted):
+            with self.assertRaises(AuthorityClientError):
+                rm.RemoteAdjudicator(client, state).evaluate(target)
+
+    def test_explicit_scan_limit_holds_instead_of_deciding_on_truncation(self):
+        remote = self.remote()
+        for n in range(3):
+            remote.capture(f"unrelated-{n}", f"Unrelated candidate fact {n}.")
+        target = remote.capture("target", "Orchid shelf is green.")
+        state = State(open_private_db(self.root / "limited"))
+        self.addCleanup(state.close)
+        client = AuthorityClient(remote.endpoint, remote.namespace, remote.workspace,
+                                 remote.read, remote.write)
+        report = rm.RemoteAdjudicator(client, state, scan_limit=2).evaluate(target)
+        self.assertEqual(report["recommendation"], "scan_incomplete")
+        self.assertTrue(report["scan"]["truncated"])
+
+    def test_review_finds_duplicate_after_425_active_memories(self):
+        remote = self.remote()
+        for n in range(425):
+            remote.remember(f"Unrelated memory item {n}.")
+        remote.remember("Orchid shelf is green.")
+        cid = remote.capture("t1", "Orchid shelf is green.")
+        client = AuthorityClient(remote.endpoint, remote.namespace, remote.workspace,
+                                 remote.read, remote.write)
+        state = State(open_private_db(self.root / "direct"))
+        self.addCleanup(state.close)
+        report = rm.RemoteAdjudicator(client, state).evaluate(cid)
+        self.assertEqual(report["recommendation"], "duplicate_of_memory")
+
     def test_default_review_is_nonpromoting_and_the_ledger_prevents_rereview(self):
         remote = self.remote()
         cid = remote.capture("t1", "Orchid shelf is green.")
