@@ -186,6 +186,7 @@ class OpenSearchAuthority:
         self._pin_lock = Lock()
         self._retention_generation = None
         self._identity = None
+        self._served_index = backend.index
         if backend.vector_field != 'vector':
             raise ValueError('authoritative index requires vector field named vector')
         if type(backend.dimension) is not int or not 1 <= backend.dimension <= 4096:
@@ -295,9 +296,26 @@ class OpenSearchAuthority:
                                                 **self.scope}, 'properties': fields}
 
     def _check_mapping(self, result, *, allow_legacy=False):
-        if not isinstance(result, dict) or set(result) != {self.backend.index}:
-            raise ValueError('authority requires one concrete OpenSearch index with the expected schema')
-        index = _verification_object(result[self.backend.index])
+        if not isinstance(result, dict) or len(result) != 1:
+            raise ValueError('authority requires exactly one concrete OpenSearch index')
+        concrete_name = next(iter(result))
+        if not isinstance(concrete_name, str) or not re.fullmatch(r'[a-z0-9][a-z0-9._-]{0,254}', concrete_name):
+            raise ValueError('authority concrete index identity is malformed')
+        index = _verification_object(result[concrete_name])
+        alias_binding = concrete_name != self.backend.index
+        if alias_binding:
+            aliases = self.backend._request('GET', '/_alias/' + self.backend.index, root=True)
+            if not isinstance(aliases, dict) or set(aliases) != {concrete_name}:
+                raise ValueError('authority alias must resolve to exactly one concrete index')
+            alias_config = aliases[concrete_name].get('aliases', {}).get(self.backend.index)
+            if (not isinstance(alias_config, dict) or alias_config.get('is_write_index') is not True
+                    or any(key in alias_config for key in ('filter', 'routing', 'index_routing', 'search_routing'))):
+                raise ValueError('authority alias must be an unfiltered, unrouted write alias')
+            if index.get('aliases', {}).get(self.backend.index) != alias_config:
+                raise ValueError('authority alias and concrete-index metadata disagree')
+        elif index.get('aliases'):
+            raise ValueError('concrete authority index must not have aliases')
+        self._served_index = concrete_name
         mapping = _verification_object(index.get('mappings', {}))
         settings = _verification_object(index.get('settings', {}))
         settings = _verification_object(settings.get('index', {}))
@@ -356,7 +374,7 @@ class OpenSearchAuthority:
         derived = settings.get('knn.derived_source.enabled', derived_source.get('enabled'))
         routing = _verification_object(mapping.get('_routing', {}))
         knn = settings.get('knn')
-        if (index.get('aliases') != {} or routing.get('required', False) is not False
+        if (routing.get('required', False) is not False
                 or (knn is not True and knn != 'true')
                 or (derived is not False and derived != 'false')):
             raise ValueError('OpenSearch authority index settings do not match')
@@ -367,7 +385,7 @@ class OpenSearchAuthority:
     def verify(self):
         result = self.backend._request('GET', '')
         index_id, _ = self._check_mapping(result)
-        verified_schema = result[self.backend.index]['mappings']['_meta']['schema']
+        verified_schema = result[self._served_index]['mappings']['_meta']['schema']
         root = _verification_object(self.backend._request('GET', '/', root=True))
         version = _verification_object(root.get('version', {}))
         cluster_id = root.get('cluster_uuid')
@@ -385,7 +403,10 @@ class OpenSearchAuthority:
             elif self._pin != observed:
                 raise RuntimeError('OpenSearch authority index or cluster changed; restart only after operator verification')
             self._identity = {'cluster_name': cluster_name, 'cluster_uuid': cluster_id,
-                              'index': self.backend.index, 'index_uuid': index_id}
+                              'index': self._served_index, 'index_uuid': index_id}
+            accept_index = getattr(self.backend, '_accept_verified_concrete_index', None)
+            if callable(accept_index):
+                accept_index(self._served_index)
         return verified_schema
 
     def identity(self):
@@ -409,7 +430,7 @@ class OpenSearchAuthority:
         else:
             _, legacy = self._check_mapping(result, allow_legacy=True)
             if legacy or not self._retention_generation:
-                existing_fields = result[self.backend.index].get('mappings', {}).get('properties', {})
+                existing_fields = result[self._served_index].get('mappings', {}).get('properties', {})
                 properties = {}
                 if legacy:
                     properties = {key: self._mapping()['properties'][key]
@@ -458,7 +479,7 @@ class OpenSearchAuthority:
             raise ValueError('invalid memory id')
         result = self.backend._request('GET', '/_doc/' + ident, allow_not_found=True)
         if (isinstance(result, dict) and result.get('found') is False and result.get('_id') == ident
-                and result.get('_index') == self.backend.index
+                and result.get('_index') == self._served_index
                 and not {'_source', 'fields', 'error'}.intersection(result)):
             return None
         if not self._current(result, ident, active_only=False):
@@ -466,7 +487,7 @@ class OpenSearchAuthority:
         return result
 
     def _current(self, doc, ident, *, active_only=True):
-        if not isinstance(doc, dict) or doc.get('_index') != self.backend.index or doc.get('_id') != ident or doc.get('found') is not True:
+        if not isinstance(doc, dict) or doc.get('_index') != self._served_index or doc.get('_id') != ident or doc.get('found') is not True:
             return False
         row = doc.get('_source')
         if (not isinstance(row, dict) or any(row.get(k) != v for k, v in self.scope.items())
@@ -1023,7 +1044,7 @@ class OpenSearchAuthority:
             raise RuntimeError('OpenSearch forget receipt search was ambiguous or incomplete')
         targets = []
         for hit in hits:
-            if (not isinstance(hit, dict) or hit.get('_index') != self.backend.index
+            if (not isinstance(hit, dict) or hit.get('_index') != self._served_index
                     or not isinstance(hit.get('_id'), str) or not _ID.fullmatch(hit['_id'])):
                 raise RuntimeError('invalid OpenSearch forget receipt search hit')
             targets.append(hit['_id'])
@@ -1054,10 +1075,10 @@ class OpenSearchAuthority:
     def _read_forget_claim(self, claim_id):
         result = self.backend._request('GET', '/_doc/' + claim_id, allow_not_found=True)
         if (isinstance(result, dict) and result.get('found') is False
-                and result.get('_id') == claim_id and result.get('_index') == self.backend.index
+                and result.get('_id') == claim_id and result.get('_index') == self._served_index
                 and not {'_source', 'fields', 'error'}.intersection(result)):
             return None
-        if (not isinstance(result, dict) or result.get('_index') != self.backend.index
+        if (not isinstance(result, dict) or result.get('_index') != self._served_index
                 or result.get('_id') != claim_id or result.get('found') is not True
                 or type(result.get('_seq_no')) is not int or result['_seq_no'] < 0
                 or type(result.get('_primary_term')) is not int or result['_primary_term'] < 1):
@@ -1472,7 +1493,7 @@ class OpenSearchAuthority:
             row['revision_retention_request'] = sorted(
                 {item['request_id'] for item in row['revision_retention']
                  if item['request_id'] is not None})
-            simulated = {'_index': self.backend.index, '_id': ident, 'found': True,
+            simulated = {'_index': self._served_index, '_id': ident, 'found': True,
                          '_seq_no': current['_seq_no'], '_primary_term': current['_primary_term'],
                          '_source': row}
             if not self._current(simulated, ident, active_only=False):
@@ -1689,7 +1710,7 @@ class OpenSearchAuthority:
         ranks = {}
         for position, hit in enumerate(hits, 1):
             ident = hit.get('_id')
-            if (hit.get('_index') != self.backend.index or not isinstance(ident, str) or not _ID.fullmatch(ident)
+            if (hit.get('_index') != self._served_index or not isinstance(ident, str) or not _ID.fullmatch(ident)
                     or type(hit.get('_seq_no')) is not int or type(hit.get('_primary_term')) is not int):
                 raise RuntimeError('invalid OpenSearch recall candidate identity')
             ranks[ident] = (position, hit['_seq_no'], hit['_primary_term'])
@@ -2220,7 +2241,7 @@ class OpenSearchAuthority:
         # bodyless miss from the expected index can be dropped without error.
         for doc in docs:
             found = doc.get('found')
-            if (doc.get('_index') != self.backend.index or type(found) is not bool
+            if (doc.get('_index') != self._served_index or type(found) is not bool
                     or (not found and ('_source' in doc or 'fields' in doc))
                     or (found and not isinstance(doc.get('_source'), dict))):
                 raise RuntimeError('invalid OpenSearch recall readback')
