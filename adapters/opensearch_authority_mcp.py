@@ -597,8 +597,8 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
             ], separators=(',', ':')).encode()).hexdigest()
         if paging_enabled:
             status['search_hybrid_page_prefetch'] = True
+        status['protected_review'] = protected_review  # Absence is not permission.
         if protected_review:
-            status['protected_review'] = True
             status['proposal_contract'] = 'opensearch-memory-proposal-v1'
         if attribution_service is not None:
             status['attribution_point_in_time'] = True

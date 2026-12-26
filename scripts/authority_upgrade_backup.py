@@ -103,18 +103,31 @@ def copy_private(src: Path, dest: Path) -> int:
 def export_index(cluster: Cluster, index: str, out: Path) -> dict:
     mapping = cluster.call("GET", f"/{index}/_mapping")
     settings = cluster.call("GET", f"/{index}/_settings")
-    cluster.call("POST", f"/{index}/_refresh")
-    count = cluster.call("GET", f"/{index}/_count")["count"]
+    def checked(response):
+        if response.get('timed_out', False) or response.get('_shards', {}).get('failed') != 0:
+            raise ValueError('incomplete index response')
+        return response
+
+    # Read-only: never require an administrative refresh privilege. Fence writers
+    # and wait for the configured refresh interval before a cutover snapshot.
+    count = checked(cluster.call("GET", f"/{index}/_count"))["count"]
     private_write(out / f"{index}.mapping.json", json.dumps(mapping, sort_keys=True).encode())
     private_write(out / f"{index}.settings.json", json.dumps(settings, sort_keys=True).encode())
     rows = []
-    page = cluster.call("POST", f"/{index}/_search?scroll=2m", {"size": 500, "sort": ["_doc"], "query": {"match_all": {}}})
-    while page["hits"]["hits"]:
+    page = cluster.call("POST", f"/{index}/_search?scroll=2m", {"size": 500, "track_total_hits": True, "sort": ["_doc"], "query": {"match_all": {}}})
+    while True:
+        checked(page)
+        if page['hits']['total'] != {'value': count, 'relation': 'eq'}:
+            raise ValueError('inexact index total')
+        if not page['hits']['hits']:
+            break
+        if any(h.get('_index') != index or not isinstance(h.get('_source'), dict) for h in page['hits']['hits']):
+            raise ValueError('missing source or mismatched index')
         rows += [{"_id": h["_id"], "_source": h["_source"]} for h in page["hits"]["hits"]]
         page = cluster.call("POST", "/_search/scroll", {"scroll": "2m", "scroll_id": page["_scroll_id"]})
     ids = [row["_id"] for row in rows]
     private_write(out / f"{index}.documents.ndjson", ("\n".join(json.dumps(r, sort_keys=True) for r in rows) + "\n").encode())
-    again = cluster.call("GET", f"/{index}/_count")["count"]
+    again = checked(cluster.call("GET", f"/{index}/_count"))["count"]
     return {"index": index, "documents_exported": len(rows), "count_before": count, "count_after": again,
             "unique_ids": len(set(ids)),
             # Same definition the rehearsal prints: sha256 of the sorted "mappings" object only.
@@ -172,7 +185,7 @@ def main() -> int:
         env = parse_env(scope["env"])
         try:
             cluster = Cluster(env)
-            cluster.call("GET", "/_cluster/health")
+            cluster.call("GET", "/")  # the least-privilege role cannot read cluster health
         except (OSError, KeyError, urllib.error.URLError, ValueError) as exc:
             check(f"{scope['unit']}: cluster reachable", False, type(exc).__name__)
             continue
@@ -221,6 +234,8 @@ def main() -> int:
     private_write(out / "CHECKLIST.json", json.dumps(checks, indent=1).encode())
     manifest = {str(p.relative_to(out)): hashlib.sha256(p.read_bytes()).hexdigest() for p in sorted(out.rglob("*")) if p.is_file()}
     private_write(out / "MANIFEST.json", json.dumps(manifest, indent=1, sort_keys=True).encode())
+    check("backup hashes verified", all(hashlib.sha256((out / name).read_bytes()).hexdigest() == digest
+                                        for name, digest in manifest.items()))
     modes = {p for p in out.rglob("*") if p.is_file() and p.stat().st_mode & 0o077}
     dirs = {p for p in out.rglob("*") if p.is_dir() and p.stat().st_mode & 0o077}
     ok = check("every backup file is owner-private", not modes and not dirs)

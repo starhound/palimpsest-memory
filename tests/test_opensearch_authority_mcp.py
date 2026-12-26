@@ -149,6 +149,7 @@ class NativeMcpTests(unittest.TestCase):
             health_result = rpc('tools/call', {'name': 'memory_health', 'arguments': {}})
             health = (health_result['structuredContent'] if 'structuredContent' in health_result
                       else json.loads(health_result['content'][0]['text']))
+            self.assertIs(health.get('protected_review'), False)  # absence refuses unattended maintenance
             self.assertIs(health.get('search_hybrid_page_prefetch'), True)
             first = call(limit=1, negative=['copper'], prefetch=True)
             self.assertFalse(first.get('isError'), first)

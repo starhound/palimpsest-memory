@@ -358,6 +358,7 @@ def smoke_main(args) -> int:
     read, write = client.health(), client.health(write=True)
     result: dict[str, object] = {
         "read_role": read["credential_role"], "write_role": write["credential_role"],
+        "explicit_personal_policy": all(h.get("protected_review") is False for h in (read, write)),
         "scope": [read["namespace"], read["workspace"]], "dimension": read["embedding_dimension"],
         "cognition_identity": bool(client.cognition_identity()),
         "search_ok": isinstance(client.search_hybrid("health probe", limit=1).get("results"), list),
@@ -370,7 +371,8 @@ def smoke_main(args) -> int:
     else:
         result["retention_only"] = "no-record-to-probe"
     print(json.dumps(result, sort_keys=True))
-    return 0 if result["retention_only"] in (True, "no-record-to-probe") and result["search_ok"] else 1
+    return 0 if (result["retention_only"] in (True, "no-record-to-probe") and result["search_ok"]
+                 and result["explicit_personal_policy"] and result["cognition_identity"]) else 1
 
 
 def _must_fail(fn):
