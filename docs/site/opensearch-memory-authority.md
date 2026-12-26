@@ -188,10 +188,19 @@ than ignored.
 | `PALIMPSEST_OPENSEARCH_AUTHORITY_TIMEOUT` | No | Per-request timeout as a number |
 | `PALIMPSEST_OPENSEARCH_AUTHORITY_READ_TOKEN` | To serve | MCP read credential, 32–8192 printable non-space ASCII characters |
 | `PALIMPSEST_OPENSEARCH_AUTHORITY_WRITE_TOKEN` | To serve | Distinct credential for both reads and mutations, with the same bounds |
+| `PALIMPSEST_OPENSEARCH_AUTHORITY_MAINTENANCE_READ_TOKEN` | Optional, static-token mode only | Dedicated, restricted personal read credential; configured only together with its write pair |
+| `PALIMPSEST_OPENSEARCH_AUTHORITY_MAINTENANCE_WRITE_TOKEN` | Optional, static-token mode only | Dedicated, restricted personal candidate-review credential; no capture or administration |
 | `REMOTE_GPU_EMBEDDING_URL` | Yes | OpenAI-compatible embedding endpoint |
 | `REMOTE_GPU_EMBEDDING_MODEL` | Yes | Exact pinned model ID; stored in the mapping and each active document |
 | `REMOTE_GPU_EMBEDDING_ALLOW_REMOTE` | For non-loopback | Explicit boolean allowing a remote embedding endpoint |
 | `REMOTE_GPU_API_KEY` | If required | Bearer credential for the embedding service, separate from OpenSearch and MCP credentials |
+
+Static maintenance credentials must be distinct from each other and from the
+normal read/write pair. The normal pair remains unchanged when the optional pair
+is absent. Maintenance credentials are ignored by registry-backed mode and do
+not grant access there. Do not configure them with protected review. The read
+credential is limited to health, browse, inspect, and retained-revision metadata;
+the write credential is limited to health and candidate list/inspect/approve/reject.
 
 Notes that matter in practice:
 

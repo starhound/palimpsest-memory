@@ -16,15 +16,13 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-PATCH = ROOT / "integrations" / "hermes" / "data" / "hermes-private-relay-064c0c9d.patch"
 ACCEPTANCE = ROOT / "tests" / "hermes_relay_acceptance.py"
-HERMES_BASE = "064c0c9df2d1df27a813b5978bcd11fd757dcb2d"
-DECLARED = {
-    "gateway/relayed_login.py", "gateway/run_api.py", "gateway/run_bootstrap.py", "gateway/runtime_bootstrap.py",
-    "hermes_cli/relayed_login.py", "hermes_cli/web_server_session_relay.py", "tui_gateway/private_turn_admission.py",
-}
+sys.path.insert(0, str(ROOT))
+from integrations.hermes import admission  # noqa: E402
+
+DECLARED = set(admission.RELAY_PATHS)
 SOURCE = os.environ.get("PALIMPSEST_HERMES_RELAY_SOURCE")
-BASE_PATCH = os.environ.get("PALIMPSEST_PRIVATE_TURN_BASE_PATCH")
+SELECTED = [prefix for prefix in os.environ.get("PALIMPSEST_ADMISSION_REVISIONS", "").split(",") if prefix]
 
 
 def _git(*args, cwd, input=None):
@@ -32,59 +30,86 @@ def _git(*args, cwd, input=None):
 
 
 class PatchHygiene(unittest.TestCase):
-    text = PATCH.read_text(encoding="utf-8")
+    def texts(self):
+        for revision in admission.REVISIONS.values():
+            yield revision, revision.relay_patch.read_text(encoding="utf-8")
 
     def test_touches_exactly_the_declared_host_files_and_none_of_the_base_patch_tests(self):
-        names = set(re.findall(r"^diff --git a/(\S+) b/", self.text, re.M))
-        self.assertEqual(names, DECLARED)
-        self.assertNotRegex(self.text, r"(?i)palimpsest|/home/|\bBearer\b")
+        for revision, text in self.texts():
+            with self.subTest(revision=revision.commit[:8]):
+                names = set(re.findall(r"^diff --git a/(\S+) b/", text, re.M))
+                self.assertEqual(names, DECLARED)
+                self.assertNotRegex(text, r"(?i)palimpsest|/home/|\bBearer\b")
 
     def test_is_additive_to_the_base_patch(self):
         base_only = {"agent/private_turn_admission.py", "agent/inline_tool_executors.py", "agent/tool_executor.py",
                      "tui_gateway/prompt_turn.py"}
-        names = set(re.findall(r"^diff --git a/(\S+) b/", self.text, re.M))
-        self.assertFalse(names & base_only)  # only the admission module the base created is amended
+        for revision, text in self.texts():
+            with self.subTest(revision=revision.commit[:8]):
+                names = set(re.findall(r"^diff --git a/(\S+) b/", text, re.M))
+                self.assertFalse(names & base_only)  # only the admission module the base created is amended
+
+    def test_the_relay_patch_never_touches_the_per_turn_binding(self):
+        """The late-tool-thread fix lives in the base's ``agent/private_turn_admission.py``; relay adds no grant."""
+        for revision, text in self.texts():
+            with self.subTest(revision=revision.commit[:8]):
+                added = "\n".join(line[1:] for line in text.splitlines() if line.startswith("+"))
+                self.assertNotRegex(added, r"_BOUND|_private_turn_admission|release\(|\.bind\(")
+
+    def test_the_two_revisions_carry_the_same_relay_change(self):
+        """The host paths the relay patch amends are unchanged between the revisions: only index lines differ."""
+        bodies = [[line for line in text.splitlines() if not line.startswith("index ")]
+                  for _, text in self.texts()]
+        self.assertEqual(bodies[0], bodies[1])
 
     def test_no_lease_or_ticket_value_is_logged_or_persisted_by_the_added_code(self):
-        added = "\n".join(line[1:] for line in self.text.splitlines() if line.startswith("+") and not line.startswith("+++"))
-        for line in added.splitlines():
-            if re.search(r"_log\.|logger\.|print\(|write_text|open\(", line):
-                self.assertNotRegex(line, r"lease|secret|ticket\b", line)
+        for revision, text in self.texts():
+            with self.subTest(revision=revision.commit[:8]):
+                added = "\n".join(line[1:] for line in text.splitlines() if line.startswith("+") and not line.startswith("+++"))
+                for line in added.splitlines():
+                    if re.search(r"_log\.|logger\.|print\(|write_text|open\(", line):
+                        self.assertNotRegex(line, r"lease|secret|ticket\b", line)
 
     def test_a_relay_never_hands_a_ticket_or_lease_to_the_client(self):
-        self.assertNotRegex(self.text, r"\+.*(ws|client)\.send_(text|bytes)\([^)]*(lease|ticket)")
+        for revision, text in self.texts():
+            with self.subTest(revision=revision.commit[:8]):
+                self.assertNotRegex(text, r"\+.*(ws|client)\.send_(text|bytes)\([^)]*(lease|ticket)")
 
 
-@unittest.skipUnless(SOURCE and BASE_PATCH, "set PALIMPSEST_HERMES_RELAY_SOURCE and PALIMPSEST_PRIVATE_TURN_BASE_PATCH")
+@unittest.skipUnless(SOURCE, "set PALIMPSEST_HERMES_RELAY_SOURCE to a Hermes checkout that has the pinned commits")
 class RealHost(unittest.TestCase):
     def test_the_patch_applies_after_the_base_and_a_real_relay_is_admitted_then_revoked(self):
-        with tempfile.TemporaryDirectory(prefix="palimpsest-relay-host-") as temp:
-            host = Path(temp) / "host"
-            host.mkdir()
-            archive = subprocess.run(["git", "-C", SOURCE, "archive", HERMES_BASE], capture_output=True)
-            self.assertEqual(archive.returncode, 0, archive.stderr)
-            self.assertEqual(subprocess.run(["tar", "-x", "-C", str(host)], input=archive.stdout).returncode, 0)
-            self.assertEqual(_git("init", "-q", cwd=host).returncode, 0)
-            for patch in (BASE_PATCH, PATCH):
-                result = _git("apply", "--check", str(patch), cwd=host)
-                self.assertEqual(result.returncode, 0, result.stderr)
-                self.assertEqual(_git("apply", str(patch), cwd=host).returncode, 0)
-            # Applying the relay patch first (without the base) must be refused: it amends the base's module.
-            lone = Path(temp) / "lone"
-            lone.mkdir()
-            self.assertEqual(subprocess.run(["tar", "-x", "-C", str(lone)], input=archive.stdout).returncode, 0)
-            _git("init", "-q", cwd=lone)
-            self.assertNotEqual(_git("apply", "--check", str(PATCH), cwd=lone).returncode, 0)
-            target = host / "tests" / "gateway" / "test_private_relay_acceptance.py"
-            target.write_bytes(ACCEPTANCE.read_bytes())
-            env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
-            env.pop("HERMES_HOME", None)
-            result = subprocess.run(
-                [os.environ.get("PALIMPSEST_HERMES_RELAY_PYTHON", sys.executable), "-B", "-m", "pytest",
-                 "tests/gateway/test_private_relay_acceptance.py", "-q", "-p", "no:cacheprovider"],
-                cwd=host, env=env, capture_output=True, text=True, timeout=900)
-            self.assertEqual(result.returncode, 0, (result.stdout or "")[-3000:])
-            self.assertRegex(result.stdout, r"\d+ passed")
+        for revision in admission.REVISIONS.values():
+            if SELECTED and not any(revision.commit.startswith(prefix) for prefix in SELECTED):
+                continue
+            with self.subTest(revision=revision.commit[:8]), \
+                    tempfile.TemporaryDirectory(prefix="palimpsest-relay-host-") as temp:
+                host = Path(temp) / "host"
+                host.mkdir()
+                archive = subprocess.run(["git", "-C", SOURCE, "archive", revision.commit], capture_output=True)
+                self.assertEqual(archive.returncode, 0, archive.stderr)
+                self.assertEqual(subprocess.run(["tar", "-x", "-C", str(host)], input=archive.stdout).returncode, 0)
+                self.assertEqual(_git("init", "-q", cwd=host).returncode, 0)
+                for patch in (revision.base_patch, revision.relay_patch):
+                    result = _git("apply", "--check", str(patch), cwd=host)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(_git("apply", str(patch), cwd=host).returncode, 0)
+                # Applying the relay patch first (without the base) must be refused: it amends the base's module.
+                lone = Path(temp) / "lone"
+                lone.mkdir()
+                self.assertEqual(subprocess.run(["tar", "-x", "-C", str(lone)], input=archive.stdout).returncode, 0)
+                _git("init", "-q", cwd=lone)
+                self.assertNotEqual(_git("apply", "--check", str(revision.relay_patch), cwd=lone).returncode, 0)
+                target = host / "tests" / "gateway" / "test_private_relay_acceptance.py"
+                target.write_bytes(ACCEPTANCE.read_bytes())
+                env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+                env.pop("HERMES_HOME", None)
+                result = subprocess.run(
+                    [os.environ.get("PALIMPSEST_HERMES_RELAY_PYTHON", sys.executable), "-B", "-m", "pytest",
+                     "tests/gateway/test_private_relay_acceptance.py", "-q", "-p", "no:cacheprovider"],
+                    cwd=host, env=env, capture_output=True, text=True, timeout=900)
+                self.assertEqual(result.returncode, 0, (result.stdout or "")[-3000:])
+                self.assertRegex(result.stdout, r"\d+ passed")
 
 
 if __name__ == "__main__":

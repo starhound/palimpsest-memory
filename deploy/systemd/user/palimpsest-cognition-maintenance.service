@@ -1,0 +1,20 @@
+[Unit]
+Description=Maintain Palimpsest memories for the nine local profiles under the owner's policy
+After=palimpsest-authority.service palimpsest-profile-astra.service palimpsest-profile-claude.service palimpsest-profile-dsflash.service palimpsest-profile-gemini.service palimpsest-profile-luna.service palimpsest-profile-opencode.service palimpsest-profile-sol.service palimpsest-profile-terra.service
+ConditionPathExists=%h/palimpsest-nine/cognition-maintenance/manifest.json
+StartLimitIntervalSec=30min
+StartLimitBurst=10
+
+[Service]
+Type=oneshot
+UMask=0077
+NoNewPrivileges=true
+TimeoutStartSec=8min
+EnvironmentFile=%h/.config/palimpsest/palimpsest-cognition-maintenance.env
+UnsetEnvironment=PYTHONPATH PYTHONHOME VIRTUAL_ENV
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=%h/palimpsest-nine/cognition-maintenance
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LockPersonality=true
+ExecStart=%h/palimpsest-nine/cognition-live/venv/bin/python -I -m palimpsest.domains.cognition.maintenance_operator tick --root %h/palimpsest-nine/cognition-maintenance

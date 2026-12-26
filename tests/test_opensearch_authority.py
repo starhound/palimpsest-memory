@@ -764,6 +764,8 @@ class AuthorityTests(unittest.TestCase):
                 'REMOTE_GPU_EMBEDDING_URL': 'http://127.0.0.1:11434/v1', 'REMOTE_GPU_EMBEDDING_MODEL': 'test'}
         with self.assertRaisesRegex(ValueError, 'authenticated credentials'):
             OpenSearchAuthority.from_environment(base, 'vm', 'default')
+        base[prefix + 'MAINTENANCE_READ_TOKEN'] = 'm' * 40
+        base[prefix + 'MAINTENANCE_WRITE_TOKEN'] = 'w' * 40
         base[prefix + 'API_KEY'] = 'test-placeholder'
         base['REMOTE_GPU_EMBEDDING_URL'] = 'http://example.test/v1'
         with self.assertRaisesRegex(ValueError, 'embedding requests require TLS'):

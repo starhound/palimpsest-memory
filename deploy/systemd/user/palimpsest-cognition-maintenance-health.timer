@@ -1,0 +1,9 @@
+[Unit]
+Description=Recheck Palimpsest cognition maintenance health every 10 minutes
+
+[Timer]
+OnStartupSec=6min
+OnUnitInactiveSec=10min
+
+[Install]
+WantedBy=timers.target

@@ -290,6 +290,40 @@ _RECALL_QUESTIONS = (
 )
 
 
+def project_keywords(query):
+    words = query.split()
+    if not 3 <= len(words) <= 10 or not re.fullmatch(r'[A-Z][A-Za-z0-9_]{2,47}', words[0]):
+        return None
+    if not all(re.fullmatch(r'[A-Z][A-Za-z0-9_]{0,47}(?:#|\+\+)?', w) for w in words[1:]):
+        return None
+    if not any(re.search(r'[a-z][A-Z]|#|\+\+', w) for w in words[1:]):
+        return None
+    anchor = words[0].casefold()
+    required = {w.casefold() for w in words}
+    if len(required) != len(words) or required & {'and', 'or', 'not', 'who', 'what', 'where', 'why',
+            'how', 'when', 'which', 'owns', 'owner', 'manager', 'member', 'role', 'is', 'does', 'has'}:
+        return None
+
+    def coverage(row):
+        if not isinstance(row.get('entities'), list) or anchor not in row['entities']:
+            return set()
+        return required.intersection(re.findall(r'(?<![\w+#])[\w]+(?:#|\+\+)?(?![\w+#])',
+                                                 row['content'].casefold()))
+
+    return required, coverage
+
+
+def complete_project_pair(query, rows):
+    spec = project_keywords(query)
+    if not spec or len(rows) != 2 or rows[0]['id'] == rows[1]['id']:
+        return False
+    required, coverage = spec
+    left, right = map(coverage, rows)
+    return (min(len(left), len(right)) > 1 and left | right == required
+            and max(len(left), len(right)) < len(required)
+            and query_support_decision(query, [r['content'] for r in rows], ordinary=True).supported)
+
+
 def recall_variant(query):
     """One deterministic alternate, never a prefix, stem, or substring of an ID."""
     if len(query) > 4096 or re.search(r"[\"`]|\b(?:no|not|never|except|without|exclude)\b", query, re.I):

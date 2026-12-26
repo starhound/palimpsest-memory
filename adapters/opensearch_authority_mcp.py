@@ -56,23 +56,44 @@ LiteralBSCRecallLimit = Annotated[StrictInt, Field(ge=1, le=32)]
 class AuthorityCredentials:
     """One operator-managed credential per role, both bound to one scope."""
 
-    def __init__(self, read_token, write_token, workspace, *, writer_label='authority-writer'):
+    def __init__(self, read_token, write_token, workspace, *, writer_label='authority-writer',
+                 maintenance_read_token=None, maintenance_write_token=None):
         for token in (read_token, write_token):
             if (not isinstance(token, str) or not 32 <= len(token) <= 8192
                     or any(not 33 <= ord(c) <= 126 for c in token)):
                 raise ValueError('authority requires separate read and write tokens of at least 32 ASCII characters')
         if read_token == write_token:
             raise ValueError('authority read and write tokens must differ')
+        maintenance = (maintenance_read_token, maintenance_write_token)
+        if (maintenance[0] is None) != (maintenance[1] is None):
+            raise ValueError('maintenance read and write tokens must be configured together')
+        for token in maintenance:
+            if token is not None and (not isinstance(token, str) or not 32 <= len(token) <= 8192
+                                      or any(not 33 <= ord(c) <= 126 for c in token)):
+                raise ValueError('invalid maintenance credential')
+        all_tokens = (read_token, write_token, *maintenance)
+        configured = [token for token in all_tokens if token is not None]
+        if len(set(configured)) != len(configured):
+            raise ValueError('authority credentials must all differ')
         if not re.fullmatch(r'[a-zA-Z0-9_.-]{1,64}', writer_label):
             raise ValueError('invalid authority writer credential label')
         self.writer_label = writer_label
         self.workspace = workspace
         self._read, self._write = (hashlib.sha256(t.encode()).digest() for t in (read_token, write_token))
+        self._maintenance_read = (hashlib.sha256(maintenance_read_token.encode()).digest()
+                                  if maintenance_read_token is not None else None)
+        self._maintenance_write = (hashlib.sha256(maintenance_write_token.encode()).digest()
+                                   if maintenance_write_token is not None else None)
+        self.has_maintenance_credentials = maintenance_read_token is not None
 
     def authenticate(self, token, workspace=None):
         if not isinstance(token, str) or not 32 <= len(token) <= 8192 or workspace != self.workspace:
             raise AuthenticationError('unauthorized')
         digest = hashlib.sha256(token.encode()).digest()
+        if self._maintenance_write is not None and hmac.compare_digest(digest, self._maintenance_write):
+            return 'maintenance-write'
+        if self._maintenance_read is not None and hmac.compare_digest(digest, self._maintenance_read):
+            return 'maintenance-read'
         if hmac.compare_digest(digest, self._write):
             return 'write'
         if hmac.compare_digest(digest, self._read):
@@ -303,6 +324,8 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
     limiter = anyio.CapacityLimiter(max_requests)
     usage = AuthorityUsage()
     paging_enabled = isinstance(credentials, OpenSearchAuthorityCredentialAdapter)
+    if protected_review and getattr(credentials, 'has_maintenance_credentials', False):
+        raise ValueError('static maintenance credentials are unavailable with protected review')
     if protected_review:
         registry = getattr(credentials, 'registry', None)
         if (not paging_enabled or registry is None
@@ -471,6 +494,16 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
                 role = 'write' if actor.role in ('admin', 'read-write') else 'read'
             else:
                 role = await anyio.to_thread.run_sync(authenticate_role, context[1], limiter=limiter)
+            tool_name, _ = _CURRENT_TOOL.get() or (None, False)
+            if role.startswith('maintenance-'):
+                read_tools = {'memory_health', 'memory_browse', 'memory_inspect',
+                              'memory_select_retained_revision'}
+                write_tools = {'memory_health', 'candidate_list', 'candidate_inspect',
+                               'candidate_approve', 'candidate_reject'}
+                allowed = read_tools if role == 'maintenance-read' else write_tools
+                if tool_name not in allowed:
+                    raise ToolError('maintenance credential scope denied')
+                role = 'write' if role == 'maintenance-write' else 'read'
             if (write or require_write) and role != 'write':
                 raise ToolError('write credential required')
         if correction_actor or bind_actor:
@@ -597,8 +630,8 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
             ], separators=(',', ':')).encode()).hexdigest()
         if paging_enabled:
             status['search_hybrid_page_prefetch'] = True
+        status['protected_review'] = protected_review  # Absence is not permission.
         if protected_review:
-            status['protected_review'] = True
             status['proposal_contract'] = 'opensearch-memory-proposal-v1'
         if attribution_service is not None:
             status['attribution_point_in_time'] = True
@@ -968,7 +1001,8 @@ def create_authority_app(store, credentials, *, max_requests=32, max_body_bytes=
                 if principal.role not in ('admin', 'read-write'):
                     raise ToolError('write credential required')
                 return principal.principal_id
-            if authenticate_role(context[1]) != 'write':
+            role = authenticate_role(context[1])
+            if role not in ('write', 'maintenance-write'):
                 raise ToolError('write credential required')
             return credentials.writer_label
 

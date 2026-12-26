@@ -38,6 +38,7 @@ from palimpsest.retrieval import (
     LiteralQuerySupport,
     normalize_query_support_input,
     phrase_match,
+    project_keywords,
     query_candidate_tokens,
     query_support_decision,
     query_support_tokens,
@@ -228,7 +229,8 @@ class OpenSearchAuthority:
         env_keys = {'URL', 'INDEX', 'DIMENSION', 'API_KEY', 'USERNAME', 'PASSWORD', 'AUTH_MODE',
                     'CA_FILE', 'TIMEOUT', 'ALLOW_REMOTE'}
         cli_keys = {'READ_TOKEN', 'WRITE_TOKEN', 'WRITER_LABEL', 'CREDENTIAL_INDEX', 'OPERATIONAL',
-                    'HISTORICAL_LEXICAL', 'CONFLICT_RESOLUTION'}
+                    'HISTORICAL_LEXICAL', 'CONFLICT_RESOLUTION', 'MAINTENANCE_READ_TOKEN',
+                    'MAINTENANCE_WRITE_TOKEN'}
         if any(k.startswith(PREFIX) and k[len(PREFIX):] not in env_keys | cli_keys for k in env):
             raise ValueError('unknown OpenSearch authority environment setting')
         if any(not env.get(PREFIX + key) for key in ('URL', 'INDEX', 'DIMENSION')):
@@ -1949,10 +1951,57 @@ class OpenSearchAuthority:
         return [row for row, _ in self._search_chunk(
             query, limit, prefetch=prefetch, channel_cap=_LITERAL_CANDIDATE_MAX, literal=literal)[:limit]]
 
+    def _project_keyword_packet(self, query):
+        """A technical keyword list may name two facets of one explicit entity.
+
+        No predicate inference: only identifier lists, exact token coverage, and
+        two independently current witnesses that each add a distinct keyword.
+        Never use a partial packet to fill a short result window.
+        """
+        spec = project_keywords(query)
+        if not spec:
+            return []
+        required, coverage = spec
+        words = query.split()
+        anchor = words[0].casefold()
+
+        # Rank with the normal four channels, then require exact shared entity
+        # and lexical coverage. The anchor query alone never admits a result.
+        options = []
+        for row, version in self._search_chunk(words[0], 8):
+            terms = coverage(row)
+            if anchor in terms and 1 < len(terms) < len(required):
+                options.append((row, version, terms))
+        for i, (a, av, left) in enumerate(options):
+            for b, bv, right in options[i + 1:]:
+                if left | right != required:
+                    continue
+                ids = [a['id'], b['id']]
+                docs = self._recall_docs(ids)
+                observed = _now()
+                packet = []
+                for row, version, doc in zip((a, b), (av, bv), docs, strict=True):
+                    if not self._current_hybrid_eligible(doc, row['id'], prefetch=False, observed=observed):
+                        return []
+                    if (doc['_seq_no'], doc['_primary_term']) != version:
+                        return []
+                    current = self._public(row['id'], doc['_source'])
+                    if any(row.get(k) != v for k, v in current.items()):
+                        return []
+                    packet.append(row)
+                if not query_support_decision(query, [r['content'] for r in packet], ordinary=True).supported:
+                    return []
+                self.verify()
+                return packet
+        return []
+
     def _search_current(self, query, limit, *, prefetch):
         chunks = _query_chunks(query)
         if len(chunks) == 1:
-            return [row for row, _ in self._search_chunk(chunks[0], limit, prefetch=prefetch)[:limit]]
+            hits = self._search_chunk(chunks[0], limit, prefetch=prefetch)
+            if hits or prefetch or limit < 2:
+                return [row for row, _ in hits[:limit]]
+            return self._project_keyword_packet(query)
 
         # Combine the strongest evidence per revision, without rewarding repeat
         # mentions. Re-read after the fan-out so an early hit cannot resurrect a
