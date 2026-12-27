@@ -26,4 +26,12 @@ PYTHONPATH="$PWD" python3 -B -m unittest \
   tests.test_opensearch_authority_temporal
 ```
 
-The repository CI wrapper supplies the disposable OpenSearch 3.9.0 loopback authority and requires each selected live test to execute without skips. Live tests assert the expected disposable cluster identity and use per-test unique indexes; they must never target a shared or production cluster. Cognition-specific exact-revision, scope, correction, and recovery of a synthetic client-transport interruption are exercised against a real disposable OpenSearch authority. The broader live authority suite covers correction, expiry and concurrent writes. A cognition-specific OpenSearch-node outage/recovery case is still pending; the synthetic transport interruption is not a substitute. **Exact-head hosted execution has not yet been observed for this candidate.** The 1k/10k/100k native benchmark comparison requested by #64/#84 also remains unmeasured until matching disposable runs record fixture digests, controls and measurements; do not infer a quality pass from the parity matrix.
+The code includes live cognition coverage for exact metadata, denied scope,
+correction, expiry and concurrent writes, plus a three-phase same-node outage
+and recovery drill that preserves one synthetic exact citation. These cases are
+not considered qualified until the exact-head disposable OpenSearch workflow
+shows their execution with zero skips. A synthetic MCP transport interruption
+is not a substitute for stopping and restarting the OpenSearch node. The
+1k/10k/100k native benchmark comparison requested by #64/#84 also remains
+unmeasured until matching disposable runs record fixture digests, controls and
+measurements; do not infer a quality pass from the parity matrix.

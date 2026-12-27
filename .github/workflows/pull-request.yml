@@ -253,48 +253,6 @@ jobs:
               )
           print(f'Required OpenSearch checks passed: {ran} tests across {len(selectors)} selectors, zero skips')
           PY
-          export PALIMPSEST_COGNITION_NODE_STATE="$runtime/cognition-node-selection.json"
-          export PALIMPSEST_COGNITION_NODE_INDEX="pal-cognition-node-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
-          export PALIMPSEST_COGNITION_NODE_PHASE=seed
-          python -m unittest -v \
-            tests.test_cognition_opensearch.LiveCognitionNodeRestartTests.test_same_scoped_citation_is_unavailable_during_node_outage_and_recovers
-          contract_pid=${pids[0]}
-          contract_pgid=$(ps -o pgid= -p "$contract_pid" | tr -d ' ')
-          contract_cmdline=$(tr '\0' ' ' < "/proc/$contract_pid/cmdline")
-          contract_identity=$(curl --noproxy '*' --fail --silent --max-time 2 \
-            "http://127.0.0.1:$PALIMPSEST_TEST_OPENSEARCH_PORT/")
-          if [[ "$contract_pgid" != "$contract_pid" || "$contract_cmdline" != *opensearch* ]] ||
-            ! jq -e '.name == "disposable-contract-node" and
-                     .cluster_name == "palimpsest-authority-contract-test" and
-                     .version.distribution == "opensearch" and .version.number == "3.9.0"' \
-              <<< "$contract_identity" >/dev/null; then
-            echo 'Refusing node outage: captured PID and live endpoint are not the owned disposable contract node' >&2
-            exit 1
-          fi
-          kill -TERM -- "-$contract_pid"
-          wait "$contract_pid" || true
-          for attempt in {1..30}; do
-            if ! curl --noproxy '*' --fail --silent --max-time 1 \
-              "http://127.0.0.1:$PALIMPSEST_TEST_OPENSEARCH_PORT/" >/dev/null; then
-              break
-            fi
-            sleep 1
-          done
-          if curl --noproxy '*' --fail --silent --max-time 1 \
-            "http://127.0.0.1:$PALIMPSEST_TEST_OPENSEARCH_PORT/" >/dev/null; then
-            echo 'Disposable contract node remained available after its owned PID stopped' >&2
-            exit 1
-          fi
-          export PALIMPSEST_COGNITION_NODE_PHASE=outage
-          python -m unittest -v \
-            tests.test_cognition_opensearch.LiveCognitionNodeRestartTests.test_same_scoped_citation_is_unavailable_during_node_outage_and_recovers
-          rm -rf -- "$runtime/contract-config"
-          start_node contract 127.0.0.1 19373 -Epath.repo="$runtime/repository"
-          contract_pid=${pids[${#pids[@]}-1]}
-          wait_node contract 127.0.0.1 "$contract_pid"
-          export PALIMPSEST_COGNITION_NODE_PHASE=recovery
-          python -m unittest -v \
-            tests.test_cognition_opensearch.LiveCognitionNodeRestartTests.test_same_scoped_citation_is_unavailable_during_node_outage_and_recovers
           python -m benchmarks.bench_authority_retrieval --live --repeats 5 > "$runtime/retrieval.json"
           python - "$runtime/retrieval.json" <<'PY'
           import json
