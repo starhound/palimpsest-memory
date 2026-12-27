@@ -136,18 +136,27 @@ class LifecycleBase:
         self.assertEqual(self.engine.store.get("set-a")["generation"], refreshed["generation"])
 
     def test_refresh_replay_repairs_schedule_after_committed_update_interruption(self):
-        bound = self.bind()
-        with patch.object(self.engine, "_purge", side_effect=RuntimeError("interrupted")):
-            with self.assertRaisesRegex(RuntimeError, "interrupted"):
-                self.engine.refresh("set-a", self.ids[1:], expected_generation=bound["generation"],
-                                    confirm=True, request_id="refresh-recover")
-        self.assertEqual(self.engine.store.get("set-a")["generation"], 2)
-        replay = self.engine.refresh("set-a", self.ids[1:], expected_generation=bound["generation"],
-                                     confirm=True, request_id="refresh-recover")
-        self.assertEqual(replay["generation"], 2)
-        refs = [row[0] for row in self.engine.state.db.execute(
-            "SELECT ref_id FROM cog_lc_refs WHERE set_id='set-a' ORDER BY ref_id")]
-        self.assertEqual(refs, sorted(self.ids[1:]))
+        for failed_step in ("_purge", "register"):
+            with self.subTest(failed_step=failed_step):
+                set_id = f"set-{failed_step}"
+                bound = self.bind(name=set_id, request=f"bind-{failed_step}")
+                target = self.engine._purge if failed_step == "_purge" else self.engine.state.register
+                with patch.object(target.__self__, failed_step, side_effect=RuntimeError("interrupted")):
+                    with self.assertRaisesRegex(RuntimeError, "interrupted"):
+                        self.engine.refresh(set_id, self.ids[1:], expected_generation=bound["generation"],
+                                            confirm=True, request_id=f"refresh-{failed_step}")
+                self.assertEqual(self.engine.store.get(set_id)["generation"], 2)
+                restarted = self.open()
+                replay = restarted.refresh(set_id, self.ids[1:], expected_generation=bound["generation"],
+                                           confirm=True, request_id=f"refresh-{failed_step}")
+                self.assertEqual(replay["generation"], 2)
+                refs = [row[0] for row in restarted.state.db.execute(
+                    "SELECT ref_id FROM cog_lc_refs WHERE set_id=? ORDER BY ref_id", (set_id,))]
+                self.assertEqual(refs, sorted(self.ids[1:]))
+                schedule = restarted.state.schedule(set_id)
+                self.assertIsNotNone(schedule)
+                self.assertEqual(schedule["owner"], self.engine.store.get(set_id)["owner"])
+
 
     def test_refresh_after_correction_requires_new_confirmed_refs(self):
         self.bind()
