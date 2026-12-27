@@ -411,7 +411,7 @@ class MaterializationMCP(unittest.TestCase):
         names = register_lifecycle_tools(server, engine)
         self.assertIn("lifecycle_derived", names)
         tools = {t.name: t for t in asyncio.run(server.list_tools())}
-        allowed = {"set_id", "ids", "request_id", "confirm"}
+        allowed = {"set_id", "ids", "request_id", "confirm", "expected_generation"}
         for name, tool in tools.items():
             props = set(tool.inputSchema.get("properties", {}))
             self.assertLessEqual(props, allowed, name)

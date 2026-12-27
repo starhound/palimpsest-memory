@@ -1,6 +1,6 @@
 # Cognitive orchestration contract
 
-**Status: design contract; no new orchestration implementation is claimed.** This page specifies how a future opt-in orchestrator must compose existing cognition surfaces. It does not enable discovery, bind working sets, refresh evidence, install credentials, or alter default recall. Existing behavior is identified as **Shipped**; additional requirements are **Contract** (normative for a future implementation) or **Not shipped**.
+**Status: partial opt-in orchestration implementation.** This page specifies the composition contract. The shipped lifecycle engine and `lifecycle_refresh` tool implement only the documented bounded operations; they do not enable discovery, automatically bind working sets, install credentials, or alter default recall. Additional requirements remain **Contract** or **Not shipped**.
 
 Related shipped references: [selection and semantic search](cognition-discovery.md), [working-set binding](cognition-working-set.md), [scale and limits](cognition-scale.md), [dashboard and Hermes](cognition-surfaces.md), and [CLI/Python reference](cognition-reference.md).
 
@@ -29,6 +29,31 @@ Each transition is atomic from the caller's perspective. A transition either ret
 | **Evidence-ready** | Re-read under current scope and generation; require exact revisions and current eligibility; enforce output budgets before disclosure. | Return bounded evidence; remain Bound | Withhold all dependent output on stale, revoked, conflicted, incomplete, or failed validation |
 | **Bound / Evidence-ready** | Explicit refresh request with current consent. Discover/select a replacement proposal independently; compare exact revisions and digest. | Return `refresh_proposal`; only a new confirmation can replace binding | Existing binding remains unchanged on any non-success; no silent refresh |
 | **Any state** | Revocation, generation change, scope/credential change, consent expiry, forget, or source invalidation. | `Revoked` / `Invalidated`; purge volatile derived output and stop disclosure | No stale cache, automatic reauthorization, or substitute evidence |
+
+### Shipped explicit refresh (bounded lifecycle API)
+
+The opt-in lifecycle engine and `lifecycle_refresh` MCP tool now accept a new
+ordered ID selection only with `confirm=true`, a caller request ID, and the
+expected current generation. A successful refresh verifies two matching source
+snapshots under the existing owner scope and conditionally advances the durable
+record revision and generation. It returns the new exact refs; the record stores
+only IDs/revisions, request provenance digests and generation metadata, not source
+content. Replaying the same request and payload returns the stored receipt;
+reusing the request ID with a different payload conflicts. Competing updates,
+selection read failures or read skew do not replace pins. Refresh can recover an
+invalidated set only by explicit new confirmation, and clears derived material
+for the prior generation after the conditional update. It does not change source
+records. An optional `Engine(context_ttl_s=N)` now gives a task context a
+persisted TTL without a default change. At expiry, `status` and evidence output
+withhold all pins; output records the terminal context expiry, unregisters its
+schedule and purges owned derived state, but leaves source records untouched.
+A later explicit bind can create a new generation. This TTL is not an expiring
+consent token. Refresh replay rechecks current owner and exact source revisions,
+and repairs derived schedule state after a committed refresh whose follow-up
+cleanup was interrupted. The operation still has no proposal/preview phase,
+distributed lease, or protection against a source change immediately after
+selection; evidence delivery revalidates exact current revisions and withholds
+stale content. Forget remains terminal for that set ID.
 
 ### Typed outcomes
 

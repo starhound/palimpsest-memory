@@ -522,14 +522,17 @@ class Engine:
     def __init__(self, source: Any, store: Any, state: State, *, policy: MaintenancePolicy | None = None,
                  adjudicator: Any = None, clock=time.time,
                  default_interval_s: int = 300, materializer: Materializer | None = None,
-                 review_ttl_s: int | None = None):
+                 review_ttl_s: int | None = None, context_ttl_s: int | None = None):
         if type(source) not in (Native, Authority):
             raise TypeError("trusted source adapter required")
         if review_ttl_s is not None and (type(review_ttl_s) is not int or review_ttl_s < 1):
             raise ValueError("review_ttl_s must be a positive integer")
+        if context_ttl_s is not None and (type(context_ttl_s) is not int or context_ttl_s < 1):
+            raise ValueError("context_ttl_s must be a positive integer")
         # When set, a pending candidate already reviewed at the same revision under the same
         # policy is not reviewed again until the TTL passes (durable in the private state).
         self.review_ttl_s = review_ttl_s
+        self.context_ttl_s = context_ttl_s
         self.source, self.store, self.state = source, store, state
         self.policy, self.adjudicator, self.clock = policy, adjudicator, clock
         self.materializer = materializer
@@ -618,25 +621,94 @@ class Engine:
             return {"status": "unavailable"}
         owner, refs = _digest(scope), [_ref(r) for r in records]
         current = self.store.get(set_id)
+        if current is not None and self._expire_context(set_id, current):
+            current = self.store.get(set_id)
+        context_expires_at = (self.clock() + self.context_ttl_s
+                             if self.context_ttl_s is not None else None)
         if current is None:
             payload = {"generation": 1, "owner": owner, "state": "active", "refs": refs,
-                       "invalid": [], "bind_request_id": request_id, "ids_digest": ids_digest}
+                       "invalid": [], "bind_request_id": request_id, "ids_digest": ids_digest,
+                       "context_expires_at": context_expires_at}
             record = self.store.create(set_id, payload, request_id=f"bind:1:{request_id}")
         else:
             if current["owner"] != owner:
                 raise PermissionError("different working-set owner")
-            if current["state"] != "forgotten":
-                raise WorkingSetConflict("forget the existing working set before binding")
+            if current["state"] not in ("forgotten", "expired"):
+                raise WorkingSetConflict("forget or let the working context expire before binding")
             generation = current["generation"] + 1
             record = self.store.update(
                 set_id, expected_revision=current["revision"], request_id=f"bind:{generation}:{request_id}",
                 changes={"generation": generation, "state": "active", "refs": refs, "invalid": [],
-                         "bind_request_id": request_id, "ids_digest": ids_digest})
+                         "bind_request_id": request_id, "ids_digest": ids_digest,
+                         "context_expires_at": context_expires_at})
         if record["state"] == "active":
             self._purge(set_id)  # nothing derived from an earlier generation survives a new pin
             self.state.register(set_id, owner, [r["id"] for r in record["refs"]],
                                 self.clock() + self.interval)
         return self._summary(record)
+
+    def refresh(self, set_id: str, ids: list[str], *, expected_generation: int,
+                confirm: bool, request_id: str) -> dict[str, Any]:
+        """Replace pins only after explicit confirmation and a conditional generation check."""
+        if confirm is not True:
+            raise PermissionError("explicit confirmation required")
+        set_id, request_id = _name(set_id, "set id"), _name(request_id, "request id")
+        if type(expected_generation) is not int or expected_generation < 1:
+            raise ValueError("expected_generation must be a positive integer")
+        _validate_bind_ids(ids)
+        ids_digest = _digest(ids)
+        record = self.store.get(set_id)
+        if record is None or record["state"] not in ("active", "invalidated"):
+            raise WorkingSetConflict("working set not available")
+        try:
+            owner = self.owner()
+        except _TRANSIENT:
+            return {"status": "unavailable"}
+        if owner != record["owner"]:
+            raise PermissionError("different working-set owner")
+        if self._expire_context(set_id, record):
+            return {"status": "expired"}
+        if record.get("refresh_request_id") == request_id:
+            if (record.get("refresh_ids_digest") != ids_digest
+                    or record.get("refresh_expected_generation") != expected_generation):
+                raise WorkingSetConflict("refresh request is already bound")
+            try:
+                scope, rows = self.source.snapshot(ids)
+                if self.source.snapshot(ids) != (scope, rows):
+                    return {"status": "unavailable"}
+            except _TRANSIENT:
+                return {"status": "unavailable"}
+            if _digest(scope) != record["owner"] or [_ref(row) for row in rows] != record["refs"]:
+                return {"status": "unavailable"}
+            self._purge(set_id)
+            self.state.register(set_id, owner, [ref["id"] for ref in record["refs"]],
+                                self.clock() + self.interval)
+            return self._summary(record)
+        if record["generation"] != expected_generation:
+            raise WorkingSetConflict("working-set generation changed; inspect before retrying")
+        try:
+            scope, rows = self.source.snapshot(ids)
+            if self.source.snapshot(ids) != (scope, rows):
+                return {"status": "unavailable"}
+        except _TRANSIENT:
+            return {"status": "unavailable"}
+        owner, refs = _digest(scope), [_ref(row) for row in rows]
+        if owner != record["owner"]:
+            raise PermissionError("different working-set owner")
+        generation = expected_generation + 1
+        context_expires_at = (self.clock() + self.context_ttl_s
+                             if self.context_ttl_s is not None
+                             else record.get("context_expires_at"))
+        updated = self.store.update(
+            set_id, expected_revision=record["revision"],
+            request_id=f"refresh:{generation}:{request_id}",
+            changes={"generation": generation, "state": "active", "refs": refs, "invalid": [],
+                     "context_expires_at": context_expires_at,
+                     "refresh_request_id": request_id, "refresh_ids_digest": ids_digest,
+                     "refresh_expected_generation": expected_generation})
+        self._purge(set_id)
+        self.state.register(set_id, owner, [ref["id"] for ref in refs], self.clock() + self.interval)
+        return self._summary(updated)
 
     @staticmethod
     def _summary(record: dict[str, Any]) -> dict[str, Any]:
@@ -650,6 +722,10 @@ class Engine:
         record = self.store.get(_name(set_id, "set id"))
         if record is None:
             return {"status": "not_found"}
+        if (record.get("state") == "active" and record.get("context_expires_at") is not None
+                and self.clock() >= record["context_expires_at"]):
+            return {"status": "expired", "set_id": set_id, "generation": record["generation"],
+                    "refs": [], "invalid": []}
         return {**self._summary({**record, "set_id": set_id}), "schedule": self.state.schedule(set_id)}
 
     def forget(self, set_id: str, *, confirm: bool, request_id: str) -> dict[str, Any]:
@@ -672,6 +748,28 @@ class Engine:
         if self.materializer is not None:
             self.materializer.purge(set_id)
 
+    def _expire_context(self, set_id: str, record: dict[str, Any]) -> bool:
+        """Expire only the task's pins and derived state, never its source records."""
+        expiry = record.get("context_expires_at")
+        if record.get("state") == "expired":
+            self.state.unregister(set_id)
+            self._purge(set_id)
+            return True
+        if expiry is None or self.clock() < expiry:
+            return False
+        try:
+            self.store.update(
+                set_id, expected_revision=record["revision"],
+                request_id=f"context-expire:{record['generation']}:{_digest(expiry)[:24]}",
+                changes={"state": "expired", "refs": [], "invalid": []})
+        except WorkingSetConflict:
+            current = self.store.get(set_id)
+            if current is None or current.get("state") != "expired":
+                return False
+        self.state.unregister(set_id)
+        self._purge(set_id)
+        return True
+
     # -- exact verification -----------------------------------------------------------------
     def _observe(self, record: dict[str, Any]):
         ids = [r["id"] for r in record["refs"]]
@@ -692,6 +790,12 @@ class Engine:
         record = self.store.get(set_id)
         if record is None:
             return {"status": "not_found"}
+        if self._expire_context(set_id, record):
+            return {"status": "expired"}
+        latest = self.store.get(set_id)
+        if latest is None or latest["revision"] != record["revision"]:
+            return {"status": "unavailable"}
+        record = latest
         if record["state"] == "forgotten":
             return {"status": "forgotten"}
         if record["state"] == "invalidated":
@@ -707,6 +811,8 @@ class Engine:
             return {"status": "unavailable"}
         if first != second or live != confirm:
             return {"status": "unavailable"}  # skew between reads proves nothing
+        if self._expire_context(set_id, record):
+            return {"status": "expired"}
         if first:
             return self._invalidate(set_id, record, first)
         result = {"status": "ok", "set_id": set_id, "refs": record["refs"]}
