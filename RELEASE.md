@@ -303,8 +303,8 @@ The tool refuses release candidates, tags the canonical GitHub repository (`star
 
 Both bootstraps pin one source `revision` and SHA-256 `digest`. Keep the site
 copy `docs/site/install.sh` byte-identical to `get.sh`. This integration uses
-the merged `main` source `6ce251cb58d90b2e27886886c73570860529ab83` (PR #42,
-version metadata 0.20.1). This pin does not establish release status.
+the merged `main` source `999a31bbbb96d56ac2244cbbfe25c444ef8853f4` (PR #59,
+version metadata 0.21.0). This pin does not establish release status.
 The digest covers the `codeload` tarball
 (gzip-compressed tar, single `palimpsest-memory-<revision>/` top directory),
 not any release asset. Do not promote the preview until the gates below

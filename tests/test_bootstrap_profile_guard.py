@@ -43,8 +43,8 @@ def build_archive(path: Path, pyproject: str, aware: bool, revision: str = REVIS
 class PinTests(unittest.TestCase):
     def test_bootstraps_use_the_same_exact_reviewed_pin(self):
         self.assertEqual(GET_SH.read_bytes(), (ROOT / 'docs/site/install.sh').read_bytes())
-        self.assertEqual(REVISION, "6ce251cb58d90b2e27886886c73570860529ab83")
-        self.assertEqual(DIGEST, "faed68653889882142f4be0706c5f44987a31f0e3a1180ab8f437ddd58fef700")
+        self.assertEqual(REVISION, "999a31bbbb96d56ac2244cbbfe25c444ef8853f4")
+        self.assertEqual(DIGEST, "634a6d5fa47c7ec0e3333b54345ad55c7d2d819abd67243abf70cd6f5ccaacdd")
         ps = PS1.read_text()
         self.assertEqual(re.findall(r"^\$revision\s*=\s*'(\w+)'\s*$", ps, re.M), [REVISION])
         self.assertEqual(re.findall(r"^\$digest\s*=\s*'(\w+)'\s*$", ps, re.M), [DIGEST])
