@@ -65,7 +65,7 @@ class SelectorIntegration(unittest.TestCase):
         db = self.open_sidecar()
         before = (self.root / "sidecar" / "cognition.db").read_bytes()
         result = self.select()
-        self.assertEqual(result["version"], "cognition-selection-v1")
+        self.assertEqual(result["version"], "cognition-selection-v2")
         self.assertEqual(result["query"], "paper")
         self.assertFalse(result["filters"]["semantic"])
         self.assertEqual(
@@ -174,6 +174,21 @@ class SelectorIntegration(unittest.TestCase):
             first["refs"][0]["reason"]["support_score"],
             first["refs"][1]["reason"]["support_score"],
         )
+
+    def test_v1_selection_requires_explicit_reselection(self):
+        current = self.select("paper")
+        legacy_core = {key: current[key] for key in
+                       ("query", "budget", "scope", "filters", "refs")}
+        legacy = {"version": "cognition-selection-v1", **legacy_core}
+        legacy["digest"] = c._digest({"version": legacy["version"], **legacy_core})
+        db = self.open_sidecar("legacy-v1")
+        with self.assertRaisesRegex(ValueError, "explicitly reselect"):
+            c.run(db, self.source, "bind",
+                  {"ids": [item["id"] for item in current["refs"]], "selection": legacy},
+                  confirm=True)
+        self.assertEqual(db.execute(
+            "SELECT name FROM sqlite_master WHERE name GLOB 'cog_*'"
+        ).fetchall(), [])
 
     def test_explicit_confirmation_and_bind_compatibility(self):
         selection = self.select()
@@ -310,6 +325,93 @@ class SelectorIntegration(unittest.TestCase):
         fresh = self.select("paper")
         self.assertEqual([item["id"] for item in fresh["refs"]], self.ids[1:])
         self.assertNotEqual(fresh["digest"], selection["digest"])
+
+    def test_collection_boundaries_report_truncation_without_binding(self):
+        # Selection accepts larger source collections while each returned working
+        # set remains capped at 32 exact references.
+        for count in (1, 32, 33, 40):
+            marker = f"Boundary{count} paper"
+            ids = [self.remember(f"{marker} record {i}.") for i in range(count)]
+            selection = self.source.select(
+                marker, {"max_ids": 32, "max_bytes": 100000}
+            )
+            self.assertEqual(len(selection["refs"]), min(count, 32))
+            self.assertEqual(selection["truncation"], "confirmed" if count > 32 else "none")
+            self.assertEqual(selection["digest"], c._digest(c._selection_core(selection)))
+            self.assertEqual(len(ids), count)
+
+    def test_truncation_reports_budget_overflow_and_unknown_ceiling(self):
+        rows = [
+            {"id": f"id-{i}", "revision": f"rev-{i}",
+             "content": f"paper item {i}", "lexical_match_score": 1.0 - i / 100,
+             "support_score": 1.0}
+            for i in range(3)
+        ]
+        scope = {"backend": "native", "namespace": "demo", "workspace": "desk", "digest": "x"}
+        full = c._select_candidates("paper", {"max_ids": 3, "max_bytes": 1000},
+                                    scope, {}, rows[:3])
+        self.assertEqual(full["truncation"], "none")
+        self.assertEqual(full["digest"], c._digest(c._selection_core(full)))
+        small = c._select_candidates("paper", {"max_ids": 1, "max_bytes": 1000},
+                                     scope, {}, rows[:2])
+        self.assertEqual(small["truncation"], "confirmed")
+        saturated = c._select_candidates("paper", {"max_ids": 3, "max_bytes": 1000},
+                                         scope, {}, rows[:2], candidate_saturated=True)
+        self.assertEqual(saturated["truncation"], "unknown")
+
+    def test_hidden_candidates_do_not_change_selection_or_truncation_status(self):
+        visible_id = self.ids[0]
+        scope, visible_records = self.source.snapshot([visible_id])
+        visible = {"id": visible_id, "score": 1.0,
+                   "lexical_match_score": 0.8, "support_score": 1.0}
+        hidden_rows = [
+            {"id": f"hidden-{i}", "score": 2.0,
+             "lexical_match_score": 1.0, "support_score": 1.0}
+            for i in range(63)
+        ]
+        def run(raw_rows):
+            with (
+                patch.object(type(self.store), "search", return_value=raw_rows),
+                patch.object(self.source, "_snapshot_rows",
+                             return_value=(scope, visible_records)),
+            ):
+                return self.source.select("paper", {"max_ids": 1, "max_bytes": 1000})
+
+        baseline = run([visible])
+        with_hidden = run([*hidden_rows, visible])
+        self.assertEqual(with_hidden, baseline)
+        self.assertEqual(with_hidden["truncation"], "none")
+
+    def test_candidate_fetch_ceiling_is_backend_specific(self):
+        real_search = type(self.store).search
+        native_limits = []
+
+        def native_search(query, *, limit, **kwargs):
+            native_limits.append(limit)
+            return real_search(self.store, query, limit=limit, **kwargs)
+
+        with patch.object(type(self.store), "search", side_effect=native_search):
+            self.source.select("paper", {"max_ids": 1, "max_bytes": 10000})
+        self.assertEqual(native_limits, [64])
+
+        # OpenSearch intentionally relies on its documented fixed 20-hit API
+        # ceiling rather than issuing an unbounded authority search.
+        from palimpsest.cognition import Authority
+        authority = Authority("http://127.0.0.1:15301/mcp", "demo", "desk", "r" * 32)
+        hits = [{"id": f"remote-{i}"} for i in range(20)]
+        records = [
+            {"id": hit["id"], "revision": f"revision-{i}",
+             "content": f"paper result {i}"}
+            for i, hit in enumerate(hits)
+        ]
+        with (
+            patch.object(authority, "_preflight"),
+            patch.object(authority._client, "search_hybrid", return_value={"results": hits}) as search,
+            patch.object(authority, "snapshot", return_value=(authority._scope, records)),
+        ):
+            selection = authority.select("paper", {"max_ids": 32, "max_bytes": 10000})
+        self.assertEqual(search.call_args.kwargs["limit"], 20)
+        self.assertEqual(selection["truncation"], "unknown")
 
     def test_budget_caps_ids_bytes_and_chars(self):
         for index in range(4):

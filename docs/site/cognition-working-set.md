@@ -24,7 +24,9 @@ An explicit selector can propose a bounded list instead of requiring manual IDs.
 ```python
 selection = source.select("release paper", {"max_ids": 8, "max_bytes": 2048})
 # selection["refs"]: ordered {id, revision, reason} entries
-# selection["digest"]: deterministic digest of query, budget, scope, filters and refs
+# selection["version"]: cognition-selection-v2; v1 tokens require explicit reselection
+# selection["truncation"]: "none", "confirmed" by budget, or "unknown" at a saturated candidate ceiling
+# selection["digest"]: deterministic digest of query, budget, scope, filters, refs and truncation
 ```
 
 At least one of `max_bytes` (UTF-8 content bytes) or `max_chars` is required. `max_ids` defaults to 32 and cannot exceed 32. Ordering uses visible lexical/support scores and stable ID tie-breaking; hidden unauthorized records do not affect returned order or digest. A selection does not bind state. Bind remains a separately confirmed operation, and revalidates digest, scope, backend and exact revisions at persistence. A changed, revoked, expired or newly ineligible record rejects the whole selection-bound bind before sidecar tables are written. A CLI stale refusal does not leave a new sidecar artifact.
