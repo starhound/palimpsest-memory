@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import difflib
 import hashlib
+import itertools
 import json
 import re
 import sqlite3
@@ -1233,9 +1234,12 @@ def _resolve_episode(db, scope, row, context):
     if conflict_keys:
         unit["project_key_conflict"] = json.loads(conflict_keys)
     members = db.execute(
-        "SELECT event_id, sequence, occurred_at, expires_at, record_id, record_revision, "
-        "content_sha256 FROM %s WHERE namespace = ? AND workspace = ? AND principal = ? "
-        "AND episode_id = ? ORDER BY sequence, occurred_at, event_id" % EPISODE_EVENTS,
+        "SELECT m.event_id, m.sequence, m.occurred_at, m.expires_at, m.record_id, "
+        "m.record_revision, m.content_sha256, e.created_at "
+        "FROM %s m JOIN %s e ON e.namespace = m.namespace AND e.workspace = m.workspace "
+        "AND e.principal = m.principal AND e.event_id = m.event_id "
+        "WHERE m.namespace = ? AND m.workspace = ? AND m.principal = ? "
+        "AND m.episode_id = ? ORDER BY m.sequence, m.occurred_at, m.event_id" % (EPISODE_EVENTS, EVENTS),
         (*scope, episode_id),
     ).fetchall()
     if not members or len(members) != unit['event_count']:
@@ -1254,6 +1258,33 @@ def _resolve_episode(db, scope, row, context):
         unit["withheld"] = withheld
         return unit, unit
     unit.update(payload_unit)
+    # Timeline metadata must never reveal a tail that the evidence delivery cap
+    # withheld.  Bind visible timeline rows to the exact displayed citations so
+    # a superseded source cannot reappear as a current citation here.
+    displayed = {
+        (item["ref"]["id"], item["ref"]["revision"])
+        for item in unit["evidence"]
+    }
+    timeline = [
+        {"event_id": member[0], "sequence": int(member[1]),
+         "occurred_at": member[2], "known_at": member[7],
+         "ref": _as_ref(member[4], member[5])}
+        for member in members
+        if (member[4], member[5]) in displayed
+    ]
+    unit["event_timeline"] = timeline
+    unit["timeline_truncated"] = len(timeline) < len(members)
+    unit["sequence_gaps"] = [
+        {"after": int(left["sequence"]), "before": int(right["sequence"])}
+        for left, right in itertools.pairwise(timeline)
+        if int(right["sequence"]) > int(left["sequence"]) + 1
+    ]
+    unit["sequence_conflicts"] = [
+        {"earlier_sequence": int(left["sequence"]), "later_sequence": int(right["sequence"]),
+         "earlier_occurred_at": left["occurred_at"], "later_occurred_at": right["occurred_at"]}
+        for left, right in itertools.pairwise(timeline)
+        if right["occurred_at"] < left["occurred_at"]
+    ]
     excerpts = [item["excerpt"] for item in unit["evidence"]]
     unit["summary"], unit["summary_truncated"] = _compose_summary(excerpts)
     unit["citations"] = [dict(item["ref"]) for item in unit["evidence"]]
