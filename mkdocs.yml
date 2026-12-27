@@ -135,6 +135,7 @@ nav:
       - Consent and invalidation: cognition-lifecycle.md
       - Evaluation and operator checks: cognition-operations.md
       - Scale and limits: cognition-scale.md
+      - Orchestration contracts: cognition-orchestration-contract.md
   - Operations:
       - operations.md
       - Memory health:
