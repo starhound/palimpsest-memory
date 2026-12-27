@@ -349,6 +349,8 @@ class Native:
             service_mode_path=store._service_mode_path,
         )
         self._token = token
+        self._fused_dense_encoder = None
+        self._fused_dense_encoder_key = None
         self._store.freshness_policy = store.freshness_policy
         self._store.support_threshold = store.support_threshold
         self._store.threshold_version = store.threshold_version
@@ -609,12 +611,18 @@ class Native:
                     dense_scores = {}
                     if not dense_unavailable and "dense" in active:
                         try:
-                            if dense_encoder is None:
-                                from .domains.cognition.cog_token import (
-                                    OnnxMiniLMEncoder,
-                                    default_model_dir,
-                                )
-                                dense_encoder = OnnxMiniLMEncoder(default_model_dir())
+                            from .domains.cognition.cog_token import (
+                                OnnxMiniLMEncoder,
+                                default_model_dir,
+                            )
+                            model_dir = Path(default_model_dir()).resolve()
+                            encoder_key = (str(model_dir), OnnxMiniLMEncoder.name)
+                            if self._fused_dense_encoder_key != encoder_key:
+                                self._fused_dense_encoder = None
+                                self._fused_dense_encoder_key = encoder_key
+                            if self._fused_dense_encoder is None:
+                                self._fused_dense_encoder = OnnxMiniLMEncoder(str(model_dir))
+                            dense_encoder = self._fused_dense_encoder
                             encoded = dense_encoder.encode(
                                 [query, *(row["content"] for row in eligible)]
                             )
@@ -774,12 +782,17 @@ class Native:
                 fresh_by_id = {row["id"]: row for row in fresh}
                 if (fresh_scope == scope and len(fresh_by_id) == len(selected)
                         and all(fresh_by_id[r["id"]]["revision"] == r["revision"] for r in selected)):
-                    if abstain and (
-                        "dense" not in active
-                        or any(row.get("dense_similarity", -1) < FUSED_DENSE_ABSTAIN_THRESHOLD for row in selected)
-                    ):
-                        return {"status": "abstained", "results": []}
-                    return {"status": "supported", "results": selected} if abstain else selected
+                    if abstain:
+                        if "dense" not in active or dense_unavailable:
+                            return {"status": "unavailable"}
+                        supported = [
+                            row for row in selected
+                            if row.get("dense_similarity", -1) >= FUSED_DENSE_ABSTAIN_THRESHOLD
+                        ]
+                        if not supported:
+                            return {"status": "abstained", "results": []}
+                        return {"status": "supported", "results": supported}
+                    return selected
                 if attempt:
                     return {"status": "unavailable"}
         except (AuthenticationError, PermissionError, AuthorityClientError, _Unavailable,

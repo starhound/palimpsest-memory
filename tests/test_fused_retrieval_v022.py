@@ -63,15 +63,36 @@ class FusedRetrievalPrivacyTests(unittest.TestCase):
         self.assertIn("dense", candidate["candidate_sources"])
         self.assertIn("dense_similarity", candidate)
 
-    def test_opt_in_abstention_rejects_candidates_without_semantic_support(self):
+    def test_opt_in_abstention_filters_weak_tail_not_supported_candidate(self):
+        positive = remember_verified(
+            self.store,
+            "Juniper retirement plan predicts lower costs in the following year",
+            "user",
+        )
+        remember_verified(self.store, "Juniper quarterly weather report for coastal storms", "user")
+        with patch("palimpsest.cognition.FUSED_DENSE_ABSTAIN_THRESHOLD", 0.45):
+            decision = self.source.fused_candidates(
+                "Juniper future savings projection", limit=5, abstain=True
+            )
+        self.assertEqual(decision["status"], "supported")
+        self.assertIn(positive["id"], {row["id"] for row in decision["results"]})
+        self.assertTrue(all(row.get("dense_similarity", -1) >= 0.45 for row in decision["results"]))
+
+    def test_opt_in_abstention_rejects_all_weak_candidates(self):
         remember_verified(self.store, "Juniper retirement plan predicts lower costs", "user")
-        unrelated = remember_verified(self.store, "Quarterly weather report for coastal storms", "user")["id"]
-        with patch("palimpsest.cognition.FUSED_DENSE_ABSTAIN_THRESHOLD", 0.99, create=True):
-            decision = self.source.fused_candidates("Juniper future savings projection", abstain=True)
+        with patch("palimpsest.cognition.FUSED_DENSE_ABSTAIN_THRESHOLD", 0.99):
+            decision = self.source.fused_candidates(
+                "Juniper future savings projection", abstain=True
+            )
         self.assertEqual(decision["status"], "abstained")
         self.assertEqual(decision["results"], [])
-        self.assertNotIn(unrelated, {row["id"] for row in decision["results"]})
-        self.assertNotIn("abstained", self.source.fused_candidates("Juniper", lanes=("lexical",)))
+
+    def test_missing_model_is_unavailable_not_abstained(self):
+        from palimpsest.domains.cognition import cog_token
+        remember_verified(self.store, "Juniper evidence", "user")
+        with patch.object(cog_token, "default_model_dir", return_value=str(Path(self.temp.name) / "missing")):
+            decision = self.source.fused_candidates("Juniper evidence", abstain=True)
+        self.assertEqual(decision, {"status": "unavailable"})
 
     def test_missing_local_model_reports_dense_lane_unavailable(self):
         from palimpsest.domains.cognition import cog_token
