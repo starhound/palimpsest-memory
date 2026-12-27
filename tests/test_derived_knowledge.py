@@ -82,6 +82,24 @@ class DerivedKnowledgeTests(unittest.TestCase):
         restarted = DerivedKnowledgeConsumer(DerivedKnowledge(self.auth, self.repo), enabled=True)
         self.assertIsNone(restarted.read(summary["resource_id"]))
 
+    def test_consumer_reconciliation_evicts_expired_and_forgotten_sources(self):
+        expired = self.auth.remember("Orchid lamp is amber.", "fixture", t_valid="2026-01-01T00:00:00Z")
+        forgotten = self.auth.remember("Orchid bowl is white.", "fixture", t_valid="2026-01-01T00:00:00Z")
+        expired_summary = self.ledger.synthesize("expired", [(expired["id"], 1)], "Amber.")
+        forgotten_summary = self.ledger.synthesize("forgotten", [(forgotten["id"], 1)], "White.")
+        consumer = DerivedKnowledgeConsumer(self.ledger, enabled=True)
+        self.assertIsNotNone(consumer.read(expired_summary["resource_id"]))
+        self.assertIsNotNone(consumer.read(forgotten_summary["resource_id"]))
+        row = self.auth._read(expired["id"])
+        self.auth._write(expired["id"], dict(row["_source"], expires_at="2020-01-01T00:00:00Z"), row)
+        self.auth.forget(forgotten["id"], expected_revision=1,
+                         request_id="consumer-forget-source", actor="synthetic")
+        receipt = consumer.reconcile_pending()
+        self.assertEqual(receipt["invalidated"], 2)
+        self.assertEqual(consumer.cache_size, 0)
+        self.assertIsNone(consumer.read(expired_summary["resource_id"]))
+        self.assertIsNone(consumer.read(forgotten_summary["resource_id"]))
+
     def test_source_forget_withholds_derived_text_and_receipt_is_scoped(self):
         summary = self.ledger.synthesize("summary", [(self.source["id"], 1)], "Green.")
         self.auth.forget(self.source["id"], expected_revision=1, request_id="forget-source", actor="synthetic")

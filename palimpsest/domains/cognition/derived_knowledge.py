@@ -213,7 +213,10 @@ class DerivedKnowledgeConsumer:
         return result
 
     def reconcile_pending(self, *, after=None):
-        return self.knowledge.reconcile_pending(after=after)
+        result = self.knowledge.reconcile_pending(after=after)
+        for ident in {key[2] for key in tuple(self._cache)}:
+            self.read(ident)
+        return result
 
     def forget(self, ident):
         result = self.knowledge.forget(ident)
