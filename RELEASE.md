@@ -1,5 +1,29 @@
 # Tagged release gates
 
+## 0.21.0 changes
+
+- **Private cognition in Hermes.** The operator CLI, signed-in dashboard preview and
+  private chat evidence have separate permissions. [Preview](integrations/hermes/PRIVATE_PREVIEW.md)
+  returns IDs and revisions only. [Chat](integrations/hermes/NATIVE_COGNITION.md) requires
+  a compatible host and a current admission. Neither enrolls a working set or enables capture.
+- **Memory lifecycle.** Scoped rechecks, candidate decisions and consolidation are subject
+  to explicit, expiring personal policy. Protected review stays separate. Keep human review
+  for conflicts and unverifiable evidence. Experimental fused retrieval remains off.
+- **Operations.** [Maintenance](docs/cognition-maintenance-operator.md) reads an independent
+  owner-only scope map, not a bundled profile list. Systemd files are optional examples.
+  OpenSearch generation changes require an [explicit, fenced cutover](docs/authority-generation-activation.md);
+  installing this release does not switch indexes or migrate a running service.
+- **Compatibility.** Engine modules are organized by domain, retaining public import paths.
+  Installer-managed Hermes settings bind to the selected profile. The minimal managed
+  installation remains an explicit opt-out from the full dependency set.
+
+**Upgrade from 0.20.1 or a development build:** verify backups of authority data, local
+working sets and configuration before staging an upgrade. If using the maintenance operator,
+provision `maintenance-scopes.json` before switching binaries. Preserve policy expiry,
+state roots and any `--precutover-dir` holds. Check the selected host revision, role,
+namespace and workspace for each profile. Test a known recall, exact evidence and denied
+access after revocation before retiring the old runtime. Do not copy another profile's grants.
+
 ## 0.20.1 changes
 
 OpenSearch clients can reconcile an interrupted forget request using a
@@ -38,9 +62,9 @@ promoting the installers.
 
 ## Release checks
 
-GitHub Actions runs the full release gate only for version tags. The tag-only workflow is `.github/workflows/release-gates.yml`. Separate pull-request workflows run the suite on Python 3.14, deterministic evaluation, the static release contract and the advanced-base admission gate; they can also be dispatched manually and never deploy a service or replace release image validation:
+GitHub Actions runs the full release gate only for version tags. The tag-only workflow is `.github/workflows/release-gates.yml`. Separate pull-request workflows select affected checks on Python 3.14, deterministic evaluation, the static release contract and the advanced-base admission gate; they can also be dispatched manually and never deploy a service or replace release image validation:
 
-- `.github/workflows/pull-request.yml` — the full suite on Python 3.14 (complete discovery, evaluation/replay suites, deterministic evaluation, the static release contract, and the final advanced-base admission gate).
+- `.github/workflows/pull-request.yml` — affected checks on pull requests; full Python 3.14 acceptance for releases (complete discovery, evaluation/replay suites, deterministic evaluation, the static release contract, and the final advanced-base admission gate).
 - `.github/workflows/engine-smoke.yml` — a curated engine/transport lane with the hash-locked dependency install and the strict documentation build.
 - `.github/workflows/docs.yml`, `.github/workflows/lint.yml`, `.github/workflows/local-ui.yml` — documentation, lint, and local UI checks.
 - `.github/workflows/browser-runtime.yml` — the separate rootless CI browser runtime producer for `main`, not an engine release asset. Private runs do not upload the browser bundle; consumers use the signed Ubuntu package fallback. The public GitHub native attestation and artifact reuse path is deferred. See the [CI browser runtime trust policy](docs/site/ci-browser-runtime-trust.md).
@@ -85,18 +109,18 @@ config/image validation, whitespace checks, and static release-contract checks.
 
 ## Release assets
 
-If `v0.20.1` is published, look for these four files in
+If `v0.21.0` is published, look for these four files in
 [GitHub Releases](https://github.com/starhound/palimpsest-memory/releases):
 
 | File | Purpose |
 | --- | --- |
-| `palimpsest_memory-0.20.1-py3-none-any.whl` | Python wheel |
-| `palimpsest_memory-0.20.1.tar.gz` | Python source distribution |
+| `palimpsest_memory-0.21.0-py3-none-any.whl` | Python wheel |
+| `palimpsest_memory-0.21.0.tar.gz` | Python source distribution |
 | `palimpsest-memory-linux-amd64.tar.gz` | Offline Docker image for Linux `amd64` |
 | `SHA256SUMS` | SHA-256 checksums for the other three files |
 
 GHCR is intended to serve the same staged Linux `amd64` image as
-`ghcr.io/starhound/palimpsest-memory:0.20.1`, without a rebuild. This release
+`ghcr.io/starhound/palimpsest-memory:0.21.0`, without a rebuild. This release
 does not publish Palimpsest to PyPI. A tag, a draft release, or a private
 Actions artifact is not a public release. If the assets are not available,
 use the [source quickstart](README.md#quickstart) from an accessible checkout.
@@ -114,22 +138,22 @@ sha256sum --check --strict SHA256SUMS
 ```sh
 python3 -m venv .venv
 . .venv/bin/activate
-python -m pip install ./palimpsest_memory-0.20.1-py3-none-any.whl
+python -m pip install ./palimpsest_memory-0.21.0-py3-none-any.whl
 DEMO_DIR="$(mktemp -d "${TMPDIR:-/tmp}/palimpsest-demo.XXXXXX")"
 palimpsest-cli --db "$DEMO_DIR/memory.sqlite3" health
 ```
 
-To install the sdist instead, use `python -m pip install ./palimpsest_memory-0.20.1.tar.gz`
+To install the sdist instead, use `python -m pip install ./palimpsest_memory-0.21.0.tar.gz`
 in a fresh virtual environment after checking the same manifest. Pip may
 fetch Python dependencies or build tools; this is not a PyPI install of
 Palimpsest itself. With either package installed, skip the source install in
 the [local walkthrough](docs/site/getting-started.md#route-a-new-local-engine) and continue at the `DEMO_DIR` command.
 That SQLite walkthrough needs no extras. For the full dependency set in a
-dedicated environment use `python -m pip install './palimpsest_memory-0.20.1-py3-none-any.whl[all]'`.
+dedicated environment use `python -m pip install './palimpsest_memory-0.21.0-py3-none-any.whl[all]'`.
 
 ### Update an existing installation
 
-For compatible updates only (not 0.19.0 → 0.20.1), check the published stable
+For compatible updates only (not 0.19.0 → 0.21.0), check the published stable
 release, or apply the update explicitly:
 
 ```sh
@@ -166,8 +190,8 @@ moving a Docker or systemd deployment to a new version.
 After the image is public, use the versioned registry tag:
 
 ```sh
-docker pull --platform linux/amd64 ghcr.io/starhound/palimpsest-memory:0.20.1 &&
-  IMAGE=ghcr.io/starhound/palimpsest-memory:0.20.1
+docker pull --platform linux/amd64 ghcr.io/starhound/palimpsest-memory:0.21.0 &&
+  IMAGE=ghcr.io/starhound/palimpsest-memory:0.21.0
 ```
 
 For an offline machine, download and verify the four files as above before
@@ -177,7 +201,7 @@ Do not proceed to the smoke test if the pull or load failed.
 ```sh
 sha256sum --check --strict SHA256SUMS &&
   docker image load --input ./palimpsest-memory-linux-amd64.tar.gz &&
-  IMAGE=palimpsest-memory:0.20.1
+  IMAGE=palimpsest-memory:0.21.0
 ```
 
 With either image, run a disposable SQLite health check without opening a port
@@ -202,13 +226,13 @@ vector projections are not additional authorities.
    pushing a candidate tag, review the exact source, history, packaging inputs
    and expected Actions output for disclosure risks. Treat tags, logs and
    artifacts as public; stop if any finding is unresolved. Tag the exact `main` candidate
-   with an unused `v0.20.1-rc.N` tag (replace `N` with a positive integer).
+   with an unused `v0.21.0-rc.N` tag (replace `N` with a positive integer).
    Dispatch `local-ui.yml` on `main` and verify it and `Tagged release gates`
    passed for that same commit. Record both run IDs and confirm the tagged
    run's staged artifact exists and has not expired. The upload is retained
    for 14 days.
 2. Dispatch `publish-release.yml` (shown as **Promote a verified release**) on
-   `main` with `version=0.20.1` (no `v`), `release_run_id` set to that successful
+   `main` with `version=0.21.0` (no `v`), `release_run_id` set to that successful
    tagged run ID, `browser_run_id` set to the successful Local UI dispatch run
    ID, and `publish=false`. The rehearsal checks both runs' identities
    and all staged files without pushing an image or creating a release. If the
@@ -236,7 +260,7 @@ vector projections are not additional authorities.
    repository, Actions history, logs and staged release artifacts, including
    the image layers. Resolve all findings and obtain explicit publication
    approval. Verify the repository is still public and `main` still points to
-   the rehearsed SHA. Stop on any mismatch. Create `v0.20.1` at that commit
+   the rehearsed SHA. Stop on any mismatch. Create `v0.21.0` at that commit
    and verify the tag resolves to that exact SHA. Never move a stable tag.
    This step does not replace the separate `public-release` reviewer gate.
 5. Dispatch the same workflow on `main` using the same version and both run
