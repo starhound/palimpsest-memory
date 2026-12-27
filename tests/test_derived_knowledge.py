@@ -1,8 +1,12 @@
 import unittest
 
-from palimpsest.domains.cognition.derived_knowledge import DerivedKnowledge
 from palimpsest.opensearch_aggregate import OpenSearchAggregate
 from palimpsest.opensearch_authority import OpenSearchAuthority
+
+from palimpsest.domains.cognition.derived_knowledge import (
+    DerivedKnowledge,
+    DerivedKnowledgeConsumer,
+)
 from tests.test_opensearch_authority import Embeddings
 from tests.test_opensearch_protected_review import SearchFixture
 
@@ -64,6 +68,20 @@ class DerivedKnowledgeTests(unittest.TestCase):
         self.assertIsNotNone(self.ledger.read(second["resource_id"]))
         self.assertIsNotNone(self.ledger.read(third["resource_id"]))
 
+    def test_opt_in_consumer_cache_hits_then_reauthorizes_and_evicts_on_correction(self):
+        summary = self.ledger.synthesize("consumer summary", [(self.source["id"], 1)], "Green.")
+        consumer = DerivedKnowledgeConsumer(self.ledger, enabled=True, max_entries=2)
+        first = consumer.read(summary["resource_id"])
+        second = consumer.read(summary["resource_id"])
+        self.assertEqual(first, second)
+        self.assertEqual(consumer.cache_hits, 1)
+        self.auth.correct(self.source["id"], "Orchid shelf is blue.", "fixture", 1,
+                          t_valid="2026-02-01T00:00:00Z", actor="synthetic", request_id="consumer-correction")
+        self.assertIsNone(consumer.read(summary["resource_id"]))
+        self.assertEqual(consumer.cache_size, 0)
+        restarted = DerivedKnowledgeConsumer(DerivedKnowledge(self.auth, self.repo), enabled=True)
+        self.assertIsNone(restarted.read(summary["resource_id"]))
+
     def test_source_forget_withholds_derived_text_and_receipt_is_scoped(self):
         summary = self.ledger.synthesize("summary", [(self.source["id"], 1)], "Green.")
         self.auth.forget(self.source["id"], expected_revision=1, request_id="forget-source", actor="synthetic")
@@ -73,7 +91,10 @@ class DerivedKnowledgeTests(unittest.TestCase):
         self.assertFalse(receipt["backup_erasure_claimed"])
 
     def test_adjudicated_candidate_promotes_to_exact_authority_dependency(self):
-        from palimpsest.candidate_adjudication import CandidateAdjudicator, PersonalPolicy
+        from palimpsest.candidate_adjudication import (
+            CandidateAdjudicator,
+            PersonalPolicy,
+        )
         from palimpsest.opensearch_candidates import OpenSearchCandidateService
 
         candidates = OpenSearchAggregate(SearchFixture("derived-candidates", index_uuid="derived-candidates-index"), "synthetic", "derived-test")
