@@ -45,11 +45,12 @@ class LifecycleBase:
         self.backend_state = {}
         self.engine = self.open()
 
-    def open(self, policy=None, token=None):
+    def open(self, policy=None, token=None, context_ttl_s=None):
         state = lc.State(lc.open_private_db(self.root / "state"))
         self.addCleanup(state.close)
         source = c.Native(self.store, token or self.token)
-        return lc.Engine(source, self.make_store(state), state, policy=policy, clock=self.clock)
+        return lc.Engine(source, self.make_store(state), state, policy=policy, clock=self.clock,
+                         context_ttl_s=context_ttl_s)
 
     def bind(self, engine=None, ids=None, name="set-a", request="r1"):
         return (engine or self.engine).bind(name, ids or self.ids[:2], confirm=True, request_id=request)
@@ -90,6 +91,37 @@ class LifecycleBase:
             self.engine.refresh("set-a", self.ids[:1], expected_generation=1,
                                 confirm=True, request_id="refresh-2")
 
+    def test_task_context_ttl_expires_only_working_set_not_source(self):
+        engine = self.open(context_ttl_s=10)
+        bound = self.bind(engine, name="ttl-set")
+        self.assertEqual(bound["status"], "bound")
+        self.clock.now += 10
+        self.assertEqual(engine.output("ttl-set"), {"status": "expired"})
+        self.assertEqual(engine.status("ttl-set")["status"], "expired")
+        self.assertIsNotNone(self.store.inspect(self.ids[0]))
+        rebound = engine.bind("ttl-set", self.ids[:1], confirm=True, request_id="ttl-rebind")
+        self.assertEqual((rebound["status"], rebound["generation"]), ("bound", 2))
+
+    def test_task_context_ttl_expiry_during_delivery_withholds_items(self):
+        engine = self.open(context_ttl_s=10)
+        engine.bind("ttl-delivery", self.ids[:1], confirm=True, request_id="ttl-delivery-bind")
+        expiry = self.clock.now + 10
+        original = engine._observe
+        calls = 0
+
+        def cross_expiry(record):
+            nonlocal calls
+            result = original(record)
+            calls += 1
+            if calls == 2:
+                self.clock.now = expiry
+            return result
+
+        with patch.object(engine, "_observe", side_effect=cross_expiry):
+            result = engine.output("ttl-delivery")
+        self.assertEqual(result, {"status": "expired"})
+        self.assertEqual(engine.store.get("ttl-delivery")["refs"], [])
+
     def test_refresh_replay_rechecks_owner_before_returning_receipt(self):
         bound = self.bind()
         refreshed = self.engine.refresh("set-a", self.ids[1:], expected_generation=bound["generation"],
@@ -102,6 +134,20 @@ class LifecycleBase:
             other_engine.refresh("set-a", self.ids[1:], expected_generation=bound["generation"],
                                  confirm=True, request_id="refresh-owner")
         self.assertEqual(self.engine.store.get("set-a")["generation"], refreshed["generation"])
+
+    def test_refresh_replay_repairs_schedule_after_committed_update_interruption(self):
+        bound = self.bind()
+        with patch.object(self.engine, "_purge", side_effect=RuntimeError("interrupted")):
+            with self.assertRaisesRegex(RuntimeError, "interrupted"):
+                self.engine.refresh("set-a", self.ids[1:], expected_generation=bound["generation"],
+                                    confirm=True, request_id="refresh-recover")
+        self.assertEqual(self.engine.store.get("set-a")["generation"], 2)
+        replay = self.engine.refresh("set-a", self.ids[1:], expected_generation=bound["generation"],
+                                     confirm=True, request_id="refresh-recover")
+        self.assertEqual(replay["generation"], 2)
+        refs = [row[0] for row in self.engine.state.db.execute(
+            "SELECT ref_id FROM cog_lc_refs WHERE set_id='set-a' ORDER BY ref_id")]
+        self.assertEqual(refs, sorted(self.ids[1:]))
 
     def test_refresh_after_correction_requires_new_confirmed_refs(self):
         self.bind()

@@ -1,6 +1,6 @@
 # Cognitive orchestration contract
 
-**Status: design contract; no new orchestration implementation is claimed.** This page specifies how a future opt-in orchestrator must compose existing cognition surfaces. It does not enable discovery, bind working sets, refresh evidence, install credentials, or alter default recall. Existing behavior is identified as **Shipped**; additional requirements are **Contract** (normative for a future implementation) or **Not shipped**.
+**Status: partial opt-in orchestration implementation.** This page specifies the composition contract. The shipped lifecycle engine and `lifecycle_refresh` tool implement only the documented bounded operations; they do not enable discovery, automatically bind working sets, install credentials, or alter default recall. Additional requirements remain **Contract** or **Not shipped**.
 
 Related shipped references: [selection and semantic search](cognition-discovery.md), [working-set binding](cognition-working-set.md), [scale and limits](cognition-scale.md), [dashboard and Hermes](cognition-surfaces.md), and [CLI/Python reference](cognition-reference.md).
 
@@ -43,10 +43,17 @@ reusing the request ID with a different payload conflicts. Competing updates,
 selection read failures or read skew do not replace pins. Refresh can recover an
 invalidated set only by explicit new confirmation, and clears derived material
 for the prior generation after the conditional update. It does not change source
-records. This operation does not implement a separate expiring consent token,
-proposal/preview phase, distributed lease, or protection against a source change
-immediately after selection; evidence delivery still revalidates exact current
-revisions and withholds stale content. Forget remains terminal for that set ID.
+records. An optional `Engine(context_ttl_s=N)` now gives a task context a
+persisted TTL without a default change. At expiry, `status` and evidence output
+withhold all pins; output records the terminal context expiry, unregisters its
+schedule and purges owned derived state, but leaves source records untouched.
+A later explicit bind can create a new generation. This TTL is not an expiring
+consent token. Refresh replay rechecks current owner and exact source revisions,
+and repairs derived schedule state after a committed refresh whose follow-up
+cleanup was interrupted. The operation still has no proposal/preview phase,
+distributed lease, or protection against a source change immediately after
+selection; evidence delivery revalidates exact current revisions and withholds
+stale content. Forget remains terminal for that set ID.
 
 ### Typed outcomes
 

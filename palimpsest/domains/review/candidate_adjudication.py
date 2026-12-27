@@ -358,8 +358,16 @@ class CandidateAdjudicator:
             return {"status": "conflict", "candidate_id": candidate_id,
                     "reason": "candidate_changed_after_adjudication_review"}
         if current["status"] == "pending" and current["revision"] != intent["candidate_revision"]:
-            return {"status": "conflict", "candidate_id": candidate_id,
-                    "reason": "candidate_changed_after_adjudication_review"}
+            exact_rejection_replay = (
+                intent.get("action") == "reject_duplicate"
+                and current_payload.get("decision") == "rejected"
+                and current_payload.get("rejection_actor") == policy.actor
+                and bool(current["audit"])
+                and current["audit"][-1].get("request_id") == f"adjudicate-reject:{candidate_id}"
+            )
+            if not exact_rejection_replay:
+                return {"status": "conflict", "candidate_id": candidate_id,
+                        "reason": "candidate_changed_after_adjudication_review"}
         if current["status"] not in ("pending", "reviewed"):
             return {"status": "conflict", "candidate_id": candidate_id,
                     "reason": "candidate_changed_after_adjudication_review"}
@@ -370,9 +378,17 @@ class CandidateAdjudicator:
                          or current_payload.get("confirmed_sha256") != confirmation)):
                 return {"status": "conflict", "candidate_id": candidate_id,
                         "reason": "candidate_changed_after_adjudication_review"}
-            result = self.service.approve_authoritative(
-                candidate_id, confirmation, self.authority, actor=policy.actor,
-                request_id=f"adjudicate-approve:{candidate_id}")
+            try:
+                result = self.service.approve_authoritative(
+                    candidate_id, confirmation, self.authority, actor=policy.actor,
+                    request_id=f"adjudicate-approve:{candidate_id}",
+                    expected_revision=intent["candidate_revision"])
+            except AggregateConflict:
+                return {"status": "conflict", "candidate_id": candidate_id,
+                        "reason": "candidate_changed_after_adjudication_review"}
+            except PermissionError:
+                return {"status": "held", "candidate_id": candidate_id,
+                        "reason": "current_consent_or_review_policy_required"}
             expected_id = self.authority.request_ident(promotion_request_id(candidate_id))
             if result["authority_memory_id"] != expected_id:
                 raise RuntimeError("authority memory id does not match the promotion request")
@@ -380,8 +396,17 @@ class CandidateAdjudicator:
                        "authority_revision": result["authority_revision"],
                        "vector": self._vector_receipt(expected_id, result["content"])}
         else:
-            self.service.reject(candidate_id, actor=policy.actor,
-                                request_id=f"adjudicate-reject:{candidate_id}")
+            try:
+                self.service.reject(
+                    candidate_id, actor=policy.actor,
+                    request_id=f"adjudicate-reject:{candidate_id}",
+                    expected_revision=intent["candidate_revision"])
+            except AggregateConflict:
+                return {"status": "conflict", "candidate_id": candidate_id,
+                        "reason": "candidate_changed_after_adjudication_review"}
+            except PermissionError:
+                return {"status": "held", "candidate_id": candidate_id,
+                        "reason": "current_consent_or_review_policy_required"}
             outcome = {"decision": "rejected_duplicate", "duplicate_of": intent["duplicate_of"]}
         done = self.service.aggregates.update(
             record["resource_id"], expected_revision=record["revision"],

@@ -22,6 +22,14 @@ class EvidenceHierarchyTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "stale"):
             traverse(graph, ["a"], scope="p", revisions={})
 
+    def test_traversal_cycle_scan_fails_closed_when_candidate_budget_is_exhausted(self):
+        graph = {
+            "a": {"scope": "p", "revision": "ra", "citation": "a", "children": ["b"]},
+            "b": {"scope": "p", "revision": "rb", "citation": "b", "children": []},
+        }
+        with self.assertRaisesRegex(ValueError, "candidate limit"):
+            traverse(graph, ["a"], scope="p", limits=Limits(candidates=1))
+
     def test_shared_dependency_dag_is_accepted(self):
         graph = {
             "a": {"scope": "p", "revision": "ra", "citation": "a", "children": ["c"]},
