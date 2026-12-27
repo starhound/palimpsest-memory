@@ -23,7 +23,9 @@ class CognitionUpgradePreservationTests(unittest.TestCase):
         home, tree, wheels = root / 'home', root / 'source', root / 'wheels'
         for path in (home, tree, wheels):
             path.mkdir(mode=0o700)
-        archive = subprocess.check_output(['git', '-C', str(ROOT), 'archive', 'HEAD'])
+        baseline = os.environ.get('PALIMPSEST_UPGRADE_FROM_0201') == '1'
+        previous_commit = '22b96b6975d15e07159399c02ef1faff728a1b60'
+        archive = subprocess.check_output(['git', '-C', str(ROOT), 'archive', previous_commit if baseline else 'HEAD'])
         subprocess.run(['tar', '-x', '-C', str(tree)], input=archive, check=True)
         env = {'HOME': str(home), 'PATH': os.environ['PATH'], 'PYTHON': sys.executable,
                'PIP_NO_INDEX': '1', 'PIP_FIND_LINKS': str(WHEELHOUSE.resolve()),
@@ -48,20 +50,32 @@ class CognitionUpgradePreservationTests(unittest.TestCase):
         self.assertEqual(install_profile.read_profile(venv), 'minimal')
         old = run(python, '-I', '-c', probe)
         previous = build(old)
-        # Only the disposable source copy gets a synthetic next patch version.
-        major, minor, patch = old.split('.')
-        target = f'{major}.{minor}.{int(patch) + 1}'
-        project = tree / 'pyproject.toml'
-        changed, count = re.subn(r'(?m)^version = "' + re.escape(old) + r'"$',
-                                 f'version = "{target}"', project.read_text(encoding='utf-8'))
-        self.assertEqual(count, 1)
-        project.write_text(changed, encoding='utf-8')
+        run(python, '-I', str(ROOT / 'tests/upgrade_binding_fixture.py'), 'seed')
+        if baseline:
+            self.assertEqual(old, '0.20.1')
+            tree = root / 'candidate'
+            tree.mkdir(mode=0o700)
+            candidate = subprocess.check_output(['git', '-C', str(ROOT), 'archive', 'HEAD'])
+            subprocess.run(['tar', '-x', '-C', str(tree)], input=candidate, check=True)
+            project = (tree / 'pyproject.toml').read_text(encoding='utf-8')
+            target = re.search(r'(?m)^version = "([0-9.]+)"$', project)[1]
+            self.assertNotEqual(old, target)
+        else:
+            # Only the disposable source copy gets a synthetic next patch version.
+            major, minor, patch = old.split('.')
+            target = f'{major}.{minor}.{int(patch) + 1}'
+            project = tree / 'pyproject.toml'
+            changed, count = re.subn(r'(?m)^version = "' + re.escape(old) + r'"$',
+                                     f'version = "{target}"', project.read_text(encoding='utf-8'))
+            self.assertEqual(count, 1)
+            project.write_text(changed, encoding='utf-8')
         new = build(target)
         updater._apply_staged(python, new_wheel=str(new), previous_wheel=str(previous),
                               new_sha256=updater._sha256_file(new),
                               previous_sha256=updater._sha256_file(previous),
                               target_version=target, previous_version=old, scratch_dir=root / 'verify')
         self.assertEqual(run(python, '-I', '-c', probe), target)
+        run(python, '-I', str(ROOT / 'tests/upgrade_binding_fixture.py'), 'verify')
         profile = install_profile.read_profile(venv)
         self.assertEqual(profile, 'minimal')
         report = install_profile.upgrade_report(profile, updater._inspect_wheel(new, target).requires, target)

@@ -63,6 +63,7 @@ class RenderedInsightTests(unittest.TestCase):
         self.assertIn('No references were retained', run['denial']['body'])
         self.assertIn('hermes palimpsest cognition grant-preview --confirm', run['denial']['body'])
         self.assertIn('This grants preview only', run['denial']['body'])
+        self.assertIn('provider, user_id and org_id', run['denial']['body'])
         self.assertIn('identity JSON on stdin', run['denial']['body'])
         self.assertNotIn('grant-chat', run['denial']['body'])
         self.assertNotIn('paper', run['denial']['body'])
