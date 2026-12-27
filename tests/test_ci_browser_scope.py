@@ -32,13 +32,14 @@ class BrowserScopeWorkflowTests(unittest.TestCase):
     def test_every_expensive_browser_step_is_scope_guarded(self):
         text = (ROOT / ".github/workflows/local-ui.yml").read_text()
         condition = "if: steps.browser_scope.outputs.run_browser != 'false'"
-        self.assertEqual(text.count(condition), 10)
+        self.assertEqual(text.count(condition), 11)
         for command in (
             "Prepare rootless browser runtime", "npm ci --ignore-scripts",
             "npx --no-install playwright install chromium",
             "node ui/test-browser-runtime-font.cjs",
             "Install the local UI prerequisites", "npm test", "python3 ../scripts/pr_ui_tests.py", "node test-settings.cjs",
             "actions/setup-node@", "actions/setup-python@",
+            "tests.test_hermes_ui_insights_render",
         ):
             with self.subTest(step=command):
                 index = text.index(command)
