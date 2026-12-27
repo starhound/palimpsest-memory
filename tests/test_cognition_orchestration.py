@@ -2,8 +2,10 @@ import tempfile
 import threading
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from palimpsest.cognition import Native
+from palimpsest.domains.cognition.evidence_hierarchy import Limits
 from palimpsest.domains.cognition.orchestration import coordinate
 from palimpsest.security import CredentialRegistry
 from palimpsest.store import Store
@@ -67,12 +69,40 @@ class OrchestrationTests(unittest.TestCase):
         self.assertEqual(result["status"], "unavailable")
         self.assertEqual(result["evidence"], [])
 
-    def test_opt_in_is_required_by_default(self):
+    def test_opt_in_is_required_by_default_and_truthy_non_boolean_is_rejected(self):
         source = Source()
-        result = coordinate(source, [{"name": "history", "query": "earlier"}],
-            graph={}, scope="s", revisions={}, recheck=lambda item: item["revision"], budget=2)
+        route = [{"name": "history", "query": "earlier"}]
+        kwargs = dict(graph={}, scope="s", revisions={},
+                      recheck=lambda item: item["revision"], budget=2)
+        result = coordinate(source, route, **kwargs)
+        self.assertEqual(result["status"], "unsupported")
+        result = coordinate(source, route, **kwargs, opted_in=1)
         self.assertEqual(result["status"], "unsupported")
         self.assertEqual(source.calls, [])
+
+    def test_per_route_selection_budget_is_capped_at_32(self):
+        source = Source()
+        coordinate(source, [{"name": "history", "query": "earlier"}],
+            graph={}, scope="s", revisions={}, recheck=lambda item: item["revision"],
+            budget=100, limits=Limits(candidates=100), opted_in=True)
+        self.assertEqual(source.calls, [("earlier", 32)])
+
+    def test_remaining_deadline_is_passed_to_hierarchy_traversal(self):
+        source = Source()
+        clock = [10.0]
+        captured = {}
+        def traverse_stub(graph, roots, *, scope, limits, now, revisions):
+            captured["limits"] = limits
+            return {"evidence": [], "partial": False}
+        with patch("palimpsest.domains.cognition.orchestration.traverse", traverse_stub):
+            result = coordinate(source, [{"name": "history", "query": "incident"}],
+                graph={}, scope="s", revisions={"incident": "r1"},
+                recheck=lambda item: item["revision"], budget=1,
+                limits=Limits(timeout_ms=1000), deadline=10.75,
+                now=lambda: clock[0], opted_in=True)
+        self.assertEqual(result["status"], "complete")
+        self.assertEqual(captured["limits"].timeout_ms, 750)
+
 
     def test_budget_one_never_dispatches_a_second_route_and_marks_omission(self):
         source = Source()

@@ -18,7 +18,7 @@ def coordinate(source, routes, *, graph, scope, revisions, recheck, budget,
     Results contain citations only after all selected roots pass final auth.
     """
     empty = {"status": "unsupported", "evidence": [], "coverage": {}}
-    if not opted_in:
+    if opted_in is not True:
         return empty
     if type(budget) is not int or budget < 1:
         raise ValueError("budget must be a positive integer")
@@ -32,6 +32,8 @@ def coordinate(source, routes, *, graph, scope, revisions, recheck, budget,
         return {"status": "unavailable", "evidence": [], "coverage": {}}
     if not isinstance(routes, (list, tuple)):
         raise ValueError("routes must be a list")
+    if len(routes) > limits.fanout:
+        raise ValueError("route count exceeds fanout limit")
     names = set()
     for route in routes:
         if (not isinstance(route, dict) or set(route) != {"name", "query"}
@@ -42,9 +44,6 @@ def coordinate(source, routes, *, graph, scope, revisions, recheck, budget,
         names.add(route["name"])
     if not routes:
         return empty
-
-    if len(routes) > limits.fanout:
-        raise ValueError("route count exceeds fanout limit")
 
     roots, coverage, selected = [], {}, []
     remaining = min(budget, limits.candidates)
@@ -57,7 +56,7 @@ def coordinate(source, routes, *, graph, scope, revisions, recheck, budget,
             if now() >= deadline or (cancellation is not None and cancellation.is_set()):
                 raise TimeoutError
             routes_left = len(routes) - route_index
-            route_budget = min(remaining, (remaining + routes_left - 1) // routes_left)
+            route_budget = min(32, remaining, (remaining + routes_left - 1) // routes_left)
             response = source.select(route["query"], {"max_ids": route_budget, "max_bytes": limits.bytes - used_bytes})
             if not isinstance(response, dict):
                 raise RuntimeError("unavailable route response")
@@ -97,7 +96,12 @@ def coordinate(source, routes, *, graph, scope, revisions, recheck, budget,
             return {"status": status, "evidence": [], "coverage": coverage}
         if now() >= deadline or (cancellation is not None and cancellation.is_set()):
             raise TimeoutError
-        traversal = traverse(graph, roots, scope=scope, limits=limits,
+        traversal_deadline = deadline - now()
+        traversal_limits = Limits(depth=limits.depth, fanout=limits.fanout,
+                                  bytes=max(1, limits.bytes - used_bytes),
+                                  candidates=min(limits.candidates, budget),
+                                  timeout_ms=max(1, int(traversal_deadline * 1000)))
+        traversal = traverse(graph, roots, scope=scope, limits=traversal_limits,
                              now=now, revisions=revisions)
         used_bytes += len(json.dumps(traversal, sort_keys=True, separators=(",", ":"),
                                      ensure_ascii=False).encode("utf-8"))
