@@ -1,8 +1,8 @@
 # Run and maintain
 
-Use [maintenance review](maintenance.md) for duplicate, conflict and stale-record proposals, [memory quality](memory-quality.md) for upgrade monitoring and disposable restore drills, and [layers](layers.md) for explicit scope grants.
+<div class="pm-lead">Operate the authority you already have: identify its backend and scope, verify a real read, then make only the change your evidence supports.</div>
 
-Start by identifying the authority: the full SQLite engine or the narrower OpenSearch memory authority. Keep SQLite on local storage, credentials outside source control, and service installation separate from proof of recovery.
+New local install? Use [Route A](getting-started.md#route-a-new-local-engine). Existing service? [Attach a client](getting-started.md#route-b-attach-hermes-to-an-existing-service) rather than creating a second store. For a failure, use the [diagnosis table](#diagnose-before-changing-state); for a planned change, follow the sequence below.
 
 ## Install → secure → verify → recover
 

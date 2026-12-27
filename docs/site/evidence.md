@@ -1,6 +1,8 @@
 # Evidence and limits
 
-Start here to check what a claim is based on. The [engine inventory](development.md#engine-facet-inventory) maps implementations to evidence and gaps; [evaluation](evaluation.md) gives the commands and comparisons. A passing algebra test, a returned memory, and a completed agent task are different observations.
+<div class="pm-lead">Before making a claim, identify what was actually observed and at which boundary: a test, an installed deployment, or a user task.</div>
+
+Use the [engine inventory](development.md#engine-facet-inventory) to locate implementation evidence and known gaps. Use [evaluation](evaluation.md) to plan a usefulness comparison. Neither a passing test nor returned rows establish successful task completion.
 
 ## Acceptance levels
 

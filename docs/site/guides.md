@@ -1,9 +1,8 @@
 # Use Palimpsest
 
-Start with SQLite for the full workflow: scoped capture and review, temporal
-recall, document RAG, code, sessions and the full workspace UI. Native hybrid
-recall works without a dense vector service. Use the [quickstart](getting-started.md)
-for an isolated database, then choose a task below.
+<div class="pm-lead">Choose the job you need to do, then follow its guide. SQLite is the full local workflow; OpenSearch authority is a narrower, separately operated memory service.</div>
+
+For a clean, disposable first run, use the [quickstart](getting-started.md). If an engine already exists, attach to it instead of initializing another database. The task map below points to the next action—not a promise that every backend or transport supports every feature.
 
 ## Pick the task in front of you
 
@@ -190,4 +189,4 @@ BSC measurements.
 
 ## Next
 
-Read [How the engine works](engine.md) for the gates behind these tasks.
+<div class="pm-next">[How the engine works](engine.md) explains the gates behind these tasks.</div>
