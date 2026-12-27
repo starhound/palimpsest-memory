@@ -1,0 +1,19 @@
+[Unit]
+Description=Maintain Palimpsest memories for configured profiles under the owner's policy
+ConditionPathExists=%h/.local/state/palimpsest/maintenance/manifest.json
+StartLimitIntervalSec=30min
+StartLimitBurst=10
+
+[Service]
+Type=oneshot
+UMask=0077
+NoNewPrivileges=true
+TimeoutStartSec=8min
+EnvironmentFile=%h/.config/palimpsest/palimpsest-cognition-maintenance.env
+UnsetEnvironment=PYTHONPATH PYTHONHOME VIRTUAL_ENV
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=%h/.local/state/palimpsest/maintenance
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+LockPersonality=true
+ExecStart=%h/.local/share/palimpsest/venv/bin/python -I -m palimpsest.domains.cognition.maintenance_operator tick --root %h/.local/state/palimpsest/maintenance --scopes %h/.config/palimpsest/maintenance-scopes.json

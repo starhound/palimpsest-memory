@@ -1,4 +1,4 @@
-"""Operator package for unattended, owner-authorized cognition maintenance of the nine local profiles.
+"""Operator package for unattended, owner-authorized cognition maintenance of configured profiles.
 
 This layers deployment, policy bounds, per-profile isolation and monitoring over
 ``remote_maintenance`` (which owns the engine, review ledger and commit intents):
@@ -9,7 +9,7 @@ This layers deployment, policy bounds, per-profile isolation and monitoring over
   out, ``max_items`` and ``interval_s`` are capped. An absent or expired policy runs nothing.
 * ``tick`` is one pass over the profiles. Each profile is its own failure domain (own file,
   lock, state directory, credentials, health record). A protected-review authority, a profile
-  with pre-cutover work pending, a scope outside the nine authorized ones, or a policy outside
+  with pre-cutover work pending, a scope outside the private allowlist, or a policy outside
   its bounds is *held* and read nothing.
 * ``status`` / ``health`` print content-free JSON from local files only and alert (exit 2, or 1
   for a renewal warning) on an expired policy, an approaching expiry, or no successful tick
@@ -35,7 +35,6 @@ from typing import Any
 from palimpsest.authority_client import AuthorityClient, AuthorityClientError
 from palimpsest.domains.cognition import remote_maintenance as rm
 
-PROFILES = ("default", "astra", "claude", "dsflash", "gemini", "luna", "opencode", "sol", "terra")
 MAX_POLICY_DAYS = 90
 RENEWAL_WARN_DAYS = 14
 STALE_INTERVALS = 3
@@ -44,17 +43,6 @@ DEFAULT_INTERVAL_S, DEFAULT_MAX_ITEMS = 300, 8
 MANIFEST_VERSION = "cognition-maintenance-operator-v1"
 HEALTH_VERSION = "cognition-maintenance-health-v1"
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
-
-
-def authorized_scopes() -> dict[str, dict[str, str]]:
-    """The only scopes this package may maintain: hermes-vm/<profile> on its loopback authority."""
-    table = {}
-    for index, profile in enumerate(PROFILES):
-        port = 15302 if index == 0 else 15310 + index
-        table[profile] = {"endpoint": f"http://127.0.0.1:{port}/mcp",
-                          "namespace": f"hermes-vm/{profile}",
-                          "workspace": "vm-local" if index == 0 else f"vm-{profile}"}
-    return table
 
 
 def env_names(profile: str) -> tuple[str, str]:
@@ -93,6 +81,13 @@ def _write_private(path: Path, data: str, *, overwrite: bool) -> None:
         raise
 
 
+def _unique_object(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise OperatorError("duplicate JSON key")
+    return result
+
+
 def _read_json(path: Path, limit: int = 65536) -> Any:
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     try:
@@ -100,7 +95,7 @@ def _read_json(path: Path, limit: int = 65536) -> Any:
         if not stat.S_ISREG(info.st_mode) or info.st_uid != os.geteuid() or info.st_mode & 0o077 \
                 or info.st_size > limit:
             raise OperatorError("private file required")
-        return json.loads(os.read(fd, limit + 1))
+        return json.loads(os.read(fd, limit + 1), object_pairs_hook=_unique_object)
     finally:
         os.close(fd)
 
@@ -108,6 +103,28 @@ def _read_json(path: Path, limit: int = 65536) -> Any:
 # --------------------------------------------------------------------------------------
 # Generator
 # --------------------------------------------------------------------------------------
+def authorized_scopes(path: str | os.PathLike | None = None) -> dict[str, dict[str, str]]:
+    """Read independent operator authorization, never the writable deployment manifest."""
+    source = Path(path) if path is not None else Path.home() / ".config/palimpsest/maintenance-scopes.json"
+    try:
+        table = _read_json(source)
+        if not isinstance(table, dict):
+            raise OperatorError("scope map required")
+        entries = []
+        for name, row in table.items():
+            if not isinstance(row, dict) or set(row) != {"endpoint", "namespace", "workspace"}:
+                raise OperatorError("invalid scope")
+            if not isinstance(row["endpoint"], str) or not re.fullmatch(
+                    r"http://127[.]0[.]0[.]1:[1-9][0-9]{0,4}/mcp", row["endpoint"]):
+                raise OperatorError("loopback authority required")
+            read, write = env_names(name)
+            entries.append(dict(row, profile=name, read_token_env=read, write_token_env=write))
+        rm.parse_deployment({"version": rm.DEPLOYMENT_VERSION, "scopes": entries})
+        return table
+    except (OSError, ValueError) as exc:
+        raise OperatorError("private scope allowlist missing or invalid") from exc
+
+
 def build_scope(profile: str, *, authorized_by: str, personal_owner: str, now: float,
                 days: int = MAX_POLICY_DAYS, interval_s: int = DEFAULT_INTERVAL_S,
                 max_items: int = DEFAULT_MAX_ITEMS, table: dict | None = None) -> dict[str, Any]:
@@ -142,7 +159,10 @@ def generate(root: str | os.PathLike, *, authorized_by: str, personal_owner: str
              table: dict | None = None) -> dict[str, Any]:
     """Write ``<root>/profiles/<p>.json`` (0600) for each profile; renewal is ``overwrite=True``."""
     now = time.time() if now is None else now
-    chosen = tuple(profiles or PROFILES)
+    table = authorized_scopes() if table is None else table
+    chosen = tuple(table if profiles is None else profiles)
+    if not chosen:
+        raise OperatorError("profile required")
     if len(set(chosen)) != len(chosen):
         raise OperatorError("duplicate profile")
     entries = {p: build_scope(p, authorized_by=authorized_by, personal_owner=personal_owner, now=now,
@@ -196,7 +216,9 @@ def policy_problem(scope: rm.ScopeConfig, now: float) -> str | None:
 
 def scope_authorized(scope: rm.ScopeConfig, table: dict) -> bool:
     row = table.get(scope.profile)
-    return row is not None and (row["endpoint"], row["namespace"], row["workspace"]) == (
+    if row is None or (scope.read_token_env, scope.write_token_env) != env_names(scope.profile):
+        return False
+    return (row["endpoint"], row["namespace"], row["workspace"]) == (
         scope.endpoint, scope.namespace, scope.workspace)
 
 
@@ -241,13 +263,13 @@ def _record(root: Path, profile: str, outcome: str, reason: str | None, counts: 
 def tick_profile(root: Path, profile: str, env: dict[str, str] | None = None, *, clock=time.time,
                  table: dict | None = None, precutover_dir: Path | None = None) -> dict[str, Any]:
     """One isolated pass for one profile. Never raises; every outcome is a fixed code."""
-    table = authorized_scopes() if table is None else table
     environ = os.environ if env is None else env
     out: dict[str, Any] = {"profile": profile, "outcome": "failed", "reason": "error"}
     scope = None
     lock_fd = None
     try:
         now = clock()
+        table = authorized_scopes() if table is None else table
         try:
             scope = rm.load_deployment(root / "profiles" / f"{profile}.json")[0]
             if scope.profile != profile:
@@ -309,6 +331,7 @@ def tick_all(root: str | os.PathLike, env: dict[str, str] | None = None, *, cloc
              profiles: list[str] | None = None, table: dict | None = None,
              precutover_dir: str | os.PathLike | None = None) -> dict[str, Any]:
     base = Path(root).absolute()
+    table = authorized_scopes() if table is None else table
     manifest = _read_json(base / "manifest.json")
     names = list(profiles or manifest["profiles"])
     if not set(names) <= set(manifest["profiles"]):
@@ -377,15 +400,13 @@ def health(root: str | os.PathLike, *, clock=time.time, profiles: list[str] | No
 # --------------------------------------------------------------------------------------
 # systemd user units and the dry-run installer
 # --------------------------------------------------------------------------------------
-DEFAULT_PYTHON = "%h/palimpsest-nine/cognition-live/venv/bin/python"
-DEFAULT_ROOT = "%h/palimpsest-nine/cognition-maintenance"
+DEFAULT_PYTHON = "%h/.local/share/palimpsest/venv/bin/python"
+DEFAULT_ROOT = "%h/.local/state/palimpsest/maintenance"
 DEFAULT_ENV_FILE = "%h/.config/palimpsest/palimpsest-cognition-maintenance.env"
-_AUTHORITY_UNITS = " ".join(["palimpsest-authority.service"]
-                            + [f"palimpsest-profile-{p}.service" for p in PROFILES[1:]])
+DEFAULT_SCOPES = "%h/.config/palimpsest/maintenance-scopes.json"
 
 _SERVICE = """[Unit]
-Description=Maintain Palimpsest memories for the nine local profiles under the owner's policy
-After=@AUTHORITIES@
+Description=Maintain Palimpsest memories for configured profiles under the owner's policy
 ConditionPathExists=@ROOT@/manifest.json
 StartLimitIntervalSec=30min
 StartLimitBurst=10
@@ -402,7 +423,7 @@ ProtectSystem=strict
 ReadWritePaths=@ROOT@
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
 LockPersonality=true
-ExecStart=@PYTHON@ -I -m palimpsest.domains.cognition.maintenance_operator tick --root @ROOT@
+ExecStart=@PYTHON@ -I -m palimpsest.domains.cognition.maintenance_operator tick --root @ROOT@ --scopes @SCOPES@
 """
 
 _TIMER = """[Unit]
@@ -448,13 +469,13 @@ UNIT_NAMES = ("palimpsest-cognition-maintenance.service", "palimpsest-cognition-
 
 
 def render_units(*, python: str = DEFAULT_PYTHON, root: str = DEFAULT_ROOT, env_file: str = DEFAULT_ENV_FILE,
-                 interval_s: int = DEFAULT_INTERVAL_S) -> dict[str, str]:
+                 interval_s: int = DEFAULT_INTERVAL_S, scopes: str = DEFAULT_SCOPES) -> dict[str, str]:
     if type(interval_s) is not int or not MIN_INTERVAL_S <= interval_s <= MAX_INTERVAL_S:
         raise OperatorError("interval_s out of bounds")
-    for value in (python, root, env_file):
+    for value in (python, root, env_file, scopes):
         if not re.fullmatch(r"[A-Za-z0-9_%./-]+", value) or ".." in value:
             raise OperatorError("unsafe path")
-    subst = {"@AUTHORITIES@": _AUTHORITY_UNITS, "@ROOT@": root, "@ENV_FILE@": env_file, "@PYTHON@": python,
+    subst = {"@SCOPES@": scopes, "@ROOT@": root, "@ENV_FILE@": env_file, "@PYTHON@": python,
              "@INTERVAL@": str(interval_s), "@MINUTES@": f"{interval_s / 60:g}"}
     out = {}
     for name, text in zip(UNIT_NAMES, (_SERVICE, _TIMER, _HEALTH_SERVICE, _HEALTH_TIMER), strict=True):
@@ -487,7 +508,7 @@ def install_dry_run(target: str | os.PathLike, *, overwrite: bool = False, **ren
     for name, text in units.items():
         (dest / name).write_text(text)
     plan = ("# Operator plan (NOT executed by this tool). Review first; nothing here has been run.\n"
-            "# 1. Provision credentials in ~/.config/palimpsest/palimpsest-cognition-maintenance.env (0600).\n"
+            "# 1. Review the private --scopes map in ExecStart. Provision credentials in ~/.config/palimpsest/palimpsest-cognition-maintenance.env (0600).\n"
             "# 2. python -I -m palimpsest.domains.cognition.maintenance_operator generate --root ROOT ...\n"
             "# 3. Copy the units to ~/.config/systemd/user/, then:\n"
             "#      systemctl --user daemon-reload\n"
@@ -506,6 +527,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("command", choices=("generate", "tick", "status", "health", "install-dry-run"))
     parser.add_argument("--root", help="maintenance root (profiles/, state/, health/, manifest.json)")
     parser.add_argument("--target", help="install-dry-run: the only directory written")
+    parser.add_argument("--scopes", help="private scope map (default: ~/.config/palimpsest/maintenance-scopes.json)")
     parser.add_argument("--profile", action="append")
     parser.add_argument("--authorized-by", help="generate: the owner's name")
     parser.add_argument("--personal-owner", help="generate: capture principal whose candidates are covered")
@@ -521,20 +543,22 @@ def main(argv: list[str] | None = None) -> int:
             if not args.target:
                 raise OperatorError("--target required")
             result = install_dry_run(args.target, overwrite=args.overwrite, python=args.python,
+                                     root=args.root or DEFAULT_ROOT, scopes=args.scopes or DEFAULT_SCOPES,
                                      interval_s=args.interval_s)
             code = 0
         else:
             if not args.root:
                 raise OperatorError("--root required")
             if args.command == "generate":
-                result = generate(args.root, authorized_by=args.authorized_by or "",
+                result = generate(args.root, table=authorized_scopes(args.scopes),
+                                  authorized_by=args.authorized_by or "",
                                   personal_owner=args.personal_owner or "", profiles=args.profile,
                                   days=args.days, interval_s=args.interval_s, max_items=args.max_items,
                                   overwrite=args.overwrite)
                 code = 0
             elif args.command == "tick":
                 result = tick_all(args.root, profiles=args.profile, precutover_dir=args.precutover_dir,
-                                  clock=time.time)
+                                  table=authorized_scopes(args.scopes), clock=time.time)
                 code = 0 if result["status"] == "ok" else 1
             else:
                 result = health(args.root, profiles=args.profile, clock=time.time)
