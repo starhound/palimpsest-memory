@@ -22,7 +22,39 @@ from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-PACKAGE_MODULE = re.compile(r"(?:adapters|contracts|palimpsest)/[A-Za-z_][A-Za-z0-9_]*\.py\Z")
+# Only reviewed top-level modules belong in a release, just like domain modules.
+ROOT_MODULES = frozenset(
+    f"{package}/{module}.py"
+    for package, modules in {
+        "palimpsest": (
+            "__init__ __main__ audit_cli authority_client autonomous_loop backend_lifecycle "
+            "backend_projection cli cognition corpus_snapshot deployment_plan diversity_evaluation "
+            "extension_migrations google_oauth_http google_oauth_http_worker installer layers "
+            "legacy_migration legacy_schema_preflight maintenance metric_separation "
+            "microsoft_oauth_http microsoft_oauth_http_worker native_tls_inspection "
+            "native_tls_probe_worker negative_query_evaluation pal_cog parser_identity parser_worker "
+            "recovery_drill redaction relationship_policy retrieval setup_cli source_connect_cli store "
+            "support_calibration updater vector_migration "
+        ).split(),
+        "adapters": (
+            "__init__ authority_viewer cognition_http cognition_lifecycle_mcp context_reference "
+            "context_schema contract_parity global_http hermes hermes_authority hermes_authority_store "
+            "hermes_runtime_hooks http_admission local_ui local_ui_collection local_ui_errors "
+            "local_ui_inventory local_ui_oidc local_ui_repository_preview local_ui_source_auth "
+            "local_ui_source_cli local_ui_workspace mcp_execution mcp_generated mcp_http_admission "
+            "opensearch_authority_mcp opensearch_candidate_mcp opensearch_conflict_mcp "
+            "opensearch_credential_integration opensearch_document_checkpoint opensearch_document_mcp "
+            "opensearch_document_runtime opensearch_json opensearch_json_client "
+            "opensearch_local_git_sync opensearch_proposal_mcp opensearch_provenance_mcp "
+            "opensearch_revision_mcp palimpsest_mcp palimpsest_mcp_http protected_review_authority "
+            "protected_review_dashboard source_auth_transport "
+        ).split(),
+        "contracts": (
+            "__init__ execution knowledge operations "
+        ).split(),
+    }.items()
+    for module in modules
+)
 DOMAIN_PACKAGES = {
     "bsc": "atlas_representations bsc_association bsc_association_projection bsc_binding_inspection bsc_binding_reconciliation bsc_projection bsc_role_binding_fixture bsc_sequence bsc_sequence_projection bsc_source_binding holographic native_hms".split(),
     "cognition": "brain_map brain_overview cog_episodes cog_practice cog_router cog_timeline cog_token cognition_bridge cognition_output engine_lifecycle graph_activity materialization remote_maintenance maintenance_operator".split(),
@@ -107,9 +139,9 @@ def stage_source(repo: Path, commit: str, stage: Path) -> set[str]:
     selected = set()
     for entry in git(repo, "ls-tree", "-rz", "--name-only", commit).split(b"\0"):
         name = entry.decode("utf-8", errors="surrogateescape")
-        if name in FIXED_SOURCE or name in DOMAIN_MODULES or PACKAGE_MODULE.fullmatch(name):
+        if name in FIXED_SOURCE or name in DOMAIN_MODULES or name in ROOT_MODULES:
             selected.add(name)
-    required = FIXED_SOURCE | DOMAIN_MODULES | {f"{name}/__init__.py" for name in ("palimpsest", "adapters", "contracts")}
+    required = FIXED_SOURCE | DOMAIN_MODULES | ROOT_MODULES
     if missing := required - selected:
         raise ValueError(f"missing required source files: {sorted(missing)}")
     data = git(repo, "archive", "--format=tar", commit, "--", *sorted(selected))

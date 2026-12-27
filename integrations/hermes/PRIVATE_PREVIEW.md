@@ -11,6 +11,30 @@ host Python environment, and exact metadata enabled on the scoped authority.
 The profile's validated authority configuration must reference a private read
 credential directly inside its home. No write credential is needed.
 
+## If the panel says “Preview unavailable”
+
+Sign in again, check the selected profile and retry. The panel deliberately
+reports the same error for a missing grant, an expired session and a scope
+mismatch. A working chat grant does not authorize this panel.
+
+For a new grant, place only the verified provider identity (string fields
+`provider`, `user_id`, `org_id`; use an empty organization when absent) in a
+private JSON file. Obtain those values from the authenticated provider or
+administrator, never a model response. Do not include passwords or tokens.
+Run in the intended profile:
+
+```sh
+hermes palimpsest cognition grant-preview --confirm < owner-identity.json
+```
+
+The command derives the scope and generation and refuses to overwrite a grant.
+Test with a known query and check that only IDs and revisions appear. To revoke,
+run `hermes palimpsest cognition revoke-preview --confirm` and repeat the query;
+the panel must clear the references. Regrant only after verifying the identity
+and scope again. Neither operation changes [private chat](NATIVE_COGNITION.md).
+
+## Grant format
+
 The operator must provision a private (0600) regular file `cognition-owner.json`
 in that profile home with exactly these JSON string fields:
 

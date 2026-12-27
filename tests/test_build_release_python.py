@@ -14,6 +14,12 @@ PLUGIN = ROOT / "integrations" / "openclaw"
 
 
 class CommittedSourceTests(unittest.TestCase):
+    def test_reviewed_root_modules_match_the_packaged_source(self):
+        tracked = subprocess.check_output(
+            ["git", "ls-files", "--", "palimpsest", "adapters", "contracts"], cwd=ROOT, text=True,
+        ).splitlines()
+        self.assertEqual({p for p in tracked if p.count("/") == 1 and p.endswith(".py")}, release.ROOT_MODULES)
+
     def test_release_stage_copies_only_allowlisted_blobs_from_the_selected_commit(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -25,8 +31,9 @@ class CommittedSourceTests(unittest.TestCase):
                 return subprocess.check_output(["git", "-C", str(repo), *args])
 
             git("init", "--quiet")
-            required = release.FIXED_SOURCE | release.DOMAIN_MODULES | {"palimpsest/__init__.py", "adapters/__init__.py", "contracts/__init__.py"}
-            for name in required | {".env", "tests/private.py", "adapters/scratch/private.py", "palimpsest/domains/opensearch/unreviewed.py"}:
+            required = release.FIXED_SOURCE | release.DOMAIN_MODULES | release.ROOT_MODULES
+            for name in required | {".env", "tests/private.py", "adapters/scratch/private.py", "palimpsest/local_experiment.py",
+                                    "adapters/private_operator.py", "contracts/scratch.py", "palimpsest/domains/opensearch/unreviewed.py"}:
                 path = repo / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text("committed", encoding="utf-8")
