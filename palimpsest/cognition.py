@@ -543,9 +543,15 @@ class Native:
             raise ValueError("invalid retrieval lanes")
         if len(query) > 4096:
             raise ValueError("query exceeds fusion budget")
+        # An unqualified calendar lookup asks for event metadata, not textual
+        # similarity. Subject-specific questions still require semantic support.
+        calendar_only = abstain and "temporal" in active and bool(re.fullmatch(
+            r"(?:(?:what (?:happened|occurred)|(?:list |show )?events?) (?:on |for )?)?"
+            r"[0-9]{4}-[0-9]{2}-[0-9]{2}[?.]?", " ".join(query.casefold().split())
+        ))
         tokens = set(query_support_tokens(query))
-        if not tokens:
-            return []
+        if not tokens and not calendar_only:
+            return {"status": "abstained", "results": []} if abstain else []
         store = self._store
         deadline = monotonic() + HOOK_DEADLINE_MS / 1000
 
@@ -763,6 +769,8 @@ class Native:
                         if ident in temporal_scores:
                             candidate["temporal_evidence"] = temporal_scores[ident]
                         fused.append(candidate)
+                    if calendar_only:
+                        fused = [row for row in fused if "temporal_evidence" in row]
                     return scope, fused[:limit]
                 finally:
                     db.set_progress_handler(None, 0)
@@ -782,6 +790,8 @@ class Native:
                 fresh_by_id = {row["id"]: row for row in fresh}
                 if (fresh_scope == scope and len(fresh_by_id) == len(selected)
                         and all(fresh_by_id[r["id"]]["revision"] == r["revision"] for r in selected)):
+                    if calendar_only:
+                        return {"status": "supported", "results": selected}
                     if abstain:
                         if "dense" not in active or dense_unavailable:
                             return {"status": "unavailable"}

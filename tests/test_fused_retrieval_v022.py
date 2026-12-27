@@ -64,6 +64,7 @@ class FusedRetrievalPrivacyTests(unittest.TestCase):
         self.assertIn("dense_similarity", candidate)
 
     def test_opt_in_abstention_filters_weak_tail_not_supported_candidate(self):
+        self.require_dense_model()
         positive = remember_verified(
             self.store,
             "Juniper retirement plan predicts lower costs in the following year",
@@ -79,6 +80,7 @@ class FusedRetrievalPrivacyTests(unittest.TestCase):
         self.assertTrue(all(row.get("dense_similarity", -1) >= 0.45 for row in decision["results"]))
 
     def test_opt_in_abstention_rejects_all_weak_candidates(self):
+        self.require_dense_model()
         remember_verified(self.store, "Juniper retirement plan predicts lower costs", "user")
         with patch("palimpsest.cognition.FUSED_DENSE_ABSTAIN_THRESHOLD", 0.99):
             decision = self.source.fused_candidates(
@@ -86,6 +88,12 @@ class FusedRetrievalPrivacyTests(unittest.TestCase):
             )
         self.assertEqual(decision["status"], "abstained")
         self.assertEqual(decision["results"], [])
+
+    def require_dense_model(self):
+        from palimpsest.domains.cognition.cog_token import default_model_dir
+
+        if not (Path(default_model_dir()) / "model.onnx").is_file():
+            self.skipTest("optional pinned encoder not installed")
 
     def test_missing_model_is_unavailable_not_abstained(self):
         from palimpsest.domains.cognition import cog_token
@@ -122,6 +130,18 @@ class FusedRetrievalPrivacyTests(unittest.TestCase):
         candidate = next(row for row in result if row["id"] == positive["id"])
         self.assertIn("temporal", candidate["candidate_sources"])
         self.assertEqual(candidate["temporal_evidence"], "2026-12-20")
+
+    def test_calendar_lookup_uses_exact_event_day_not_text_similarity(self):
+        event = remember_verified(self.store, "Maple census", "user", t_valid="2023-08-17T08:00:00Z")
+        remember_verified(self.store, "Events on 2023-08-17", "user", t_valid="2023-08-16T05:00:00Z")
+        for query in ("Events on 2023-08-17", "2023-08-17", "What occurred on 2023-08-17?"):
+            result = self.source.fused_candidates(query, lanes=("temporal", "lexical"), limit=1, abstain=True)
+            self.assertEqual(result["status"], "supported")
+            self.assertEqual([r["id"] for r in result["results"]], [event["id"]])
+        missing = self.source.fused_candidates("Events on 2023-08-18", lanes=("temporal",), abstain=True)
+        self.assertEqual(missing, {"status": "abstained", "results": []})
+        specific = self.source.fused_candidates("Flight delays on 2023-08-17", lanes=("temporal",), abstain=True)
+        self.assertEqual(specific, {"status": "unavailable"})
 
     def test_entities_are_matched_only_after_native_eligibility(self):
         positive = remember_verified(self.store, "Quarterly status update", "user")
