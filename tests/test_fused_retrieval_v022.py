@@ -63,6 +63,16 @@ class FusedRetrievalPrivacyTests(unittest.TestCase):
         self.assertIn("dense", candidate["candidate_sources"])
         self.assertIn("dense_similarity", candidate)
 
+    def test_opt_in_abstention_rejects_candidates_without_semantic_support(self):
+        remember_verified(self.store, "Juniper retirement plan predicts lower costs", "user")
+        unrelated = remember_verified(self.store, "Quarterly weather report for coastal storms", "user")["id"]
+        with patch("palimpsest.cognition.FUSED_DENSE_ABSTAIN_THRESHOLD", 0.99, create=True):
+            decision = self.source.fused_candidates("Juniper future savings projection", abstain=True)
+        self.assertEqual(decision["status"], "abstained")
+        self.assertEqual(decision["results"], [])
+        self.assertNotIn(unrelated, {row["id"] for row in decision["results"]})
+        self.assertNotIn("abstained", self.source.fused_candidates("Juniper", lanes=("lexical",)))
+
     def test_missing_local_model_reports_dense_lane_unavailable(self):
         from palimpsest.domains.cognition import cog_token
 

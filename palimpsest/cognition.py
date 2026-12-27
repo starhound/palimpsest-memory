@@ -14,12 +14,14 @@ import stat
 from time import monotonic
 
 from . import capture_consent
-from .cognition_output import public_result
 from .authority_client import AuthorityClient, AuthorityClientError
+from .cognition_output import public_result
 from .retrieval import query_support_tokens, support_decision
 from .security import AuthenticationError, CredentialRegistry
-from .temporal import instant_value
 from .store import Store
+from .temporal import instant_value
+
+FUSED_DENSE_ABSTAIN_THRESHOLD = 0.45
 
 
 class _Unavailable(Exception):
@@ -525,8 +527,10 @@ class Native:
                 return {"status": "unavailable"}
             raise
 
-    def fused_candidates(self, query, limit=5, *, lanes=None):
+    def fused_candidates(self, query, limit=5, *, lanes=None, abstain=False):
         """Return bounded, scope-first native lexical candidates (experimental)."""
+        if type(abstain) is not bool:
+            raise ValueError("abstain must be a boolean")
         if not isinstance(query, str) or not query.strip():
             raise ValueError("query must be a non-empty string")
         if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 5:
@@ -761,7 +765,7 @@ class Native:
                 if selected is None:
                     return {"status": "unavailable"}
                 if not selected:
-                    return []
+                    return {"status": "abstained", "results": []} if abstain else []
                 check_time()
                 fresh_scope, fresh, _ = self.snapshot_times(
                     [row["id"] for row in selected], partial=True
@@ -770,7 +774,12 @@ class Native:
                 fresh_by_id = {row["id"]: row for row in fresh}
                 if (fresh_scope == scope and len(fresh_by_id) == len(selected)
                         and all(fresh_by_id[r["id"]]["revision"] == r["revision"] for r in selected)):
-                    return selected
+                    if abstain and (
+                        "dense" not in active
+                        or any(row.get("dense_similarity", -1) < FUSED_DENSE_ABSTAIN_THRESHOLD for row in selected)
+                    ):
+                        return {"status": "abstained", "results": []}
+                    return {"status": "supported", "results": selected} if abstain else selected
                 if attempt:
                     return {"status": "unavailable"}
         except (AuthenticationError, PermissionError, AuthorityClientError, _Unavailable,
