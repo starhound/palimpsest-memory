@@ -1,0 +1,102 @@
+"""Opt-in, source-revision-bound derived knowledge ledger.
+
+The aggregate is a derived cache, never authority. Reads revalidate every
+source against current authoritative revision and validity before release.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+import uuid
+
+from palimpsest.opensearch_aggregate import AggregateNotFound
+
+
+def _digest(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode()).hexdigest()
+
+
+class DerivedKnowledge:
+    """Persist summaries with exact source selectors and bounded reconciliation."""
+
+    def __init__(self, authority, ledger, *, max_scan=100):
+        if (authority.namespace, authority.workspace) != (ledger.namespace, ledger.workspace):
+            raise ValueError("derived knowledge scopes must match")
+        if type(max_scan) is not int or not 1 <= max_scan <= 1000:
+            raise ValueError("max_scan must be 1 through 1000")
+        self.authority, self.ledger, self.max_scan = authority, ledger, max_scan
+
+    def _source(self, ident, revision):
+        if type(revision) is not int or revision < 1:
+            raise ValueError("source revision must be positive")
+        doc = self.authority._read(ident)
+        if doc is None:
+            raise ValueError("source unavailable")
+        row = doc["_source"]
+        if (row.get("state") != "active" or row.get("revision") != revision
+                or self.authority._record_expired(row)
+                or not self.authority._revision_recallable(row, revision)):
+            raise ValueError("source revision is stale or withheld")
+        return {"id": ident, "revision": revision,
+                "content_sha256": hashlib.sha256(row["content"].encode()).hexdigest(),
+                "valid_from": row.get("valid_from"), "valid_to": row.get("valid_to")}
+
+    def synthesize(self, title, sources, text, *, reviewed=False):
+        if not isinstance(title, str) or not title.strip() or not isinstance(text, str) or not text.strip():
+            raise ValueError("title and summary text are required")
+        if type(reviewed) is not bool or not isinstance(sources, (list, tuple)) or not sources:
+            raise ValueError("at least one source and a boolean review state are required")
+        dependencies = [self._source(ident, revision) for ident, revision in sources]
+        if len({(x["id"], x["revision"]) for x in dependencies}) != len(dependencies):
+            raise ValueError("duplicate source revision")
+        ident = "derived-" + uuid.uuid4().hex
+        payload = {"kind": "reviewed_fact" if reviewed else "summary", "title": title,
+                   "text": text, "dependencies": dependencies, "content_sha256": _digest(text)}
+        return self.ledger.create(ident, payload, request_id="derive-" + uuid.uuid4().hex)
+
+    def read(self, ident):
+        try:
+            record = self.ledger.get(ident)
+        except AggregateNotFound:
+            return None
+        payload = record["payload"]
+        if payload.get("withheld") or payload.get("kind") not in {"summary", "reviewed_fact"}:
+            return None
+        try:
+            for dependency in payload.get("dependencies", []):
+                current = self._source(dependency["id"], dependency["revision"])
+                if current != dependency:
+                    return None
+        except (KeyError, TypeError, ValueError):
+            return None
+        return record
+
+    def reconcile(self, resource_ids, *, after=None):
+        """Reconcile caller-enumerated IDs; never scans beyond max_scan."""
+        if not isinstance(resource_ids, (list, tuple)) or any(not isinstance(x, str) for x in resource_ids):
+            raise ValueError("resource_ids must be a sequence of IDs")
+        ordered = sorted(set(resource_ids))
+        if after is not None:
+            ordered = [ident for ident in ordered if ident > after]
+        batch = ordered[:self.max_scan]
+        invalidated = 0
+        for ident in batch:
+            try:
+                row = self.ledger.get(ident)
+            except AggregateNotFound:
+                continue
+            if row["payload"].get("kind") in {"summary", "reviewed_fact"} and self.read(ident) is None:
+                self.ledger.update(ident, expected_revision=row["revision"],
+                                   changes={"withheld": True}, request_id="invalidate-" + uuid.uuid4().hex)
+                invalidated += 1
+        return {"scanned": len(batch), "invalidated": invalidated,
+                "has_more": len(ordered) > len(batch),
+                "next_after": batch[-1] if len(ordered) > len(batch) and batch else None,
+                "backup_erasure_claimed": False}
+
+    def forget(self, ident):
+        row = self.ledger.get(ident)
+        self.ledger.update(ident, expected_revision=row["revision"],
+                           changes={"withheld": True, "text": None, "forget_receipt": "ledger-withheld"},
+                           request_id="forget-derived-" + uuid.uuid4().hex)
+        return {"status": "withheld_from_ledger", "backup_erasure_claimed": False}

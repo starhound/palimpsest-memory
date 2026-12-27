@@ -91,17 +91,15 @@ def traverse(graph: Mapping, roots, *, scope, limits=None, now=monotonic, revisi
         ident, depth, ancestors = queue.pop(0)
         if ident in ancestors:
             raise ValueError("cycle in evidence hierarchy")
-        if ident in visited:
-            continue
-        if len(visited) >= limits.candidates:
-            partial = True
-            break
         node = graph.get(ident)
         if not isinstance(node, Mapping):
             raise ValueError("missing hierarchy dependency")
         exact = _identity(ident, node, scope)
         if exact in visited:
             continue
+        if len(visited) >= limits.candidates:
+            partial = True
+            break
         if revisions is not None and revisions.get(ident) != node["revision"]:
             raise ValueError("stale evidence dependency")
         dependencies = node.get("dependencies", [])
