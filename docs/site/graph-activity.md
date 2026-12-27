@@ -354,8 +354,8 @@ Polls in this mode add `evidence_paths=true`, `evidence_operations=["search"]`,
 **false**: a returned memory→citation association is not an instrumented internal
 ranking traversal, query→neuron path, entity hop, trained neural activity or BSC
 invocation. Existing correction and graph-selection receipts remain distinct.
-There is no SSE/MCP/WebSocket/CLI/Hermes/viewer activation. #289 remains partial;
-#258 browser pulses and #263 retained-history replay are not completed here.
+<span id="258-browser-pulses-and-263-retained-history-replay-are-not-completed-here"></span>This HTTP contract does not activate SSE, MCP, WebSocket, CLI, Hermes or viewer integrations.
+It covers only part of #289. Browser pulses (#258) and retained-history replay (#263) are separate features.
 
 No interested lease means no result formatting/hashing. Optional publisher
 failure preserves the original successful search and refusal; it cannot retry
