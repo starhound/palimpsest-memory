@@ -179,6 +179,20 @@ def assemble(sets, *, scope, recheck: Callable, limits=None, now=monotonic):
         next_ancestors = ancestors + (exact,)
         for dependency in dependencies:
             verify(dependency, next_ancestors)
+        citation = item.get("citation")
+        if not isinstance(citation, str) or not citation:
+            raise ValueError("missing evidence citation")
+        row = {"id": exact[1], "scope": scope, "revision": exact[2], "citation": citation}
+        if "content" in item:
+            content = item["content"]
+            if not isinstance(content, str):
+                raise ValueError("invalid evidence content")
+            row["content"] = content
+        if "content_sha256" in item:
+            row["content_sha256"] = item["content_sha256"]
+        if exact not in seen:
+            evidence.append(row)
+            seen.add(exact)
         verified.add(exact)
         return exact
 

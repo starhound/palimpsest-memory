@@ -156,9 +156,44 @@ class Adjudication(AdjudicationBase):
         done = self.adjudicator.adjudicate(second, self.full)
         provenance = done["adjudication"]["payload"]["provenance"]
         self.assertEqual(provenance["turn_id"], second_turn)
+        first_provenance = self.adjudicator.evaluate(first)["provenance"]
+        self.assertEqual(first_provenance["turn_id"], first_turn)
+        self.assertEqual(provenance["candidate_id"], second)
         self.assertNotEqual(first_turn, second_turn)
         self.assertEqual(self.service.inspect(first)["status"], "pending")
         self.assertEqual(self.service.inspect(second)["status"], "rejected")
+
+    def test_duplicate_decision_preserves_historical_fact_correction_intervals(self):
+        start, boundary = "2026-01-01T00:00:00Z", "2026-02-01T00:00:00Z"
+        original = self.authority.remember("Orchid shelf is green.", "fixture", t_valid=start)
+        (candidate_id,) = self.capture("correction-duplicate", "Orchid shelf is green.")
+        decision = self.adjudicator.adjudicate(candidate_id, self.full)
+        self.assertEqual(decision["adjudication"]["payload"]["outcome"],
+                         {"decision": "rejected_duplicate", "duplicate_of": original["id"]})
+        corrected = self.authority.correct(original["id"], "Orchid shelf is blue.", "fixture-correction",
+                                           original["revision"], request_id="synthetic-correction", t_valid=boundary)
+        before = self.authority.search("Orchid shelf", as_of=start)
+        after = self.authority.search("Orchid shelf", as_of=boundary)
+        self.assertEqual([(row["id"], row["content"]) for row in before],
+                         [(original["id"], "Orchid shelf is green.")])
+        self.assertEqual([(row["id"], row["content"]) for row in after],
+                         [(corrected["id"], "Orchid shelf is blue.")])
+
+    def test_duplicate_target_correction_before_commit_refuses_rejection(self):
+        target = self.authority.remember("Orchid shelf is green.", "fixture", t_valid="2026-01-01T00:00:00Z")
+        (candidate_id,) = self.capture("target-corrected", "Orchid shelf is green.")
+        original_finish = self.adjudicator._finish
+
+        def correct_target_before_commit(ident, record, policy):
+            self.authority.correct(target["id"], "Orchid shelf is blue.", "fixture-correction",
+                                   target["revision"], request_id="target-changed", t_valid="2026-02-01T00:00:00Z")
+            return original_finish(ident, record, policy)
+
+        with patch.object(self.adjudicator, "_finish", side_effect=correct_target_before_commit):
+            result = self.adjudicator.adjudicate(candidate_id, self.full)
+        self.assertEqual((result["status"], result["reason"]),
+                         ("conflict", "duplicate_target_changed_after_review"))
+        self.assertEqual(self.service.inspect(candidate_id)["status"], "pending")
 
     def test_no_switch_means_no_action_even_with_policy(self):
         (cid,) = self.capture("t1", "Orchid shelf is green.")

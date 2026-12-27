@@ -80,6 +80,23 @@ class EvidenceHierarchyTests(unittest.TestCase):
         self.assertEqual(no_answer["evidence"], [])
         self.assertFalse(no_answer["partial"])
 
+    def test_assembly_rechecks_and_emits_every_transitive_summary_dependency(self):
+        dependency = {"id": "source", "scope": "p", "revision": "r1", "citation": "source citation"}
+        summary = {"id": "summary", "scope": "p", "revision": "r2", "citation": "summary citation",
+                   "dependencies": [dependency]}
+        checked = []
+        result = assemble({"combined": [summary]}, scope="p",
+                          recheck=lambda item: checked.append(item["id"]) or item["revision"])
+        self.assertCountEqual(checked, ["source", "summary"])
+        self.assertEqual({row["id"] for row in result["evidence"]}, {"source", "summary"})
+
+    def test_assembly_withholds_summary_when_transitive_dependency_is_stale(self):
+        dependency = {"id": "source", "scope": "p", "revision": "r1", "citation": "source citation"}
+        summary = {"id": "summary", "scope": "p", "revision": "r2", "citation": "summary citation",
+                   "dependencies": [dependency]}
+        with self.assertRaisesRegex(ValueError, "stale or unchecked"):
+            assemble({"combined": [summary]}, scope="p",
+                     recheck=lambda item: "changed" if item["id"] == "source" else item["revision"])
     def test_assembly_rechecks_each_set_and_does_not_claim_atomicity(self):
         sets = {"one": [{"id": "one", "scope": "p", "citation": "c1", "revision": "r1"}], "two": [{"id": "one", "scope": "p", "citation": "c1", "revision": "r1"}, {"id": "two", "scope": "p", "citation": "c2", "revision": "r2"}]}
         result = assemble(sets, scope="p", recheck=lambda item: item["revision"])
