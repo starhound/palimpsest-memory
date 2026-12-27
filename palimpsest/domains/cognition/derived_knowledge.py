@@ -141,6 +141,18 @@ class DerivedKnowledge:
                 "next_after": batch[-1] if len(ordered) > len(batch) and batch else None,
                 "backup_erasure_claimed": False}
 
+    def reconcile_pending(self, *, after=None):
+        """Enumerate ledger records and reconcile one bounded restart-safe page."""
+        page = self.ledger.list(limit=self.max_scan, after=after)
+        ids = [row["resource_id"] for row in page["results"]
+               if isinstance(row.get("payload"), dict)
+               and row["payload"].get("kind") in {"summary", "reviewed_fact"}]
+        result = self.reconcile(ids)
+        return {**result, "enumerated": len(page["results"]),
+                "has_more": page["has_more"],
+                "next_after": page["next_after"],
+                "backup_erasure_claimed": False}
+
     def forget(self, ident):
         row = self.ledger.get(ident)
         self.ledger.update(ident, expected_revision=row["revision"],

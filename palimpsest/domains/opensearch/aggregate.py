@@ -342,6 +342,44 @@ class OpenSearchAggregate:
             raise RuntimeError("aggregate commit could not be confirmed by readback")
         return saved, persisted
 
+    def list(self, *, limit: int = 50, after: str | None = None) -> dict[str, Any]:
+        """List scoped aggregates in stable resource-id order with a bounded page."""
+        if type(limit) is not int or not 1 <= limit <= 500:
+            raise ValueError("aggregate list limit must be 1 through 500")
+        if after is not None:
+            after = _text(after, "aggregate cursor")
+        self.verify()
+        body = {
+            "size": limit + 1,
+            "track_total_hits": False,
+            "query": {"bool": {"filter": [
+                {"term": {"namespace": self.namespace}},
+                {"term": {"workspace": self.workspace}},
+            ]}},
+            "sort": [{"resource_id": "asc"}],
+            "_source": True,
+        }
+        if after is not None:
+            body["search_after"] = [after]
+        response = self.backend._request("POST", "/_search", body)
+        hits = response.get("hits", {}).get("hits") if isinstance(response, dict) else None
+        if (response.get("timed_out") is not False or response.get("terminated_early") is not False
+                or not isinstance(response.get("_shards"), dict)
+                or response["_shards"].get("failed") != 0 or not isinstance(hits, list)
+                or len(hits) > limit + 1):
+            raise RuntimeError("aggregate list could not be verified")
+        rows = []
+        for hit in hits[:limit]:
+            source = hit.get("_source") if isinstance(hit, dict) else None
+            ident = source.get("resource_id") if isinstance(source, dict) else None
+            if (not isinstance(ident, str) or (after is not None and ident <= after)
+                    or not self._valid({**hit, "found": True}, ident)):
+                raise RuntimeError("aggregate list returned an invalid scoped row")
+            rows.append(self._public(source))
+        more = len(hits) > limit
+        return {"results": rows, "has_more": more,
+                "next_after": rows[-1]["resource_id"] if more and rows else None}
+
     def create(self, resource_id: str, payload: dict[str, Any], *, request_id: str,
                deadline=None, include_commit_meta: bool = False):
         resource_id = _text(resource_id, "resource id")

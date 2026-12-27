@@ -44,6 +44,26 @@ class DerivedKnowledgeTests(unittest.TestCase):
         self.assertIsNone(restarted.read(first["resource_id"]))
         self.assertIsNotNone(restarted.read(second["resource_id"]))
 
+    def test_restart_reconciliation_enumerates_missed_events_from_ledger(self):
+        a = self.auth.remember("Orchid shelf is green.", "fixture", t_valid="2026-01-01T00:00:00Z")
+        b = self.auth.remember("Orchid tea is warm.", "fixture", t_valid="2026-01-01T00:00:00Z")
+        c = self.auth.remember("Orchid vase is blue.", "fixture", t_valid="2026-01-01T00:00:00Z")
+        first = self.ledger.synthesize("summary one", [(a["id"], 1)], "one")
+        second = self.ledger.synthesize("summary two", [(b["id"], 1)], "two")
+        third = self.ledger.synthesize("summary three", [(c["id"], 1)], "three")
+        self.auth.correct(a["id"], "Orchid shelf is blue.", "fixture", 1,
+                          t_valid="2026-02-01T00:00:00Z", actor="synthetic", request_id="missed-correct-a")
+        receipt = self.ledger.reconcile_pending()
+        self.assertEqual(receipt["enumerated"], 2)
+        self.assertTrue(receipt["has_more"])
+        next_receipt = self.ledger.reconcile_pending(after=receipt["next_after"])
+        self.assertEqual(next_receipt["enumerated"], 1)
+        self.assertFalse(next_receipt["has_more"])
+        self.assertEqual(receipt["invalidated"] + next_receipt["invalidated"], 1)
+        self.assertIsNone(self.ledger.read(first["resource_id"]))
+        self.assertIsNotNone(self.ledger.read(second["resource_id"]))
+        self.assertIsNotNone(self.ledger.read(third["resource_id"]))
+
     def test_source_forget_withholds_derived_text_and_receipt_is_scoped(self):
         summary = self.ledger.synthesize("summary", [(self.source["id"], 1)], "Green.")
         self.auth.forget(self.source["id"], expected_revision=1, request_id="forget-source", actor="synthetic")
