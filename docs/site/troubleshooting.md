@@ -42,9 +42,21 @@ Retry a known query. The panel should show at most eight IDs and revisions, not 
 
 ## A known memory is missing
 
-Check a record you are allowed to inspect. First compare scope, then approval status, validity dates, corrections and visibility. A pending proposal, expired record or older revision may be intentionally absent. If the active record is eligible, try its exact wording before a paraphrase. See [diagnosing missing recall](retrieval.md#diagnosing-missing-recall).
+Check a record you are allowed to inspect. First compare scope, then approval status, validity dates, corrections and visibility. A pending proposal, expired record or older revision may be intentionally absent. If the active record is eligible, try its exact wording before a paraphrase. See [diagnosing missing recall](retrieval-diagnosis.md#diagnosing-missing-recall).
 
 If a result belongs to **another** workspace, stop using the affected client. Preserve the software versions and operation name, not the returned text. Report it privately using the [security policy](https://github.com/starhound/palimpsest-memory/blob/main/SECURITY.md).
+
+## Search works, but cognition is unavailable
+
+First identify the surface. An ordinary search proves neither a valid sidecar binding nor a private chat grant. For a local set, check the credential, workspace and pinned revisions. If the source changed, preview it again and confirm a new set. If it was revoked, do not reuse cached text.
+
+In Hermes, check `palimpsest_cognition_status` in the affected private turn. `disabled` means the surface is off. For `needs_configuration`, verify host support, the owner grant and engine availability. The preview grant does not enable chat. For `unavailable`, check the signed-in surface and profile before retrying. [Compare cognition access paths](cognition.md).
+
+## A record has no vector or did not rerank
+
+1. **Check the authority.** SQLite does not need a learned embedding to save a fact. OpenSearch authority does. If a remote write failed, reconcile its outcome before retrying.
+2. **Check the route.** Plain lexical search does not run the native hybrid scorer. `native_hms_status=scored` proves binary scoring, not a learned vector write. `embedding_status=no-positive-signal` is not proof that an index is empty.
+3. **Check the destination.** An embedding provider alone does not persist a vector. Compare the configured model, dimension, concrete index and current source revision. A read never authorizes a backfill. [Review projection prerequisites](architecture-indexes.md) before changing anything.
 
 ## A migration stopped
 

@@ -4,6 +4,10 @@
 
 Start with [Getting started](../getting-started.md) for a working setup. Choose a task guide from [Guides](../guides.md); return here when you need to verify a contract or find the exact operation.
 
+[Find an operation by name, argument or permission →](operations.md){ .md-button .md-button--primary }
+
+[Capability matrix](../capabilities.md) · [Scale and limits](../limits.md) · [Glossary](../glossary.md)
+
 ## Client contracts
 
 - **Calling the engine:** [HTTP and Python entry points](../api.md) explain request shapes, scope boundaries, and refusals.

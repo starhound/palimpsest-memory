@@ -41,6 +41,9 @@ theme:
 extra_css:
   - assets/stylesheets/docs.css
   - assets/stylesheets/home.css
+  - assets/stylesheets/reader.css
+extra_javascript:
+  - assets/catalog.js
 plugins:
   - search
 markdown_extensions:
@@ -50,6 +53,8 @@ markdown_extensions:
   - tables
   - toc:
       permalink: true
+  - pymdownx.tabbed:
+      alternate_style: true
   - pymdownx.highlight
   - pymdownx.superfences:
       custom_fences:
@@ -64,6 +69,8 @@ nav:
       - Manual setup and existing services: getting-started.md
       - Troubleshooting: troubleshooting.md
       - Product tour: product-tour.md
+      - What works where: capabilities.md
+      - Glossary: glossary.md
   - Guides:
       - guides.md
       - Using memory:
@@ -75,33 +82,73 @@ nav:
           - Provider setup: source-connections.md
           - Connect an agent: agents.md
           - Hermes credentials: hermes-credentials.md
+      - Memory atlas:
+          - Overview: brain-map.md
+          - Explore the 3D collection: brain-map-sphere.md
+          - 2D overview and snapshots: brain-map-snapshots.md
+          - Graph rendering and recovery: brain-map-rendering.md
+          - Activity and verification: brain-map-verification.md
       - Explore and investigate:
-          - Memory graph preview: brain-map.md
           - Graph activity receipts: graph-activity.md
           - Sessions and handoffs: sessions.md
           - Code intelligence: coding.md
           - Autonomous-loop receipts: autonomous-loop.md
   - Engine:
       - engine.md
-      - How memory works:
-          - Architecture: architecture.md
-          - Retrieval flow: retrieval.md
-          - Opt-in cognition: cognition.md
-          - Cognition operator checks: cognition-operations.md
+      - Architecture:
+          - Overview: architecture.md
+          - Storage authorities: architecture-storage-authorities.md
+          - Memory lifecycle: architecture-record-lifecycle.md
+          - Read and write paths: architecture-request-paths.md
+          - Indexes and projections: architecture-indexes.md
+          - Implementation internals: architecture-internals.md
+          - Consistency and failure guarantees: architecture-consistency.md
+      - Retrieval:
+          - Query flow: retrieval.md
+          - Eligibility and freshness: retrieval-eligibility.md
+          - Ranking and context budgets: retrieval-ranking.md
+          - OpenSearch and other routes: retrieval-routes.md
+          - Missing recall and policy comparisons: retrieval-diagnosis.md
+      - Representations:
           - Holographic memory and Binary Spatter Codes: holographic-memory.md
       - Ranking and policy:
           - Reviewed lexical aliases: lexical-alias-packs.md
           - Retrieval policy rollback: retrieval-policy-rollback.md
-          - Techniques and algorithms: engine-techniques.md
+      - Techniques and algorithms:
+          - Overview: engine-techniques.md
+          - BSC and other ranking signals: bsc-model.md
+          - Persistent BSC and literal recall: bsc-projection.md
+          - Python client examples: bsc-client.md
+          - Read budgets and MCP queues: bsc-admission.md
+          - Execution and result limits: bsc-execution.md
+          - Experimental projection contracts: bsc-experimental.md
+          - Projection recovery and replay: bsc-recovery.md
+  - Cognition:
+      - cognition.md
+      - First working set: cognition-working-set.md
+      - Timeline and episodes: cognition-temporal.md
+      - Procedures and outcomes: cognition-procedures.md
+      - Pattern separation: cognition-pattern-separation.md
+      - Selection and semantic search: cognition-discovery.md
+      - Dashboard and Hermes: cognition-surfaces.md
+      - CLI and Python: cognition-reference.md
+      - Consent and invalidation: cognition-lifecycle.md
+      - Evaluation and operator checks: cognition-operations.md
+      - Scale and limits: cognition-scale.md
   - Operations:
       - operations.md
       - Memory health:
           - Review duplicates and conflicts: maintenance.md
           - Share memory by permission: layers.md
           - Measure recall and recovery: memory-quality.md
+      - Admission and capacity:
+          - JSON HTTP admission: operations-http-admission.md
+          - MCP request admission: operations-mcp-admission.md
+          - MCP execution and drain: operations-mcp-execution.md
       - Services:
           - Global HTTP shutdown: global-http-shutdown.md
           - MCP HTTP shutdown: mcp-http-shutdown.md
+          - Choose a deployment: deployment-patterns.md
           - Deploy a service: deployment.md
           - Update an installation: updating.md
           - Degraded read-only mode: degraded-read-only-mode.md
@@ -112,12 +159,14 @@ nav:
           - Backup and recovery: recovery.md
           - Snapshot verification: snapshot-verification.md
       - Build infrastructure:
+          - PR test discovery: operations-pr-discovery.md
           - CI runner scale probe: ci-runner-scale-zero.md
           - CI browser runtime: ci-browser-runtime.md
           - Browser artifact trust and keys: ci-browser-runtime-trust.md
           - CI dependency caches: ci-dependency-caches.md
   - Reference:
       - reference/index.md
+      - Scale and limits: limits.md
       - HTTP and Python API: api.md
       - Operation catalog: reference/operations.md
       - Authority and projections:
@@ -126,7 +175,16 @@ nav:
           - Explicit projection: backend-projection.md
           - Switching and parity: backend-switching.md
           - OpenSearch to SQLite: reverse-import.md
-          - OpenSearch memory authority: opensearch-memory-authority.md
+          - OpenSearch memory authority:
+              - Overview: opensearch-memory-authority.md
+              - Setup and security: opensearch-setup.md
+              - Initialize and verify: opensearch-deploy.md
+              - Data model and tools: opensearch-data-model.md
+              - Retrieval: opensearch-retrieval.md
+              - Optional integrations: opensearch-integrations.md
+              - Git documents: opensearch-git.md
+              - Operations and recovery: opensearch-operations.md
+              - Parity and migration: opensearch-parity-migration.md
           - Attribution receipt recovery: opensearch-attribution-recovery.md
           - Revision retention and sidecar recovery: opensearch-ac3-retention-recovery.md
           - Vendor safeguards: vendor-safeguards.md

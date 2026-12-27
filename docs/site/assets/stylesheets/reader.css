@@ -1,0 +1,156 @@
+/* Route lists for long chapters, keyboard-friendly catalog and guided tour. */
+.md-typeset .pm-jumps ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin: 1rem 0 1.6rem;
+  padding: 0;
+  list-style: none;
+}
+.md-typeset .pm-jumps ul li {
+  margin: 0;
+}
+.md-typeset .pm-jumps ul li a:not(.md-button, .headerlink) {
+  display: block;
+  background: var(--wash);
+  padding: 0.42rem 0.66rem;
+  font-size: 0.71rem;
+  font-weight: 570;
+  border-radius: 0.35rem;
+  text-decoration: none;
+}
+.pm-jumps a::after {
+  content: " ↓";
+}
+.md-typeset .pm-lab,
+.pm-filter {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 0.6rem;
+  padding: 1.1rem;
+  margin: 1.5rem 0;
+}
+.md-typeset .pm-lab .tabbed-set {
+  margin-bottom: 0;
+}
+.md-typeset .pm-lab .tabbed-labels {
+  flex-wrap: wrap;
+  box-shadow: none;
+}
+.md-typeset .pm-lab .tabbed-labels::before {
+  display: none;
+}
+.md-typeset .pm-lab .tabbed-labels label {
+  font-size: 0.71rem;
+  padding: 0.6rem;
+  border-radius: 0.3rem;
+  border: 0;
+  min-height: 44px;
+}
+.pm-lab
+  .tabbed-set
+  > input:nth-child(1):checked
+  ~ .tabbed-labels
+  > label:nth-child(1),
+.pm-lab
+  .tabbed-set
+  > input:nth-child(2):checked
+  ~ .tabbed-labels
+  > label:nth-child(2),
+.pm-lab
+  .tabbed-set
+  > input:nth-child(3):checked
+  ~ .tabbed-labels
+  > label:nth-child(3) {
+  background: var(--wash);
+  color: var(--md-typeset-a-color);
+  box-shadow: inset 0 -2px currentColor;
+}
+.pm-filter {
+  display: grid;
+  grid-template-columns: 1.6fr 1fr 1fr;
+  align-items: center;
+  gap: 0.7rem;
+  font-size: 0.7rem;
+}
+.pm-filter label {
+  font-weight: 600;
+  min-width: 0;
+}
+.pm-filter :is(input, select) {
+  display: block;
+  margin-top: 0.28rem;
+  width: 100%;
+  background: var(--md-default-bg-color);
+  color: var(--md-default-fg-color);
+  border: 1px solid var(--md-default-fg-color--light);
+  border-radius: 0.3rem;
+  min-height: 44px;
+  padding: 0.38rem;
+  font: inherit;
+  font-weight: 400;
+}
+.pm-filter output {
+  grid-column: 1 / -2;
+  color: var(--md-default-fg-color--light);
+}
+.pm-filter button {
+  font: inherit;
+  font-weight: 600;
+  color: var(--md-typeset-a-color);
+  background: var(--wash);
+  border-radius: 0.3rem;
+  min-height: 44px;
+  cursor: pointer;
+}
+.md-typeset .pm-filter ~ h2 {
+  font-size: 1rem;
+  overflow-wrap: anywhere;
+  scroll-margin-top: 6rem;
+}
+.md-typeset .pm-filter ~ ul {
+  font-size: 0.75rem;
+}
+.md-typeset .pm-filter ~ [hidden],
+.md-nav li[hidden] {
+  display: none;
+}
+@media (max-width: 54em) {
+  .pm-filter {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding: 0.75rem;
+    gap: 0.5rem;
+  }
+  .pm-filter label:first-child {
+    grid-column: 1/-1;
+  }
+  .pm-filter input[type="search"] {
+    font-size: 16px;
+  }
+  .md-typeset .pm-jumps ul li a:not(.md-button, .headerlink) {
+    min-height: 44px;
+    padding-block: 0.52rem;
+  }
+  .md-typeset .pm-lab {
+    padding: 0.8rem;
+  }
+}
+@media (max-width: 24em) {
+  .pm-filter {
+    grid-template-columns: 1fr;
+  }
+  .pm-filter output {
+    grid-column: 1;
+  }
+}
+/* Published bookmarks still land on a specific link even without scripts. */
+.md-typeset a.pm-bookmark:not(:target) {
+  display: none;
+}
+.md-typeset a.pm-bookmark:target {
+  display: block;
+  scroll-margin-top: 6rem;
+  padding: 0.7rem;
+  background: var(--wash);
+  border-left: 0.16rem solid currentColor;
+}

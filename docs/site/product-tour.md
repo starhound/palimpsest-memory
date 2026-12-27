@@ -1,9 +1,58 @@
 # Product tour
 
-Palimpsest helps you find evidence again after a conversation or repository has
-changed. A useful result identifies what was recalled and, where the workflow
-supplies it, the source that supports it. The engine can abstain rather than
-turn unsupported material into context.
+A teammate asks, **“What should I do first for Cedar?”** You remember a message about verifying a backup. Should your agent repeat it? In a local SQLite workspace, the answer depends on what happened to that message.
+
+<div class="pm-lab" markdown>
+
+<p class="pm-kicker">Cedar &nbsp; / &nbsp; SQLite recall</p>
+
+Compare three results from the [first-memory walkthrough](first-memory.md). These are selected fields from a disposable example, not a connection to your store.
+
+=== "Before review"
+
+    **Cedar has a proposal, not an approved step.** The source says `Cedar | step:0 | Verify backup`. The engine can show it to a reviewer without giving it to the agent as an answer.
+
+    ```json
+    {
+      "retrieval_status": "insufficient_evidence",
+      "observed_result_count": 0,
+      "results": []
+    }
+    ```
+
+    Check the source and scope before approving. A better search score would not make the proposal eligible.
+
+=== "After approval"
+
+    **The same query now returns “Verify backup.”** A fresh process reads the approved record from the same database. The position comes from `step:0`, not the time of the conversation.
+
+    ```json
+    {
+      "retrieval_status": "supported",
+      "observed_result_count": 1,
+      "results": [
+        { "episode": "Cedar", "position": 0, "value": "Verify backup" }
+      ]
+    }
+    ```
+
+    In the full output, compare `results[0].citation.fact_id` with the `memory_id` from approval. That match tells you which record supplied the answer.
+
+=== "Different project"
+
+    **Ask about `Unknown` instead.** The approved Cedar step still exists, but there is no eligible step for this project.
+
+    ```json
+    {
+      "retrieval_status": "insufficient_evidence",
+      "abstention_reason": "no_eligible_literal_sequence",
+      "observed_result_count": 0
+    }
+    ```
+
+    An empty answer here is correct. If you expected a result, [check scope and eligibility](troubleshooting.md#a-known-memory-is-missing) before changing ranking settings.
+
+</div>
 
 ## Start with a concrete workflow
 
