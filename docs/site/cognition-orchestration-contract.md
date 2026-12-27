@@ -30,6 +30,24 @@ Each transition is atomic from the caller's perspective. A transition either ret
 | **Bound / Evidence-ready** | Explicit refresh request with current consent. Discover/select a replacement proposal independently; compare exact revisions and digest. | Return `refresh_proposal`; only a new confirmation can replace binding | Existing binding remains unchanged on any non-success; no silent refresh |
 | **Any state** | Revocation, generation change, scope/credential change, consent expiry, forget, or source invalidation. | `Revoked` / `Invalidated`; purge volatile derived output and stop disclosure | No stale cache, automatic reauthorization, or substitute evidence |
 
+### Shipped explicit refresh (bounded lifecycle API)
+
+The opt-in lifecycle engine and `lifecycle_refresh` MCP tool now accept a new
+ordered ID selection only with `confirm=true`, a caller request ID, and the
+expected current generation. A successful refresh verifies two matching source
+snapshots under the existing owner scope and conditionally advances the durable
+record revision and generation. It returns the new exact refs; the record stores
+only IDs/revisions, request provenance digests and generation metadata, not source
+content. Replaying the same request and payload returns the stored receipt;
+reusing the request ID with a different payload conflicts. Competing updates,
+selection read failures or read skew do not replace pins. Refresh can recover an
+invalidated set only by explicit new confirmation, and clears derived material
+for the prior generation after the conditional update. It does not change source
+records. This operation does not implement a separate expiring consent token,
+proposal/preview phase, distributed lease, or protection against a source change
+immediately after selection; evidence delivery still revalidates exact current
+revisions and withholds stale content. Forget remains terminal for that set ID.
+
 ### Typed outcomes
 
 Success outcomes must include the exact scope identity (non-secret), generation, operation, bounded counts, and relevant digest/revision receipt. Use these distinct outcomes:

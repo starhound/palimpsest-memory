@@ -348,8 +348,28 @@ class CandidateAdjudicator:
                     "adjudication": record}
         if self._protected(candidate_id):
             return {"status": "held", "candidate_id": candidate_id, "reason": "protected_review"}
+        try:
+            current = self._row(candidate_id)
+        except (AggregateNotFound, KeyError, ValueError, TypeError):
+            return {"status": "conflict", "candidate_id": candidate_id,
+                    "reason": "candidate_changed_after_adjudication_review"}
+        current_payload = current["payload"]
+        if current_payload.get("confirmation_sha256") != intent["content_sha256"]:
+            return {"status": "conflict", "candidate_id": candidate_id,
+                    "reason": "candidate_changed_after_adjudication_review"}
+        if current["status"] == "pending" and current["revision"] != intent["candidate_revision"]:
+            return {"status": "conflict", "candidate_id": candidate_id,
+                    "reason": "candidate_changed_after_adjudication_review"}
+        if current["status"] not in ("pending", "reviewed"):
+            return {"status": "conflict", "candidate_id": candidate_id,
+                    "reason": "candidate_changed_after_adjudication_review"}
         confirmation = intent["content_sha256"]
         if intent["action"] == "approve":
+            if (current["status"] == "reviewed"
+                    and (current_payload.get("decision") != "approved"
+                         or current_payload.get("confirmed_sha256") != confirmation)):
+                return {"status": "conflict", "candidate_id": candidate_id,
+                        "reason": "candidate_changed_after_adjudication_review"}
             result = self.service.approve_authoritative(
                 candidate_id, confirmation, self.authority, actor=policy.actor,
                 request_id=f"adjudicate-approve:{candidate_id}")

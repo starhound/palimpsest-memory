@@ -46,6 +46,50 @@ class Adjudication(AdjudicationBase):
             self.adjudicator.adjudicate(cid, None)
         self.assertEqual(before, self.repo.backend.documents)
 
+    def test_stale_candidate_revision_cannot_be_committed_by_adjudication(self):
+        (cid,) = self.capture("t1", "Orchid shelf is green.")
+        finish = self.adjudicator._finish
+
+        def change_before_commit(candidate_id, record, policy):
+            self.repo.update(candidate_id, expected_revision=1,
+                             changes={"content": "Orchid shelf is blue.",
+                                      "confirmation_sha256": "0" * 64},
+                             request_id="synthetic-candidate-change")
+            return finish(candidate_id, record, policy)
+
+        with patch.object(self.adjudicator, "_finish", side_effect=change_before_commit):
+            result = self.adjudicator.adjudicate(cid, self.full)
+        self.assertEqual((result["status"], result["reason"]),
+                         ("conflict", "candidate_changed_after_adjudication_review"))
+        self.assertEqual(self.service.inspect(cid)["status"], "pending")
+        self.assertEqual(self.authority.search("Orchid shelf", 5), [])
+
+    def test_near_twin_is_not_collapsed_and_conflicting_versions_stay_held(self):
+        first, near = self.capture("t1", "Orchid shelf is green.",
+                                   "The Orchid shelf is green near the window.")
+        near_report = self.adjudicator.evaluate(near)
+        self.assertEqual(near_report["recommendation"], "unique")
+        self.assertEqual(near_report["duplicates"], [])
+        left, right = self.capture("t2", "I prefer Orchid tea.",
+                                  "I do not prefer Orchid tea.")
+        for candidate_id in (left, right):
+            result = self.adjudicator.adjudicate(candidate_id, self.full)
+            self.assertEqual(result["status"], "held")
+            self.assertEqual(self.service.inspect(candidate_id)["status"], "pending")
+        self.assertEqual(self.service.inspect(first)["status"], "pending")
+
+    def test_exact_duplicate_keeps_both_source_lineages_in_review_receipt(self):
+        first, = self.capture("t1", "Orchid shelf is green.")
+        second, = self.capture("t2", "  Orchid   shelf is green. ")
+        first_turn = self.service.aggregates.get(first)["payload"]["turn_id"]
+        second_turn = self.service.aggregates.get(second)["payload"]["turn_id"]
+        done = self.adjudicator.adjudicate(second, self.full)
+        provenance = done["adjudication"]["payload"]["provenance"]
+        self.assertEqual(provenance["turn_id"], second_turn)
+        self.assertNotEqual(first_turn, second_turn)
+        self.assertEqual(self.service.inspect(first)["status"], "pending")
+        self.assertEqual(self.service.inspect(second)["status"], "rejected")
+
     def test_no_switch_means_no_action_even_with_policy(self):
         (cid,) = self.capture("t1", "Orchid shelf is green.")
         held = self.adjudicator.adjudicate(cid, PersonalPolicy("operator-one", OWNER))

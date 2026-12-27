@@ -638,6 +638,60 @@ class Engine:
                                 self.clock() + self.interval)
         return self._summary(record)
 
+    def refresh(self, set_id: str, ids: list[str], *, expected_generation: int,
+                confirm: bool, request_id: str) -> dict[str, Any]:
+        """Replace pins only after explicit confirmation and a conditional generation check."""
+        if confirm is not True:
+            raise PermissionError("explicit confirmation required")
+        set_id, request_id = _name(set_id, "set id"), _name(request_id, "request id")
+        if type(expected_generation) is not int or expected_generation < 1:
+            raise ValueError("expected_generation must be a positive integer")
+        _validate_bind_ids(ids)
+        ids_digest = _digest(ids)
+        record = self.store.get(set_id)
+        if record is None or record["state"] not in ("active", "invalidated"):
+            raise WorkingSetConflict("working set not available")
+        try:
+            owner = self.owner()
+        except _TRANSIENT:
+            return {"status": "unavailable"}
+        if owner != record["owner"]:
+            raise PermissionError("different working-set owner")
+        if record.get("refresh_request_id") == request_id:
+            if (record.get("refresh_ids_digest") != ids_digest
+                    or record.get("refresh_expected_generation") != expected_generation):
+                raise WorkingSetConflict("refresh request is already bound")
+            try:
+                scope, rows = self.source.snapshot(ids)
+                if self.source.snapshot(ids) != (scope, rows):
+                    return {"status": "unavailable"}
+            except _TRANSIENT:
+                return {"status": "unavailable"}
+            if _digest(scope) != record["owner"] or [_ref(row) for row in rows] != record["refs"]:
+                return {"status": "unavailable"}
+            return self._summary(record)
+        if record["generation"] != expected_generation:
+            raise WorkingSetConflict("working-set generation changed; inspect before retrying")
+        try:
+            scope, rows = self.source.snapshot(ids)
+            if self.source.snapshot(ids) != (scope, rows):
+                return {"status": "unavailable"}
+        except _TRANSIENT:
+            return {"status": "unavailable"}
+        owner, refs = _digest(scope), [_ref(row) for row in rows]
+        if owner != record["owner"]:
+            raise PermissionError("different working-set owner")
+        generation = expected_generation + 1
+        updated = self.store.update(
+            set_id, expected_revision=record["revision"],
+            request_id=f"refresh:{generation}:{request_id}",
+            changes={"generation": generation, "state": "active", "refs": refs, "invalid": [],
+                     "refresh_request_id": request_id, "refresh_ids_digest": ids_digest,
+                     "refresh_expected_generation": expected_generation})
+        self._purge(set_id)
+        self.state.register(set_id, owner, [ref["id"] for ref in refs], self.clock() + self.interval)
+        return self._summary(updated)
+
     @staticmethod
     def _summary(record: dict[str, Any]) -> dict[str, Any]:
         status = "bound" if record["state"] == "active" else record["state"]
