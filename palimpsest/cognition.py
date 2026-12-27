@@ -525,6 +525,258 @@ class Native:
                 return {"status": "unavailable"}
             raise
 
+    def fused_candidates(self, query, limit=5, *, lanes=None):
+        """Return bounded, scope-first native lexical candidates (experimental)."""
+        if not isinstance(query, str) or not query.strip():
+            raise ValueError("query must be a non-empty string")
+        if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 5:
+            raise ValueError("limit must be between 1 and 5")
+        supported = ("lexical", "bsc", "entity", "dense", "temporal")
+        active = frozenset(supported if lanes is None else lanes)
+        if not active or not active.issubset(supported):
+            raise ValueError("invalid retrieval lanes")
+        if len(query) > 4096:
+            raise ValueError("query exceeds fusion budget")
+        tokens = set(query_support_tokens(query))
+        if not tokens:
+            return []
+        store = self._store
+        deadline = monotonic() + HOOK_DEADLINE_MS / 1000
+
+        def check_time():
+            if monotonic() >= deadline:
+                raise TimeoutError
+
+        dense_encoder = None
+        dense_unavailable = False
+
+        def collect():
+            nonlocal dense_encoder, dense_unavailable
+            with store.read_session(), store.read_connection() as db:
+                credentials = CredentialRegistry(store)
+                actor = credentials.authenticate(self._token, store.workspace)
+                credentials.authorize(actor, "read", store.workspace)
+                db.set_progress_handler(lambda: int(monotonic() >= deadline), 1000)
+                try:
+                    visibility, params = store._candidate_scope_sql(actor)
+                    stages = store._candidate_policy_stages(
+                        "m.status='active'", store._temporal_eligibility_sql()
+                    )
+                    policy = " AND ".join(expr for _, expr in stages)
+                    now = store.clock(db)
+                    cursor = db.execute(
+                        f"SELECT m.id FROM memories m WHERE m.workspace=? AND {visibility} "
+                        f"AND {policy} AND m.stale_status IN ('current','revalidated') "
+                        "AND (m.conflict_status IS NULL OR m.conflict_status='resolved_winner') "
+                        "ORDER BY m.id",
+                        (store.workspace, *params, now, now, now, 1),
+                    )
+                    eligible, eligible_times, scope = [], {}, None
+                    for (ident,) in cursor:
+                        check_time()
+                        row_times = {}
+                        scope, rows = self._snapshot_rows(
+                            db, store, actor, [ident], partial=True, times=row_times
+                        )
+                        if rows:
+                            eligible.extend(rows)
+                            eligible_times.update(row_times)
+                            if len(eligible) > 128:
+                                return scope, None
+                    from .domains.bsc.native_hms import score_candidates
+                    bsc_rows = score_candidates(
+                        query,
+                        [{"id": row["id"], "content": row["content"]} for row in eligible],
+                        store=store,
+                    ) if "bsc" in active else []
+                    check_time()
+                    entity_names = {}
+                    if eligible and "entity" in active:
+                        marks = ",".join("?" for _ in eligible)
+                        for entity_row in db.execute(
+                            f"SELECT memory_id,entity_name FROM memory_entities "
+                            f"WHERE memory_id IN ({marks}) ORDER BY memory_id,entity_name",
+                            tuple(row["id"] for row in eligible),
+                        ):
+                            entity_names.setdefault(entity_row["memory_id"], []).append(
+                                entity_row["entity_name"]
+                            )
+                    check_time()
+                    dense_scores = {}
+                    if not dense_unavailable and "dense" in active:
+                        try:
+                            if dense_encoder is None:
+                                from .domains.cognition.cog_token import (
+                                    OnnxMiniLMEncoder,
+                                    default_model_dir,
+                                )
+                                dense_encoder = OnnxMiniLMEncoder(default_model_dir())
+                            encoded = dense_encoder.encode(
+                                [query, *(row["content"] for row in eligible)]
+                            )
+                            pooled = []
+                            for token_encoding in encoded:
+                                valid = [
+                                    index for index, (attended, special) in enumerate(
+                                        zip(token_encoding.attention,
+                                            token_encoding.special, strict=True)
+                                    ) if attended and not special
+                                ]
+                                if not valid:
+                                    pooled.append(None)
+                                    continue
+                                vector = token_encoding.vectors[valid].mean(axis=0)
+                                norm = float((vector @ vector) ** 0.5)
+                                pooled.append(vector / norm if norm else None)
+                            query_vector = pooled[0]
+                            if query_vector is not None:
+                                for row, vector in zip(eligible, pooled[1:], strict=True):
+                                    if vector is not None:
+                                        dense_scores[row["id"]] = float(query_vector @ vector)
+                        except Exception:
+                            dense_unavailable = True
+                            dense_encoder = None
+                    check_time()
+                    import re
+                    requested_dates = set(
+                        re.findall(r"\b\d{4}-\d{2}-\d{2}\b", query)
+                    )
+                    temporal_ranked = []
+                    if requested_dates and "temporal" in active:
+                        for row in eligible:
+                            occurred_at = eligible_times.get(row["id"], {}).get(
+                                "occurred_at", ""
+                            )
+                            matched = next(
+                                (date for date in sorted(requested_dates)
+                                 if isinstance(occurred_at, str)
+                                 and occurred_at.startswith(date)),
+                                None,
+                            )
+                            if matched is not None:
+                                temporal_ranked.append((row["id"], matched))
+                    temporal_ranked = temporal_ranked[:64]
+                    temporal_ranks = {
+                        ident: rank for rank, (ident, _) in enumerate(temporal_ranked, 1)
+                    }
+                    dense_ranked = sorted(
+                        dense_scores.items(), key=lambda item: (-item[1], item[0])
+                    )[:64]
+                    dense_ranks = {
+                        ident: rank for rank, (ident, _) in enumerate(dense_ranked, 1)
+                    }
+                    from .retrieval import entity_match
+                    entity_ranked = [
+                        (row["id"], 1.0) for row in eligible
+                        if entity_match(query, entity_names.get(row["id"], []))
+                    ][:64]
+                    entity_ranks = {
+                        ident: rank for rank, (ident, _) in enumerate(entity_ranked, 1)
+                    }
+                    entity_scores = dict(entity_ranked)
+                    lexical_ranked = []
+                    for row in eligible:
+                        check_time()
+                        overlap = tokens & set(query_support_tokens(row["content"]))
+                        if overlap and "lexical" in active:
+                            lexical_ranked.append((row["id"], len(overlap) / len(tokens)))
+                    lexical_ranked.sort(key=lambda item: (-item[1], item[0]))
+                    lexical_ranked = lexical_ranked[:64]
+                    bsc_ranked = []
+                    if bsc_rows and bsc_rows[0].get("native_hms_status") == "scored":
+                        bsc_ranked = sorted(
+                            ((row["id"], row["bsc_similarity"]) for row in bsc_rows),
+                            key=lambda item: (-item[1], item[0]),
+                        )[:64]
+                    lane_sequences = [
+                        [ident for ident, _ in lexical_ranked],
+                        [ident for ident, _ in bsc_ranked],
+                        [ident for ident, _ in entity_ranked],
+                        [ident for ident, _ in dense_ranked],
+                        [ident for ident, _ in temporal_ranked],
+                    ]
+                    union_ids, seen_ids = [], set()
+                    for rank in range(64):
+                        for lane in lane_sequences:
+                            if rank < len(lane) and lane[rank] not in seen_ids:
+                                union_ids.append(lane[rank])
+                                seen_ids.add(lane[rank])
+                                if len(union_ids) == 128:
+                                    break
+                        if len(union_ids) == 128:
+                            break
+                    lexical_scores = dict(lexical_ranked)
+                    bsc_scores = dict(bsc_ranked)
+                    dense_scores = dict(dense_ranked)
+                    temporal_scores = dict(temporal_ranked)
+                    lexical_ranks = {ident: rank for rank, (ident, _) in enumerate(lexical_ranked, 1)}
+                    bsc_ranks = {ident: rank for rank, (ident, _) in enumerate(bsc_ranked, 1)}
+                    by_id = {row["id"]: row for row in eligible}
+                    fused = []
+                    for ident in union_ids:
+                        row = by_id[ident]
+                        sources = []
+                        if ident in lexical_ranks:
+                            sources.append("lexical")
+                        if ident in bsc_ranks:
+                            sources.append("bsc")
+                        if ident in entity_ranks:
+                            sources.append("entity")
+                        if ident in dense_ranks:
+                            sources.append("dense")
+                        if ident in temporal_ranks:
+                            sources.append("temporal")
+                        candidate = {
+                            "id": ident,
+                            "revision": row["revision"],
+                            "content": row["content"],
+                            "candidate_sources": sources,
+                            "lane_status": {
+                                lane: ("disabled" if lane not in active else
+                                       "unavailable" if (lane == "dense" and dense_unavailable)
+                                       or (lane == "bsc" and not bsc_ranked) else "available")
+                                for lane in supported
+                            },
+                        }
+                        if ident in lexical_scores:
+                            candidate["lexical_match_score"] = lexical_scores[ident]
+                        if ident in entity_scores:
+                            candidate["entity_match_score"] = entity_scores[ident]
+                        if ident in bsc_scores:
+                            candidate["bsc_similarity"] = bsc_scores[ident]
+                            candidate["bsc_dimensions"] = 8192
+                            candidate["native_hms_status"] = "scored"
+                        if ident in dense_scores:
+                            candidate["dense_similarity"] = dense_scores[ident]
+                        if ident in temporal_scores:
+                            candidate["temporal_evidence"] = temporal_scores[ident]
+                        fused.append(candidate)
+                    return scope, fused[:limit]
+                finally:
+                    db.set_progress_handler(None, 0)
+
+        try:
+            for attempt in range(2):
+                scope, selected = collect()
+                if selected is None:
+                    return {"status": "unavailable"}
+                if not selected:
+                    return []
+                check_time()
+                fresh_scope, fresh, _ = self.snapshot_times(
+                    [row["id"] for row in selected], partial=True
+                )
+                check_time()
+                fresh_by_id = {row["id"]: row for row in fresh}
+                if (fresh_scope == scope and len(fresh_by_id) == len(selected)
+                        and all(fresh_by_id[r["id"]]["revision"] == r["revision"] for r in selected)):
+                    return selected
+                if attempt:
+                    return {"status": "unavailable"}
+        except (AuthenticationError, PermissionError, AuthorityClientError, _Unavailable,
+                TimeoutError, sqlite3.Error):
+            return {"status": "unavailable"}
+        return {"status": "unavailable"}
 
 class ExactMetadataUnavailable(AuthorityClientError):
     """Bridge capability or concrete authority identity could not be established."""
