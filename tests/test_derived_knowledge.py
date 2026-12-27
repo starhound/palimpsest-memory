@@ -79,15 +79,45 @@ class DerivedKnowledgeTests(unittest.TestCase):
         self.auth._write(self.source["id"], row, doc)
         self.assertIsNone(self.ledger.read(summary["resource_id"]))
 
-    def test_reviewed_fact_is_separate_and_forget_receipt_does_not_claim_backup_erasure(self):
+    def test_reviewed_fact_requires_configured_verifier_and_exact_evidence(self):
+        with self.assertRaises(PermissionError):
+            self.ledger.synthesize("reviewed", [(self.source["id"], 1)], "Green.", reviewed=True)
+
+        checked = []
+        allow = [True]
+        def verify(evidence, dependencies):
+            checked.append((evidence, dependencies))
+            return allow[0] and evidence == {"id": "review-1", "revision": 7}
+
+        reviewed = DerivedKnowledge(self.auth, self.repo, review_verifier=verify)
+        fact = reviewed.synthesize("reviewed", [(self.source["id"], 1)], "Green.",
+                                   reviewed=True, review_evidence={"id": "review-1", "revision": 7})
+        self.assertEqual(fact["payload"]["kind"], "reviewed_fact")
+        self.assertEqual(fact["payload"]["review_evidence"], {"id": "review-1", "revision": 7})
+        self.assertIsNotNone(reviewed.read(fact["resource_id"]))
+        self.assertEqual(len(checked), 2)
+        self.assertEqual(checked[0][1][0]["id"], self.source["id"])
+        allow[0] = False
+        self.assertIsNone(reviewed.read(fact["resource_id"]))
+        unverified = DerivedKnowledge(self.auth, self.repo)
+        self.assertIsNone(unverified.read(fact["resource_id"]))
+        receipt = unverified.reconcile([fact["resource_id"]])
+        self.assertEqual(receipt["invalidated"], 0)
+        self.assertNotIn("withheld", self.repo.get(fact["resource_id"])["payload"])
+
+    def test_forget_receipt_does_not_claim_backup_erasure(self):
         summary = self.ledger.synthesize("summary", [(self.source["id"], 1)], "Green.")
-        fact = self.ledger.synthesize("reviewed", [(self.source["id"], 1)], "Green.", reviewed=True)
-        self.assertEqual((summary["payload"]["kind"], fact["payload"]["kind"]), ("summary", "reviewed_fact"))
         receipt = self.ledger.forget(summary["resource_id"])
         self.assertEqual(receipt["status"], "withheld_from_ledger")
         self.assertFalse(receipt["backup_erasure_claimed"])
         self.assertIsNone(self.ledger.read(summary["resource_id"]))
-        self.assertIsNotNone(self.ledger.read(fact["resource_id"]))
+
+    def test_reviewed_fact_rejects_unrecognized_evidence(self):
+        reviewed = DerivedKnowledge(self.auth, self.repo,
+            review_verifier=lambda evidence, dependencies: evidence.get("id") == "approved-review")
+        with self.assertRaises(PermissionError):
+            reviewed.synthesize("reviewed", [(self.source["id"], 1)], "Green.",
+                                reviewed=True, review_evidence={"id": "untrusted", "revision": 7})
 
     def test_read_rejects_empty_dependencies_and_changed_derived_text(self):
         empty = self.ledger.synthesize("summary", [(self.source["id"], 1)], "Green.")

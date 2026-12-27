@@ -19,12 +19,15 @@ def _digest(value):
 class DerivedKnowledge:
     """Persist summaries with exact source selectors and bounded reconciliation."""
 
-    def __init__(self, authority, ledger, *, max_scan=100):
+    def __init__(self, authority, ledger, *, max_scan=100, review_verifier=None):
         if (authority.namespace, authority.workspace) != (ledger.namespace, ledger.workspace):
             raise ValueError("derived knowledge scopes must match")
         if type(max_scan) is not int or not 1 <= max_scan <= 1000:
             raise ValueError("max_scan must be 1 through 1000")
+        if review_verifier is not None and not callable(review_verifier):
+            raise TypeError("review_verifier must be callable")
         self.authority, self.ledger, self.max_scan = authority, ledger, max_scan
+        self.review_verifier = review_verifier
 
     def _source(self, ident, revision):
         if type(revision) is not int or revision < 1:
@@ -41,7 +44,7 @@ class DerivedKnowledge:
                 "content_sha256": hashlib.sha256(row["content"].encode()).hexdigest(),
                 "valid_from": row.get("valid_from"), "valid_to": row.get("valid_to")}
 
-    def synthesize(self, title, sources, text, *, reviewed=False):
+    def synthesize(self, title, sources, text, *, reviewed=False, review_evidence=None):
         if not isinstance(title, str) or not title.strip() or not isinstance(text, str) or not text.strip():
             raise ValueError("title and summary text are required")
         if type(reviewed) is not bool or not isinstance(sources, (list, tuple)) or not sources:
@@ -49,9 +52,20 @@ class DerivedKnowledge:
         dependencies = [self._source(ident, revision) for ident, revision in sources]
         if len({(x["id"], x["revision"]) for x in dependencies}) != len(dependencies):
             raise ValueError("duplicate source revision")
+        if reviewed:
+            if (self.review_verifier is None or not isinstance(review_evidence, dict)
+                    or set(review_evidence) != {"id", "revision"}
+                    or not isinstance(review_evidence["id"], str) or not review_evidence["id"]
+                    or type(review_evidence["revision"]) is not int or review_evidence["revision"] < 1
+                    or self.review_verifier(dict(review_evidence), dependencies) is not True):
+                raise PermissionError("trusted review evidence is required")
+        elif review_evidence is not None:
+            raise ValueError("review evidence is only valid for a reviewed fact")
         ident = "derived-" + uuid.uuid4().hex
         payload = {"kind": "reviewed_fact" if reviewed else "summary", "title": title,
                    "text": text, "dependencies": dependencies, "content_sha256": _digest(text)}
+        if reviewed:
+            payload["review_evidence"] = dict(review_evidence)
         return self.ledger.create(ident, payload, request_id="derive-" + uuid.uuid4().hex)
 
     def read(self, ident):
@@ -88,6 +102,16 @@ class DerivedKnowledge:
                     return None
         except (KeyError, TypeError, ValueError):
             return None
+        if payload.get("kind") == "reviewed_fact":
+            evidence = payload.get("review_evidence")
+            if (self.review_verifier is None or not isinstance(evidence, dict)
+                    or set(evidence) != {"id", "revision"}
+                    or not isinstance(evidence["id"], str) or not evidence["id"]
+                    or type(evidence["revision"]) is not int or evidence["revision"] < 1
+                    or self.review_verifier(dict(evidence), dependencies) is not True):
+                return None
+        elif "review_evidence" in payload:
+            return None
         return record
 
     def reconcile(self, resource_ids, *, after=None):
@@ -105,7 +129,10 @@ class DerivedKnowledge:
             except AggregateNotFound:
                 continue
             if (row["payload"].get("kind") in {"summary", "reviewed_fact"}
-                    and not row["payload"].get("withheld") and self.read(ident) is None):
+                    and not row["payload"].get("withheld")
+                    and not (row["payload"].get("kind") == "reviewed_fact"
+                             and self.review_verifier is None)
+                    and self.read(ident) is None):
                 self.ledger.update(ident, expected_revision=row["revision"],
                                    changes={"withheld": True}, request_id="invalidate-" + uuid.uuid4().hex)
                 invalidated += 1

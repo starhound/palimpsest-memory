@@ -7,7 +7,10 @@ revisions, content digests, and validity bounds. `read()` rechecks authoritative
 current revision/state before returning text; source correction, supersession,
 expiry, deletion, or forgetting therefore withholds the derived output even if
 an invalidation event was missed. A derived summary is not a reviewed fact;
-only an explicit `reviewed=True` labels the latter.
+`reviewed=True` is accepted only when a configured trusted `review_verifier`
+affirmatively validates a revision-bound review evidence selector. The exact
+selector is persisted and checked again before a reviewed fact is returned.
+Without a verifier, reviewed-fact synthesis and reads fail closed.
 
 `reconcile(resource_ids, after=...)` is a bounded repair pass (`max_scan` per
 call) and returns a continuation cursor and an invalidation count. The caller
