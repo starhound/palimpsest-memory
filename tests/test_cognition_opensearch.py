@@ -138,6 +138,11 @@ class LiveOpenSearchCognitionTests(unittest.TestCase):
         identity = self.backend._request('GET', '/', root=True)
         self.assertEqual(identity['cluster_name'], 'palimpsest-authority-contract-test')
         self.assertEqual(identity['version']['distribution'], 'opensearch')
+        template = '/_index_template/' + self.index
+        self.addCleanup(self.backend._request, 'DELETE', template, root=True, allow_not_found=True)
+        self.assertIs(self.backend._request('PUT', template, {
+            'index_patterns': [self.index], 'template': {'settings': {'number_of_replicas': 0}},
+        }, root=True).get('acknowledged'), True)
         self.addCleanup(self.backend._request, 'DELETE', '', allow_not_found=True)
         self.store = OpenSearchAuthority(self.backend, Embeddings(), 'cognition-test', 'synthetic')
         self.store.initialize()
@@ -184,3 +189,86 @@ class LiveOpenSearchCognitionTests(unittest.TestCase):
                 refreshed = source.select('deployment corrected', {'max_ids': 4, 'max_bytes': 4096})
                 self.assertEqual([item['id'] for item in refreshed['refs']], [row['id']])
                 self.assertEqual(revalidate_selection(source, refreshed)['status'], 'ok')
+                from concurrent.futures import ThreadPoolExecutor
+
+                with ThreadPoolExecutor(max_workers=4) as workers:
+                    concurrent = list(workers.map(
+                        lambda number: self.store.remember(
+                            f'Synthetic concurrent cognition write {number}.', 'fixture',
+                            request_id=f'cognition-live-concurrent-{number}'), range(4)))
+                self.assertEqual(len({item['id'] for item in concurrent}), 4)
+                self.store.set_retention(row['id'], '2000-01-01T00:00:00Z', expected_revision=2)
+                self.assertEqual(revalidate_selection(source, refreshed)['status'], 'selection_unavailable')
+
+
+@unittest.skipUnless(_PORT, 'requires an explicit disposable loopback OpenSearch port')
+class LiveCognitionNodeRestartTests(unittest.TestCase):
+    """Three-phase exact-citation drill against the workflow-owned node."""
+
+    def test_same_scoped_citation_is_unavailable_during_node_outage_and_recovers(self):
+        phase = os.environ.get('PALIMPSEST_COGNITION_NODE_PHASE')
+        state_path = os.environ.get('PALIMPSEST_COGNITION_NODE_STATE')
+        index = os.environ.get('PALIMPSEST_COGNITION_NODE_INDEX')
+        if phase not in {'seed', 'outage', 'recovery'} or not state_path or not index:
+            self.fail('node restart drill requires its explicit disposable workflow contract')
+
+        from starlette.testclient import TestClient
+
+        from adapters.opensearch_authority_mcp import AuthorityCredentials, create_authority_app
+        from palimpsest.cognition import Authority, revalidate_selection
+        from palimpsest.native_search_backends import NativeOpenSearchVectorStore
+        from palimpsest.opensearch_authority import OpenSearchAuthority
+        from tests.test_opensearch_authority import Embeddings
+
+        backend = NativeOpenSearchVectorStore(f'http://127.0.0.1:{int(_PORT)}', index, 2)
+        if phase != 'outage':
+            root = backend._request('GET', '/', root=True)
+            self.assertEqual(root['cluster_name'], 'palimpsest-authority-contract-test')
+            self.assertEqual(root['name'], 'disposable-contract-node')
+            self.assertEqual(root['version']['number'], '3.9.0')
+        store = OpenSearchAuthority(backend, Embeddings(), 'cognition-node-restart', 'synthetic')
+        if phase != 'outage':
+            template = '/_index_template/' + index
+            self.assertIs(backend._request('PUT', template, {
+                'index_patterns': [index], 'template': {'settings': {'number_of_replicas': 0}},
+            }, root=True).get('acknowledged'), True)
+            store.initialize()
+        state_file = Path(state_path)
+        if phase == 'seed':
+            row = store.remember('Synthetic deployment failed during node recovery drill.', 'fixture')
+            selected_id = row['id']
+        else:
+            saved = json.loads(state_file.read_text(encoding='utf-8'))
+            selected_id = saved['id']
+        read = 'read-' + uuid.uuid4().hex
+        app = create_authority_app(store, AuthorityCredentials(read, 'write-' + uuid.uuid4().hex,
+                                                               store.workspace),
+                                   enable_exact_revision_metadata=True)
+        endpoint = f'http://127.0.0.1:{int(_PORT)}/mcp'
+        source = Authority(endpoint, store.namespace, store.workspace, read, exact_bridge=True)
+
+        def local(request, *, timeout):
+            response = client.post(request.full_url, headers=dict(request.header_items()), content=request.data)
+            headers = Message()
+            headers['Content-Type'] = response.headers['content-type']
+            return addinfourl(BytesIO(response.content), headers, endpoint, response.status_code)
+
+        with TestClient(app, base_url=endpoint, client=('127.0.0.1', 12347)) as client:
+            with patch.object(source._client._opener, 'open', side_effect=local):
+                if phase == 'seed':
+                    selection = source.select('deployment failed node recovery',
+                                              {'max_ids': 4, 'max_bytes': 4096})
+                    self.assertEqual([item['id'] for item in selection['refs']], [selected_id])
+                    self.assertEqual(revalidate_selection(source, selection)['status'], 'ok')
+                    state_file.write_text(json.dumps({'id': selected_id, 'selection': selection}),
+                                          encoding='utf-8')
+                else:
+                    selection = saved['selection']
+                    result = revalidate_selection(source, selection)
+                    if phase == 'outage':
+                        self.assertEqual(result['status'], 'selection_unavailable')
+                    else:
+                        self.assertEqual(result['status'], 'ok')
+                        self.assertEqual([item['id'] for item in selection['refs']], [selected_id])
+                        backend._request('DELETE', '', allow_not_found=True)
+                        backend._request('DELETE', template, root=True, allow_not_found=True)
