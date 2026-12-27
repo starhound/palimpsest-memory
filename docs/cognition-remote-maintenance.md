@@ -134,13 +134,13 @@ forget and bind again after a rotation.
 name, candidate or memory id, or content. Failures print a fixed message; paths and inputs are not
 echoed.
 
-## Deployment steps (nine profiles)
+## Deployment steps (one or more profiles)
 
-1. On the authority host, nothing changes except that `candidate_inspect` and `candidate_approve`
-   now return the extra fields above. Restart the authority service from this build.
+1. Verify that each authority supports the `candidate_inspect` and `candidate_approve` fields above.
+   For the optional [maintenance operator](cognition-maintenance-operator.md), use its separate scope map.
 2. Per profile, provision a dedicated read credential and a dedicated **write** credential for the
    maintenance process (not the profile's capture credential, never a reviewer capability).
-3. Export the eighteen values in the maintenance service's environment under distinct names.
+3. Export the dedicated credential values in the maintenance service's environment under distinct names.
    Do not place them in the deployment file, a unit file's world-readable section or any model
    configuration.
 4. Write the deployment file (`chmod 600`) with one scope per profile. Start with policies that set

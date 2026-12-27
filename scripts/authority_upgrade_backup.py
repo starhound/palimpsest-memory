@@ -1,20 +1,31 @@
 #!/usr/bin/env python3
-"""Backup-first checklist for an authority engine cutover (read-only against the cluster and host).
+"""Create a private, backup-first snapshot for an authority engine cutover.
 
-Run this BEFORE any cutover step. It only reads: OpenSearch documents, mapping,
-settings and counts for every authority and candidate index named by the
-service files, plus unit files, drop-ins, environment files and Hermes profile
-bindings. It writes a new owner-private directory (0700, files 0600) and
-refuses to reuse one. The directory contains credentials copied from the
-environment files: keep it private and never attach it to a ticket.
+Run only after reviewing the script's discovery rules and confirming that its
+inputs describe the intended host and authorities. It reads OpenSearch index
+mappings, settings, counts and documents, plus selected user-unit files,
+environment files and Hermes profile bindings. It may contact every endpoint
+named by the discovered service configuration; this is not a dry-run or a
+portable inventory of arbitrary deployments. Do not use it against live
+systems unless the operator has authorized the read and has established the
+required writer fence for a final recovery snapshot.
 
-  python3 -I -B scripts/authority_upgrade_backup.py --out-root ~/palimpsest-nine/backups
+The script creates a new owner-private output directory (0700, files 0600),
+refuses to reuse one, and copies credential-bearing configuration into it.
+Protect the entire output as secret material; never attach it to a ticket or
+share it as ordinary diagnostics. Verify the resulting manifest and checklist
+before relying on the backup. A successful export does not itself establish a
+consistent snapshot unless writers were fenced.
 
-Exit status 0 only when every check below passed; the directory then holds
-MANIFEST.json (sha256 of every file) and CHECKLIST.json (one entry per check).
+  python3 -I -B scripts/authority_upgrade_backup.py --out-root PATH
+
+Exit status 0 means all implemented checks passed; the directory then includes
+MANIFEST.json (sha256 of files) and CHECKLIST.json. It is not a migration,
+restore, compatibility, or cutover authorization.
 
 Testing without live data: ``--home`` points at a synthetic home directory and
-``--skip-systemctl`` skips the (read-only) ``systemctl --user show`` calls.
+``--skip-systemctl`` skips the read-only ``systemctl --user show`` calls. Use
+only synthetic service configuration and disposable endpoints in tests.
 """
 
 from __future__ import annotations

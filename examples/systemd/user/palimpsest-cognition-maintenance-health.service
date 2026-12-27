@@ -9,5 +9,5 @@ NoNewPrivileges=true
 TimeoutStartSec=60
 PrivateTmp=true
 ProtectSystem=strict
-ReadOnlyPaths=%h/palimpsest-nine/cognition-maintenance
-ExecStart=%h/palimpsest-nine/cognition-live/venv/bin/python -I -m palimpsest.domains.cognition.maintenance_operator health --root %h/palimpsest-nine/cognition-maintenance
+ReadOnlyPaths=%h/.local/state/palimpsest/maintenance
+ExecStart=%h/.local/share/palimpsest/venv/bin/python -I -m palimpsest.domains.cognition.maintenance_operator health --root %h/.local/state/palimpsest/maintenance
