@@ -40,6 +40,17 @@ class EvidenceHierarchyTests(unittest.TestCase):
         self.assertEqual(result["candidates"], 3)
         self.assertFalse(result["partial"])
 
+    def test_multiple_selected_roots_do_not_turn_revisited_children_into_partial(self):
+        graph = {
+            "a": {"id": "a", "scope": "p", "revision": "ra", "citation": "a", "children": ["b"]},
+            "b": {"id": "b", "scope": "p", "revision": "rb", "citation": "b", "children": ["c"]},
+            "c": {"id": "c", "scope": "p", "revision": "rc", "citation": "c", "children": []},
+        }
+        result = traverse(graph, ["a", "b", "c"], scope="p", limits=Limits(candidates=3),
+                          revisions={"a": "ra", "b": "rb", "c": "rc"})
+        self.assertEqual([item["id"] for item in result["evidence"]], ["a", "b", "c"])
+        self.assertFalse(result["partial"])
+
     def test_assembly_requires_affirmative_source_recheck(self):
         item = {"id": "one", "scope": "p", "revision": "r1", "citation": "c1"}
         with self.assertRaises((ValueError, TypeError)):

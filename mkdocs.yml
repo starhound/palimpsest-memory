@@ -136,6 +136,7 @@ nav:
       - Evaluation and operator checks: cognition-operations.md
       - Scale and limits: cognition-scale.md
       - Orchestration contracts: cognition-orchestration-contract.md
+      - Derived knowledge ledger: derived-knowledge-ledger.md
   - Operations:
       - operations.md
       - Memory health:
