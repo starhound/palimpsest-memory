@@ -99,6 +99,29 @@ class DerivedKnowledgeTests(unittest.TestCase):
         self.auth._write(self.source["id"], row, doc)
         self.assertIsNone(self.ledger.read(summary["resource_id"]))
 
+    def test_restart_reconciliation_withholds_expired_and_forgotten_source_caches(self):
+        expiring = self.auth.remember("Orchid lamp is amber.", "fixture", t_valid="2026-01-01T00:00:00Z")
+        forgotten = self.auth.remember("Orchid bowl is white.", "fixture", t_valid="2026-01-01T00:00:00Z")
+        expired_summary = self.ledger.synthesize(
+            "expired source cache", [(expiring["id"], 1)], "Amber.")
+        forgotten_summary = self.ledger.synthesize(
+            "forgotten source cache", [(forgotten["id"], 1)], "White.")
+        row = self.auth._read(expiring["id"])
+        expired = dict(row["_source"], expires_at="2020-01-01T00:00:00Z")
+        self.auth._write(expiring["id"], expired, row)
+        self.auth.forget(forgotten["id"], expected_revision=1,
+                         request_id="restart-forget-source", actor="synthetic")
+
+        restarted = DerivedKnowledge(self.auth, self.repo, max_scan=2)
+        receipt = restarted.reconcile_pending()
+
+        self.assertEqual(receipt["invalidated"], 2)
+        self.assertIsNone(restarted.read(expired_summary["resource_id"]))
+        self.assertIsNone(restarted.read(forgotten_summary["resource_id"]))
+        self.assertFalse(receipt["backup_erasure_claimed"])
+        self.assertEqual(restarted.forget(forgotten_summary["resource_id"]), {
+            "status": "withheld_from_ledger", "backup_erasure_claimed": False})
+
     def test_reviewed_fact_requires_configured_verifier_and_exact_evidence(self):
         with self.assertRaises(PermissionError):
             self.ledger.synthesize("reviewed", [(self.source["id"], 1)], "Green.", reviewed=True)
