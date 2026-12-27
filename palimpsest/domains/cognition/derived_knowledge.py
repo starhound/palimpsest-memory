@@ -9,6 +9,7 @@ import hashlib
 import json
 import uuid
 from collections import OrderedDict
+from copy import deepcopy
 
 from palimpsest.opensearch_aggregate import AggregateNotFound
 
@@ -197,26 +198,23 @@ class DerivedKnowledgeConsumer:
         if cached is not None:
             self._cache.move_to_end(key)
             self.cache_hits += 1
-            return dict(cached)
+            return deepcopy(cached)
         projection = {"id": ident, "revision": record["revision"], "kind": payload["kind"],
                       "title": payload["title"], "text": payload["text"],
                       "dependencies": [dict(item) for item in payload["dependencies"]]}
         self._cache[key] = projection
         while len(self._cache) > self.max_entries:
             self._cache.popitem(last=False)
-        return dict(projection)
+        return deepcopy(projection)
 
-    def reconcile(self, resource_ids):
-        result = self.knowledge.reconcile(resource_ids)
-        for ident in resource_ids:
-            self.read(ident)
-        return result
+    def reconcile(self, resource_ids, *, after=None):
+        # Drop disposable projections instead of spending a second read budget.
+        self._cache.clear()
+        return self.knowledge.reconcile(resource_ids, after=after)
 
     def reconcile_pending(self, *, after=None):
-        result = self.knowledge.reconcile_pending(after=after)
-        for ident in {key[2] for key in tuple(self._cache)}:
-            self.read(ident)
-        return result
+        self._cache.clear()
+        return self.knowledge.reconcile_pending(after=after)
 
     def forget(self, ident):
         result = self.knowledge.forget(ident)
