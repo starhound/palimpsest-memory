@@ -680,6 +680,11 @@ class Engine:
                 return {"status": "unavailable"}
             if _digest(scope) != record["owner"] or [_ref(row) for row in rows] != record["refs"]:
                 return {"status": "unavailable"}
+            latest = self.store.get(set_id)
+            if latest is None or latest["revision"] != record["revision"]:
+                raise WorkingSetConflict("working-set changed during refresh replay; inspect before retrying")
+            if self._expire_context(set_id, latest):
+                return {"status": "expired"}
             self._purge(set_id)
             self.state.register(set_id, owner, [ref["id"] for ref in record["refs"]],
                                 self.clock() + self.interval)
@@ -695,6 +700,13 @@ class Engine:
         owner, refs = _digest(scope), [_ref(row) for row in rows]
         if owner != record["owner"]:
             raise PermissionError("different working-set owner")
+        # Selection may take long enough for the caller's task context to expire.
+        # Re-check against the original expiry; a refresh must not renew stale context.
+        latest = self.store.get(set_id)
+        if latest is None or latest["revision"] != record["revision"]:
+            raise WorkingSetConflict("working-set changed during refresh; inspect before retrying")
+        if self._expire_context(set_id, latest):
+            return {"status": "expired"}
         generation = expected_generation + 1
         context_expires_at = (self.clock() + self.context_ttl_s
                              if self.context_ttl_s is not None
