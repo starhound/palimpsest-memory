@@ -115,7 +115,8 @@ class ReleaseArtifactWorkflowTests(unittest.TestCase):
                       "integrations/opencode/config.py", "integrations/opencode/README.md",
                       "integrations/opencode/plugin/index.js", "integrations/opencode/plugin/package.json",
                       "integrations/opencode/native_plugin.py",
-                      "integrations/codex/__init__.py", "integrations/openclaw/__init__.py", "integrations/openclaw/setup.py",
+                      "integrations/codex/__init__.py", "integrations/codex/config.py", "integrations/codex/README.md",
+                      "integrations/codex/plugin/.codex-plugin/plugin.json", "integrations/openclaw/__init__.py", "integrations/openclaw/setup.py",
                       "integrations/openclaw/README.md", "integrations/openclaw/index.js",
                       "integrations/openclaw/lib/plugin.js", "integrations/openclaw/openclaw.plugin.json",
                       "integrations/openclaw/package.json", "integrations/openclaw/tests/plugin.test.js",
@@ -146,6 +147,8 @@ class ReleaseArtifactWorkflowTests(unittest.TestCase):
                       [[ "$(<README.md)" == committed && -f Dockerfile && -f compose.yaml ]] || return 9
                       [[ -f integrations/openclaw/lib/plugin.js && -f integrations/openclaw/openclaw.plugin.json && ! -e integrations/openclaw/tests ]] || return 9
                       [[ -f integrations/opencode/__init__.py && -f integrations/opencode/config.py && -f integrations/opencode/README.md ]] || return 9
+                      [[ -f integrations/codex/__init__.py && -f integrations/codex/config.py && -f integrations/codex/README.md ]] || return 9
+                      [[ ! -e integrations/codex/plugin ]] || return 9
                       [[ ! -e integrations/opencode/plugin && ! -e integrations/opencode/native_plugin.py ]] || return 9
                       [[ "$DOCKER_DEFAULT_PLATFORM" == linux/amd64 && "$PALIMPSEST_PACKAGE_VERSION" == 0.14.8 ]];;
                     'compose config --images') echo palimpsest-memory:fixture;;
