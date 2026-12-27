@@ -89,6 +89,28 @@ class DerivedKnowledgeTests(unittest.TestCase):
         self.assertIsNone(self.ledger.read(summary["resource_id"]))
         self.assertIsNotNone(self.ledger.read(fact["resource_id"]))
 
+    def test_read_rejects_empty_dependencies_and_changed_derived_text(self):
+        empty = self.ledger.synthesize("summary", [(self.source["id"], 1)], "Green.")
+        changed = self.ledger.synthesize("summary", [(self.source["id"], 1)], "Green.")
+        self.repo.update(empty["resource_id"], expected_revision=1,
+                         changes={"dependencies": []}, request_id="empty-dependencies")
+        self.repo.update(changed["resource_id"], expected_revision=1,
+                         changes={"text": "Unsupported text."}, request_id="changed-derived-text")
+        self.assertIsNone(self.ledger.read(empty["resource_id"]))
+        self.assertIsNone(self.ledger.read(changed["resource_id"]))
+
+    def test_reconcile_is_idempotent_after_invalidation(self):
+        summary = self.ledger.synthesize("summary", [(self.source["id"], 1)], "Green.")
+        self.auth.correct(self.source["id"], "Orchid shelf is blue.", "fixture", 1,
+                          t_valid="2026-02-01T00:00:00Z", actor="synthetic", request_id="idempotent-source")
+        first = self.ledger.reconcile([summary["resource_id"]])
+        state = self.repo.get(summary["resource_id"])
+        second = self.ledger.reconcile([summary["resource_id"]])
+        current = self.repo.get(summary["resource_id"])
+        self.assertEqual(first["invalidated"], 1)
+        self.assertEqual(second["invalidated"], 0)
+        self.assertEqual(current["revision"], state["revision"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -59,12 +59,31 @@ class DerivedKnowledge:
             record = self.ledger.get(ident)
         except AggregateNotFound:
             return None
-        payload = record["payload"]
-        if payload.get("withheld") or payload.get("kind") not in {"summary", "reviewed_fact"}:
+        payload = record.get("payload")
+        if not isinstance(payload, dict):
             return None
+        dependencies = payload.get("dependencies")
+        text = payload.get("text")
+        digest = payload.get("content_sha256")
+        if (payload.get("withheld") or payload.get("kind") not in {"summary", "reviewed_fact"}
+                or not isinstance(text, str) or not text
+                or not isinstance(digest, str) or _digest(text) != digest
+                or not isinstance(dependencies, list) or not dependencies):
+            return None
+        seen = set()
         try:
-            for dependency in payload.get("dependencies", []):
-                current = self._source(dependency["id"], dependency["revision"])
+            for dependency in dependencies:
+                if (not isinstance(dependency, dict)
+                        or set(dependency) != {"id", "revision", "content_sha256", "valid_from", "valid_to"}
+                        or not isinstance(dependency["id"], str) or not dependency["id"]
+                        or type(dependency["revision"]) is not int or dependency["revision"] < 1
+                        or not isinstance(dependency["content_sha256"], str)):
+                    return None
+                exact = (dependency["id"], dependency["revision"])
+                if exact in seen:
+                    return None
+                seen.add(exact)
+                current = self._source(*exact)
                 if current != dependency:
                     return None
         except (KeyError, TypeError, ValueError):
@@ -85,7 +104,8 @@ class DerivedKnowledge:
                 row = self.ledger.get(ident)
             except AggregateNotFound:
                 continue
-            if row["payload"].get("kind") in {"summary", "reviewed_fact"} and self.read(ident) is None:
+            if (row["payload"].get("kind") in {"summary", "reviewed_fact"}
+                    and not row["payload"].get("withheld") and self.read(ident) is None):
                 self.ledger.update(ident, expected_revision=row["revision"],
                                    changes={"withheld": True}, request_id="invalidate-" + uuid.uuid4().hex)
                 invalidated += 1
