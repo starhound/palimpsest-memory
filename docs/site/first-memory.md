@@ -1,10 +1,10 @@
 # Your first memory
 
-Try this after the [Bash installation](setup-cli.md). You’ll save a proposed step in a disposable SQLite database, check that it **cannot** be recalled yet, then approve it and read it from a fresh process. No agent account or external service is needed.
+This walkthrough uses a disposable SQLite database. You’ll capture a proposed step, verify it is not recallable while pending, approve it, then check recall from fresh CLI processes. It does not change agent configuration or require an external service.
 
-Use one Bash terminal throughout. This example does not change your agent configuration. If you installed elsewhere, set `bin` to that environment’s `bin` directory.
+Use one Bash terminal. After the [Bash installation](setup-cli.md), set the CLI path below; if you installed elsewhere, adjust `bin`. Keep this sandbox separate from real workspace data.
 
-## 1. Create a sandbox
+## 1. Create and check a sandbox { #1-create-a-sandbox }
 
 ```bash
 bin="$HOME/.local/share/palimpsest/cli/bin"
@@ -13,9 +13,9 @@ db="$demo/trial.sqlite3"
 "$bin/palimpsest-cli" --db "$db" health
 ```
 
-Look for `status: ok`, `integrity_check: ok`, and `active_facts: 0`. Stop if there are existing facts. Keep this database separate from your actual workspace.
+**Check:** expect `status: ok`, `integrity_check: ok`, and `active_facts: 0`. Stop if health is not okay or facts already exist. The database stays in the temporary directory printed by `echo "$demo"`.
 
-## 2. Propose a step
+## 2. Capture a proposal and check pending recall { #2-propose-a-step }
 
 ```bash
 "$bin/palimpsest-cli" --db "$db" ingest-turn onboarding session-1 turn-1 \
@@ -25,11 +25,11 @@ id=$("$bin/python" -c 'import json,sys; print(json.load(sys.stdin)["candidate_id
 "$bin/palimpsest-cli" --db "$db" bsc-sequence-recall Cedar
 ```
 
-The proposal should be `pending`. The search should report `insufficient_evidence`. This is the expected result: capturing a message does not approve the claim. `step:0` explicitly marks the first position; this query does not infer event order from timestamps.
+**Check:** the candidate is `pending` and recall reports `insufficient_evidence`. That is expected: captured text is not approved memory. `step:0` explicitly marks the first position; this query does not infer order from timestamps.
 
-## 3. Review, approve and check a different question
+## 3. Review and approve only the exact proposal { #3-review-approve-and-check-a-different-question }
 
-Only proceed if the candidate says `Cedar | step:0 | Verify backup` and the scope is the sandbox you just created.
+Inspect the candidate and proceed only if its content is exactly `Cedar | step:0 | Verify backup` and its scope is the sandbox you just created.
 
 ```bash
 "$bin/palimpsest-cli" --db "$db" candidate-approve "$id" --request-id approval-1
@@ -37,11 +37,13 @@ Only proceed if the candidate says `Cedar | step:0 | Verify backup` and the scop
 "$bin/palimpsest-cli" --db "$db" bsc-sequence-recall Unknown
 ```
 
-| Query | Expected result | What to inspect |
-| --- | --- | --- |
-| `Cedar` | `supported`, one result | `value` is `Verify backup`; `citation.fact_id` matches the approved `memory_id`. |
-| `Unknown` | `insufficient_evidence`, zero results | There is no eligible sequence for this name. |
+**Check:**
 
-Each command starts a separate process. A successful result proves the local record persisted, not that a particular agent is connected. Remove only the temporary directory printed by `echo "$demo"` when you’re finished.
+| Query | Expected result |
+| --- | --- |
+| `Cedar` | `supported`, one result; `value` is `Verify backup`, and `citation.fact_id` matches the approved `memory_id`. |
+| `Unknown` | `insufficient_evidence`, zero results. |
+
+Each command starts a fresh process. A successful read shows that the local record persisted; it does not prove an agent is connected. When finished, remove only this sandbox with `rm -rf -- "$demo"` after confirming `echo "$demo"` names the temporary directory you created.
 
 Next: [connect an agent](agents.md), [correct a fact](memory.md), or [investigate a different result](troubleshooting.md).

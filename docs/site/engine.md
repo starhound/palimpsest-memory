@@ -1,6 +1,8 @@
 # How the engine works
 
-Read these pages in order for the mental model. Start with the system boundary, then follow a read request, then examine the algorithms.
+<div class="pm-lead">Use this hub to answer three questions: where evidence is authoritative, how a request selects evidence, and what a score does—and does not—mean.</div>
+
+If you are choosing a deployment, start with [Architecture](architecture.md) and [Backends](backends.md). If you are debugging an empty answer, go to [Retrieval](retrieval.md) first; use [Techniques](engine-techniques.md) when you need the algorithm details.
 
 <div class="grid cards" markdown>
 
@@ -66,4 +68,4 @@ The [memory lifecycle guide](memory.md) explains the write/review transitions. T
 
 **Ordinary public hybrid recall and direct Store hybrid recall share the native BSC scorer by default.** Plain lexical operations and explicit policy/interval routes remain separate. The routing diagram and executable verification on the next page show the distinction; per-result metadata records whether scoring ran.
 
-**Next: [Architecture →](architecture.md)**
+<div class="pm-next">Next: [Architecture](architecture.md) for the system boundary, or [Retrieval](retrieval.md) to trace a query.</div>

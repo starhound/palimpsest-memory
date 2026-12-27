@@ -26,6 +26,20 @@ Read the individual checks. `missing` for a client you never configured does not
 3. For an existing OpenSearch authority, verify the exact endpoint, namespace, workspace and credential role with [connect](setup-cli.md). A sign-in page is not an authenticated data read. Don’t substitute a write token for a read token.
 4. If a fresh CLI works but an agent still cannot recall, confirm which profile and provider the running process loaded. See [Hermes credentials](hermes-credentials.md) and [upgrade checks](memory-quality.md).
 
+## Hermes says “Preview unavailable”
+
+A working chat does not grant access to the preview panel. Sign in again on the trusted, single-owner dashboard, confirm the selected profile, and retry. The panel deliberately gives the same message for an expired session, missing permission or mismatched workspace.
+
+1. **Check the connection.** The host needs a session provider that can verify the login, the engine in its Python environment, and a scoped read credential. Check [Hermes setup](hermes-credentials.md) and confirm the authority exposes exact revision metadata. Do not add a write token.
+2. **Check permission.** If you need a new grant, obtain the verified `provider`, `user_id` and `org_id` strings from the authenticated provider or administrator. Use an empty string for an absent organization. Put only those three fields in a private JSON file. Never guess them or paste credentials into chat.
+3. **Grant preview in the intended profile.** This command refuses to replace an existing grant:
+
+    ```sh
+    hermes palimpsest cognition grant-preview --confirm < owner-identity.json
+    ```
+
+Retry a known query. The panel should show at most eight IDs and revisions, not the memory text. To withdraw permission, run `hermes palimpsest cognition revoke-preview --confirm` and repeat the query. The panel should clear the references. This does not revoke or enable private chat. See [Cognition access](cognition.md#dashboard-and-hermes-access) for the difference between the two surfaces.
+
 ## A known memory is missing
 
 Check a record you are allowed to inspect. First compare scope, then approval status, validity dates, corrections and visibility. A pending proposal, expired record or older revision may be intentionally absent. If the active record is eligible, try its exact wording before a paraphrase. See [diagnosing missing recall](retrieval.md#diagnosing-missing-recall).

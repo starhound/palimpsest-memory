@@ -2,23 +2,26 @@ site_name: Palimpsest Memory
 site_url: https://starhound.github.io/palimpsest-memory/
 site_description: Learn, use and operate evidence-backed agent memory
 repo_url: https://github.com/starhound/palimpsest-memory
-repo_name: starhound/palimpsest-memory
+repo_name: GitHub
 edit_uri: edit/main/docs/site/
 docs_dir: docs/site
 site_dir: site
 strict: true
 theme:
   name: material
+  font: false
+  logo: assets/folio.svg
+  favicon: assets/folio.svg
   palette:
     - scheme: default
-      primary: indigo
-      accent: teal
+      primary: custom
+      accent: custom
       toggle:
         icon: material/brightness-4
         name: Switch to dark mode
     - scheme: slate
-      primary: indigo
-      accent: teal
+      primary: custom
+      accent: custom
       toggle:
         icon: material/brightness-7
         name: Switch to light mode
@@ -28,6 +31,7 @@ theme:
     - navigation.indexes
     - navigation.sections
     - navigation.tracking
+    - navigation.path
     - navigation.top
     - navigation.footer
     - toc.follow
@@ -53,7 +57,7 @@ markdown_extensions:
           class: mermaid
           format: !!python/name:pymdownx.superfences.fence_code_format
 nav:
-  - Start:
+  - Get started:
       - index.md
       - Guided installation: setup-cli.md
       - Your first memory: first-memory.md
@@ -62,48 +66,56 @@ nav:
       - Product tour: product-tour.md
   - Guides:
       - guides.md
-      - Search in the local UI: local-ui.md
-      - Workspace workflows: workspace-workflows.md
-      - Capture and review: memory.md
-      - Connected sources and RAG: sources.md
-      - Provider setup: source-connections.md
-
-      - Connect an agent: agents.md
-      - Hermes credentials: hermes-credentials.md
-      - Memory graph preview: brain-map.md
-      - Graph activity receipts: graph-activity.md
-      - Sessions and handoffs: sessions.md
-      - Code intelligence: coding.md
-      - Autonomous-loop receipts: autonomous-loop.md
+      - Using memory:
+          - Search in the local UI: local-ui.md
+          - Workspace workflows: workspace-workflows.md
+          - Capture and review: memory.md
+      - Connections:
+          - Connected sources and RAG: sources.md
+          - Provider setup: source-connections.md
+          - Connect an agent: agents.md
+          - Hermes credentials: hermes-credentials.md
+      - Explore and investigate:
+          - Memory graph preview: brain-map.md
+          - Graph activity receipts: graph-activity.md
+          - Sessions and handoffs: sessions.md
+          - Code intelligence: coding.md
+          - Autonomous-loop receipts: autonomous-loop.md
   - Engine:
       - engine.md
-      - Architecture: architecture.md
-      - Retrieval flow: retrieval.md
-      - Opt-in cognition: cognition.md
-      - Cognition operator checks: cognition-operations.md
-      - Holographic memory and Binary Spatter Codes: holographic-memory.md
-      - Reviewed lexical aliases: lexical-alias-packs.md
-      - Retrieval policy rollback: retrieval-policy-rollback.md
-      - Techniques and algorithms: engine-techniques.md
-  - Operate:
+      - How memory works:
+          - Architecture: architecture.md
+          - Retrieval flow: retrieval.md
+          - Opt-in cognition: cognition.md
+          - Cognition operator checks: cognition-operations.md
+          - Holographic memory and Binary Spatter Codes: holographic-memory.md
+      - Ranking and policy:
+          - Reviewed lexical aliases: lexical-alias-packs.md
+          - Retrieval policy rollback: retrieval-policy-rollback.md
+          - Techniques and algorithms: engine-techniques.md
+  - Operations:
       - operations.md
-      - Review duplicates and conflicts: maintenance.md
-      - Share memory by permission: layers.md
-      - Measure recall and recovery: memory-quality.md
-      - Global HTTP shutdown: global-http-shutdown.md
-      - MCP HTTP shutdown: mcp-http-shutdown.md
-      - Deploy a service: deployment.md
-      - Update an installation: updating.md
-      - Degraded read-only mode: degraded-read-only-mode.md
-      - Read overload handling: read-overload.md
-      - Security and privacy: security.md
-      - Admin settings authorization: admin-settings-authorization.md
-      - Backup and recovery: recovery.md
-      - Snapshot verification: snapshot-verification.md
-      - CI runner scale probe: ci-runner-scale-zero.md
-      - CI browser runtime: ci-browser-runtime.md
-      - Browser artifact trust and keys: ci-browser-runtime-trust.md
-      - CI dependency caches: ci-dependency-caches.md
+      - Memory health:
+          - Review duplicates and conflicts: maintenance.md
+          - Share memory by permission: layers.md
+          - Measure recall and recovery: memory-quality.md
+      - Services:
+          - Global HTTP shutdown: global-http-shutdown.md
+          - MCP HTTP shutdown: mcp-http-shutdown.md
+          - Deploy a service: deployment.md
+          - Update an installation: updating.md
+          - Degraded read-only mode: degraded-read-only-mode.md
+          - Read overload handling: read-overload.md
+      - Access and recovery:
+          - Security and privacy: security.md
+          - Admin settings authorization: admin-settings-authorization.md
+          - Backup and recovery: recovery.md
+          - Snapshot verification: snapshot-verification.md
+      - Build infrastructure:
+          - CI runner scale probe: ci-runner-scale-zero.md
+          - CI browser runtime: ci-browser-runtime.md
+          - Browser artifact trust and keys: ci-browser-runtime-trust.md
+          - CI dependency caches: ci-dependency-caches.md
   - Reference:
       - reference/index.md
       - HTTP and Python API: api.md

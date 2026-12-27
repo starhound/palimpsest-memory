@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 540 368">
+<title>Trace a citation to its source</title><desc>Three aligned map sheets represent a source, the reviewed claim and a citation. The same point is marked on each.</desc>
+<defs>
+ <pattern id="dots" width="14" height="14" patternUnits="userSpaceOnUse"><circle cx="7" cy="7" r="1" fill="#65968a" opacity=".38"/></pattern>
+ <clipPath id="cut"><path d="M0 0H242V186H0Z"/></clipPath>
+</defs>
+<rect width="540" height="368" fill="url(#dots)"/>
+<g transform="matrix(.91 .407 -1 .51 202 139)" stroke="#155952" stroke-width="1.6"><rect y="6" width="242" height="186" rx="6" fill="#85c8b8"/><rect width="242" height="186" rx="6" fill="#164e49"/><g clip-path="url(#cut)" stroke="#85c8b8" stroke-width="1.1" fill="none">
+<path opacity=".75" d="M16 18h198"/><path opacity=".75" d="M16 32h155"/><path opacity=".75" d="M16 46h184"/><path opacity=".75" d="M16 60h115"/><path opacity=".75" d="M16 74h198"/><path opacity=".75" d="M16 88h155"/><path opacity=".75" d="M16 102h184"/><path opacity=".75" d="M16 116h115"/><path opacity=".75" d="M16 130h198"/><path opacity=".75" d="M16 144h155"/><path opacity=".75" d="M16 158h184"/><path opacity=".75" d="M16 172h115"/></g><circle cx="133" cy="84" r="16" fill="#ffae59" stroke-width="2"/><circle cx="133" cy="84" r="5" fill="#164e49"/></g>
+<path d="M372 264l35 16h15" stroke="#689b91" fill="none"/><text x="426" y="285" font-family="monospace" font-size="19" fill="#448477">SOURCE</text>
+<g transform="matrix(.91 .407 -1 .51 202 82)" stroke="#155952" stroke-width="1.6"><rect y="6" width="242" height="186" rx="6" fill="#155952"/><rect width="242" height="186" rx="6" fill="#83c8b5"/><g clip-path="url(#cut)" stroke="#155952" stroke-width="1.1" fill="none">
+<path opacity=".75" d="M16 18h198"/><path opacity=".75" d="M16 32h155"/><path opacity=".75" d="M16 46h184"/><path opacity=".75" d="M16 60h115"/><path opacity=".75" d="M16 74h198"/><path opacity=".75" d="M16 88h155"/><path opacity=".75" d="M16 102h184"/><path opacity=".75" d="M16 116h115"/><path opacity=".75" d="M16 130h198"/><path opacity=".75" d="M16 144h155"/><path opacity=".75" d="M16 158h184"/><path opacity=".75" d="M16 172h115"/></g><circle cx="133" cy="84" r="16" fill="#ffae59" stroke-width="2"/><circle cx="133" cy="84" r="5" fill="#164e49"/></g>
+<path d="M372 207l35 16h15" stroke="#689b91" fill="none"/><text x="426" y="228" font-family="monospace" font-size="19" fill="#448477">REVIEW</text>
+<g transform="matrix(.91 .407 -1 .51 202 25)" stroke="#155952" stroke-width="1.6"><rect y="6" width="242" height="186" rx="6" fill="#24786d"/><rect width="242" height="186" rx="6" fill="#fff8e4"/><g clip-path="url(#cut)" stroke="#24786d" stroke-width="1.1" fill="none">
+<path transform="translate(133 84) scale(0.13)" vector-effect="non-scaling-stroke" stroke-width="1" d="M-21 -60C23 -96 47 -51 81 -44S124 -2 81 24S55 111 7 85S-38 46 -75 50S-119 4 -77 -11S-50 -42 -21 -60Z"/>
+<path transform="translate(133 84) scale(0.207)" vector-effect="non-scaling-stroke" stroke-width="0.5" d="M-21 -60C23 -96 47 -51 81 -44S124 -2 81 24S55 111 7 85S-38 46 -75 50S-119 4 -77 -11S-50 -42 -21 -60Z"/>
+<path transform="translate(133 84) scale(0.284)" vector-effect="non-scaling-stroke" stroke-width="0.5" d="M-21 -60C23 -96 47 -51 81 -44S124 -2 81 24S55 111 7 85S-38 46 -75 50S-119 4 -77 -11S-50 -42 -21 -60Z"/>
+<path transform="translate(133 84) scale(0.361)" vector-effect="non-scaling-stroke" stroke-width="0.5" d="M-21 -60C23 -96 47 -51 81 -44S124 -2 81 24S55 111 7 85S-38 46 -75 50S-119 4 -77 -11S-50 -42 -21 -60Z"/>
+<path transform="translate(133 84) scale(0.438)" vector-effect="non-scaling-stroke" stroke-width="1" d="M-21 -60C23 -96 47 -51 81 -44S124 -2 81 24S55 111 7 85S-38 46 -75 50S-119 4 -77 -11S-50 -42 -21 -60Z"/>
+<path transform="translate(133 84) scale(0.515)" vector-effect="non-scaling-stroke" stroke-width="0.5" d="M-21 -60C23 -96 47 -51 81 -44S124 -2 81 24S55 111 7 85S-38 46 -75 50S-119 4 -77 -11S-50 -42 -21 -60Z"/>
+<path transform="translate(133 84) scale(0.592)" vector-effect="non-scaling-stroke" stroke-width="0.5" d="M-21 -60C23 -96 47 -51 81 -44S124 -2 81 24S55 111 7 85S-38 46 -75 50S-119 4 -77 -11S-50 -42 -21 -60Z"/>
+<path transform="translate(133 84) scale(0.669)" vector-effect="non-scaling-stroke" stroke-width="0.5" d="M-21 -60C23 -96 47 -51 81 -44S124 -2 81 24S55 111 7 85S-38 46 -75 50S-119 4 -77 -11S-50 -42 -21 -60Z"/>
+<path transform="translate(133 84) scale(0.746)" vector-effect="non-scaling-stroke" stroke-width="1" d="M-21 -60C23 -96 47 -51 81 -44S124 -2 81 24S55 111 7 85S-38 46 -75 50S-119 4 -77 -11S-50 -42 -21 -60Z"/>
+<path transform="translate(133 84) scale(0.823)" vector-effect="non-scaling-stroke" stroke-width="0.5" d="M-21 -60C23 -96 47 -51 81 -44S124 -2 81 24S55 111 7 85S-38 46 -75 50S-119 4 -77 -11S-50 -42 -21 -60Z"/>
+<path transform="translate(133 84) scale(0.9)" vector-effect="non-scaling-stroke" stroke-width="0.5" d="M-21 -60C23 -96 47 -51 81 -44S124 -2 81 24S55 111 7 85S-38 46 -75 50S-119 4 -77 -11S-50 -42 -21 -60Z"/>
+<path transform="translate(133 84) scale(0.977)" vector-effect="non-scaling-stroke" stroke-width="0.5" d="M-21 -60C23 -96 47 -51 81 -44S124 -2 81 24S55 111 7 85S-38 46 -75 50S-119 4 -77 -11S-50 -42 -21 -60Z"/>
+<path transform="translate(133 84) scale(1.054)" vector-effect="non-scaling-stroke" stroke-width="1" d="M-21 -60C23 -96 47 -51 81 -44S124 -2 81 24S55 111 7 85S-38 46 -75 50S-119 4 -77 -11S-50 -42 -21 -60Z"/>
+<path transform="translate(133 84) scale(1.131)" vector-effect="non-scaling-stroke" stroke-width="0.5" d="M-21 -60C23 -96 47 -51 81 -44S124 -2 81 24S55 111 7 85S-38 46 -75 50S-119 4 -77 -11S-50 -42 -21 -60Z"/>
+<path transform="translate(133 84) scale(1.208)" vector-effect="non-scaling-stroke" stroke-width="0.5" d="M-21 -60C23 -96 47 -51 81 -44S124 -2 81 24S55 111 7 85S-38 46 -75 50S-119 4 -77 -11S-50 -42 -21 -60Z"/>
+<path transform="translate(133 84) scale(1.285)" vector-effect="non-scaling-stroke" stroke-width="0.5" d="M-21 -60C23 -96 47 -51 81 -44S124 -2 81 24S55 111 7 85S-38 46 -75 50S-119 4 -77 -11S-50 -42 -21 -60Z"/>
+<path transform="translate(133 84) scale(1.362)" vector-effect="non-scaling-stroke" stroke-width="1" d="M-21 -60C23 -96 47 -51 81 -44S124 -2 81 24S55 111 7 85S-38 46 -75 50S-119 4 -77 -11S-50 -42 -21 -60Z"/>
+<path transform="translate(133 84) scale(1.439)" vector-effect="non-scaling-stroke" stroke-width="0.5" d="M-21 -60C23 -96 47 -51 81 -44S124 -2 81 24S55 111 7 85S-38 46 -75 50S-119 4 -77 -11S-50 -42 -21 -60Z"/>
+<path transform="translate(133 84) scale(1.516)" vector-effect="non-scaling-stroke" stroke-width="0.5" d="M-21 -60C23 -96 47 -51 81 -44S124 -2 81 24S55 111 7 85S-38 46 -75 50S-119 4 -77 -11S-50 -42 -21 -60Z"/>
+<path transform="translate(133 84) scale(1.593)" vector-effect="non-scaling-stroke" stroke-width="0.5" d="M-21 -60C23 -96 47 -51 81 -44S124 -2 81 24S55 111 7 85S-38 46 -75 50S-119 4 -77 -11S-50 -42 -21 -60Z"/>
+<path transform="translate(133 84) scale(1.67)" vector-effect="non-scaling-stroke" stroke-width="1" d="M-21 -60C23 -96 47 -51 81 -44S124 -2 81 24S55 111 7 85S-38 46 -75 50S-119 4 -77 -11S-50 -42 -21 -60Z"/>
+<path transform="translate(133 84) scale(1.747)" vector-effect="non-scaling-stroke" stroke-width="0.5" d="M-21 -60C23 -96 47 -51 81 -44S124 -2 81 24S55 111 7 85S-38 46 -75 50S-119 4 -77 -11S-50 -42 -21 -60Z"/>
+<path stroke-width="3" d="M-4 170L65 120 97 120 133 84 161 55 177 52 213 -4" stroke-dasharray="7 5"/></g><circle cx="133" cy="84" r="16" fill="#ffae59" stroke-width="2"/><circle cx="133" cy="84" r="5" fill="#164e49"/></g>
+<path d="M372 150l35 16h15" stroke="#689b91" fill="none"/><text x="426" y="171" font-family="monospace" font-size="19" fill="#448477">CITATION</text>
+<path d="M239 122V63" stroke="#164e49" stroke-width="3"/><circle cx="239" cy="58" r="10" fill="#ffae59" stroke="#164e49" stroke-width="3"/></svg>
