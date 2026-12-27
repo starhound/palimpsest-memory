@@ -44,11 +44,12 @@ def _ref(row):
     return {"id": row["id"], "revision": row["revision"]}
 
 
-_SELECTION_VERSION = "cognition-selection-v1"
+_SELECTION_VERSION = "cognition-selection-v2"
+_LEGACY_SELECTION_VERSION = "cognition-selection-v1"
 SELECTION_MAX_IDS = 32
 HOOK_DEADLINE_MS = 500
 HOOK_ENVELOPE_BYTES = 2048
-_SELECTION_KEYS = frozenset(("version", "query", "budget", "scope", "filters", "refs", "digest"))
+_SELECTION_KEYS = frozenset(("version", "query", "budget", "scope", "filters", "refs", "truncation", "digest"))
 _SELECTION_FILTER_STAGES = ("state", "temporal", "category", "preference", "source", "prefetch")
 
 
@@ -150,10 +151,11 @@ def _authority_filters():
 
 
 def _selection_core(result):
-    return {key: result[key] for key in ("version", "query", "budget", "scope", "filters", "refs")}
+    return {key: result[key] for key in ("version", "query", "budget", "scope", "filters", "refs", "truncation")}
 
 
-def _select_candidates(query, budget, scope_info, filters, candidates, *, hook=False):
+def _select_candidates(query, budget, scope_info, filters, candidates, *, hook=False,
+                       candidate_saturated=False):
     max_ids, max_bytes, max_chars, normalized = _validate_budget(budget, hook=hook)
     # Rank only on visible candidate fields plus the stable id tie-break; raw
     # FTS/BM25 statistics include rows outside the caller's scope.
@@ -194,6 +196,7 @@ def _select_candidates(query, budget, scope_info, filters, candidates, *, hook=F
         )
         used_bytes += content_bytes
         used_chars += content_chars
+    omitted_by_budget = len(refs) < len(ordered)
     result = {
         "version": _SELECTION_VERSION,
         "query": query,
@@ -201,6 +204,7 @@ def _select_candidates(query, budget, scope_info, filters, candidates, *, hook=F
         "scope": scope_info,
         "filters": filters,
         "refs": refs,
+        "truncation": "confirmed" if omitted_by_budget else "unknown" if candidate_saturated else "none",
     }
     result["digest"] = _digest(_selection_core(result))
     if hook:
@@ -213,6 +217,7 @@ def _select_candidates(query, budget, scope_info, filters, candidates, *, hook=F
             if not result["refs"]:
                 return {"status": "unavailable"}
             result["refs"] = result["refs"][:-1]
+            result["truncation"] = "confirmed"
             result["digest"] = _digest(_selection_core(result))
     return result
 
@@ -229,6 +234,8 @@ def _validate_bind_ids(ids):
 
 
 def _verify_selection(selection, source, scope, records, ids):
+    if isinstance(selection, dict) and selection.get("version") == _LEGACY_SELECTION_VERSION:
+        raise ValueError("selection v1 is no longer accepted; explicitly reselect")
     if not isinstance(selection, dict) or set(selection) != _SELECTION_KEYS:
         raise ValueError("invalid selection")
     if (
@@ -239,6 +246,7 @@ def _verify_selection(selection, source, scope, records, ids):
         or not isinstance(selection["scope"], dict)
         or not isinstance(selection["refs"], list)
         or not isinstance(selection["digest"], str)
+        or selection["truncation"] not in {"none", "confirmed", "unknown"}
         or len(selection["refs"]) > SELECTION_MAX_IDS
     ):
         raise ValueError("invalid selection")
@@ -507,6 +515,7 @@ class Native:
                             _native_filters(store, consent_present),
                             candidates,
                             hook=hook,
+                            candidate_saturated=len(candidates) >= candidate_limit,
                         )
                     finally:
                         if deadline is not None:
@@ -709,6 +718,7 @@ class Authority:
                 _authority_filters(),
                 candidates,
                 hook=hook,
+                candidate_saturated=len(candidates) >= 20,
             )
         except Exception:
             if hook:
