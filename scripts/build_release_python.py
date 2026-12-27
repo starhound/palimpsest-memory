@@ -57,7 +57,7 @@ ROOT_MODULES = frozenset(
 )
 DOMAIN_PACKAGES = {
     "bsc": "atlas_representations bsc_association bsc_association_projection bsc_binding_inspection bsc_binding_reconciliation bsc_projection bsc_role_binding_fixture bsc_sequence bsc_sequence_projection bsc_source_binding holographic native_hms".split(),
-    "cognition": "brain_map brain_overview cog_episodes cog_practice cog_router cog_timeline cog_token cognition_bridge cognition_output engine_lifecycle evidence_hierarchy derived_knowledge graph_activity materialization remote_maintenance maintenance_operator".split(),
+    "cognition": "brain_map brain_overview cog_episodes cog_practice cog_router cog_timeline cog_token cognition_bridge cognition_output engine_lifecycle evidence_hierarchy derived_knowledge orchestration graph_activity materialization remote_maintenance maintenance_operator".split(),
     "evaluation": "coding_evaluation contract_benchmark embedding_experiment evaluation repository_evaluation seere_eval_v2 usefulness_evaluation value_benchmark".split(),
     "knowledge": "collection_stream document_entries google_source_oauth handoff_signatures improvements ingestion knowledge_accounts knowledge_connectors knowledge_git knowledge_service knowledge_sources microsoft_source_oauth research session_export_selection session_handoff source_policy source_refresh source_turns".split(),
     "lifecycle": "correction_diff explicit_corrections lifecycle_activity recovery recovery_current_state recovery_migration retention retired revision_retention_migration".split(),
