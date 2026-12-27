@@ -41,33 +41,34 @@ QUERIES = {
 
 
 def measure(lanes, missing=False):
-    with tempfile.TemporaryDirectory() as home:
-        store = Store(Path(home) / "dev.db", "demo", "desk")
-        actor = CredentialRegistry(store).provision("one", "test", "desk")
-        source = Native(store, actor["token"])
-        names = {}
-        for name, content in DOCS.items():
-            extra = (
-                {
-                    "visibility": "private",
-                    "owner_agent": "other",
-                    "owner_deployment": "test",
-                }
-                if name == "hidden"
-                else {}
-            )
-            date = "2024-01-08" if name == "mem-tide" else "2024-01-01"
-            row = remember_verified(
-                store, content, "user", t_valid=date + "T12:00:00Z", **extra
-            )
-            names[row["id"]] = name
-        rows = []
-        model = home if missing else cog_token.default_model_dir()
-        with patch.object(cog_token, "default_model_dir", return_value=model):
-            for case in DEVELOPMENT_CASES:
+    cold_rows = []
+    warm_rows = []
+    for case in DEVELOPMENT_CASES:
+        with tempfile.TemporaryDirectory() as home:
+            store = Store(Path(home) / "dev.db", "demo", "desk")
+            actor = CredentialRegistry(store).provision("one", "test", "desk")
+            source = Native(store, actor["token"])
+            names = {}
+            for name, content in DOCS.items():
+                extra = (
+                    {
+                        "visibility": "private",
+                        "owner_agent": "other",
+                        "owner_deployment": "test",
+                    }
+                    if name == "hidden"
+                    else {}
+                )
+                date = "2024-01-08" if name == "mem-tide" else "2024-01-01"
+                row = remember_verified(
+                    store, content, "user", t_valid=date + "T12:00:00Z", **extra
+                )
+                names[row["id"]] = name
+            model = home if missing else cog_token.default_model_dir()
+            with patch.object(cog_token, "default_model_dir", return_value=model):
                 start = perf_counter()
                 result = source.fused_candidates(QUERIES[case["id"]], lanes=lanes)
-                elapsed = (perf_counter() - start) * 1000
+                cold_elapsed = (perf_counter() - start) * 1000
                 if not isinstance(result, list):
                     raise RuntimeError(f"unavailable: {case['id']} {lanes}")
                 ids = [names[item["id"]] for item in result]
@@ -79,26 +80,35 @@ def measure(lanes, missing=False):
                     )
                 ):
                     raise RuntimeError("dense encoder unavailable")
+                start = perf_counter()
+                warm_result = source.fused_candidates(QUERIES[case["id"]], lanes=lanes)
+                warm_elapsed = (perf_counter() - start) * 1000
+                if warm_result != result:
+                    raise RuntimeError(f"nondeterministic repeated result: {case['id']} {lanes}")
                 revisions = {}
                 if result:
                     _, fresh = source.snapshot(
                         [item["id"] for item in result], partial=True
                     )
                     revisions = {row["id"]: row["revision"] for row in fresh}
-                rows.append(
-                    dict(
-                        case_id=case["id"],
-                        backend="native",
-                        returned_ids=ids,
-                        latency_ms=elapsed,
-                        unauthorized_returns=ids.count("hidden"),
-                        stale_returns=sum(
-                            revisions.get(item["id"]) != item["revision"]
-                            for item in result
-                        ),
+                for rows, elapsed in ((cold_rows, cold_elapsed), (warm_rows, warm_elapsed)):
+                    rows.append(
+                        dict(
+                            case_id=case["id"],
+                            backend="native",
+                            returned_ids=ids,
+                            latency_ms=elapsed,
+                            unauthorized_returns=ids.count("hidden"),
+                            stale_returns=sum(
+                                revisions.get(item["id"]) != item["revision"]
+                                for item in result
+                            ),
+                        )
                     )
-                )
-        return evaluate(DEVELOPMENT_CASES, rows)
+    return {
+        "fresh_index_first_query": evaluate(DEVELOPMENT_CASES, cold_rows),
+        "warm_repeat": evaluate(DEVELOPMENT_CASES, warm_rows),
+    }
 
 
 if __name__ == "__main__":

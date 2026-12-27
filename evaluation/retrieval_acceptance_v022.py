@@ -69,8 +69,14 @@ def _aggregate(cases: list[dict], rows: list[dict]) -> dict:
     )
     negatives = [case for case in cases if not case["answerable"]]
     false_returns = sum(bool(by_id[c["id"]]["returned_ids"]) for c in negatives)
+    top1_hits = sum(
+        bool(set(by_id[c["id"]]["returned_ids"][:1]) & set(c["expected_ids"]))
+        for c in answerable
+    )
+    abstentions = [c for c in cases if not by_id[c["id"]]["returned_ids"]]
+    correct_abstentions = sum(not c["answerable"] for c in abstentions)
     latencies = [float(row["latency_ms"]) for row in matching_rows]
-    return {"case_count": len(cases), "answerable_count": len(answerable), "recall_at_5": positives_hit / len(answerable) if answerable else None, "false_returns_on_negatives": false_returns, "p95_latency_ms": _p95(latencies), "stale_returns": sum(row["stale_returns"] for row in matching_rows), "unauthorized_returns": sum(row["unauthorized_returns"] for row in matching_rows)}
+    return {"case_count": len(cases), "answerable_count": len(answerable), "recall_at_5": positives_hit / len(answerable) if answerable else None, "top1_accuracy": top1_hits / len(answerable) if answerable else None, "false_returns_on_negatives": false_returns, "abstention_count": len(abstentions), "abstention_precision": correct_abstentions / len(abstentions) if abstentions else None, "p95_latency_ms": _p95(latencies), "stale_returns": sum(row["stale_returns"] for row in matching_rows), "unauthorized_returns": sum(row["unauthorized_returns"] for row in matching_rows)}
 
 
 def evaluate(cases, rows) -> dict:
