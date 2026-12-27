@@ -15,7 +15,7 @@ from mcp.server.fastmcp.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from palimpsest.cognition_lifecycle import Engine, WorkingSetConflict
 
-_TOOLS = ("lifecycle_bind", "lifecycle_status", "lifecycle_recheck", "lifecycle_output",
+_TOOLS = ("lifecycle_bind", "lifecycle_refresh", "lifecycle_status", "lifecycle_recheck", "lifecycle_output",
           "lifecycle_derived", "lifecycle_forget", "lifecycle_tick")
 
 
@@ -37,6 +37,13 @@ def register_lifecycle_tools(server: Any, engine: Engine | None) -> tuple[str, .
     async def lifecycle_bind(set_id: str, ids: list[str], request_id: str, confirm: bool = False) -> dict:
         """Pin exact source revisions as a working set. Needs confirm=true; never overwrites."""
         return guarded(engine.bind, set_id, ids, confirm=confirm, request_id=request_id)
+
+    @server.tool(annotations=ToolAnnotations(readOnlyHint=False, idempotentHint=True))
+    async def lifecycle_refresh(set_id: str, ids: list[str], expected_generation: int,
+                                request_id: str, confirm: bool = False) -> dict:
+        """Explicitly replace pins if the confirmed generation is still current."""
+        return guarded(engine.refresh, set_id, ids, expected_generation=expected_generation,
+                       request_id=request_id, confirm=confirm)
 
     @server.tool(annotations=ToolAnnotations(readOnlyHint=True))
     async def lifecycle_status(set_id: str) -> dict:

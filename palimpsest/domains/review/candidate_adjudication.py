@@ -300,6 +300,28 @@ class CandidateAdjudicator:
         except AggregateNotFound:
             return None
 
+    def _target_witness(self, kind: str, ident: str) -> dict[str, Any] | None:
+        """Resolve a duplicate target to a current exact revision and content digest."""
+        try:
+            if kind == "candidate":
+                row = self._row(ident)
+                payload = row["payload"]
+                if row["status"] == "rejected" or payload.get("decision") == "rejected":
+                    return None
+                return {"kind": kind, "id": ident, "revision": row["revision"],
+                        "content_sha256": payload["confirmation_sha256"]}
+            if kind == "memory":
+                doc = self.authority._read(ident)
+                payload = doc.get("_source") if doc else None
+                if (not isinstance(payload, dict) or payload.get("state") != "active"
+                        or not self.authority._not_expired(payload)):
+                    return None
+                return {"kind": kind, "id": ident, "revision": payload.get("revision"),
+                        "content_sha256": _sha(payload["content"])}
+        except (AggregateNotFound, KeyError, ValueError, TypeError):
+            return None
+        return None
+
     def adjudicate(self, candidate_id: str, policy: PersonalPolicy | None) -> dict[str, Any]:
         """Decide one candidate under ``policy``; replay-safe after any interruption."""
         if not isinstance(policy, PersonalPolicy):
@@ -315,10 +337,15 @@ class CandidateAdjudicator:
         if report["provenance"]["owner_actor"] != policy.personal_owner:
             return {**base, "reason": "owner_not_covered_by_policy"}
         if recommendation == "unique" and policy.approve_unique:
-            action, target = "approve", None
+            action, target, target_witness = "approve", None, None
         elif recommendation in ("duplicate_of_memory", "duplicate_of_candidate") \
                 and policy.consolidate_duplicates:
             action, target = "reject_duplicate", report["duplicate_of"]
+            target_kind = next(d["kind"] for d in report["duplicates"]
+                               if d["id"] == target and d["canonical"])
+            target_witness = self._target_witness(target_kind, target)
+            if target_witness is None:
+                return {**base, "status": "conflict", "reason": "duplicate_target_changed"}
         else:
             return {**base, "reason": "no_authorized_action"}
         try:
@@ -327,7 +354,8 @@ class CandidateAdjudicator:
             return {**base, "reason": str(exc)}
         intent = {"candidate_id": candidate_id, "candidate_revision": row["revision"],
                   "content_sha256": row["payload"]["confirmation_sha256"], "action": action,
-                  "duplicate_of": target, "policy_digest": policy.digest,
+                  "duplicate_of": target, "duplicate_target": target_witness,
+                  "policy_digest": policy.digest,
                   "authorized_by": policy.authorized_by, "policy_version": VERSION,
                   "provenance": report["provenance"], "outcome": None}
         try:
@@ -348,11 +376,47 @@ class CandidateAdjudicator:
                     "adjudication": record}
         if self._protected(candidate_id):
             return {"status": "held", "candidate_id": candidate_id, "reason": "protected_review"}
+        try:
+            current = self._row(candidate_id)
+        except (AggregateNotFound, KeyError, ValueError, TypeError):
+            return {"status": "conflict", "candidate_id": candidate_id,
+                    "reason": "candidate_changed_after_adjudication_review"}
+        current_payload = current["payload"]
+        if current_payload.get("confirmation_sha256") != intent["content_sha256"]:
+            return {"status": "conflict", "candidate_id": candidate_id,
+                    "reason": "candidate_changed_after_adjudication_review"}
+        if current["status"] == "pending" and current["revision"] != intent["candidate_revision"]:
+            exact_rejection_replay = (
+                intent.get("action") == "reject_duplicate"
+                and current_payload.get("decision") == "rejected"
+                and current_payload.get("rejection_actor") == policy.actor
+                and bool(current["audit"])
+                and current["audit"][-1].get("request_id") == f"adjudicate-reject:{candidate_id}"
+            )
+            if not exact_rejection_replay:
+                return {"status": "conflict", "candidate_id": candidate_id,
+                        "reason": "candidate_changed_after_adjudication_review"}
+        if current["status"] not in ("pending", "reviewed"):
+            return {"status": "conflict", "candidate_id": candidate_id,
+                    "reason": "candidate_changed_after_adjudication_review"}
         confirmation = intent["content_sha256"]
         if intent["action"] == "approve":
-            result = self.service.approve_authoritative(
-                candidate_id, confirmation, self.authority, actor=policy.actor,
-                request_id=f"adjudicate-approve:{candidate_id}")
+            if (current["status"] == "reviewed"
+                    and (current_payload.get("decision") != "approved"
+                         or current_payload.get("confirmed_sha256") != confirmation)):
+                return {"status": "conflict", "candidate_id": candidate_id,
+                        "reason": "candidate_changed_after_adjudication_review"}
+            try:
+                result = self.service.approve_authoritative(
+                    candidate_id, confirmation, self.authority, actor=policy.actor,
+                    request_id=f"adjudicate-approve:{candidate_id}",
+                    expected_revision=intent["candidate_revision"])
+            except AggregateConflict:
+                return {"status": "conflict", "candidate_id": candidate_id,
+                        "reason": "candidate_changed_after_adjudication_review"}
+            except PermissionError:
+                return {"status": "held", "candidate_id": candidate_id,
+                        "reason": "current_consent_or_review_policy_required"}
             expected_id = self.authority.request_ident(promotion_request_id(candidate_id))
             if result["authority_memory_id"] != expected_id:
                 raise RuntimeError("authority memory id does not match the promotion request")
@@ -360,8 +424,28 @@ class CandidateAdjudicator:
                        "authority_revision": result["authority_revision"],
                        "vector": self._vector_receipt(expected_id, result["content"])}
         else:
-            self.service.reject(candidate_id, actor=policy.actor,
-                                request_id=f"adjudicate-reject:{candidate_id}")
+            already_rejected = (
+                current_payload.get("decision") == "rejected"
+                and current_payload.get("rejection_actor") == policy.actor
+                and bool(current["audit"])
+                and current["audit"][-1].get("request_id") == f"adjudicate-reject:{candidate_id}"
+            )
+            witness = intent.get("duplicate_target")
+            if (not already_rejected and (not isinstance(witness, dict)
+                    or self._target_witness(witness.get("kind"), witness.get("id")) != witness)):
+                return {"status": "conflict", "candidate_id": candidate_id,
+                        "reason": "duplicate_target_changed_after_review"}
+            try:
+                self.service.reject(
+                    candidate_id, actor=policy.actor,
+                    request_id=f"adjudicate-reject:{candidate_id}",
+                    expected_revision=intent["candidate_revision"])
+            except AggregateConflict:
+                return {"status": "conflict", "candidate_id": candidate_id,
+                        "reason": "candidate_changed_after_adjudication_review"}
+            except PermissionError:
+                return {"status": "held", "candidate_id": candidate_id,
+                        "reason": "current_consent_or_review_policy_required"}
             outcome = {"decision": "rejected_duplicate", "duplicate_of": intent["duplicate_of"]}
         done = self.service.aggregates.update(
             record["resource_id"], expected_revision=record["revision"],

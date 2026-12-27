@@ -329,20 +329,25 @@ class OpenSearchCandidateService:
         repo.verify()
         return {"candidates": candidates, "next_after": cursor if checked < len(hits) else None}
 
-    def reject(self, candidate_id: str, *, actor: str, request_id: str) -> dict[str, Any]:
+    def reject(self, candidate_id: str, *, actor: str, request_id: str,
+               expected_revision: int | None = None) -> dict[str, Any]:
         row = self.aggregates.get(candidate_id)
+        self._require_review_allowed(row)
         if row["status"] == "reviewed" or row["payload"].get("decision") == "rejected":
             if (row["payload"].get("decision") == "rejected" and row["audit"]
                     and row["audit"][-1].get("request_id") == request_id
                     and row["payload"].get("rejection_actor") == actor):
                 return self._candidate(row)
             raise AggregateConflict("candidate is already decided")
+        if expected_revision is not None and row["revision"] != expected_revision:
+            raise AggregateConflict("candidate revision changed after review")
         if row["status"] != "pending":
             raise AggregateConflict("only pending candidates can be rejected")
         rejected = self.aggregates.update(candidate_id, expected_revision=row["revision"], changes={"rejection_actor": actor, "decision": "rejected"}, request_id=request_id)
         return self._candidate(rejected)
 
-    def approve(self, candidate_id: str, confirmed_content_sha256: str, *, actor: str, request_id: str) -> dict[str, Any]:
+    def approve(self, candidate_id: str, confirmed_content_sha256: str, *, actor: str, request_id: str,
+                expected_revision: int | None = None) -> dict[str, Any]:
         if not isinstance(confirmed_content_sha256, str) or len(confirmed_content_sha256) != 64 or any(c not in "0123456789abcdef" for c in confirmed_content_sha256):
             raise ValueError("confirmation must be lowercase SHA-256")
         row = self.aggregates.get(candidate_id)
@@ -357,6 +362,8 @@ class OpenSearchCandidateService:
                 raise AggregateConflict("candidate was reviewed with different confirmation")
             self._activate_memory(candidate_id)
             return self.inspect(candidate_id)
+        if expected_revision is not None and row["revision"] != expected_revision:
+            raise AggregateConflict("candidate revision changed after review")
         if row["status"] != "pending" or payload.get("decision") == "rejected":
             raise AggregateConflict("only pending candidates can be approved")
         memory_id = payload["memory_id"]
@@ -374,7 +381,8 @@ class OpenSearchCandidateService:
         return self._candidate(reviewed)
 
     def approve_authoritative(self, candidate_id: str, confirmed_content_sha256: str, authority: Any, *,
-                              actor: str, request_id: str) -> dict[str, Any]:
+                              actor: str, request_id: str,
+                              expected_revision: int | None = None) -> dict[str, Any]:
         """Review, then create/read back the ordinary authority record.
 
         Candidate review and authoritative memory are separate OpenSearch documents
@@ -383,7 +391,8 @@ class OpenSearchCandidateService:
         """
         if (authority.namespace, authority.workspace) != (self.aggregates.namespace, self.aggregates.workspace):
             raise ValueError("candidate and memory authority scopes must match")
-        reviewed = self.approve(candidate_id, confirmed_content_sha256, actor=actor, request_id=request_id)
+        reviewed = self.approve(candidate_id, confirmed_content_sha256, actor=actor, request_id=request_id,
+                                expected_revision=expected_revision)
         memory = authority.remember(reviewed["content"], promotion_source(candidate_id),
                                     PROMOTION_CATEGORY,
                                     request_id=promotion_request_id(candidate_id))

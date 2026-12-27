@@ -46,6 +46,155 @@ class Adjudication(AdjudicationBase):
             self.adjudicator.adjudicate(cid, None)
         self.assertEqual(before, self.repo.backend.documents)
 
+    def test_metadata_revision_race_at_rejection_boundary_is_refused(self):
+        self.capture("t1", "Orchid shelf is green.")
+        (cid,) = self.capture("t2", "Orchid shelf is green.")
+        original = self.service.reject
+
+        def change_at_boundary(candidate_id, **kwargs):
+            row = self.repo.get(candidate_id)
+            self.repo.update(candidate_id, expected_revision=row["revision"],
+                             changes={"review_note": "metadata-only change"},
+                             request_id="synthetic-reject-metadata-race")
+            return original(candidate_id, **kwargs)
+
+        with patch.object(self.service, "reject", side_effect=change_at_boundary):
+            result = self.adjudicator.adjudicate(cid, self.full)
+        self.assertEqual((result["status"], result["reason"]),
+                         ("conflict", "candidate_changed_after_adjudication_review"))
+        self.assertEqual(self.service.inspect(cid)["status"], "pending")
+
+    def test_interrupted_rejection_replays_exact_decision(self):
+        self.capture("t1", "Orchid shelf is green.")
+        (cid,) = self.capture("t2", "Orchid shelf is green.")
+        original = self.repo.update
+
+        def interrupt_receipt(resource_id, **kwargs):
+            if resource_id == self.adjudicator._adjudication_id(cid):
+                raise RuntimeError("synthetic interrupted rejection receipt")
+            return original(resource_id, **kwargs)
+
+        with patch.object(self.repo, "update", side_effect=interrupt_receipt):
+            with self.assertRaisesRegex(RuntimeError, "interrupted rejection"):
+                self.adjudicator.adjudicate(cid, self.full)
+        self.assertEqual(self.service.inspect(cid)["decision"], "rejected")
+        replay = self.adjudicator.adjudicate(cid, self.full)
+        self.assertEqual(replay["status"], "adjudicated")
+        self.assertEqual(replay["adjudication"]["payload"]["outcome"]["decision"],
+                         "rejected_duplicate")
+
+    def test_consent_revocation_at_approval_boundary_blocks_mutation(self):
+        (cid,) = self.capture("t1", "Orchid shelf is green.")
+        original = self.service.approve_authoritative
+
+        def revoke_at_boundary(candidate_id, confirmed_sha, authority, **kwargs):
+            self.service.capture_consent_set(
+                actor=OWNER, state="revoked", denied_categories=[], retention="durable",
+                existing_history="retain", source="synthetic-boundary-test", expected_version=0)
+            return original(candidate_id, confirmed_sha, authority, **kwargs)
+
+        with patch.object(self.service, "approve_authoritative", side_effect=revoke_at_boundary):
+            result = self.adjudicator.adjudicate(cid, self.full)
+        self.assertEqual(result["status"], "held")
+        self.assertEqual(self.service.inspect(cid)["status"], "pending")
+        self.assertEqual(self.authority.search("Orchid shelf", 5), [])
+
+    def test_metadata_revision_race_at_approval_boundary_is_refused(self):
+        (cid,) = self.capture("t1", "Orchid shelf is green.")
+        original = self.service.approve_authoritative
+
+        def change_at_boundary(candidate_id, confirmed_sha, authority, **kwargs):
+            self.repo.update(candidate_id, expected_revision=1,
+                             changes={"review_note": "metadata-only change"},
+                             request_id="synthetic-metadata-race")
+            return original(candidate_id, confirmed_sha, authority, **kwargs)
+
+        with patch.object(self.service, "approve_authoritative", side_effect=change_at_boundary):
+            result = self.adjudicator.adjudicate(cid, self.full)
+        self.assertEqual((result["status"], result["reason"]),
+                         ("conflict", "candidate_changed_after_adjudication_review"))
+        self.assertEqual(self.service.inspect(cid)["status"], "pending")
+        self.assertEqual(self.authority.search("Orchid shelf", 5), [])
+
+    def test_stale_candidate_revision_cannot_be_committed_by_adjudication(self):
+        (cid,) = self.capture("t1", "Orchid shelf is green.")
+        finish = self.adjudicator._finish
+
+        def change_before_commit(candidate_id, record, policy):
+            self.repo.update(candidate_id, expected_revision=1,
+                             changes={"content": "Orchid shelf is blue.",
+                                      "confirmation_sha256": "0" * 64},
+                             request_id="synthetic-candidate-change")
+            return finish(candidate_id, record, policy)
+
+        with patch.object(self.adjudicator, "_finish", side_effect=change_before_commit):
+            result = self.adjudicator.adjudicate(cid, self.full)
+        self.assertEqual((result["status"], result["reason"]),
+                         ("conflict", "candidate_changed_after_adjudication_review"))
+        self.assertEqual(self.service.inspect(cid)["status"], "pending")
+        self.assertEqual(self.authority.search("Orchid shelf", 5), [])
+
+    def test_near_twin_is_not_collapsed_and_conflicting_versions_stay_held(self):
+        first, near = self.capture("t1", "Orchid shelf is green.",
+                                   "The Orchid shelf is green near the window.")
+        near_report = self.adjudicator.evaluate(near)
+        self.assertEqual(near_report["recommendation"], "unique")
+        self.assertEqual(near_report["duplicates"], [])
+        left, right = self.capture("t2", "I prefer Orchid tea.",
+                                  "I do not prefer Orchid tea.")
+        for candidate_id in (left, right):
+            result = self.adjudicator.adjudicate(candidate_id, self.full)
+            self.assertEqual(result["status"], "held")
+            self.assertEqual(self.service.inspect(candidate_id)["status"], "pending")
+        self.assertEqual(self.service.inspect(first)["status"], "pending")
+
+    def test_exact_duplicate_keeps_both_source_lineages_in_review_receipt(self):
+        first, = self.capture("t1", "Orchid shelf is green.")
+        second, = self.capture("t2", "  Orchid   shelf is green. ")
+        first_turn = self.service.aggregates.get(first)["payload"]["turn_id"]
+        second_turn = self.service.aggregates.get(second)["payload"]["turn_id"]
+        done = self.adjudicator.adjudicate(second, self.full)
+        provenance = done["adjudication"]["payload"]["provenance"]
+        self.assertEqual(provenance["turn_id"], second_turn)
+        first_provenance = self.adjudicator.evaluate(first)["provenance"]
+        self.assertEqual(first_provenance["turn_id"], first_turn)
+        self.assertEqual(provenance["candidate_id"], second)
+        self.assertNotEqual(first_turn, second_turn)
+        self.assertEqual(self.service.inspect(first)["status"], "pending")
+        self.assertEqual(self.service.inspect(second)["status"], "rejected")
+
+    def test_duplicate_decision_preserves_historical_fact_correction_intervals(self):
+        start, boundary = "2026-01-01T00:00:00Z", "2026-02-01T00:00:00Z"
+        original = self.authority.remember("Orchid shelf is green.", "fixture", t_valid=start)
+        (candidate_id,) = self.capture("correction-duplicate", "Orchid shelf is green.")
+        decision = self.adjudicator.adjudicate(candidate_id, self.full)
+        self.assertEqual(decision["adjudication"]["payload"]["outcome"],
+                         {"decision": "rejected_duplicate", "duplicate_of": original["id"]})
+        corrected = self.authority.correct(original["id"], "Orchid shelf is blue.", "fixture-correction",
+                                           original["revision"], request_id="synthetic-correction", t_valid=boundary)
+        before = self.authority.search("Orchid shelf", as_of=start)
+        after = self.authority.search("Orchid shelf", as_of=boundary)
+        self.assertEqual([(row["id"], row["content"]) for row in before],
+                         [(original["id"], "Orchid shelf is green.")])
+        self.assertEqual([(row["id"], row["content"]) for row in after],
+                         [(corrected["id"], "Orchid shelf is blue.")])
+
+    def test_duplicate_target_correction_before_commit_refuses_rejection(self):
+        target = self.authority.remember("Orchid shelf is green.", "fixture", t_valid="2026-01-01T00:00:00Z")
+        (candidate_id,) = self.capture("target-corrected", "Orchid shelf is green.")
+        original_finish = self.adjudicator._finish
+
+        def correct_target_before_commit(ident, record, policy):
+            self.authority.correct(target["id"], "Orchid shelf is blue.", "fixture-correction",
+                                   target["revision"], request_id="target-changed", t_valid="2026-02-01T00:00:00Z")
+            return original_finish(ident, record, policy)
+
+        with patch.object(self.adjudicator, "_finish", side_effect=correct_target_before_commit):
+            result = self.adjudicator.adjudicate(candidate_id, self.full)
+        self.assertEqual((result["status"], result["reason"]),
+                         ("conflict", "duplicate_target_changed_after_review"))
+        self.assertEqual(self.service.inspect(candidate_id)["status"], "pending")
+
     def test_no_switch_means_no_action_even_with_policy(self):
         (cid,) = self.capture("t1", "Orchid shelf is green.")
         held = self.adjudicator.adjudicate(cid, PersonalPolicy("operator-one", OWNER))

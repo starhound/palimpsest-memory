@@ -45,11 +45,12 @@ class LifecycleBase:
         self.backend_state = {}
         self.engine = self.open()
 
-    def open(self, policy=None, token=None):
+    def open(self, policy=None, token=None, context_ttl_s=None):
         state = lc.State(lc.open_private_db(self.root / "state"))
         self.addCleanup(state.close)
         source = c.Native(self.store, token or self.token)
-        return lc.Engine(source, self.make_store(state), state, policy=policy, clock=self.clock)
+        return lc.Engine(source, self.make_store(state), state, policy=policy, clock=self.clock,
+                         context_ttl_s=context_ttl_s)
 
     def bind(self, engine=None, ids=None, name="set-a", request="r1"):
         return (engine or self.engine).bind(name, ids or self.ids[:2], confirm=True, request_id=request)
@@ -75,6 +76,140 @@ class LifecycleBase:
         with self.assertRaises(lc.WorkingSetConflict):
             self.engine.bind("set-a", self.ids[:1], confirm=True, request_id="other")
         self.assertEqual(self.engine.status("set-a")["refs"], first["refs"])
+
+    def test_confirmed_refresh_is_conditional_auditable_and_idempotent(self):
+        original = self.bind()
+        refreshed = self.engine.refresh("set-a", self.ids[1:], expected_generation=1,
+                                        confirm=True, request_id="refresh-1")
+        self.assertEqual((refreshed["status"], refreshed["generation"]), ("bound", 2))
+        self.assertEqual([ref["id"] for ref in refreshed["refs"]], self.ids[1:])
+        self.assertEqual(self.engine.refresh("set-a", self.ids[1:], expected_generation=1,
+                                             confirm=True, request_id="refresh-1"), refreshed)
+        self.assertNotEqual(refreshed["refs"], original["refs"])
+        self.assertEqual(self.engine.output("set-a")["status"], "ok")
+        with self.assertRaises(lc.WorkingSetConflict):
+            self.engine.refresh("set-a", self.ids[:1], expected_generation=1,
+                                confirm=True, request_id="refresh-2")
+
+    def test_task_context_ttl_expires_only_working_set_not_source(self):
+        engine = self.open(context_ttl_s=10)
+        bound = self.bind(engine, name="ttl-set")
+        self.assertEqual(bound["status"], "bound")
+        self.clock.now += 10
+        self.assertEqual(engine.output("ttl-set"), {"status": "expired"})
+        self.assertEqual(engine.status("ttl-set")["status"], "expired")
+        self.assertIsNotNone(self.store.inspect(self.ids[0]))
+        rebound = engine.bind("ttl-set", self.ids[:1], confirm=True, request_id="ttl-rebind")
+        self.assertEqual((rebound["status"], rebound["generation"]), ("bound", 2))
+
+    def test_task_context_ttl_expiry_during_delivery_withholds_items(self):
+        engine = self.open(context_ttl_s=10)
+        engine.bind("ttl-delivery", self.ids[:1], confirm=True, request_id="ttl-delivery-bind")
+        expiry = self.clock.now + 10
+        original = engine._observe
+        calls = 0
+
+        def cross_expiry(record):
+            nonlocal calls
+            result = original(record)
+            calls += 1
+            if calls == 2:
+                self.clock.now = expiry
+            return result
+
+        with patch.object(engine, "_observe", side_effect=cross_expiry):
+            result = engine.output("ttl-delivery")
+        self.assertEqual(result, {"status": "expired"})
+        self.assertEqual(engine.store.get("ttl-delivery")["refs"], [])
+
+    def test_refresh_replay_rechecks_owner_before_returning_receipt(self):
+        bound = self.bind()
+        refreshed = self.engine.refresh("set-a", self.ids[1:], expected_generation=bound["generation"],
+                                        confirm=True, request_id="refresh-owner")
+        other = Store(self.root / "other.db", "demo", "desk")
+        other_token = CredentialRegistry(other).provision("two", "test", "desk")["token"]
+        other_engine = lc.Engine(c.Native(other, other_token), self.engine.store,
+                                 self.engine.state, clock=self.clock)
+        with self.assertRaises(PermissionError):
+            other_engine.refresh("set-a", self.ids[1:], expected_generation=bound["generation"],
+                                 confirm=True, request_id="refresh-owner")
+        self.assertEqual(self.engine.store.get("set-a")["generation"], refreshed["generation"])
+
+    def test_refresh_replay_repairs_schedule_after_committed_update_interruption(self):
+        for failed_step in ("_purge", "register"):
+            with self.subTest(failed_step=failed_step):
+                set_id = f"set-{failed_step}"
+                bound = self.bind(name=set_id, request=f"bind-{failed_step}")
+                target = self.engine._purge if failed_step == "_purge" else self.engine.state.register
+                with patch.object(target.__self__, failed_step, side_effect=RuntimeError("interrupted")):
+                    with self.assertRaisesRegex(RuntimeError, "interrupted"):
+                        self.engine.refresh(set_id, self.ids[1:], expected_generation=bound["generation"],
+                                            confirm=True, request_id=f"refresh-{failed_step}")
+                self.assertEqual(self.engine.store.get(set_id)["generation"], 2)
+                restarted = self.open()
+                replay = restarted.refresh(set_id, self.ids[1:], expected_generation=bound["generation"],
+                                           confirm=True, request_id=f"refresh-{failed_step}")
+                self.assertEqual(replay["generation"], 2)
+                refs = [row[0] for row in restarted.state.db.execute(
+                    "SELECT ref_id FROM cog_lc_refs WHERE set_id=? ORDER BY ref_id", (set_id,))]
+                self.assertEqual(refs, sorted(self.ids[1:]))
+                schedule = restarted.state.schedule(set_id)
+                self.assertIsNotNone(schedule)
+                self.assertEqual(schedule["owner"], self.engine.store.get(set_id)["owner"])
+
+
+    def test_refresh_after_correction_requires_new_confirmed_refs(self):
+        self.bind()
+        self.store.correct(self.ids[0], "Paper label release version 9.", "user")
+        self.assertEqual(self.engine.output("set-a")["status"], "invalidated")
+        refreshed = self.engine.refresh("set-a", self.ids[1:], expected_generation=1,
+                                        confirm=True, request_id="refresh-correction")
+        self.assertEqual((refreshed["status"], refreshed["generation"]), ("bound", 2))
+        self.assertEqual([ref["id"] for ref in refreshed["refs"]], self.ids[1:])
+        self.assertEqual(self.engine.output("set-a")["status"], "ok")
+
+    def test_refresh_conflict_after_selection_preserves_concurrent_binding(self):
+        original = self.bind()
+        real_snapshot = self.engine.source.snapshot
+
+        def concurrent(ids, partial=False):
+            result = real_snapshot(ids, partial=partial)
+            if not partial:
+                current = self.engine.store.get("set-a")
+                self.engine.store.update("set-a", expected_revision=current["revision"],
+                                         changes={"operator_note": "pinned choice"}, request_id="operator-change")
+            return result
+
+        with patch.object(self.engine.source, "snapshot", side_effect=concurrent):
+            with self.assertRaises(lc.WorkingSetConflict):
+                self.engine.refresh("set-a", self.ids[1:], expected_generation=1,
+                                    confirm=True, request_id="refresh-race")
+        current = self.engine.store.get("set-a")
+        self.assertEqual(current["refs"], original["refs"])
+        self.assertEqual(current["operator_note"], "pinned choice")
+
+    def test_refresh_survives_engine_restart_and_old_generation_is_rejected(self):
+        self.bind()
+        refreshed = self.engine.refresh("set-a", self.ids[1:], expected_generation=1,
+                                        confirm=True, request_id="refresh-restart")
+        replacement = self.open()
+        self.assertEqual(replacement.status("set-a")["generation"], 2)
+        self.assertEqual(replacement.output("set-a")["status"], "ok")
+        with self.assertRaises(lc.WorkingSetConflict):
+            replacement.refresh("set-a", self.ids[:1], expected_generation=1,
+                                confirm=True, request_id="late-refresh")
+        self.assertEqual(replacement.status("set-a")["refs"], refreshed["refs"])
+
+    def test_refresh_requires_confirmation_and_preserves_binding_on_outage(self):
+        original = self.bind()
+        with self.assertRaises(PermissionError):
+            self.engine.refresh("set-a", self.ids[1:], expected_generation=1,
+                                confirm=False, request_id="refresh-1")
+        with patch.object(self.engine.source, "snapshot", side_effect=TimeoutError):
+            self.assertEqual(self.engine.refresh("set-a", self.ids[1:], expected_generation=1,
+                                                 confirm=True, request_id="refresh-1"),
+                             {"status": "unavailable"})
+        self.assertEqual(self.engine.status("set-a")["refs"], original["refs"])
 
     # -- exact output -------------------------------------------------------------------
     def test_output_is_exact_current_content_only(self):
@@ -417,6 +552,14 @@ class LifecycleMCP(unittest.TestCase):
         result = asyncio.run(self.server.call_tool(name, args))
         return result[1] if isinstance(result, tuple) else json.loads(result[0].text)
 
+    def test_lifecycle_refresh_tool_requires_confirmation_and_returns_generation_receipt(self):
+        args = {"set_id": "s", "ids": [self.ident], "request_id": "r"}
+        self.assertEqual(self.call("lifecycle_bind", {**args, "confirm": True})["generation"], 1)
+        result = self.call("lifecycle_refresh", {"set_id": "s", "ids": [self.ident],
+                                                   "expected_generation": 1,
+                                                   "request_id": "refresh", "confirm": True})
+        self.assertEqual((result["status"], result["generation"]), ("bound", 2))
+
     def test_tools_need_explicit_confirmation_and_serve_only_exact_output(self):
         from mcp.server.fastmcp.exceptions import ToolError
 
@@ -435,7 +578,7 @@ class LifecycleMCP(unittest.TestCase):
             self.call("lifecycle_forget", {"set_id": "s", "request_id": "f"})
         self.assertEqual(self.call("lifecycle_forget", {"set_id": "s", "request_id": "f", "confirm": True}),
                          {"status": "forgotten", "set_id": "s"})
-        self.assertEqual(len(self.names), 7)
+        self.assertEqual(len(self.names), 8)
 
 
 class SQLiteLifecycle(LifecycleBase, unittest.TestCase):
