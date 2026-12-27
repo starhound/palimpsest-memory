@@ -1,0 +1,6147 @@
+
+<!doctype html>
+<html lang="en" class="no-js">
+  <head>
+    
+      <meta charset="utf-8">
+      <meta name="viewport" content="width=device-width,initial-scale=1">
+      
+        <meta name="description" content="Learn, use and operate evidence-backed agent memory">
+      
+      
+      
+        <link rel="canonical" href="https://starhound.github.io/palimpsest-memory/opensearch-parity-migration/">
+      
+      
+        <link rel="prev" href="../opensearch-operations/">
+      
+      
+        <link rel="next" href="../opensearch-attribution-recovery/">
+      
+      
+        
+      
+      
+      <link rel="icon" href="../assets/folio.svg">
+      <meta name="generator" content="mkdocs-1.6.1, mkdocs-material-9.7.1">
+    
+    
+      
+        <title>Parity and migration - Palimpsest Memory</title>
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/main.484c7ddc.min.css">
+      
+        
+        <link rel="stylesheet" href="../assets/stylesheets/palette.ab4e12ef.min.css">
+      
+      
+
+
+    
+    
+      
+    
+    
+      
+    
+    
+      <link rel="stylesheet" href="../assets/stylesheets/docs.css">
+    
+      <link rel="stylesheet" href="../assets/stylesheets/home.css">
+    
+      <link rel="stylesheet" href="../assets/stylesheets/reader.css">
+    
+    <script>__md_scope=new URL("..",location),__md_hash=e=>[...e].reduce(((e,_)=>(e<<5)-e+_.charCodeAt(0)),0),__md_get=(e,_=localStorage,t=__md_scope)=>JSON.parse(_.getItem(t.pathname+"."+e)),__md_set=(e,_,t=localStorage,a=__md_scope)=>{try{t.setItem(a.pathname+"."+e,JSON.stringify(_))}catch(e){}}</script>
+    
+      
+
+    
+    
+  </head>
+  
+  
+    
+    
+      
+    
+    
+    
+    
+    <body dir="ltr" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom">
+  
+    
+    <input class="md-toggle" data-md-toggle="drawer" type="checkbox" id="__drawer" autocomplete="off">
+    <input class="md-toggle" data-md-toggle="search" type="checkbox" id="__search" autocomplete="off">
+    <label class="md-overlay" for="__drawer"></label>
+    <div data-md-component="skip">
+      
+        
+        <a href="#parity-limits-and-migration" class="md-skip">
+          Skip to content
+        </a>
+      
+    </div>
+    <div data-md-component="announce">
+      
+    </div>
+    
+    
+      
+
+  
+
+<header class="md-header md-header--shadow md-header--lifted" data-md-component="header">
+  <nav class="md-header__inner md-grid" aria-label="Header">
+    <a href=".." title="Palimpsest Memory" class="md-header__button md-logo" aria-label="Palimpsest Memory" data-md-component="logo">
+      
+  <img src="../assets/folio.svg" alt="logo">
+
+    </a>
+    <label class="md-header__button md-icon" for="__drawer">
+      
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M3 6h18v2H3zm0 5h18v2H3zm0 5h18v2H3z"/></svg>
+    </label>
+    <div class="md-header__title" data-md-component="header-title">
+      <div class="md-header__ellipsis">
+        <div class="md-header__topic">
+          <span class="md-ellipsis">
+            Palimpsest Memory
+          </span>
+        </div>
+        <div class="md-header__topic" data-md-component="header-topic">
+          <span class="md-ellipsis">
+            
+              Parity and migration
+            
+          </span>
+        </div>
+      </div>
+    </div>
+    
+      
+        <form class="md-header__option" data-md-component="palette">
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="default" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to dark mode"  type="radio" name="__palette" id="__palette_0">
+    
+      <label class="md-header__button md-icon" title="Switch to dark mode" for="__palette_1" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 18c-.89 0-1.74-.2-2.5-.55C11.56 16.5 13 14.42 13 12s-1.44-4.5-3.5-5.45C10.26 6.2 11.11 6 12 6a6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+    
+    
+    
+    <input class="md-option" data-md-color-media="" data-md-color-scheme="slate" data-md-color-primary="custom" data-md-color-accent="custom"  aria-label="Switch to light mode"  type="radio" name="__palette" id="__palette_1">
+    
+      <label class="md-header__button md-icon" title="Switch to light mode" for="__palette_0" hidden>
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M12 8a4 4 0 0 0-4 4 4 4 0 0 0 4 4 4 4 0 0 0 4-4 4 4 0 0 0-4-4m0 10a6 6 0 0 1-6-6 6 6 0 0 1 6-6 6 6 0 0 1 6 6 6 6 0 0 1-6 6m8-9.31V4h-4.69L12 .69 8.69 4H4v4.69L.69 12 4 15.31V20h4.69L12 23.31 15.31 20H20v-4.69L23.31 12z"/></svg>
+      </label>
+    
+  
+</form>
+      
+    
+    
+      <script>var palette=__md_get("__palette");if(palette&&palette.color){if("(prefers-color-scheme)"===palette.color.media){var media=matchMedia("(prefers-color-scheme: light)"),input=document.querySelector(media.matches?"[data-md-color-media='(prefers-color-scheme: light)']":"[data-md-color-media='(prefers-color-scheme: dark)']");palette.color.media=input.getAttribute("data-md-color-media"),palette.color.scheme=input.getAttribute("data-md-color-scheme"),palette.color.primary=input.getAttribute("data-md-color-primary"),palette.color.accent=input.getAttribute("data-md-color-accent")}for(var[key,value]of Object.entries(palette.color))document.body.setAttribute("data-md-color-"+key,value)}</script>
+    
+    
+    
+      
+      
+        <label class="md-header__button md-icon" for="__search">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        </label>
+        <div class="md-search" data-md-component="search" role="dialog">
+  <label class="md-search__overlay" for="__search"></label>
+  <div class="md-search__inner" role="search">
+    <form class="md-search__form" name="search">
+      <input type="text" class="md-search__input" name="query" aria-label="Search" placeholder="Search" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" data-md-component="search-query" required>
+      <label class="md-search__icon md-icon" for="__search">
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M9.5 3A6.5 6.5 0 0 1 16 9.5c0 1.61-.59 3.09-1.56 4.23l.27.27h.79l5 5-1.5 1.5-5-5v-.79l-.27-.27A6.52 6.52 0 0 1 9.5 16 6.5 6.5 0 0 1 3 9.5 6.5 6.5 0 0 1 9.5 3m0 2C7 5 5 7 5 9.5S7 14 9.5 14 14 12 14 9.5 12 5 9.5 5"/></svg>
+        
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+      </label>
+      <nav class="md-search__options" aria-label="Search">
+        
+        <button type="reset" class="md-search__icon md-icon" title="Clear" aria-label="Clear" tabindex="-1">
+          
+          <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></svg>
+        </button>
+      </nav>
+      
+        <div class="md-search__suggest" data-md-component="search-suggest"></div>
+      
+    </form>
+    <div class="md-search__output">
+      <div class="md-search__scrollwrap" tabindex="0" data-md-scrollfix>
+        <div class="md-search-result" data-md-component="search-result">
+          <div class="md-search-result__meta">
+            Initializing search
+          </div>
+          <ol class="md-search-result__list" role="presentation"></ol>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+      
+    
+    
+      <div class="md-header__source">
+        <a href="https://github.com/starhound/palimpsest-memory" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+      </div>
+    
+  </nav>
+  
+    
+      
+<nav class="md-tabs" aria-label="Tabs" data-md-component="tabs">
+  <div class="md-grid">
+    <ul class="md-tabs__list">
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href=".." class="md-tabs__link">
+          
+  
+  
+    
+  
+  Get started
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../guides/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Guides
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../engine/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Engine
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../cognition/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Cognition
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../operations/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Operations
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+    
+  
+  
+    
+    
+      <li class="md-tabs__item md-tabs__item--active">
+        <a href="../reference/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Reference
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+  
+  
+    
+    
+      <li class="md-tabs__item">
+        <a href="../evidence/" class="md-tabs__link">
+          
+  
+  
+    
+  
+  Evidence
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ul>
+  </div>
+</nav>
+    
+  
+</header>
+    
+    <div class="md-container" data-md-component="container">
+      
+      
+        
+      
+      <main class="md-main" data-md-component="main">
+        <div class="md-main__inner md-grid">
+          
+            
+              
+              <div class="md-sidebar md-sidebar--primary" data-md-component="sidebar" data-md-type="navigation" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+
+  
+
+
+<nav class="md-nav md-nav--primary md-nav--lifted" aria-label="Navigation" data-md-level="0">
+  <label class="md-nav__title" for="__drawer">
+    <a href=".." title="Palimpsest Memory" class="md-nav__button md-logo" aria-label="Palimpsest Memory" data-md-component="logo">
+      
+  <img src="../assets/folio.svg" alt="logo">
+
+    </a>
+    Palimpsest Memory
+  </label>
+  
+    <div class="md-nav__source">
+      <a href="https://github.com/starhound/palimpsest-memory" title="Go to repository" class="md-source" data-md-component="source">
+  <div class="md-source__icon md-icon">
+    
+    <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512"><!--! Font Awesome Free 7.1.0 by @fontawesome - https://fontawesome.com License - https://fontawesome.com/license/free (Icons: CC BY 4.0, Fonts: SIL OFL 1.1, Code: MIT License) Copyright 2025 Fonticons, Inc.--><path d="M439.6 236.1 244 40.5c-5.4-5.5-12.8-8.5-20.4-8.5s-15 3-20.4 8.4L162.5 81l51.5 51.5c27.1-9.1 52.7 16.8 43.4 43.7l49.7 49.7c34.2-11.8 61.2 31 35.5 56.7-26.5 26.5-70.2-2.9-56-37.3L240.3 199v121.9c25.3 12.5 22.3 41.8 9.1 55-6.4 6.4-15.2 10.1-24.3 10.1s-17.8-3.6-24.3-10.1c-17.6-17.6-11.1-46.9 11.2-56v-123c-20.8-8.5-24.6-30.7-18.6-45L142.6 101 8.5 235.1C3 240.6 0 247.9 0 255.5s3 15 8.5 20.4l195.6 195.7c5.4 5.4 12.7 8.4 20.4 8.4s15-3 20.4-8.4l194.7-194.7c5.4-5.4 8.4-12.8 8.4-20.4s-3-15-8.4-20.4"/></svg>
+  </div>
+  <div class="md-source__repository">
+    GitHub
+  </div>
+</a>
+    </div>
+  
+  <ul class="md-nav__list" data-md-scrollfix>
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_1" >
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href=".." class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Get started
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_1" id="__nav_1_label" tabindex="0">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_1_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_1">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Get started
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../setup-cli/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Guided installation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../first-memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Your first memory
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../getting-started/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Manual setup and existing services
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../troubleshooting/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Troubleshooting
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../product-tour/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Product tour
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../capabilities/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    What works where
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../glossary/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Glossary
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2" id="__nav_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Guides
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Guides
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../guides/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Use Palimpsest
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_2_2" id="__nav_2_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Using memory
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_2_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Using memory
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../local-ui/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Search in the local UI
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../workspace-workflows/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Workspace workflows
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Capture and review
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_2_3" id="__nav_2_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Connections
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_2_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Connections
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sources/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Connected sources and RAG
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../source-connections/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Provider setup
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../agents/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Connect an agent
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../hermes-credentials/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Hermes credentials
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_2_4" id="__nav_2_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory atlas
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_2_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Memory atlas
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../brain-map/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../brain-map-sphere/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Explore the 3D collection
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../brain-map-snapshots/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    2D overview and snapshots
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../brain-map-rendering/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Graph rendering and recovery
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../brain-map-verification/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Activity and verification
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_2_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_2_5" id="__nav_2_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Explore and investigate
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_2_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_2_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Explore and investigate
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../graph-activity/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Graph activity receipts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../sessions/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Sessions and handoffs
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../coding/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Code intelligence
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../autonomous-loop/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Autonomous-loop receipts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3" id="__nav_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Engine
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Engine
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../engine/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    How the engine works
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_2" id="__nav_3_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Architecture
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Architecture
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../architecture/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../architecture-storage-authorities/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Storage authorities
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../architecture-record-lifecycle/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory lifecycle
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../architecture-request-paths/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Read and write paths
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../architecture-indexes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Indexes and projections
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../architecture-internals/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Implementation internals
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../architecture-consistency/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Consistency and failure guarantees
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_3" id="__nav_3_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Retrieval
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Retrieval
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../retrieval/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Query flow
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../retrieval-eligibility/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Eligibility and freshness
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../retrieval-ranking/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Ranking and context budgets
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../retrieval-routes/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OpenSearch and other routes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../retrieval-diagnosis/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Missing recall and policy comparisons
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_4" id="__nav_3_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Representations
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Representations
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../holographic-memory/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Holographic memory and Binary Spatter Codes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_5" id="__nav_3_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Ranking and policy
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Ranking and policy
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../lexical-alias-packs/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reviewed lexical aliases
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../retrieval-policy-rollback/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Retrieval policy rollback
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_3_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_3_6" id="__nav_3_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Techniques and algorithms
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_3_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_3_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Techniques and algorithms
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../engine-techniques/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../bsc-model/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    BSC and other ranking signals
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../bsc-projection/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Persistent BSC and literal recall
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../bsc-client/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Python client examples
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../bsc-admission/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Read budgets and MCP queues
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../bsc-execution/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Execution and result limits
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../bsc-experimental/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Experimental projection contracts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../bsc-recovery/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Projection recovery and replay
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_4" id="__nav_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cognition
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Cognition
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cognition/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Cognition
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cognition-working-set/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    First working set
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cognition-temporal/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Timeline and episodes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cognition-procedures/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Procedures and outcomes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cognition-pattern-separation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Pattern separation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cognition-discovery/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Selection and semantic search
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cognition-surfaces/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Dashboard and Hermes
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cognition-reference/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CLI and Python
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cognition-lifecycle/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Consent and invalidation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cognition-operations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Evaluation and operator checks
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../cognition-scale/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Scale and limits
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5" id="__nav_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Operations
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Operations
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Run and maintain
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5_2" >
+        
+          
+          <label class="md-nav__link" for="__nav_5_2" id="__nav_5_2_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Memory health
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_5_2_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5_2">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Memory health
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../maintenance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Review duplicates and conflicts
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../layers/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Share memory by permission
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../memory-quality/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Measure recall and recovery
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5_3" >
+        
+          
+          <label class="md-nav__link" for="__nav_5_3" id="__nav_5_3_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Admission and capacity
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_5_3_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5_3">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Admission and capacity
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations-http-admission/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    JSON HTTP admission
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations-mcp-admission/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MCP request admission
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations-mcp-execution/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MCP execution and drain
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5_4" >
+        
+          
+          <label class="md-nav__link" for="__nav_5_4" id="__nav_5_4_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Services
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_5_4_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5_4">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Services
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../global-http-shutdown/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Global HTTP shutdown
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../mcp-http-shutdown/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MCP HTTP shutdown
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../deployment-patterns/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Choose a deployment
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../deployment/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Deploy a service
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../updating/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Update an installation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../degraded-read-only-mode/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Degraded read-only mode
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../read-overload/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Read overload handling
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5_5" >
+        
+          
+          <label class="md-nav__link" for="__nav_5_5" id="__nav_5_5_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Access and recovery
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_5_5_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Access and recovery
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../security/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Security and privacy
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../admin-settings-authorization/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Admin settings authorization
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../recovery/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Backup and recovery
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../snapshot-verification/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Snapshot verification
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_5_6" >
+        
+          
+          <label class="md-nav__link" for="__nav_5_6" id="__nav_5_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Build infrastructure
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_5_6_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_5_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Build infrastructure
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../operations-pr-discovery/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    PR test discovery
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ci-runner-scale-zero/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CI runner scale probe
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ci-browser-runtime/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CI browser runtime
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ci-browser-runtime-trust/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Browser artifact trust and keys
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../ci-dependency-caches/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    CI dependency caches
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+          
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+        
+        
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6" checked>
+        
+          
+          <div class="md-nav__link md-nav__container">
+            <a href="../reference/" class="md-nav__link ">
+              
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Reference
+  
+
+    
+  </span>
+  
+  
+
+            </a>
+            
+              
+              <label class="md-nav__link " for="__nav_6" id="__nav_6_label" tabindex="">
+                <span class="md-nav__icon md-icon"></span>
+              </label>
+            
+          </div>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_6_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Reference
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../limits/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Scale and limits
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../api/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    HTTP and Python API
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reference/operations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Operation catalog
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+          
+          
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--section md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6_5" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_6_5" id="__nav_6_5_label" tabindex="">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Authority and projections
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="2" aria-labelledby="__nav_6_5_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_6_5">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Authority and projections
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../backends/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../vector-validation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Vector validation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../backend-projection/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Explicit projection
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../backend-switching/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Switching and parity
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../reverse-import/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OpenSearch to SQLite
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--active md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_6_5_6" checked>
+        
+          
+          <label class="md-nav__link" for="__nav_6_5_6" id="__nav_6_5_6_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    OpenSearch memory authority
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="3" aria-labelledby="__nav_6_5_6_label" aria-expanded="true">
+          <label class="md-nav__title" for="__nav_6_5_6">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    OpenSearch memory authority
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../opensearch-memory-authority/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Overview
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../opensearch-setup/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Setup and security
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../opensearch-deploy/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Initialize and verify
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../opensearch-data-model/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Data model and tools
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../opensearch-retrieval/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Retrieval
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../opensearch-integrations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Optional integrations
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../opensearch-git/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Git documents
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../opensearch-operations/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Operations and recovery
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+    
+  
+  
+  
+    <li class="md-nav__item md-nav__item--active">
+      
+      <input class="md-nav__toggle md-toggle" type="checkbox" id="__toc">
+      
+      
+        
+      
+      
+        <label class="md-nav__link md-nav__link--active" for="__toc">
+          
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Parity and migration
+  
+
+    
+  </span>
+  
+  
+
+          <span class="md-nav__icon md-icon"></span>
+        </label>
+      
+      <a href="./" class="md-nav__link md-nav__link--active">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Parity and migration
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+      
+        
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#limitations-and-migration" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Limitations and migration
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Limitations and migration">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#no-full-sqlite-parity" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        No full SQLite parity
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#public-only-operation-classification" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Public-only operation classification
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#same-name-schema-differences" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Same-name schema differences
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#hermes-capture-contracts" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Hermes capture contracts
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#exact-audit-revision-metadata" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Exact audit revision metadata
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#historical-and-interval-evidence-references-parity-blocked" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Historical and interval evidence references: parity blocked
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#migration" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Migration
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+      
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../opensearch-attribution-recovery/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Attribution receipt recovery
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../opensearch-ac3-retention-recovery/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Revision retention and sidecar recovery
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../vendor-safeguards/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Vendor safeguards
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../mongodb/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    MongoDB
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../weaviate/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Weaviate
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../development/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Contributing
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+      
+      
+  
+  
+  
+  
+    
+    
+      
+        
+      
+        
+      
+        
+      
+        
+      
+    
+    
+    
+      
+      
+        
+      
+    
+    
+    <li class="md-nav__item md-nav__item--nested">
+      
+        
+        
+        <input class="md-nav__toggle md-toggle " type="checkbox" id="__nav_7" >
+        
+          
+          <label class="md-nav__link" for="__nav_7" id="__nav_7_label" tabindex="0">
+            
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Evidence
+  
+
+    
+  </span>
+  
+  
+
+            <span class="md-nav__icon md-icon"></span>
+          </label>
+        
+        <nav class="md-nav" data-md-level="1" aria-labelledby="__nav_7_label" aria-expanded="false">
+          <label class="md-nav__title" for="__nav_7">
+            <span class="md-nav__icon md-icon"></span>
+            
+  
+    Evidence
+  
+
+          </label>
+          <ul class="md-nav__list" data-md-scrollfix>
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../evidence/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Evidence and limits
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../evaluation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Evaluation method
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../feature-acceptance/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Feature acceptance
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+              
+                
+  
+  
+  
+  
+    <li class="md-nav__item">
+      <a href="../handoff-validation/" class="md-nav__link">
+        
+  
+  
+  <span class="md-ellipsis">
+    
+  
+    Handoff validation
+  
+
+    
+  </span>
+  
+  
+
+      </a>
+    </li>
+  
+
+              
+            
+          </ul>
+        </nav>
+      
+    </li>
+  
+
+    
+  </ul>
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+            
+              
+              <div class="md-sidebar md-sidebar--secondary" data-md-component="sidebar" data-md-type="toc" >
+                <div class="md-sidebar__scrollwrap">
+                  <div class="md-sidebar__inner">
+                    
+
+<nav class="md-nav md-nav--secondary" aria-label="Table of contents">
+  
+  
+  
+    
+  
+  
+    <label class="md-nav__title" for="__toc">
+      <span class="md-nav__icon md-icon"></span>
+      Table of contents
+    </label>
+    <ul class="md-nav__list" data-md-component="toc" data-md-scrollfix>
+      
+        <li class="md-nav__item">
+  <a href="#limitations-and-migration" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Limitations and migration
+      
+    </span>
+  </a>
+  
+    <nav class="md-nav" aria-label="Limitations and migration">
+      <ul class="md-nav__list">
+        
+          <li class="md-nav__item">
+  <a href="#no-full-sqlite-parity" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        No full SQLite parity
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#public-only-operation-classification" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Public-only operation classification
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#same-name-schema-differences" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Same-name schema differences
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#hermes-capture-contracts" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Hermes capture contracts
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#exact-audit-revision-metadata" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Exact audit revision metadata
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#historical-and-interval-evidence-references-parity-blocked" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Historical and interval evidence references: parity blocked
+      
+    </span>
+  </a>
+  
+</li>
+        
+          <li class="md-nav__item">
+  <a href="#migration" class="md-nav__link">
+    <span class="md-ellipsis">
+      
+        Migration
+      
+    </span>
+  </a>
+  
+</li>
+        
+      </ul>
+    </nav>
+  
+</li>
+      
+    </ul>
+  
+</nav>
+                  </div>
+                </div>
+              </div>
+            
+          
+          
+            <div class="md-content" data-md-component="content">
+              
+                
+
+
+
+
+  <nav class="md-path" aria-label="Navigation" >
+    <ol class="md-path__list">
+      
+      
+        
+  
+  
+    
+    
+      <li class="md-path__item">
+        <a href="../reference/" class="md-path__link">
+          
+  <span class="md-ellipsis">
+    Reference
+  </span>
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+    
+    
+      <li class="md-path__item">
+        <a href="../backends/" class="md-path__link">
+          
+  <span class="md-ellipsis">
+    Authority and projections
+  </span>
+
+        </a>
+      </li>
+    
+  
+
+      
+        
+  
+  
+    
+    
+      <li class="md-path__item">
+        <a href="../opensearch-memory-authority/" class="md-path__link">
+          
+  <span class="md-ellipsis">
+    OpenSearch memory authority
+  </span>
+
+        </a>
+      </li>
+    
+  
+
+      
+    </ol>
+  </nav>
+
+              
+              <article class="md-content__inner md-typeset">
+                
+                  
+
+
+  
+  
+
+
+<h1 id="parity-limits-and-migration">Parity limits and migration<a class="headerlink" href="#parity-limits-and-migration" title="Permanent link">&para;</a></h1>
+<h2 id="limitations-and-migration">Limitations and migration<a class="headerlink" href="#limitations-and-migration" title="Permanent link">&para;</a></h2>
+<h3 id="no-full-sqlite-parity">No full SQLite parity<a class="headerlink" href="#no-full-sqlite-parity" title="Permanent link">&para;</a></h3>
+<table>
+<thead>
+<tr>
+<th>Capability</th>
+<th>SQLite mode</th>
+<th>OpenSearch authority</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Active record CRUD</td>
+<td>Yes; SQLite transactions and correction lineage</td>
+<td>Yes; correct/forget require <code>expected_revision</code>. Separate records are not updated atomically.</td>
+</tr>
+<tr>
+<td>Hybrid recall</td>
+<td>Lexical, BSC and entity; optional embedding rerank of admitted candidates</td>
+<td>Lexical, k-NN and entity candidate retrieval, then BSC fusion with provisional weights</td>
+</tr>
+<tr>
+<td>Browse and inspect</td>
+<td>Yes</td>
+<td>Yes, bounded</td>
+</tr>
+<tr>
+<td>Request-ID replay</td>
+<td>Yes</td>
+<td>Creation and current-revision correction replay are supported; semantics and scope differ from SQLite.</td>
+</tr>
+<tr>
+<td>Capture turns and review candidates</td>
+<td>Yes</td>
+<td>Opt-in candidate tools, actor-scoped capture consent, and separate review. Approved candidates can enter ordinary hybrid recall. This does not establish automatic Hermes capture.</td>
+</tr>
+<tr>
+<td>Evidence records, provenance graph, stale revalidation</td>
+<td>Yes</td>
+<td>With <code>--authority-evidence-index</code>, current hybrid recall filters evidence by returned record ID before checking up to 100 candidates against the exact revision and content. Older evidence indexes require OpenSearch derived-field search. Review is a one-shot, audited approved/rejected decision bound to the authenticated scoped reviewer identity; caller-supplied provenance metadata is never a verdict, and rejection suppresses the provenance edge. No historical graph.</td>
+</tr>
+<tr>
+<td>Revision history</td>
+<td>Yes</td>
+<td>New corrections record lineage, actor and optional request ID in the same conditional write. Exact per-record replay works while the corrected revision remains current. Exact audit metadata lookup is opt-in. History is withheld after expiry or forget; older snapshots are not reconstructed as ledger events.</td>
+</tr>
+<tr>
+<td>Temporal recall</td>
+<td>SQLite eligibility and ranking policies</td>
+<td>Bounded vector-candidate recall via <code>as_of</code>, <code>overlap_start</code>, or <code>overlap_end</code> for revisions with stored validity and embeddings</td>
+</tr>
+<tr>
+<td>Literal BSC associations and sequences</td>
+<td>Yes</td>
+<td>Opt in with <code>--authority-literal-bsc-index</code>. Linked projections require a current source. Strict mode adds admin-attested support and visibility checks for linked projections only. Literal associations and sequences default to 8,192 dimensions. Both MCP surfaces advertise 256–65,536 dimensions, matching the shared encoder’s minimum; direct SQLite backend calls can accept larger widths. Pagination is not a snapshot.</td>
+</tr>
+<tr>
+<td>Retrieval attribution</td>
+<td>Yes</td>
+<td>Opt in with <code>--authority-attribution-index</code>, <code>--authority-attribution-key-file</code> (a private file with 32 raw bytes), and native credentials. Receipts and feedback are owner-scoped. Current, point-in-time, and half-open interval retrieval receipts are available; every receipt binds the canonical selector and exact retained revision.</td>
+</tr>
+<tr>
+<td>Retention preview/execute and expiry</td>
+<td>Yes</td>
+<td>Bounded preview and per-record conditional writes; partial batches are reported, not rolled back</td>
+</tr>
+<tr>
+<td>Hermes durable memory documents</td>
+<td>Partial</td>
+<td>Optional <code>--authority-memory-documents-index</code> exposes authenticated <code>memory_document</code> and <code>memory_doc_sync</code> for <code>MEMORY.md</code> / <code>USER.md</code> in a dedicated OpenSearch index. Reads/writes are owner-scoped; writes verify strict base64 UTF-8 bytes, SHA-256, expected revision and conditional OpenSearch revision before readback. The owner-keyed snapshot is replaced with one conditional write. On authenticated readback, OpenSearch derives <code>entries</code> and <code>entry_count</code> from the verified snapshot using the same splitter as SQLite; no mapping change or reindex is required. Index creation is explicit via <code>--initialize-authority</code>. Ordinary hybrid recall stays owner-private by default; add <code>--authority-memory-documents-compatibility sqlite-global-v1</code> to opt the same sync into SQLite-global workspace recall, where paragraphs become ordinary <code>document:&lt;name&gt;</code> entries (<code>user_pref</code> for <code>USER.md</code>, <code>general</code> for <code>MEMORY.md</code>), replacement withdraws removed paragraphs, and each owner's entries are keyed separately so one owner's withdrawal cannot withdraw another owner's. A refused document write rolls the recall view back to the previous snapshot. SQLite <code>doc_sync</code> rejects blank base64, so an empty snapshot withdrawing every entry is a native contract rather than a literal SQLite replay. There is no SQLite fallback or automatic turn capture.</td>
+</tr>
+<tr>
+<td>Scoped audit chain and checkpoints</td>
+<td>Yes</td>
+<td>Opt in with <code>--authority-audit-index</code>. For signing and anchored verification, configure matching Ed25519 PEM files with <code>PALIMPSEST_AUDIT_SIGNING_KEY</code> and <code>PALIMPSEST_AUDIT_VERIFY_KEY</code>. The signing file must be owned by the server user and not accessible to group or others. Signing requires a native registry admin; audit appends are not atomic with memory writes.</td>
+</tr>
+<tr>
+<td>SQLite schema migrations</td>
+<td>Yes</td>
+<td>Not applicable; mapping is fixed</td>
+</tr>
+<tr>
+<td>Credential provisioning/rotation API</td>
+<td>Yes</td>
+<td>Opt-in native registry via <code>--credential-registry-index</code>; offline <code>--bootstrap-admin</code> requires <code>--admin-agent</code> and <code>--admin-deployment</code> and returns a credential once on stdout. Protect that output. Static tokens remain the default.</td>
+</tr>
+<tr>
+<td>JSON HTTP <code>/v1/dispatch</code> and full viewer backend</td>
+<td>Yes</td>
+<td>Optional in-process JSON supports health, opt-in current browse, and opt-in exact revision metadata, not the full SQLite dispatch surface. The separate read-only MCP viewer bridge is not a full viewer backend.</td>
+</tr>
+<tr>
+<td>Supervised drain</td>
+<td>Yes</td>
+<td>Opt in with <code>--drain-on-exit</code> on POSIX. New calls are refused and active calls get bounded time to finish. Forced exit can leave write outcomes unknown.</td>
+</tr>
+<tr>
+<td>Hermes built-in/background memory flows</td>
+<td>Yes, against SQLite</td>
+<td>The native store is separate from automatic capture. The pinned CLI is gateway-backed and supplies author attribution on human turns. The callback rejects that metadata rather than treating it as capture authorization. No automatic CLI, gateway, TUI, or general background capture is supported at this pin.</td>
+</tr>
+<tr>
+<td>Derived vector projections</td>
+<td>Yes</td>
+<td>Not used; the vector is authoritative</td>
+</tr>
+</tbody>
+</table>
+<p>The native Hermes provider does not persist the raw transcript or tool output
+through turn capture. Attaching an MCP client alone does not install the Hermes
+provider or enable capture. See the Hermes integration's setup instructions for
+scope, credentials, and workflow limits.</p>
+<h3 id="public-only-operation-classification">Public-only operation classification<a class="headerlink" href="#public-only-operation-classification" title="Permanent link">&para;</a></h3>
+<p>The registration inventory reports 157 public MCP tools that have no same-name
+authority registration. A name difference is not a missing capability: the
+authority registers several operations without the public <code>memory_</code> prefix, and
+several public operations map to a deliberately different authority contract.
+<a href="https://github.com/starhound/palimpsest-memory/blob/feat/opensearch-sqlite-parity/contracts/ac4_surface_classification.json"><code>contracts/ac4_surface_classification.json</code></a>
+therefore traces every one of the 157 registrations to its canonical operation,
+dispatch owner, defining handler and source line, SQLite tables or process
+state, and either the authority tool that covers it or the evidence-backed
+non-goal subsystem. Regenerate or verify it with:</p>
+<div class="highlight"><pre><span></span><code>python<span class="w"> </span>scripts/ac4_surface_classification.py<span class="w"> </span>--check
+</code></pre></div>
+<p>The contract is enforced by <code>tests/test_ac4_surface_classification.py</code>; a stale
+contract, an untraced handler, or a registration without a verdict fails the
+suite. The current classifications are:</p>
+<table>
+<thead>
+<tr>
+<th>Class</th>
+<th>Registrations</th>
+<th>Meaning</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>authority_equivalent</code></td>
+<td>17</td>
+<td>Same canonical operation on the authority surface, sometimes under a different MCP tool name; selected only when the authority server runs</td>
+</tr>
+<tr>
+<td><code>authority_conditional</code></td>
+<td>2</td>
+<td>Implemented only when <code>memory_documents</code> is configured (<code>memory_document</code>, <code>memory_doc_sync</code>)</td>
+</tr>
+<tr>
+<td><code>authority_substitute</code></td>
+<td>5</td>
+<td>The user intent is served by a different, bounded authority contract: <code>search</code> -&gt; <code>memory_search_hybrid</code>, <code>search_page</code> -&gt; <code>memory_search_hybrid_page</code>, <code>retrieval_attribution</code> -&gt; <code>memory_retrieve_with_attribution</code>, <code>ingest_turn</code> and <code>candidate_enqueue</code> -&gt; <code>candidate_capture</code></td>
+</tr>
+<tr>
+<td><code>local_subsystem_non_goal</code></td>
+<td>133</td>
+<td>The handler owns SQLite-only state or local process state with no authority service; listed by subsystem below</td>
+</tr>
+</tbody>
+</table>
+<p>The 133 non-goal registrations resolve to eleven traced subsystems: code index
+(<code>code_*</code> tables), research layer (clarifications, episodes, learning,
+consolidation), improvements layer (prospective memory, intent routing,
+usefulness ledgers), local sessions and pins, working memory, preference
+lifecycle, memory lifecycle/trust/rehearsal/staleness/entity identity/filtered
+audit, SQLite BSC projection bookkeeping, the candidate review workflow
+(batch proposal, duplicate groups, explanation, retry, reviewer approval),
+source connectors (registration, ACL, Git refresh, upload preview), local
+Service/admin features, and the compound canary status tool. These are not
+advertised on any OpenSearch service or client surface. Excluding them is an
+explicit scope decision, not a claim that SQLite and OpenSearch behave
+identically.</p>
+<p>The authority server never constructs a SQLite <code>Store</code>
+(<code>tests/test_opensearch_authority_mcp.py::test_authenticated_crud_is_sqlite_free_and_fail_closed</code>
+patches <code>sqlite3.connect</code> to fail), so a non-goal cannot silently execute
+SQLite work in authority mode; the operation is simply absent or refused.</p>
+<h3 id="same-name-schema-differences">Same-name schema differences<a class="headerlink" href="#same-name-schema-differences" title="Permanent link">&para;</a></h3>
+<p>Five shared tool names have different input schemas. They are resolved
+semantically, not by copying one schema over the other, in
+<a href="https://github.com/starhound/palimpsest-memory/blob/feat/opensearch-sqlite-parity/contracts/ac4_shared_schema_semantics.json"><code>contracts/ac4_shared_schema_semantics.json</code></a>:</p>
+<ul>
+<li><code>memory_correct</code>, <code>memory_forget</code> and <code>memory_set_retention</code> require
+  <code>expected_revision</code> on the authority so a concurrent correction cannot be
+  overwritten or forgotten under a stale handle. SQLite reads the current row
+  inside its transaction; its public schema stays unchanged. The typed client
+  exposes only the revision-guarded form.</li>
+<li><code>memory_retention_preview</code> uses backend-specific policy version strings. The
+  authority validates <code>opensearch-retention-v1</code> and refuses any other value
+  before selecting candidates, so a SQLite preview hash cannot be replayed.</li>
+<li><code>memory_search_hybrid</code> exposes a validated subset of controls (limit &lt;= 20,
+  relationship, typo, temporal and prefetch). Policies the authority cannot
+  enforce are absent and fail tool validation instead of being ignored.
+  <code>AuthorityClient.search_relationships()</code> and <code>search_typos()</code> require the
+  server's per-response mode confirmation.</li>
+</ul>
+<p>Two further differences appear only with opt-in subsystems. The authority
+<code>memory_audit_verify</code> does not accept a caller-supplied <code>public_key</code>; trust is
+fixed by server configuration. <code>memory_evidence_append</code> requires the exact
+<code>id</code>, <code>source_id</code>, <code>source_hash</code>, <code>source_version</code> and <code>request_id</code> so evidence
+is bound to the current authoritative revision instead of caller-asserted
+provenance. Both are listed in the opt-in inventory report.</p>
+<p>The typed client covers every registered authority tool except eleven
+explicitly raw-only operations that need an admin credential, a
+principal-bound source binding, or the confirmed gateway capture consumer
+(<code>palimpsest/authority_client.py:RAW_ONLY_AUTHORITY_TOOLS</code>), plus the two
+conditional Hermes document tools. A registration that is neither typed nor
+declared raw-only fails the suite.</p>
+<h3 id="hermes-capture-contracts">Hermes capture contracts<a class="headerlink" href="#hermes-capture-contracts" title="Permanent link">&para;</a></h3>
+<p>The repository-side gateway consumer exists (<code>GatewayTurnCapture</code> in
+<code>integrations/hermes/authority.py</code>, default off per profile) and refuses
+malformed or unconsented completions. It cannot be invoked through the pinned
+Hermes host because that host base has no receipt-bearing committed-turn hook.
+Exact source evidence at Hermes <code>a428f5344f777ccafe389c79d5b09384abef1437</code>:</p>
+<table>
+<thead>
+<tr>
+<th>Host path</th>
+<th>Observed contract</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>agent/memory_manager.py:486-519</code></td>
+<td><code>sync_all</code> submits <code>provider.sync_turn</code> to a background worker and returns no durable receipt; a caller cannot distinguish committed, failed or still-pending capture</td>
+</tr>
+<tr>
+<td><code>agent/conversation_loop.py:1380-1394</code></td>
+<td><code>_notify_context_engine_turn_complete</code> calls <code>on_turn_complete</code> fail-open with copied messages; delivery is not bound to a capture receipt</td>
+</tr>
+<tr>
+<td><code>gateway/run_inbound_hooks.py:63</code></td>
+<td><code>post_gateway_admission</code> is offered once at ingress, before the turn commits</td>
+</tr>
+<tr>
+<td><code>gateway/stream_consumer_transport.py:494-525</code></td>
+<td>Telegram <code>_first_send</code> treats transport success as completion and never checks a capture receipt</td>
+</tr>
+</tbody>
+</table>
+<p>The provider now consumes the additive host contract that closes that gap
+(<code>hermes.committed_turn.v1</code>, implemented in the Hermes tree at
+<code>9903903a6c903ec9bdf55aa035513e714d2e9b5e</code>). <code>PalimpsestProvider</code> declares
+<code>committed_turn_capture_api_version = 1</code> and implements
+<code>on_committed_turn(envelope)</code>. The host emits only after the exact
+user/assistant pair is durably committed and the final delivery is confirmed;
+the provider revalidates the schema version, the exact input bytes against
+<code>input_sha256</code>, the assistant digest, two distinct row ids, the profile, the
+registration generation, the request identity, the surface and
+<code>delivery.confirmed</code>. On success it reads <code>capture_consent_inspect</code> with the
+profile's own write credential and writes exactly one
+<code>candidate_capture_automatic</code> candidate whose content is a digest-bound turn id
+and whose only fact is the extracted <code>remember that …</code> statement — never the
+turn text, the assistant reply, a locator or a credential. Replays keyed by
+<code>replay_id</code> are idempotent within the provider instance, a changed payload under
+the same replay id is refused, and a stale generation or unverified write is
+reported as refused, not success. A host that predates the contract simply never
+calls the callback, so older hosts are unaffected.</p>
+<p>Surfaces the host contract does not cover remain explicit: TUI capture has no
+display-ack receipt, restart replay of a settled admission emits no capture,
+and decorated/footer deliveries are refused rather than guessed. Capture is
+still off unless the scoped writer holds an explicit current consent grant.</p>
+<h3 id="exact-audit-revision-metadata">Exact audit revision metadata<a class="headerlink" href="#exact-audit-revision-metadata" title="Permanent link">&para;</a></h3>
+<p>Add <code>--authority-exact-revision-metadata</code> when serving MCP with
+<code>--storage-backend opensearch</code> to register <code>memory_select_retained_revision</code>.
+An authenticated reader can call it with <code>id</code> and a positive integer <code>revision</code>.
+It returns metadata and the content digest, not the snapshot text, vectors, or
+evidence bodies. It never substitutes the latest revision for a missing one.
+A retained revision that opened and closed at the same instant remains
+selectable here, but is excluded from temporal recall. The lookup does not
+expose historical evidence or attribution.</p>
+<p>The same MCP opt-in also registers the read-only
+<code>memory_select_correction_edge</code> tool. Pass a memory <code>id</code> and a committed
+<code>event_id</code> from <code>memory_correction_history</code>. The response contains only the
+versioned edge, its event ID, and the exact <code>before</code> and <code>after</code> revision
+selectors for that memory. Both endpoints must still be retained; it does not
+reconstruct missing endpoints. The loopback <code>AuthorityClient</code> exposes
+<code>select_correction_edge(id, event_id=...)</code> and confirms scope and read role
+before sending the selectors. It refuses unbound responses and does not fall
+back to another operation or backend.</p>
+<p>The transport-independent <code>OpenSearchService</code> likewise requires explicit
+<code>enable_exact_revision_metadata=True</code> at construction for
+<code>select_retained_revision</code>. With the option off, both dispatch spellings
+return <code>unknown_operation</code> for an authorized principal. Correction-edge
+selection is MCP-only; it is not part of trusted dispatch or the JSON adapter.
+The service does not register a JSON HTTP listener.</p>
+<p>With native retrieval attribution enabled, an authorized writer can pass <code>as_of</code>
+to <code>memory_retrieve_with_attribution</code> as an explicit-offset timestamp. The
+receipt binds the canonical UTC instant and exact retained revision. Equivalent
+offsets replay the same receipt. The response confirms the canonical <code>as_of</code>
+even when no evidence qualifies. Omitting <code>as_of</code> or sending JSON <code>null</code>
+preserves the current-retrieval response and receipt format. Historical
+eligibility is rechecked before committing a receipt
+and again before returning content. A concurrent change can leave a committed
+receipt without a delivered result.</p>
+<p>Pass <code>overlap_start</code> and/or <code>overlap_end</code> instead of <code>as_of</code> for a half-open
+<code>[overlap_start, overlap_end)</code> attribution. Bounds require explicit UTC offsets,
+cannot be combined with <code>as_of</code>, and must name a non-empty interval. The receipt
+binds both canonical bounds and the exact retained revision that overlapped the
+interval, and the response confirms the canonical bounds even when no evidence
+qualifies. Interval eligibility is rechecked before committing a receipt and
+again before returning content, so a concurrent correction can leave a committed
+receipt without a delivered result. SQLite <code>retrieval_attribution</code> accepts the
+same two optional bounds and applies the same rules.</p>
+<p>A shared SQLite and disposable OpenSearch test checks both sides of a
+microsecond correction boundary, interval selection on either side of the
+boundary, empty-interval abstention, and stable receipt replay for
+offset-equivalent selectors. SQLite names the selected fact ID, while OpenSearch
+names the record ID and exact retained revision. This verifies those cases, not
+receipt interchange or full attribution parity.</p>
+<p>The Python client exposes <code>AuthorityClient.retrieve_attribution_at(query,
+as_of=...)</code> and <code>retrieve_attribution_interval(query, overlap_start=...,
+overlap_end=...)</code>. Both require the dedicated write credential and verify the
+configured scope and server capability before requesting a receipt. They refuse
+missing or contradictory selector confirmation and do not retry or fall back to
+current retrieval.</p>
+<p>When both native retrieval attribution and exact-revision metadata are enabled,
+<code>memory_attribution_revision(attribution_id)</code> resolves an owned receipt to the
+literal retained revision it names. <code>AuthorityClient.attribution_revision()</code> uses
+its configured read credential, which must identify the same owner, and binds the
+result to the requested receipt and authority scope. The result includes the
+record ID, revision, validity metadata, and content digest, never the historical
+text, source string, original query, or evidence body. The lookup does not rerun
+recall, substitute another revision, or fall back to SQLite. Missing, forgotten,
+or expired records and unavailable revisions are refused. The receipt and memory
+readbacks cross two indexes and are not atomic.</p>
+<p>A cross-cluster snapshot can preserve the attribution and feedback documents
+without making them usable on the restored authority. The receipt index pins
+the original authority cluster and index UUIDs, and those UUIDs also bind the
+receipt IDs, storage keys, and seals. The native service refuses replay on the
+restored authority without writing new receipts. Editing mapping metadata does
+not migrate existing handles.</p>
+<p>For a separately verified, quiescent restore, trusted offline Python code can
+construct <code>OpenSearchRetrievalAttribution.for_recovery(..., binding=...)</code> with
+the original key, source authority UUID pair and receipt index name, and the
+exact restored authority and receipt UUID pairs. The binding must come from
+operator-verified snapshot custody, not from whatever index responds. This
+mode reads only the original owner's sealed receipt and feedback metadata. It
+cannot resolve a receipt to restored memory, rerun retrieval, accept feedback,
+initialize an index, or be attached to the MCP listener. It is not a live
+attribution migration or a proof that restored memory content matches a receipt.</p>
+<p>The offline CLI exposes the same read-only operation. With the restored
+authority connection configured, set <code>PALIMPSEST_ATTRIBUTION_RECOVERY_TOKEN</code>
+to an active native registry credential for the original receipt owner, then
+run:</p>
+<div class="highlight"><pre><span></span><code>palimpsest-mcp-http<span class="w"> </span>--storage-backend<span class="w"> </span>opensearch<span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--namespace<span class="w"> </span><span class="s2">"</span><span class="nv">$NAMESPACE</span><span class="s2">"</span><span class="w"> </span>--workspace<span class="w"> </span><span class="s2">"</span><span class="nv">$WORKSPACE</span><span class="s2">"</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--credential-registry-index<span class="w"> </span><span class="s2">"</span><span class="nv">$REGISTRY_INDEX</span><span class="s2">"</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--authority-attribution-index<span class="w"> </span><span class="s2">"</span><span class="nv">$RESTORED_RECEIPT_INDEX</span><span class="s2">"</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--authority-attribution-key-file<span class="w"> </span><span class="s2">"</span><span class="nv">$ORIGINAL_KEY_FILE</span><span class="s2">"</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--read-authority-attribution-receipt<span class="w"> </span><span class="s2">"</span><span class="nv">$ATTRIBUTION_ID</span><span class="s2">"</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--authority-attribution-recovery-source<span class="w"> </span><span class="s2">"</span><span class="nv">$SOURCE_CLUSTER_UUID</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$SOURCE_AUTHORITY_UUID</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$SOURCE_RECEIPT_INDEX</span><span class="s2">"</span><span class="w"> </span><span class="se">\</span>
+<span class="w">  </span>--authority-attribution-recovery-target<span class="w"> </span><span class="s2">"</span><span class="nv">$TARGET_CLUSTER_UUID</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$TARGET_AUTHORITY_UUID</span><span class="s2">"</span><span class="w"> </span><span class="s2">"</span><span class="nv">$TARGET_RECEIPT_UUID</span><span class="s2">"</span>
+</code></pre></div>
+<p>Add <code>--authority-attribution-feedback-id "$FEEDBACK_ID"</code> to return that
+owned feedback receipt instead. Success prints one JSON object and exits
+without opening a listener. A wrong owner, key, or pin exits with no receipt;
+the operation never initializes or repairs an index.</p>
+<h3 id="historical-and-interval-evidence-references-parity-blocked">Historical and interval evidence references: parity blocked<a class="headerlink" href="#historical-and-interval-evidence-references-parity-blocked" title="Permanent link">&para;</a></h3>
+<p>Point and interval recall can admit an exact normalized phrase on an already
+discovered, eligible revision whose vector similarity is below the usual
+threshold. Such a result reports <code>opensearch-temporal-revision-phrase-v1</code> and
+still requires full query support on that revision. With the default layouts,
+the bounded current-text and vector searches must find the record first.</p>
+<p>The experimental <code>PALIMPSEST_OPENSEARCH_AUTHORITY_HISTORICAL_LEXICAL=true</code>
+setting selects a separate <code>palimpsest-authority-v3-historical-lexical</code> index.
+Use a fresh, dedicated index; this does not upgrade existing indexes in place
+and cannot be combined with the operational layout. Corrections and supported
+SQLite imports index retained text in the same record as the revision history.
+A bounded nested phrase query adds candidates from that text. Integer
+microsecond bounds filter the matching revision before the candidate limit;
+empty intervals stay auditable but cannot enter phrase discovery. Recall still
+checks the exact revision, validity, content, and scope on realtime readback.
+Older layouts are unchanged. This does not add broad historical lexical or
+hybrid ranking parity, or authorize returning historical evidence references.</p>
+<p>The experimental <code>PALIMPSEST_OPENSEARCH_AUTHORITY_CONFLICT_RESOLUTION=true</code>
+setting selects a separate <code>palimpsest-authority-v4-conflict</code> index. Use a
+fresh, dedicated index; this does not upgrade existing indexes in place and
+cannot be combined with the operational or historical-lexical layouts. The
+generation adds only reviewed conflict state to the document: <code>conflict_status</code>
+and <code>conflict_group</code> keyword fields, <code>conflict_members</code>, and a stored-only
+<code>conflict_events</code> list. Resolution changes that state without touching content,
+<code>revision</code> or <code>updated_at</code>, so it never becomes a content update; recall
+withholds <code>unresolved</code>, <code>conflict</code> and <code>resolved_alternative</code> at discovery and
+again on readback, exactly as the SQLite reader does. The winner, and every
+claim without conflict state, stays recallable. <code>memory_inspect</code> still returns
+the withheld claim with its <code>conflict_status</code>. Both claims are written with
+their own conditional update: this is not a cross-document transaction, and a
+concurrent correction refuses the resolution instead of guessing.</p>
+<p>Point and interval selectors choose memory revisions. Passing
+<code>include_evidence_references: true</code> alongside <code>as_of</code>, <code>overlap_start</code> or
+<code>overlap_end</code> additionally returns reference-only evidence IDs for those exact
+revisions; omitting the flag keeps temporal recall without any evidence
+references, and current recall keeps <code>source_provenance</code>. The MCP regression
+<code>test_mcp_withholds_exact_retained_evidence_without_visibility_policy</code> still
+pins the default-off shape for both point and interval recall.</p>
+<p>The visibility policy is <code>already-recalled-revision-v1</code>: a caller may learn that
+a reference exists only for a revision it already recalled at that selector,
+under its own scope and read credential. It is not a new credential role and it
+is not a body-read grant. Each edge carries the bound
+<code>record.id</code>/<code>record.revision</code>/<code>record.content_sha256</code> and the
+<code>evidence.id</code>/<code>evidence.revision</code>, along with <code>evidence.stale_status</code> and
+<code>evidence.review_status</code>. Bodies, sources, provenance payloads, review
+verdict text and body digests never appear; bodies stay behind the exact-current
+<code>memory_evidence_read</code>. The join behind it
+(<code>OpenSearchProvenance._recall_temporal_graph</code>) validates retained revision
+identity, present-day evidence status, review rejection, staleness and the exact
+source binding. Rejected, closed, stale, expired or revision-mismatched evidence
+yields no edge. Candidate overflow fails closed: no edges for that page plus
+<code>truncated: true</code>, so an empty list never proves there is no evidence. The
+response is not a cross-record snapshot, and the flag is refused with
+<code>relationship_policy</code>, <code>typo_policy</code>, <code>expansion_policy</code>, <code>normalization_policy</code>,
+<code>diversity_policy</code> or <code>subject_id</code>.</p>
+<p>SQLite accepts the same default-off <code>include_evidence_references</code> flag on
+<code>search_hybrid</code> and returns <code>evidence.id</code> plus <code>evidence.relation</code> for rows the
+caller already recalled, reusing the attested exact-revision lookup. SQLite
+stores ID-only evidence links; only links attested at write time to an exact
+revision can be surfaced, and a legacy ID-only link is never attributed to a past
+revision by inference. Because SQLite's discovery budget returns no references
+instead of a partial set, an over-budget lookup is indistinguishable from "no
+evidence" there; the native path reports that case as <code>truncated</code>. SQLite also has
+no evidence review status, so <code>review_status</code> is a declared native-only field
+rather than a faked parity value.</p>
+<p>SQLite's public evidence append still stores ID-only links.
+<code>contracts/operations.py</code> accepts temporal selectors for recall but only
+memory IDs and a relation for evidence links, alongside caller-supplied
+provenance. An internal SQLite opt-in can bind a newly inserted link to the
+exact revision ID and a digest of its persisted content in the owning write
+transaction. Replaying a legacy link does not upgrade it, and caller metadata
+cannot supply the binding. The private exact lookup withholds receipts after
+expiry or forget, even when the underlying rows remain. Linked evidence still
+places the revision on a retention purge hold; withholding is not erasure.</p>
+<p>The SQLite recovery drill includes the attestation table in its ordered row
+commitments and checks those commitments before publishing a recovered copy.
+This does not establish public historical visibility, evidence revocation
+policy, reverse discovery, or cross-backend recovery for these receipts. Do not
+use the private lookup as an authorization decision.</p>
+<p>A shared contract needs an authority-attested revision binding at write time
+and a read policy for reference visibility, including who can see an ID after
+correction, expiry, forget, or evidence revocation. Existing ID-only links
+must not be attributed to past revisions by inference. The SQLite link key
+starts with <code>evidence_id</code>, not <code>memory_id</code>; adding a <code>LIMIT</code> to a reverse
+lookup would bound the returned rows, not the work. A future implementation
+needs an indexed scoped revision lookup, a fixed discovery budget with an
+overflow signal, and tests that verify the read plan and fail-closed behavior.
+Native discovery already caps candidates with a sentinel hit in
+<code>OpenSearchProvenance._recall_candidates</code>; it budgets by source ID, so
+other revisions can consume that budget. Do not attach the current graph to
+historical results or expose the internal temporal join as a fallback.</p>
+<p>See <a href="../opensearch-retrieval/">opt-in recall extensions</a> and <a href="../opensearch-git/">Git document sync</a> for the separate contracts.</p>
+<h3 id="migration">Migration<a class="headerlink" href="#migration" title="Permanent link">&para;</a></h3>
+<p>The current-record export writes to a dedicated export index. A separate
+operator command, <a href="../backend-switching/#move-sqlite-facts-to-opensearch">palimpsest migrate sqlite-to-opensearch</a>, backed by <code>palimpsest.sqlite_authority_import.import_current_records</code>,
+imports a supported subset of scoped facts into a pre-initialized, dedicated
+authority index. It preserves valid intervals and verified linear correction
+chains, including historical vectors and correction event metadata. The
+private checkpoint records the original SQLite fact and event IDs; SQLite
+request receipts do not become native retries. Stop and drain both sets of
+writers, prevent new writes until verification finishes, run only one importer,
+and use a separate checkpoint path. Dry-run first: it does not write or refresh,
+so <code>search_visible_empty_only</code> means no documents were visible to search, not
+that the destination is empty. An apply, including replay of a completed checkpoint, requires an
+operator identity with count/search access to all documents and
+<code>indices:admin/refresh</code> on the exact dedicated index, in addition to the usual
+metadata and document permissions. A fresh apply refreshes the index and
+requires a complete zero count before saving a checkpoint or importing.
+Before extending an incomplete import, the importer reads every planned ID:
+committed rows must match, pending rows may be missing but must match if
+present, and unprepared IDs must be absent. It then refreshes the index and
+requires the complete count to match the reconciled rows before writing. Final
+verification reads every planned ID and refreshes again before counting, so an
+unrefreshed unrelated record cannot be overlooked on completed replay.
+The count is an exact, pipeline-disabled search across primary shards. A timed
+out or early-terminated response, skipped shard, or approximate total cannot
+establish destination emptiness or completeness. The search credential must
+see every destination record.
+A resumed dry run only reconciles planned IDs (also for complete checkpoints)
+and reports <code>planned_range_reconciled</code> and <code>reconciled_present_count</code>. This
+read-only check does not cover unrelated destination IDs. Neither refresh nor
+count replaces final verification or the operator's writer fence. The import
+refuses unsupported state, including retention holds and delete policies,
+evidence, candidates and credentials. If an operator enables
+<code>allow_source_vector_cleanup=True</code>, eligible pending vector-cleanup jobs are
+counted and remain on SQLite; the import does not complete them. It embeds each new
+batch before writing and saves it in the private checkpoint. Resume reuses that
+batch without re-embedding, and refuses records that differ from the saved digest.
+The checkpoint can hold pending fact text and vectors; restrict access to it.
+There is no automatic migration, dual-write, or fallback. A SQLite derived
+vector index is not an authority corpus and will fail the mapping checks.</p>
+<p>If you are evaluating a future cutover:</p>
+<ol>
+<li>Keep SQLite authoritative and keep its backup/recovery evidence current.</li>
+<li>Create a <strong>separate</strong> new authority index for the target scope.</li>
+<li>Re-ingest a reviewed, synthetic or explicitly approved subset with
+   <code>memory_remember</code>, using stable <code>request_id</code> values that you record.</li>
+<li>Compare record counts, sampled content and positive/negative recall against
+   the SQLite source. Expect provenance, history and candidate state to be
+   absent; decide whether that loss is acceptable.</li>
+<li>Exercise restart, embedding outage, index degradation and an isolated
+   snapshot restore.</li>
+<li>Freeze writes, repeat the comparison under change control, and keep the old
+   store intact for rollback.</li>
+</ol>
+<p>Do not cut over a live Hermes profile or delete the SQLite store while any of
+the following remain true: no parity for the operations you depend on, no
+automated migration/backfill, no tested restore path for the authority index,
+or no rollback plan for writes accepted only in authority mode. Reverting to
+SQLite does not merge authority-mode writes back; those records must be
+reconciled explicitly.</p>
+<p>SQLite import does not admit <code>operational</code> records, and the OpenClaw authority
+client does not accept explicit writes in that category. A v1 handle (including
+an older runtime) rejects the v2 index, including for retention operations.
+Switching back to a separate v1 index does not reconcile v2 writes; keep a v2
+handle available for reconciliation. Prefetch exclusion does not exempt
+operational records from retention.</p>
+
+
+
+
+
+
+
+
+
+
+
+
+                
+              </article>
+            </div>
+          
+          
+<script>var target=document.getElementById(location.hash.slice(1));target&&target.name&&(target.checked=target.name.startsWith("__tabbed_"))</script>
+        </div>
+        
+          <button type="button" class="md-top md-icon" data-md-component="top" hidden>
+  
+  <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M13 20h-2V8l-5.5 5.5-1.42-1.42L12 4.16l7.92 7.92-1.42 1.42L13 8z"/></svg>
+  Back to top
+</button>
+        
+      </main>
+      
+        <footer class="md-footer">
+  
+    
+      
+      <nav class="md-footer__inner md-grid" aria-label="Footer" >
+        
+          
+          <a href="../opensearch-operations/" class="md-footer__link md-footer__link--prev" aria-label="Previous: Operations and recovery">
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M20 11v2H8l5.5 5.5-1.42 1.42L4.16 12l7.92-7.92L13.5 5.5 8 11z"/></svg>
+            </div>
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Previous
+              </span>
+              <div class="md-ellipsis">
+                Operations and recovery
+              </div>
+            </div>
+          </a>
+        
+        
+          
+          <a href="../opensearch-attribution-recovery/" class="md-footer__link md-footer__link--next" aria-label="Next: Attribution receipt recovery">
+            <div class="md-footer__title">
+              <span class="md-footer__direction">
+                Next
+              </span>
+              <div class="md-ellipsis">
+                Attribution receipt recovery
+              </div>
+            </div>
+            <div class="md-footer__button md-icon">
+              
+              <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path d="M4 11v2h12l-5.5 5.5 1.42 1.42L19.84 12l-7.92-7.92L10.5 5.5 16 11z"/></svg>
+            </div>
+          </a>
+        
+      </nav>
+    
+  
+  <div class="md-footer-meta md-typeset">
+    <div class="md-footer-meta__inner md-grid">
+      <div class="md-copyright">
+  
+  
+    Made with
+    <a href="https://squidfunk.github.io/mkdocs-material/" target="_blank" rel="noopener">
+      Material for MkDocs
+    </a>
+  
+</div>
+      
+    </div>
+  </div>
+</footer>
+      
+    </div>
+    <div class="md-dialog" data-md-component="dialog">
+      <div class="md-dialog__inner md-typeset"></div>
+    </div>
+    
+    
+    
+      
+      
+      <script id="__config" type="application/json">{"annotate": null, "base": "..", "features": ["navigation.tabs", "navigation.tabs.sticky", "navigation.indexes", "navigation.sections", "navigation.tracking", "navigation.path", "navigation.top", "navigation.footer", "toc.follow", "content.code.copy", "search.suggest", "search.highlight"], "search": "../assets/javascripts/workers/search.2c215733.min.js", "tags": null, "translations": {"clipboard.copied": "Copied to clipboard", "clipboard.copy": "Copy to clipboard", "search.result.more.one": "1 more on this page", "search.result.more.other": "# more on this page", "search.result.none": "No matching documents", "search.result.one": "1 matching document", "search.result.other": "# matching documents", "search.result.placeholder": "Type to start searching", "search.result.term.missing": "Missing", "select.version": "Select version"}, "version": null}</script>
+    
+    
+      <script src="../assets/javascripts/bundle.79ae519e.min.js"></script>
+      
+        <script src="../assets/catalog.js"></script>
+      
+    
+  </body>
+</html>

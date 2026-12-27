@@ -17,6 +17,30 @@
          <lastmod>2026-12-27</lastmod>
     </url>
     <url>
+         <loc>https://starhound.github.io/palimpsest-memory/architecture-consistency/</loc>
+         <lastmod>2026-12-27</lastmod>
+    </url>
+    <url>
+         <loc>https://starhound.github.io/palimpsest-memory/architecture-indexes/</loc>
+         <lastmod>2026-12-27</lastmod>
+    </url>
+    <url>
+         <loc>https://starhound.github.io/palimpsest-memory/architecture-internals/</loc>
+         <lastmod>2026-12-27</lastmod>
+    </url>
+    <url>
+         <loc>https://starhound.github.io/palimpsest-memory/architecture-record-lifecycle/</loc>
+         <lastmod>2026-12-27</lastmod>
+    </url>
+    <url>
+         <loc>https://starhound.github.io/palimpsest-memory/architecture-request-paths/</loc>
+         <lastmod>2026-12-27</lastmod>
+    </url>
+    <url>
+         <loc>https://starhound.github.io/palimpsest-memory/architecture-storage-authorities/</loc>
+         <lastmod>2026-12-27</lastmod>
+    </url>
+    <url>
          <loc>https://starhound.github.io/palimpsest-memory/architecture/</loc>
          <lastmod>2026-12-27</lastmod>
     </url>
@@ -37,7 +61,55 @@
          <lastmod>2026-12-27</lastmod>
     </url>
     <url>
+         <loc>https://starhound.github.io/palimpsest-memory/brain-map-rendering/</loc>
+         <lastmod>2026-12-27</lastmod>
+    </url>
+    <url>
+         <loc>https://starhound.github.io/palimpsest-memory/brain-map-snapshots/</loc>
+         <lastmod>2026-12-27</lastmod>
+    </url>
+    <url>
+         <loc>https://starhound.github.io/palimpsest-memory/brain-map-sphere/</loc>
+         <lastmod>2026-12-27</lastmod>
+    </url>
+    <url>
+         <loc>https://starhound.github.io/palimpsest-memory/brain-map-verification/</loc>
+         <lastmod>2026-12-27</lastmod>
+    </url>
+    <url>
          <loc>https://starhound.github.io/palimpsest-memory/brain-map/</loc>
+         <lastmod>2026-12-27</lastmod>
+    </url>
+    <url>
+         <loc>https://starhound.github.io/palimpsest-memory/bsc-admission/</loc>
+         <lastmod>2026-12-27</lastmod>
+    </url>
+    <url>
+         <loc>https://starhound.github.io/palimpsest-memory/bsc-client/</loc>
+         <lastmod>2026-12-27</lastmod>
+    </url>
+    <url>
+         <loc>https://starhound.github.io/palimpsest-memory/bsc-execution/</loc>
+         <lastmod>2026-12-27</lastmod>
+    </url>
+    <url>
+         <loc>https://starhound.github.io/palimpsest-memory/bsc-experimental/</loc>
+         <lastmod>2026-12-27</lastmod>
+    </url>
+    <url>
+         <loc>https://starhound.github.io/palimpsest-memory/bsc-model/</loc>
+         <lastmod>2026-12-27</lastmod>
+    </url>
+    <url>
+         <loc>https://starhound.github.io/palimpsest-memory/bsc-projection/</loc>
+         <lastmod>2026-12-27</lastmod>
+    </url>
+    <url>
+         <loc>https://starhound.github.io/palimpsest-memory/bsc-recovery/</loc>
+         <lastmod>2026-12-27</lastmod>
+    </url>
+    <url>
+         <loc>https://starhound.github.io/palimpsest-memory/capabilities/</loc>
          <lastmod>2026-12-27</lastmod>
     </url>
     <url>
@@ -61,7 +133,43 @@
          <lastmod>2026-12-27</lastmod>
     </url>
     <url>
+         <loc>https://starhound.github.io/palimpsest-memory/cognition-discovery/</loc>
+         <lastmod>2026-12-27</lastmod>
+    </url>
+    <url>
+         <loc>https://starhound.github.io/palimpsest-memory/cognition-lifecycle/</loc>
+         <lastmod>2026-12-27</lastmod>
+    </url>
+    <url>
          <loc>https://starhound.github.io/palimpsest-memory/cognition-operations/</loc>
+         <lastmod>2026-12-27</lastmod>
+    </url>
+    <url>
+         <loc>https://starhound.github.io/palimpsest-memory/cognition-pattern-separation/</loc>
+         <lastmod>2026-12-27</lastmod>
+    </url>
+    <url>
+         <loc>https://starhound.github.io/palimpsest-memory/cognition-procedures/</loc>
+         <lastmod>2026-12-27</lastmod>
+    </url>
+    <url>
+         <loc>https://starhound.github.io/palimpsest-memory/cognition-reference/</loc>
+         <lastmod>2026-12-27</lastmod>
+    </url>
+    <url>
+         <loc>https://starhound.github.io/palimpsest-memory/cognition-scale/</loc>
+         <lastmod>2026-12-27</lastmod>
+    </url>
+    <url>
+         <loc>https://starhound.github.io/palimpsest-memory/cognition-surfaces/</loc>
+         <lastmod>2026-12-27</lastmod>
+    </url>
+    <url>
+         <loc>https://starhound.github.io/palimpsest-memory/cognition-temporal/</loc>
+         <lastmod>2026-12-27</lastmod>
+    </url>
+    <url>
+         <loc>https://starhound.github.io/palimpsest-memory/cognition-working-set/</loc>
          <lastmod>2026-12-27</lastmod>
     </url>
     <url>
@@ -70,6 +178,10 @@
     </url>
     <url>
          <loc>https://starhound.github.io/palimpsest-memory/degraded-read-only-mode/</loc>
+         <lastmod>2026-12-27</lastmod>
+    </url>
+    <url>
+         <loc>https://starhound.github.io/palimpsest-memory/deployment-patterns/</loc>
          <lastmod>2026-12-27</lastmod>
     </url>
     <url>
@@ -113,6 +225,10 @@
          <lastmod>2026-12-27</lastmod>
     </url>
     <url>
+         <loc>https://starhound.github.io/palimpsest-memory/glossary/</loc>
+         <lastmod>2026-12-27</lastmod>
+    </url>
+    <url>
          <loc>https://starhound.github.io/palimpsest-memory/graph-activity/</loc>
          <lastmod>2026-12-27</lastmod>
     </url>
@@ -138,6 +254,10 @@
     </url>
     <url>
          <loc>https://starhound.github.io/palimpsest-memory/lexical-alias-packs/</loc>
+         <lastmod>2026-12-27</lastmod>
+    </url>
+    <url>
+         <loc>https://starhound.github.io/palimpsest-memory/limits/</loc>
          <lastmod>2026-12-27</lastmod>
     </url>
     <url>
@@ -173,7 +293,55 @@
          <lastmod>2026-12-27</lastmod>
     </url>
     <url>
+         <loc>https://starhound.github.io/palimpsest-memory/opensearch-data-model/</loc>
+         <lastmod>2026-12-27</lastmod>
+    </url>
+    <url>
+         <loc>https://starhound.github.io/palimpsest-memory/opensearch-deploy/</loc>
+         <lastmod>2026-12-27</lastmod>
+    </url>
+    <url>
+         <loc>https://starhound.github.io/palimpsest-memory/opensearch-git/</loc>
+         <lastmod>2026-12-27</lastmod>
+    </url>
+    <url>
+         <loc>https://starhound.github.io/palimpsest-memory/opensearch-integrations/</loc>
+         <lastmod>2026-12-27</lastmod>
+    </url>
+    <url>
          <loc>https://starhound.github.io/palimpsest-memory/opensearch-memory-authority/</loc>
+         <lastmod>2026-12-27</lastmod>
+    </url>
+    <url>
+         <loc>https://starhound.github.io/palimpsest-memory/opensearch-operations/</loc>
+         <lastmod>2026-12-27</lastmod>
+    </url>
+    <url>
+         <loc>https://starhound.github.io/palimpsest-memory/opensearch-parity-migration/</loc>
+         <lastmod>2026-12-27</lastmod>
+    </url>
+    <url>
+         <loc>https://starhound.github.io/palimpsest-memory/opensearch-retrieval/</loc>
+         <lastmod>2026-12-27</lastmod>
+    </url>
+    <url>
+         <loc>https://starhound.github.io/palimpsest-memory/opensearch-setup/</loc>
+         <lastmod>2026-12-27</lastmod>
+    </url>
+    <url>
+         <loc>https://starhound.github.io/palimpsest-memory/operations-http-admission/</loc>
+         <lastmod>2026-12-27</lastmod>
+    </url>
+    <url>
+         <loc>https://starhound.github.io/palimpsest-memory/operations-mcp-admission/</loc>
+         <lastmod>2026-12-27</lastmod>
+    </url>
+    <url>
+         <loc>https://starhound.github.io/palimpsest-memory/operations-mcp-execution/</loc>
+         <lastmod>2026-12-27</lastmod>
+    </url>
+    <url>
+         <loc>https://starhound.github.io/palimpsest-memory/operations-pr-discovery/</loc>
          <lastmod>2026-12-27</lastmod>
     </url>
     <url>
@@ -193,7 +361,23 @@
          <lastmod>2026-12-27</lastmod>
     </url>
     <url>
+         <loc>https://starhound.github.io/palimpsest-memory/retrieval-diagnosis/</loc>
+         <lastmod>2026-12-27</lastmod>
+    </url>
+    <url>
+         <loc>https://starhound.github.io/palimpsest-memory/retrieval-eligibility/</loc>
+         <lastmod>2026-12-27</lastmod>
+    </url>
+    <url>
          <loc>https://starhound.github.io/palimpsest-memory/retrieval-policy-rollback/</loc>
+         <lastmod>2026-12-27</lastmod>
+    </url>
+    <url>
+         <loc>https://starhound.github.io/palimpsest-memory/retrieval-ranking/</loc>
+         <lastmod>2026-12-27</lastmod>
+    </url>
+    <url>
+         <loc>https://starhound.github.io/palimpsest-memory/retrieval-routes/</loc>
          <lastmod>2026-12-27</lastmod>
     </url>
     <url>
