@@ -17,6 +17,9 @@ def affected(path):
     if path.startswith(('integrations/codex/', 'integrations/claude_code/', 'integrations/opencode/',
                         'integrations/openclaw/', 'examples/hermes-pal-cog/')):
         return {'core'}
+    if path.startswith(('integrations/hermes/ui/', 'integrations/hermes/plugin/dashboard/',
+                        'integrations/hermes/plugin/desktop/', 'tests/test_hermes_ui_', 'tests/hermes_ui_')):
+        return {'core', 'hermes', 'browser'}
     if path.startswith('integrations/hermes/'):
         return {'core', 'hermes'}
     if re.fullmatch(r'tests/test_\w+\.py', path):

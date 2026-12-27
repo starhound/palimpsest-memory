@@ -46,6 +46,19 @@ def main():
         handler = type("AtlasBscFixtureAPI", (APIHandler,), {"service": service, "security": service.security})
         engine = ThreadingHTTPServer(("127.0.0.1", 0), handler)
         viewer = Viewer(0, Backend(f"http://127.0.0.1:{engine.server_port}", token), Path(tmp) / "viewer-code")
+        # A refreshed projection can precede the stream's second inventory change:
+        # the correction and the new member are separate commits. A pulse that
+        # shares a resync frame is deliberately discarded by the revalidating UI.
+        stable_poll = threading.Event()
+        poll = viewer.backend.collection_activity
+
+        def observe_poll(body):
+            frame = poll(body)
+            if body.get("action") == "poll" and frame.get("kind") == "heartbeat" and not frame.get("inventory_resync"):
+                stable_poll.set()
+            return frame
+
+        viewer.backend.collection_activity = observe_poll
         threads = []
         try:
             for server in (engine, viewer):
@@ -80,6 +93,9 @@ def main():
                     )
                     active = service.dispatch("list_facts", {}, principal=principal)
                     print(json.dumps({"mutated": True, "new_id": result["id"], "new_id_active": any(row.get("id")==result["id"] for row in active.get("results",[])), "membership_added_id": membership_addition["id"], "membership_added_active": any(row.get("id")==membership_addition["id"] for row in active.get("results",[]))}), flush=True)
+                elif command == "await-stable-poll":
+                    stable_poll.clear()
+                    print(json.dumps({"stable": stable_poll.wait(timeout=10)}), flush=True)
                 elif command == "pulse":
                     principal = service.security.authenticate(token)
                     result = service.dispatch(

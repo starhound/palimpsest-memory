@@ -147,6 +147,12 @@ const{freshResponseJSON}=require('./response-probe.cjs');
   },undefined,{timeout:20000});
   await page.evaluate(()=>{window.__bscCaptureState.allowInvalidatedBscAbort=false});
 
+  // DOM readiness alone cannot prove the stream has observed both writes.
+  // Require a fresh, non-resync poll before emitting the one real search.
+  assert.equal((await command('await-stable-poll')).stable,true,'live subscription settles after refresh');
+  await page.waitForFunction(()=>document.querySelector('.whole-toolbar button')?.disabled===false&&
+    document.querySelector('.whole-stage canvas')?.dataset.bscEncoded==='9'&&
+    document.querySelector('.atlas-representation-panel')?.dataset.bscStatus==='ready');
   // Keep the explicit refresh assertion after the stream-driven update.
   const refreshCollection=page.getByRole('button',{name:'Refresh collection',exact:true});
   // Finish every in-page clone and explicitly acknowledge its Node-side capture before routing changes.
@@ -193,6 +199,7 @@ const{freshResponseJSON}=require('./response-probe.cjs');
   assert(!refreshed.some(i=>i.memory_id===f.foreign_id),'refresh never reveals another scope');
   await selector.selectOption(opaqueId(mutation.new_id));await page.locator('[data-bsc-neighbor]').first().waitFor();
 
+  assert.equal(await selector.inputValue(),opaqueId(mutation.new_id),'the corrected memory is selected before the pulse');
   await page.screenshot({path:'/tmp/palimpsest-bsc-memory-space-1440.png',fullPage:true,animations:'disabled'});
   await page.getByRole('button',{name:'Zoom in',exact:true}).click();
   assert(await canvas.getAttribute('data-camera'),'camera state is available for preservation assertions');

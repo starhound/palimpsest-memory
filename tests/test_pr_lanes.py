@@ -23,6 +23,8 @@ class LaneTests(unittest.TestCase):
             'ui/test-cognition-nav.cjs': {'browser'},
             'integrations/codex/plugin/README.md': {'core'},
             'integrations/hermes/plugin/__init__.py': {'core', 'hermes'},
+            'integrations/hermes/ui/desktop/plugin.js': {'core', 'hermes', 'browser'},
+            'tests/test_hermes_ui_insights_render.py': {'core', 'hermes', 'browser'},
             'palimpsest/domains/opensearch/conflict_resolution.py': {'core', 'live', 'smoke'},
         }.items():
             with self.subTest(path=path):

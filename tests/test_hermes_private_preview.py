@@ -77,7 +77,13 @@ class PrivatePreview(unittest.TestCase):
 
         self.enterContext(patch.object(OpenerDirector, 'open', side_effect=local))
         revoke = False
-        self.assertEqual(preview().status_code, 403)
+        denied = preview()
+        self.assertEqual(denied.status_code, 403)
+        self.assertEqual(denied.headers['cache-control'], 'no-store')
+        self.assertEqual(denied.json(), {'detail': 'Preview unavailable'})
+        self.assertNotIn(ident, denied.text)
+        self.assertNotIn('paper', denied.text)
+        self.assertNotIn('test-only', denied.text)
         grant = root / 'cognition-owner.json'
         def allow(user):
             grant.write_text(json.dumps(dict(provider='fixture', user_id=user, org_id='tenant',

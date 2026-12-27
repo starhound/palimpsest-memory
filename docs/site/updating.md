@@ -1,6 +1,18 @@
 # Update an installation
 
-## Upgrading from 0.19.0 to 0.20.0
+## Upgrading to 0.21.0
+
+For 0.20.x, back up the authority, working sets, configuration and credentials
+before upgrading. The updater requires a verified published wheel and does not
+install dependencies. Do not use a release candidate or an unverified local
+build as an updater target. Preserve your full or minimal installation profile.
+Refresh the Hermes integration separately in the same profile and scope. If you
+run the maintenance operator, provision the private `maintenance-scopes.json`
+first and preserve existing policy and pre-cutover holds. Verify a known recall,
+exact working-set revisions and denial after revocation before retiring the old
+runtime. An upgrade does not authorize a generation change.
+
+### From 0.19.0
 
 Use a **new sibling environment**. The installed 0.19.0 updater rejects even
 optional dependency changes. Do not force an in-place replacement.
@@ -13,7 +25,7 @@ optional dependency changes. Do not force an in-place replacement.
 
     ```sh
     python3 -m venv cli-next
-    cli-next/bin/python -m pip install './palimpsest_memory-0.20.0-py3-none-any.whl[all]'
+    cli-next/bin/python -m pip install './palimpsest_memory-0.21.0-py3-none-any.whl[all]'
     cli-next/bin/python -m pip check
     ```
 

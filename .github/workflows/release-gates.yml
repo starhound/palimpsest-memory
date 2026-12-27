@@ -36,6 +36,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
         with:
           persist-credentials: false
+          fetch-depth: 0  # Include the immutable 0.20.1 upgrade baseline.
       - name: Check out the pinned Hermes test source
         uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683  # v4.2.2
         with:
@@ -65,6 +66,15 @@ jobs:
       - name: Run the static release contract
         run: |
           .venv-release/bin/python scripts/check_release_contract.py
+      - name: Preserve memories and exact bindings across an offline 0.20.1 upgrade
+        env:
+          PALIMPSEST_UPGRADE_FROM_0201: '1'
+          PALIMPSEST_REQUIRE_FULL_INSTALL: '1'
+          PALIMPSEST_FULL_INSTALL_WHEELHOUSE: ${{ runner.temp }}/upgrade-wheels
+        run: |
+          awk '/^(setuptools|packaging)==/ {keep=1} keep {print; if ($0 !~ /\\$/) keep=0}' requirements-ci.lock > "$RUNNER_TEMP/upgrade-build.txt"
+          .venv-release/bin/python -m pip download --require-hashes --only-binary=:all: --no-deps -r "$RUNNER_TEMP/upgrade-build.txt" -d "$PALIMPSEST_FULL_INSTALL_WHEELHOUSE"
+          .venv-release/bin/python -m unittest -v tests.test_cognition_upgrade_preservation
       - name: Run the full test suite
         env:
           TMPDIR: /dev/shm
@@ -116,7 +126,8 @@ jobs:
             palimpsest adapters contracts \
             integrations/__init__.py integrations/README.md \
             integrations/hermes integrations/opencode/README.md integrations/opencode/__init__.py \
-            integrations/opencode/config.py integrations/claude_code integrations/codex \
+            integrations/opencode/config.py integrations/claude_code \
+            integrations/codex/__init__.py integrations/codex/config.py integrations/codex/README.md \
             integrations/openclaw/__init__.py integrations/openclaw/setup.py \
             integrations/openclaw/README.md integrations/openclaw/index.js \
             integrations/openclaw/lib integrations/openclaw/openclaw.plugin.json integrations/openclaw/package.json \

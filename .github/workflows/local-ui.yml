@@ -72,6 +72,18 @@ jobs:
         env:
           PIP_CACHE_DIR: ${{ runner.temp }}/palimpsest-pip-cache
         run: python scripts/install_ci_dependencies.py --extras ui-sso,documents --cache-result "miss"
+      - name: Exercise both Hermes preview panels in Chromium
+        if: steps.browser_scope.outputs.run_browser != 'false'
+        run: |
+          export PALIMPSEST_UI_TEST_CHROME="$(cd ui && node -p "require('playwright-core').chromium.executablePath()")"
+          test -x "$PALIMPSEST_UI_TEST_CHROME"
+          python3 -B - <<'PY'
+          import unittest
+          suite = unittest.defaultTestLoader.loadTestsFromName('tests.test_hermes_ui_insights_render')
+          result = unittest.TextTestRunner(verbosity=2).run(suite)
+          if not result.wasSuccessful() or result.skipped or not result.testsRun:
+              raise SystemExit('Rendered preview acceptance failed, skipped, or did not run')
+          PY
       - name: Run affected browser tests
         if: steps.browser_scope.outputs.run_browser != 'false' && github.event_name == 'pull_request'
         working-directory: ui

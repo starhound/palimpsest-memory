@@ -1,0 +1,283 @@
+diff --git a/hermes_cli/dashboard_auth/routes.py b/hermes_cli/dashboard_auth/routes.py
+index 6a07d08b2f602d1490a8d03aab994aff85301ac3..876e248ad63aa4b1d6691c1628fb93eee098d44e 100644
+--- a/hermes_cli/dashboard_auth/routes.py
++++ b/hermes_cli/dashboard_auth/routes.py
+@@ -658,6 +658,10 @@ async def auth_logout(request: Request):
+                 provider.revoke_access_session(access_token=at)
+         except Exception as e:
+             _log.warning("dashboard-auth: revoke on %r failed: %s", name, e)
++    if at or rt:
++        import asyncio
++        from hermes_cli.relayed_login import revoke_ended_dashboard_logins
++        await asyncio.to_thread(revoke_ended_dashboard_logins)
+     if rt:
+         # After the revoke: a refresh that starts later is refused by the provider, an earlier one
+         # in flight is barred from caching, and a cached rotation of this login is dropped.
+@@ -713,6 +717,12 @@ async def api_auth_me(request: Request):
+         "org_id": sess.org_id, "provider": sess.provider, "expires_at": sess.expires_at}
+
+
++def _private_ticket_extra(request, session):
++    from hermes_cli.private_dashboard_login import proof
++    value = proof(request, session)
++    return {'private_dashboard_proof': value} if value is not None else None
++
++
+ @router.post("/api/auth/ws-ticket", name="auth_ws_ticket")
+ async def api_auth_ws_ticket(request: Request):
+     """Mint a 30s single-use ticket for a WS upgrade (browsers cannot set
+@@ -723,7 +733,7 @@ async def api_auth_ws_ticket(request: Request):
+     # closes at sign-out (``hermes_cli.webapp_sign_in``).
+     signed_in = webapp_sign_in.sign_in_of(request)
+     ticket = mint_ticket(user_id=sess.user_id, provider=sess.provider, issuer=sess.issuer,
+-                         extra={"sign_in": signed_in} if signed_in else None)
++                         extra={"sign_in": signed_in} if signed_in else _private_ticket_extra(request, sess))
+     _audit(request, AuditEvent.WS_TICKET_MINTED, provider=sess.provider, user_id=sess.user_id)
+     return {"ticket": ticket, "ttl_seconds": TTL_SECONDS}
+
+diff --git a/hermes_cli/private_dashboard_login.py b/hermes_cli/private_dashboard_login.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..36f808e591b8c78ca860d27671453a3450660595
+--- /dev/null
++++ b/hermes_cli/private_dashboard_login.py
+@@ -0,0 +1,100 @@
++"""Local, revocable evidence of a signed-in dashboard session. Never serialized."""
++
++import hashlib
++import stat
++import json
++import os
++from pathlib import Path
++from dataclasses import dataclass, field
++
++
++@dataclass(frozen=True, repr=False)
++class DashboardProof:
++    user: str
++    check: object = field(repr=False)
++
++    def current(self):
++        try:
++            return self.check() is True
++        except Exception:
++            return False
++
++
++def proof(request, session):
++    from hermes_constants import get_hermes_home
++    from hermes_cli import dashboard_auth, web_server_surface
++
++    try:
++        if (
++            not session
++            or getattr(request.state, "session", None) is not session
++            or session.provider != "basic"
++            or session.issuer
++            or not session.access_token
++            or getattr(request.app.state, "auth_required", False) is not True
++            or web_server_surface.surface(request.app.state) != "dashboard"
++        ):
++            return None
++        provider = dashboard_auth.get_provider("basic")
++        home = Path(get_hermes_home()).resolve()
++        user, access = session.user_id, session.access_token
++
++        def current():
++            path = home / "cognition-chat.json"
++            expected = os.environ.get("HERMES_PRIVATE_DASHBOARD_GRANT")
++            if not expected:
++                return False
++            with os.fdopen(
++                os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb"
++            ) as fp:
++                info = os.fstat(fp.fileno())
++                if (
++                    not stat.S_ISREG(info.st_mode)
++                    or info.st_uid != os.getuid()
++                    or info.st_mode & 0o077
++                    or info.st_size > 4096
++                ):
++                    return False
++                raw = fp.read(4097)
++            if hashlib.sha256(raw).hexdigest() != expected:
++                return False
++            grant = json.loads(raw)
++            if (
++                grant.get("home") != str(home)
++                or grant.get("provider") != "basic"
++                or grant.get("issuer") != ""
++                or grant.get("user_id") != user
++            ):
++                return False
++            fresh = provider.verify_session(access_token=access)
++            return bool(
++                fresh
++                and fresh.provider == "basic"
++                and not fresh.issuer
++                and fresh.user_id == user
++                and fresh.access_token == access
++                and fresh.org_id == session.org_id
++            )
++
++        value = DashboardProof(user, current)
++        return value if value.current() else None
++    except Exception:
++        return None
++
++
++def verified(ws, identity, home):
++    from hermes_cli.relayed_login import VerifiedLogin
++    from hermes_constants import get_hermes_home
++
++    value = getattr(ws, "_private_dashboard_proof", None)
++    if (
++        type(value) is DashboardProof
++        and identity
++        and identity.get("provider") == "basic"
++        and identity.get("user_id") == value.user
++        and not identity.get("issuer")
++        and Path(home).resolve() == Path(get_hermes_home()).resolve()
++        and value.current()
++    ):
++        return VerifiedLogin("basic", "", value.user, value)
++    return None
+diff --git a/hermes_cli/relayed_login.py b/hermes_cli/relayed_login.py
+index c99044b2774a8546a925e2fc357355b6332cc853..d37713219fb7a4aac1e0120db5b8fd5d479308e3 100644
+--- a/hermes_cli/relayed_login.py
++++ b/hermes_cli/relayed_login.py
+@@ -42,7 +42,7 @@ class VerifiedLogin:
+     provider: str
+     issuer: str
+     user_id: str
+-    binding: str
++    binding: str | object
+
+     def __repr__(self) -> str:
+         return "VerifiedLogin()"
+@@ -97,7 +97,9 @@ class Lease:
+     def current(self) -> bool:
+         """Whether this process still finds the login current: not ended, credential unchanged."""
+         from hermes_cli.webapp_sign_in import is_current
+-        return not self.ended and is_current(self._login.binding)
++        from hermes_cli.private_dashboard_login import DashboardProof
++        binding = self._login.binding
++        return not self.ended and (binding.current() if type(binding) is DashboardProof else is_current(binding))
+
+     def renew(self) -> str:
+         """``ok`` (renewed), ``signed_out`` (this process no longer vouches: revoked now) or ``gone``
+@@ -159,6 +161,15 @@ async def keep_lease(ws: Any, lease: Lease, interval: Optional[float] = None) ->
+         await asyncio.sleep(interval)
+
+
++def revoke_ended_dashboard_logins():
++    from hermes_cli.private_dashboard_login import DashboardProof
++    with _live_lock:
++        leases = [lease for lease in _live if type(lease._login.binding) is DashboardProof]
++    for lease in leases:
++        if not lease.ended and not lease.current():
++            lease.revoke()
++
++
+ def revoke_all() -> int:
+     """Credential replaced: end every lease this process holds. Returns how many were asked to end."""
+     with _live_lock:
+diff --git a/hermes_cli/web_routers/chat_ws.py b/hermes_cli/web_routers/chat_ws.py
+index 015d2d6816bd8b6c641e1add7d1075f6371f0702..7607de7ca3f3d10ca8edf5012b6c456979938e89 100644
+--- a/hermes_cli/web_routers/chat_ws.py
++++ b/hermes_cli/web_routers/chat_ws.py
+@@ -725,6 +725,18 @@ async def _gateway_ws_in_process(ws: WebSocket) -> None:
+             return
+         ws.scope['hermes.session_authority'] = served
+         identity = {**identity, 'profile_id': served.profile_id, 'instance_id': served.instance_id}
++    elif (served is not None and identity is not None and not ticket_home
++          and 'profile_id' not in identity and 'instance_id' not in identity
++          and not identity.get('native_bootstrap')
++          and identity.get('provider') not in (None, '', 'local', 'session-token', 'bot-desktop', 'server-internal')):
++        # A default-tab ticket has no profile selector. Bind only the actual serving
++        # authority and only for a currently verified browser credential. Never use
++        # client metadata or fill in a partial/conflicting runtime stamp.
++        from hermes_cli.web_session_sockets import admission_of
++        from hermes_cli.webapp_sign_in import is_current
++        binding = admission_of(ws)
++        if binding and not binding.startswith('native:') and is_current(binding):
++            identity = {**identity, 'profile_id': served.profile_id, 'instance_id': served.instance_id}
+     # The socket runs in the served profile's scope, as a native ticket's does (``gateway/run_api.py``):
+     # legacy handlers (billing, usage, subscription) read that profile's secrets with no scope of
+     # their own, and a multiplexed gateway refuses an unscoped read.
+diff --git a/hermes_cli/web_routers/webapp.py b/hermes_cli/web_routers/webapp.py
+index e73cb472917ad6fafe02f2fb11da7e11a8e9bf74..94d63a084f88137968bc82499ef254427bdbef8c 100644
+--- a/hermes_cli/web_routers/webapp.py
++++ b/hermes_cli/web_routers/webapp.py
+@@ -162,7 +162,7 @@ def _ticket_principal(request: Request) -> tuple[dict, str | None]:
+ def mint_socket_ticket(identity: dict, socket: str, *, session_token: str | None = None,
+                        sign_in: str | None = None, profile_home: str | None = None,
+                        plugin: str | None = None, remote_profile: str | None = None,
+-                       connection_id: str | None = None, portal_token: str | None = None) -> str:
++                       connection_id: str | None = None, portal_token: str | None = None, private_proof=None) -> str:
+     """A one-use ticket that opens only *socket* (``web_session_sockets.GATEWAY_SOCKET``,
+     ``HOST_TERMINAL_SOCKET``, ``PLUGIN_SOCKET``, ``RELAY_SOCKET`` or one of ``AUDIO_SOCKETS``) as
+     *identity*. Minted with *session_token*, or by a login whose sign-in binding was checked against
+@@ -179,6 +179,8 @@ def mint_socket_ticket(identity: dict, socket: str, *, session_token: str | None
+     from hermes_cli.dashboard_auth.ws_tickets import mint_ticket
+
+     extra = {"socket": socket}
++    if private_proof is not None and socket == GATEWAY_SOCKET and sign_in is None:
++        extra["private_dashboard_proof"] = private_proof
+     if session_token is not None:
+         extra["session_token"] = generation_of(session_token)
+     if sign_in is not None:
+@@ -212,7 +214,11 @@ def _socket_ticket_response(request: Request, identity: dict, socket: str, sessi
+     from hermes_cli.dashboard_auth.ws_tickets import TTL_SECONDS
+     from hermes_cli.webapp_sign_in import sign_in_of
+
+-    ticket = mint_socket_ticket(identity, socket, session_token=session_token, sign_in=sign_in_of(request),
++    from hermes_cli.private_dashboard_login import proof
++    extra = {}
++    if socket == GATEWAY_SOCKET and (value := proof(request, getattr(request.state, 'session', None))):
++        extra['private_proof'] = value
++    ticket = mint_socket_ticket(identity, socket, session_token=session_token, sign_in=sign_in_of(request), **extra,
+                                 profile_home=profile_home, plugin=plugin, remote_profile=remote_profile,
+                                 connection_id=connection_id, portal_token=_relay_portal_token(request, socket))
+     payload: dict[str, object] = {"ticket": ticket, "ttl_seconds": TTL_SECONDS}
+@@ -398,10 +404,12 @@ def _batch_ticket_response(request: Request, identity: dict, session_token: str
+     from hermes_cli.dashboard_auth.ws_tickets import TTL_SECONDS
+     from hermes_cli.webapp_sign_in import sign_in_of
+
++    from hermes_cli.private_dashboard_login import proof
++    value = proof(request, getattr(request.state, 'session', None)) if GATEWAY_SOCKET in names else None
+     sign_in = sign_in_of(request)
+     tickets = [{"socket": name, "ticket": mint_socket_ticket(identity, name, session_token=session_token,
+                                                               sign_in=sign_in, portal_token=_relay_portal_token(request, name),
+-                                                              **scopes[name]),
++                                                              **({'private_proof':value} if value and name==GATEWAY_SOCKET else {}), **scopes[name]),
+                 "ttl_seconds": TTL_SECONDS} for name in names]
+     return JSONResponse({"tickets": tickets, "ttl_seconds": TTL_SECONDS}, headers={"Cache-Control": "no-store"})
+
+diff --git a/hermes_cli/web_server_chat.py b/hermes_cli/web_server_chat.py
+index caba1d7cbb08460b18643c5cd2b105380282b6d5..f7160af574dfb12a8731d8f7d2bfc1632a2fb914 100644
+--- a/hermes_cli/web_server_chat.py
++++ b/hermes_cli/web_server_chat.py
+@@ -421,6 +421,8 @@ def _consume_ws_ticket(ws: WebSocket, reject, socket: Optional[str] = None, *,
+     ws._hermes_auth_identity = {"user_id": info.get("user_id"), "provider": info.get("provider")}
+     if info.get("issuer"):
+         ws._hermes_auth_identity["issuer"] = info["issuer"]
++    if auth_required and info.get('private_dashboard_proof') is not None:
++        ws._private_dashboard_proof = info['private_dashboard_proof']
+     if info.get("profile_home"):
+         ws._hermes_ticket_profile_home = info["profile_home"]
+     if (admitted := admitted_with(info)) is not None:
+diff --git a/hermes_cli/web_server_session_relay.py b/hermes_cli/web_server_session_relay.py
+index 3ea7eb5bb6bd48604390808c619d808d8639d2ec..0ad405e457dd3fab578c77dc07b8288871069042 100644
+--- a/hermes_cli/web_server_session_relay.py
++++ b/hermes_cli/web_server_session_relay.py
+@@ -591,7 +591,9 @@ class SessionRelay:
+             # The dial runs as a task, which copies this context when it is created.
+             login = _LOGIN_DIAL.set(signed_in(identity))
+             from hermes_cli.relayed_login import verified_login
+-            carried = _RELAY_LOGIN.set(verified_login(identity, admitted))  # None unless this process vouches
++            from hermes_cli.private_dashboard_login import verified
++            witness = verified_login(identity, admitted) if admitted else verified(ws, identity, home)
++            carried = _RELAY_LOGIN.set(witness)
+             try:
+                 dialed = await _dial_with_client_watch(ws, home, ticket_subject(identity))
+             finally:

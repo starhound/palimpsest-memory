@@ -4,6 +4,22 @@ Palimpsest is a Python 3.10+ transactional memory engine. SQLite is the source o
 truth; external indexes are derived. Contributions must preserve scope,
 authorization, provenance, lifecycle and uncertain-write refusal boundaries.
 
+## What belongs in an installation?
+
+- **Runtime:** keep public imports compatible. New top-level engine, adapter and
+  contract modules require review in `ROOT_MODULES` in `scripts/build_release_python.py`;
+  domain implementations use `DOMAIN_MODULES`. Keep legacy readers needed for upgrades.
+- **Integrations:** edit canonical sources, not generated catalog copies. For Hermes,
+  change `integrations/hermes/ui/` and run `python scripts/build_hermes_plugin.py`.
+  Review the generated diff before committing. Do not ship a second plugin tree in the wheel.
+- **Operator tools:** `scripts/authority_*.py` and `examples/systemd/user/` are
+  opt-in checkout tools, not startup tasks. Follow the [maintenance guide](docs/cognition-maintenance-operator.md)
+  before enrolling a scope. Never derive a deployment inventory from a contributor's machine.
+- **Experiments:** keep benchmark drivers, candidate retrieval algorithms and private
+  datasets out of the default runtime. A successful benchmark is not permission to
+  enable a new recall path. The [OpenSearch authority](docs/site/opensearch-memory-authority.md)
+  is experimental and requires a separate deployment.
+
 ## Local setup and checks
 
 ```sh

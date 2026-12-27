@@ -85,11 +85,36 @@ class PatchHygiene(unittest.TestCase):
     def test_every_patch_touches_exactly_the_declared_host_files(self):
         for revision in admission.REVISIONS.values():
             with self.subTest(revision=revision.commit[:8]):
-                for patch, declared in ((revision.base_patch, admission.ADMISSION_PATHS),
+                for patch, declared in ((revision.base_patch, admission._base_paths(revision)),
                                         (revision.relay_patch, admission.RELAY_PATHS)):
                     text = patch.read_text(encoding='utf-8')
                     self.assertEqual(set(re.findall(r'^diff --git a/(\S+) b/', text, re.M)), set(declared))
                     self.assertNotRegex(text, r'(?i)palimpsest|/home/')
+
+    def test_dashboard_extension_is_scoped_to_the_new_pin_and_contains_no_private_paths(self):
+        self.assertEqual(admission.relay_sequence(admission.REVISIONS[OLD]), [admission.REVISIONS[OLD].relay_patch])
+        relay, dashboard = admission.relay_sequence(admission.REVISIONS[NEW])
+        self.assertEqual(relay, admission.REVISIONS[NEW].relay_patch)
+        text = dashboard.read_text(encoding='utf-8')
+        self.assertEqual(set(re.findall(r'^diff --git a/(\S+) b/', text, re.M)), set(admission.DASHBOARD_PATHS))
+        self.assertNotRegex(text, r'(?i)palimpsest|/home/')
+        self.assertNotRegex(text, r'(?m)^\+.*(?:logger\.|_log\.|print\(|write_text|write_bytes)')
+
+    def test_4f_queue_correlates_submission_claim_and_actual_model_boundary(self):
+        text = admission.REVISIONS[NEW].base_patch.read_text(encoding='utf-8')
+        for path, required in (
+            ('gateway/session_controls.py', ('_private_transport=self.transport',)),
+            ('gateway/session_authority.py', ('if (created and _private_transport is not None', 'row.admission_id, _private_transport)')),
+            ('gateway/session_ingress.py', ('with queued_local_turn(authority, ref, row, live, local_policy)',)),
+            ('gateway/run_turn_runner.py', ('queued_admission = bind_for_agent(agent)',
+                                             'release_for_agent(agent, queued_admission)')),
+        ):
+            with self.subTest(path=path):
+                start = text.index(f'diff --git a/{path} b/{path}')
+                end = text.find('\ndiff --git ', start + 1)
+                block = text[start:] if end < 0 else text[start:end]
+                for token in required:
+                    self.assertIn(token, block)
 
     def test_preparer_refuses_an_unknown_revision_naming_the_supported_ones_and_dirty_checkouts(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -244,13 +269,26 @@ class RealHost(unittest.TestCase):
     def acceptance(self, temp, clone):
         home = Path(temp) / 'home'
         home.mkdir(exist_ok=True)
-        env = {**os.environ, 'HERMES_HOME': str(home), 'PYTHONPATH': os.pathsep.join([str(clone), str(ROOT)])}
+        site = [entry for entry in os.environ.get('PALIMPSEST_ADMISSION_SITE', '').split(os.pathsep) if entry]
+        pythonpath = os.pathsep.join([*site, str(clone), str(ROOT)])
+        env = {**os.environ, 'HERMES_HOME': str(home), 'PYTHONPATH': pythonpath}
+        host_python = os.environ.get('PALIMPSEST_ADMISSION_HOST_PYTHON', sys.executable)
         result = subprocess.run(
-            [sys.executable, '-B', '-m', 'unittest', 'tests.hermes_admission_acceptance'],
+            [host_python, '-B', '-m', 'unittest', 'tests.hermes_admission_acceptance'],
             cwd=ROOT, env=env, capture_output=True, text=True, timeout=1800)
         tail = (result.stderr or '')[-3000:]
         self.assertEqual(result.returncode, 0, tail)
         self.assertRegex(result.stderr, r'Ran \d+ tests')
+        if (clone / 'gateway' / 'local_turn_admission.py').is_file():
+            suites = ['tests.hermes_queued_local_turn_admission_acceptance']
+            if (clone / 'hermes_cli' / 'private_dashboard_login.py').is_file():
+                suites.append('tests.hermes_dashboard_queue_acceptance')
+            queued = subprocess.run(
+                [host_python, '-B', '-m', 'unittest', *suites],
+                cwd=ROOT, env=env, capture_output=True, text=True, timeout=1800)
+            self.assertEqual(queued.returncode, 0, (queued.stdout + queued.stderr)[-3000:])
+            self.assertRegex(queued.stderr, r'Ran \d+ tests')
+            return result.stderr + queued.stderr
         return result.stderr
 
     def revisions(self):

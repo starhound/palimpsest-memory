@@ -16,14 +16,13 @@ per supported revision (`integrations.hermes.admission.REVISIONS`):
 | `064c0c9df2d1df27a813b5978bcd11fd757dcb2d` | `hermes-private-turn-admission-064c0c9d.patch` | `hermes-private-relay-064c0c9d.patch` |
 | `4f19896848cf7d09d934ec99c12f1c2e6c7de6ec` (v1.1.1 + carried commits) | `hermes-private-turn-admission-4f198968.patch` | `hermes-private-relay-4f198968.patch` |
 
-Each base patch adds `agent/private_turn_admission.py`, `tui_gateway/private_turn_admission.py` and three call
-sites. Apply it to a **clean separate checkout** of exactly a supported revision, never to a running installation:
+Each base patch adds `agent/private_turn_admission.py`, `tui_gateway/private_turn_admission.py`, and three TUI tool-dispatch call sites. The `4f198968` base patch additionally wires queued local-session admission through `gateway/local_turn_admission.py`, `session_controls.py`, `session_authority.py`, `session_ingress.py` and `run_turn_runner.py`. Apply it to a **clean separate checkout** of exactly a supported revision, never to a running installation:
 
 ```sh
-python -c "from pathlib import Path; from integrations.hermes.admission import prepare_admission_host as p; print(p(Path('HERMES_CHECKOUT'), check=True))"
+python -c "from pathlib import Path; from integrations.hermes.admission import prepare_admission_host as p; print(p(Path('HERMES_CHECKOUT'), check=True, relay=True))"
 ```
 
-Drop `check=True` to apply; a second run reports `already_prepared`. The preparer picks the patch pair from the
+Drop `check=True` to apply; a second run reports `already_prepared`. Use `relay=False` for the base patch alone. The preparer picks the patch sequence from the
 checkout's own revision. **What a revision is:** a `HEAD` commit equal to the pinned commit, or a `HEAD` whose tree
 is byte-identical to that commit's tree (a re-committed `git archive`; the trees are pinned in `REVISIONS`). So the
 patches apply to the *tracked tree* of `4f19896` only. A live installation at that commit that carries untracked
@@ -62,24 +61,18 @@ Admitted: a turn whose attached sockets are all live gateway WebSockets that the
 non-native login, with no turn author, room, bot, group, synthetic or subagent provenance. Everything else is
 an `UnsupportedTurn` and the tool answers `unavailable / surface_unsupported`.
 
+### Queued local DMs (4f198968)
+
+For the local gateway FIFO, a successful browser-authenticated DM submission keeps its actual `WSTransport` beside the exact `(profile, session, principal, request_id, admission_id)` only in process memory. Registration happens only when the authority creates a fresh row, never on a retry. The transport is not added to the durable row or receipt and can be consumed only once, by the matching claimed row. When that row reaches the real `run_conversation` boundary, the host admits it only if it is a visible viewer input on a current `Platform.LOCAL` session with no author/shared-display provenance. The same verified browser credential/socket checks and turn-scoped `ContextVar` binding are then used; release ends the admission for late workers too. A restarted queue has no ephemeral transport and therefore refuses cognition for recovered rows. A retry cannot replace the transport already correlated to that request. Model fields, profile/actor arguments and durable row contents cannot create or select an admission.
+
+This is not blanket local-session permission: native TUI/internal sockets, automation, hidden/system rows, group/shared sessions, non-owner or revoked logins, changed sessions and uncorrelated/recovered queue work remain denied. The base patch also preserves the existing direct in-process browser path. The additive relay patch retains only dashboard-verified, owner login leases; it does not infer identity from the native ticket or `relayed_login` flag.
+
 ### Where this is and is not supported
 
-* **Supported:** the in-process path (`hermes_cli.web_routers.chat_ws._gateway_ws_in_process`), where the
-  tracked browser socket and its verified `auth_identity` reach the turn.
-* **Refused with the base patch alone:** the default relayed path (`web_server_session_relay.relay` → gateway).
-  The gateway sees only a native ticket (`provider: local`, `relayed_login: true`); it receives neither the
-  login's provider/issuer/user nor its browser-credential generation, and cannot ask the web process whether
-  the sign-in is still valid. The base patch classifies it `relayed_login_unverifiable` and the tool answers
-  `unavailable / surface_unsupported`. Nothing is inferred from the `relayed_login` mark.
-* **Supported with the additive relay patch:** `hermes-private-relay-<revision>.patch`, applied after the base
-  (`prepare_admission_host(path, relay=True)` applies both, in order, to a clean pinned checkout). The dashboard
-  carries the login it verified for a browser-credential-bound sign-in across the relay under a short lease
-  that sign-out revokes at once and that lapses within about 10 s if the dashboard stops. A standalone
-  dashboard login with no browser-credential binding, a non-owner login, group, room, other-profile and older
-  gateway turns stay unsupported. See `PRIVATE_RELAY.md`. Isolated acceptance is not a live qualification.
-* **Not applicable:** an older rollout Hermes tree differs from the pinned revision,
-  the patch does not apply to it, and it lacks `webapp_sign_in.is_current`; there admission classifies as
-  unsupported. No installed host was changed.
+* **Supported:** the in-process path (`hermes_cli.web_routers.chat_ws._gateway_ws_in_process`) for both supported pins; qualifying queued local viewer turns are added on `4f198968`. Both require a tracked browser socket and verified `auth_identity` at the actual turn. The exact queued transport is ephemeral and bound to one FIFO row.
+* **Refused with the base patch alone:** the default relayed path (`web_server_session_relay.relay` → gateway). The gateway sees only a native ticket (`provider: local`, `relayed_login: true`); it receives neither the login's provider/issuer/user nor its browser-credential generation, and cannot ask the web process whether the sign-in is still valid. A missing relay verifier is a normal fail-closed condition; ordinary chat remains available.
+* **Supported with the additive relay patch:** `hermes-private-relay-<revision>.patch`, applied after the base (`prepare_admission_host(path, relay=True)` applies both, in order), for an authenticated dashboard/Desktop-relayed owner login with a live short lease. Sign-out revokes at once and a lost renewer expires the lease. On `4f198968` the installer adds a third patch for the default tab and separately pinned standalone Basic dashboard login. A standalone login without a current browser credential or this explicit opt-in, non-owner logins, groups, other profiles and older gateway turns remain unsupported. See `PRIVATE_RELAY.md`. Isolated acceptance is not live qualification.
+* **Not applicable:** an older rollout Hermes tree differs from the pinned revision, the patch does not apply to it, and it lacks `webapp_sign_in.is_current`; admission remains unsupported. No installed host was changed.
 
 ## Operator grant
 
