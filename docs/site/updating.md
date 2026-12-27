@@ -2,25 +2,31 @@
 
 ## Upgrading to 0.21.0
 
-For 0.20.x, back up the authority, working sets, configuration and credentials
-before upgrading. The updater requires a verified published wheel and does not
-install dependencies. Do not use a release candidate or an unverified local
-build as an updater target. Preserve your full or minimal installation profile.
+The published stable target is `v0.21.0` at immutable commit
+`1c9fd6f19da872f9540ec75983379de026758772`; its wheel, sdist, Linux image and
+checksum manifest are independently verified in [current release evidence](feature-acceptance.md#current-release-evidence-0210).
+
+For **0.20.x**, back up the authority, working sets,
+configuration and credentials before upgrading. The updater accepts only a
+verified published stable wheel and does not install dependencies. Keep the
+existing full or minimal profile; do not use an RC or unverified local build.
 Refresh the Hermes integration separately in the same profile and scope. If you
-run the maintenance operator, provision the private `maintenance-scopes.json`
-first and preserve existing policy and pre-cutover holds. Verify a known recall,
-exact working-set revisions and denial after revocation before retiring the old
-runtime. An upgrade does not authorize a generation change.
+run the maintenance operator, provision `maintenance-scopes.json` first and
+preserve policy and pre-cutover holds. Verify a known recall, exact working-set
+revisions and denial after revocation before retiring the old runtime. Installing
+0.21.0 does not authorize an authority-generation change.
 
 ### From 0.19.0
 
-Use a **new sibling environment**. The installed 0.19.0 updater rejects even
-optional dependency changes. Do not force an in-place replacement.
+Use a **new sibling environment**: the 0.19.0 updater refuses dependency
+changes, and `0.19.0 → 0.21.0` is not a compatible in-place updater path. Do not
+force an in-place replacement. Stage and verify the 0.21.0 wheel, then install
+it into the new environment as below.
 
 1. Drain writers. Make and verify a consistent off-host backup of the database,
    configuration, credentials and client receipts. Keep the old environment and
    launch paths. Record scoped IDs, correction history and capture consent.
-2. After publication, check the wheel against the immutable release digest and
+2. Check the wheel against the immutable release digest and
    `SHA256SUMS`. From the download directory, use a new path:
 
     ```sh
@@ -45,7 +51,8 @@ optional dependency changes. Do not force an in-place replacement.
 
 ## Upgrading from 0.18.0 to 0.19.0
 
-Keep a verified off-node backup, previous service directory, plugin receipt and configuration. No index migration is required. Upgrade the authority before reinstalling the native provider. Check `memory_health`, then `memory_browse` with both managed sources. Drain and restart long-lived hosts; verify native selection and [measure recall](evaluation.md). If checks fail, restore the previous provider and service paths, restart and verify access. Do not overwrite newer data. Sharing and maintenance are opt-in.
+**Historical only:** this is not the procedure for upgrading to 0.21.0. For
+current paths, use the [0.21.0 upgrade instructions](#upgrading-to-0210).
 
 The Palimpsest wheel, the running memory service, and the agent integration
 are separate components. Updating one does not prove the others changed.

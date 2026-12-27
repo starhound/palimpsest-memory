@@ -2,6 +2,11 @@
 
 ## Contributing
 
+The current stable `0.21.0` release evidence, immutable commit and artifact
+identity are recorded in [feature acceptance](feature-acceptance.md#current-release-evidence-0210).
+That release receipt is distinct from local tests, source inspection and live
+deployment evidence.
+
 Work from a clean isolated branch and a fresh virtual environment. Use disposable data. Trace operations from `contracts/operations.py` through `palimpsest/service.py` to the responsible engine and adapters. Preserve scope, provenance, temporal behavior, replay and typed errors across surfaces. The separate OpenSearch authority has a smaller contract; do not assume parity from matching tool names.
 
 ### Live OpenSearch authority checks

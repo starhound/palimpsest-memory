@@ -1,10 +1,14 @@
 # Feature acceptance
 
-This page explains what the selected feature-family gate proves and preserves a separately labeled historical summary. It is not a release badge or an inventory of production capabilities; see the [engine inventory](development.md#engine-facet-inventory) for source paths and gaps.
+This page separates current release evidence, local selected-contract receipts and historical results. None is an inventory of production capabilities; see the [engine inventory](development.md#engine-facet-inventory) for source paths and gaps.
+
+## Current release evidence: 0.21.0
+
+The stable [v0.21.0 release](https://github.com/starhound/palimpsest-memory/releases/tag/v0.21.0) is published and immutable at commit `1c9fd6f19da872f9540ec75983379de026758772`. The release checks include the [tagged candidate](https://github.com/starhound/palimpsest-memory/actions/runs/52062424545), [browser qualification](https://github.com/starhound/palimpsest-memory/actions/runs/52060200886) and [publication](https://github.com/starhound/palimpsest-memory/actions/runs/52067352708); all used that same commit. The staged wheel, source distribution and Linux image, plus `SHA256SUMS`, were each independently downloaded and verified byte-identical to the published assets. This establishes published artifact identity for those files, not a live deployment, runtime upgrade, user outcome, or provenance signature. See [release procedure and asset checks](https://github.com/starhound/palimpsest-memory/blob/v0.21.0/RELEASE.md#release-assets).
 
 ## Public-base local receipt
 
-A clean, isolated checkout at `14668237d17816b075e2706474c03493dffbe968` (version 0.14.8, Python 3.14.4) ran the commands below. The report selected 713 distinct tests across 18 families: 712 passed and one was skipped. The one skip was in `ci-runner-boundaries`, for a study revision not included in the public snapshot. Its unittest process exited 0; the feature-family runner correctly exited 1 because it requires zero skips. Seventeen families passed; no `ResourceWarning` was detected in the family logs. The renderer produced a summary without changing the checkout. This is a local selected-contract receipt, not a full-suite, hosted CI or release result.
+The following local receipt is historical: a clean, isolated checkout at `14668237d17816b075e2706474c03493dffbe968` (version 0.14.8, Python 3.14.4) ran the commands below. The report selected 713 distinct tests across 18 families: 712 passed and one was skipped. The one skip was in `ci-runner-boundaries`, for a study revision not included in the public snapshot. Its unittest process exited 0; the feature-family runner correctly exited 1 because it requires zero skips. Seventeen families passed; no `ResourceWarning` was detected in the family logs. The renderer produced a summary without changing the checkout. This is a historical local selected-contract receipt, not a full-suite, hosted CI or release result.
 
 ## Historical summary: 0.13.10
 

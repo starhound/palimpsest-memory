@@ -46,4 +46,4 @@ Inspect the candidate and proceed only if its content is exactly `Cedar | step:0
 
 Each command starts a fresh process. A successful read shows that the local record persisted; it does not prove an agent is connected. When finished, remove only this sandbox with `rm -rf -- "$demo"` after confirming `echo "$demo"` names the temporary directory you created.
 
-Next: [connect an agent](agents.md), [correct a fact](memory.md), or [investigate a different result](troubleshooting.md).
+Next: [follow the full capture-to-retention lab](guides.md#disposable-capture-to-retention-lab), [connect an agent](agents.md), [correct a fact](memory.md), or [investigate a different result](troubleshooting.md).

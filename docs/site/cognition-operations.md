@@ -4,7 +4,7 @@
 
 ## Run a private trial
 
-Use an isolated installation and synthetic records first. Follow [opt-in cognition](cognition.md) to configure the pinned local encoder, choose a dedicated sidecar, authenticate and bind 1–32 current records. Use a native registry credential or a scoped read-only loopback MCP credential, never a cluster password. Keep the input, output and sidecar private. The local candidate retains the base version: verify its SHA-256, not just its version string.
+Use an isolated installation and synthetic records first. Follow [the working-set example](cognition-working-set.md) and [token search](cognition-discovery.md) to configure the pinned local encoder, choose a dedicated sidecar, authenticate and bind 1–32 current records. Use a native registry credential or a scoped read-only loopback MCP credential, never a cluster password. Keep the input, output and sidecar private. The local candidate retains the base version: verify its SHA-256, not just its version string.
 
 With the Bash `opts` array from the binding example, compare the same query before and after opting in:
 

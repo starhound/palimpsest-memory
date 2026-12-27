@@ -75,6 +75,7 @@ A teammate asks, **“What’s the first step for Cedar?”** The answer depends
 - [Use the local search interface](local-ui.md)
 - [Diagnose a missing memory](troubleshooting.md)
 - [Update an installation](updating.md)
+- [Compare storage backends](backends.md)
 - [Browse all guides](guides.md)
 
 </div>
@@ -85,8 +86,10 @@ A teammate asks, **“What’s the first step for Cedar?”** The answer depends
 - [What gets remembered](memory.md#capture-review-recall)
 - [How retrieval ranks evidence](retrieval.md)
 - [How opt-in cognition works](cognition.md)
+- [Compare capabilities](capabilities.md) · [Check limits](limits.md) · [Glossary](glossary.md)
 - [What the benchmarks establish](evidence.md){ #check-before-you-trust }
 - [Explore the API reference](reference/index.md)
+- [Filter the operation catalog](reference/operations.md)
 
 </div>
 </div>
