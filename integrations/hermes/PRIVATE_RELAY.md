@@ -5,7 +5,7 @@ Hermes host patches, one per supported revision (the two are the same change; on
 the one for your revision to Hermes `064c0c9df2d1df27a813b5978bcd11fd757dcb2d` or
 `4f19896848cf7d09d934ec99c12f1c2e6c7de6ec` **after** that revision's `hermes-private-turn-admission-<rev>.patch`
 (it amends `tui_gateway/private_turn_admission.py`, which the base creates; it does not apply alone).
-`prepare_admission_host(path, relay=True)` selects and orders the pair from the checkout's revision and refuses
+`prepare_admission_host(path, relay=True)` selects and orders the patch sequence from the checkout's revision and refuses
 every other revision, a checkout with untracked files or tracked edits, and a relay patch without its base. The
 relay patch does not touch the per-turn binding (`4f198968`'s `ContextVar`); it adds no grant.
 The base patch admits a turn on a direct Webapp socket and answers
@@ -13,11 +13,32 @@ The base patch admits a turn on a direct Webapp socket and answers
 (`hermes_cli.web_server_session_relay`) because the gateway there sees only a native ticket. This patch
 replaces that refusal with a verified path and leaves every other refusal in place.
 
+## Standalone Basic owner login on 4f198968
+
+With `relay=True`, the installer applies `hermes-private-dashboard-4f198968.patch`
+after the relay patch on this revision only. It binds a default browser tab to
+the serving authority only for a current tracked browser sign-in and no explicit
+profile or instance. A standalone single-owner dashboard may separately opt in:
+
+1. Configure authenticated Basic login and issue the [private chat grant](NATIVE_COGNITION.md)
+   for that verified owner in the served profile. Do not use a preview grant.
+2. Pin the SHA-256 digest of the exact private `cognition-chat.json` bytes in
+   `HERMES_PRIVATE_DASHBOARD_GRANT` in the dashboard process environment. Do not
+   compute the pin from an incoming request or auto-refresh it at startup.
+3. Restart the prepared dashboard and gateway and sign in on a fresh connection.
+   Confirm that sign-out revokes access. Deleting or replacing the grant ends
+   the authorization; regranting requires an independently updated pin.
+
+The server binds proof to a gateway ticket, rechecks the provider session on
+renewal and never forwards the dashboard access token. Without this opt-in,
+standalone Basic sign-in alone does not qualify. Native bootstrap tickets,
+shared conversations and automated submissions remain ineligible.
+
 ## How the login crosses the relay
 
 1. The dashboard admitted the client's socket on a sign-in bound to the browser credential
-   (`web_session_sockets.admission_of`, `webapp_sign_in.is_current`). Only then does the relay carry a login:
-   not a native login, not the server's embedded TUI child, not a socket the credential did not admit.
+   (`web_session_sockets.admission_of`, `webapp_sign_in.is_current`). On `4f198968`, an opted-in dashboard ticket may instead carry the revocable proof described above. The relay never accepts
+   a native login, the embedded TUI child or an unverified socket as proof.
 2. `relayed-login-mint` (a private verb on the gateway's control socket, reachable by the same OS user
    only, strict envelope) records the provider, issuer and user the dashboard verified, for the profile and
    runtime instance it dials, and mints the ordinary dashboard-login ticket bound to it. A login that is not
@@ -47,7 +68,7 @@ replaces that refusal with a verified path and leaves every other refusal in pla
 * The control channel's trust boundary is the same OS user, as for the existing relayed `subject` and `via`:
   a process running as that user can already mint tickets and read the profile.
 * It does not change the direct (WSTransport) path beyond also refusing the server's own `server-internal` provider.
-* Packaging, combining the two patches and the rollout are the lead's.
+* Use a clean pinned checkout for both processes and keep the previous runtime for rollback.
 
 ## Acceptance
 
@@ -61,7 +82,7 @@ PALIMPSEST_HERMES_RELAY_PYTHON=<python with Hermes' dependencies, pytest, pytest
 python -m unittest tests.test_hermes_private_relay -v
 ```
 
-It archives Hermes at each pinned commit into a temporary directory, applies that revision's two patches in
+It archives Hermes at each pinned commit into a temporary directory, applies that revision's patch sequence in
 order, and runs 19 cases per revision: positive admission and late revocation (sign-out and lease lapse), disconnect/reconnect, egress,
 native/bootstrap-only, non-owner, group and room, other profile, forged references, an older gateway, and the
 verbs' envelope rules.

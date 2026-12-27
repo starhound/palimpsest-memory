@@ -1,5 +1,5 @@
 diff --git a/agent/inline_tool_executors.py b/agent/inline_tool_executors.py
-index dc72ed8f..b8f50e22 100644
+index dc72ed8..b8f50e2 100644
 --- a/agent/inline_tool_executors.py
 +++ b/agent/inline_tool_executors.py
 @@ -15,6 +15,7 @@ from dataclasses import dataclass
@@ -25,7 +25,7 @@ index dc72ed8f..b8f50e22 100644
          return None
 diff --git a/agent/private_turn_admission.py b/agent/private_turn_admission.py
 new file mode 100644
-index 00000000..c374205a
+index 0000000..c374205
 --- /dev/null
 +++ b/agent/private_turn_admission.py
 @@ -0,0 +1,109 @@
@@ -139,7 +139,7 @@ index 00000000..c374205a
 +        return UnsupportedTurn("turn_ended") if value._ended else value
 +    return value if isinstance(value, UnsupportedTurn) else None
 diff --git a/agent/tool_executor.py b/agent/tool_executor.py
-index bbf796ff..d98ebe40 100644
+index bbf796f..d98ebe4 100644
 --- a/agent/tool_executor.py
 +++ b/agent/tool_executor.py
 @@ -36,6 +36,7 @@ from agent.interrupt_control import _REASON_USER_INTERRUPT, cancellation_cause,
@@ -164,9 +164,244 @@ index bbf796ff..d98ebe40 100644
              ),
              spinner=_start_quiet_tool_spinner(agent, function_name, function_args),
              error_result=lambda e: json.dumps({"error": f"Memory tool '{function_name}' failed: {e}"}),
+diff --git a/gateway/local_turn_admission.py b/gateway/local_turn_admission.py
+new file mode 100644
+index 0000000..a977663
+--- /dev/null
++++ b/gateway/local_turn_admission.py
+@@ -0,0 +1,131 @@
++"""Ephemeral admission for browser-authenticated prompts in the local session FIFO.
++
++The browser transport is captured before the durable submit starts, but is never serialized
++with the row. The drain consumes it only for that exact owner/session/request, then the host
++binds an admission for the model turn and rechecks the live socket at every evidence return.
++Rows recovered after restart have no transport and therefore fail closed.
++"""
++from __future__ import annotations
++
++from contextlib import contextmanager
++from contextvars import ContextVar
++import threading
++
++_pending: dict[tuple, object] = {}
++_lock = threading.Lock()
++_active: ContextVar[tuple | None] = ContextVar("queued_local_turn", default=None)
++_MAX_PENDING = 2048
++
++
++def _key(authority, ref, principal_id, request_id, admission_id):
++    return (id(authority), ref.profile_id, ref.session_id, principal_id, request_id, admission_id)
++
++
++def stage(authority, ref, principal_id, request_id, admission_id, transport):
++    """Keep a verified browser/relay connection beside a local admission, in memory only."""
++    if not (isinstance(principal_id, str) and principal_id and isinstance(request_id, str) and request_id
++            and isinstance(admission_id, str) and admission_id):
++        return
++    from gateway.config import Platform
++    live = authority.sessions.get(ref.session_id)
++    if (live is None or getattr(live.source, "platform", None) != Platform.LOCAL
++            or getattr(live.source, "chat_type", "dm") != "dm"
++            or getattr(live, "_group", None) or getattr(live, "_hosted_room_task", None)):
++        return
++    from tui_gateway.ws import WSTransport
++    if type(transport) is not WSTransport or getattr(transport, "_closed", True):
++        return
++    identity = transport.auth_identity
++    from gateway.session_identity import is_authenticated_identity
++    if not is_authenticated_identity(identity):
++        return
++    if any(identity.get(k) for k in ("group", "room", "channel_id", "bot_id")):
++        return
++    binding = None
++    if identity.get("relayed_login") is True:
++        try:
++            from gateway.relayed_login import verified_login
++        except ImportError:
++            return  # base-only host has no relay verifier; preserve normal chat, deny cognition
++        if verified_login(identity) is None:
++            return
++    else:
++        if identity.get("provider") in ("local", "bot-desktop", "server-internal") or identity.get("native_bootstrap"):
++            return
++        from hermes_cli import web_session_sockets
++        from hermes_cli.webapp_sign_in import is_current
++        binding = web_session_sockets.admission_of(transport._ws)
++        if not binding or binding.startswith("native:") or not is_current(binding):
++            return
++    with _lock:
++        _pending.setdefault(_key(authority, ref, principal_id, request_id, admission_id), (transport, dict(identity), binding))
++        while len(_pending) > _MAX_PENDING:
++            _pending.pop(next(iter(_pending)))
++
++
++@contextmanager
++def claimed(authority, ref, row, live, policy):
++    """Bind a matching in-memory submit transport to the one claimed FIFO row."""
++    witness = None
++    if isinstance(row, dict):
++        key = _key(authority, ref, row.get("principal_id"), row.get("request_id"), row.get("admission_id"))
++        with _lock:
++            witness = _pending.pop(key, None)
++    token = _active.set((authority, ref, row, live, policy, witness))
++    try:
++        yield
++    finally:
++        _active.reset(token)
++
++
++def bind_for_agent(agent):
++    """Mint and bind the current queued turn's host admission at the real model boundary."""
++    state = _active.get()
++    if state is None:
++        return None
++    from agent import private_turn_admission
++    from gateway.config import Platform
++    from gateway.session_operator import is_viewer_input
++    from gateway.session_ingress import row_turn_author
++    authority, ref, row, live, policy, witness = state
++    transport, identity, binding = witness if witness is not None else (None, None, None)
++    def witness_current():
++        if transport is None or dict(getattr(transport, "auth_identity", None) or {}) != identity:
++            return False
++        if hasattr(authority, "events") and transport not in authority.events.values():
++            return False
++        if binding is not None:
++            from hermes_cli import web_session_sockets
++            if web_session_sockets.admission_of(transport._ws) != binding:
++                return False
++        return True
++    display_kind = ((row.get("payload", {}).get("display_v1") or {}).get("kind")
++                    if isinstance(row, dict) else None)
++    if (not witness_current() or row is None or not is_viewer_input(row)
++            or getattr(live.source, "platform", None) != Platform.LOCAL
++            or getattr(live.source, "chat_type", "dm") != "dm"
++            or getattr(live, "_group", None) or getattr(live, "_hosted_room_task", None)
++            or row.get("batch") or row.get("batch_ids") or row.get("submission_ids")
++            or row_turn_author(policy, row) is not None
++            or display_kind not in (None, "", "user")):
++        admitted = private_turn_admission.UnsupportedTurn("local_submit_not_private")
++    else:
++        from tui_gateway.private_turn_admission import admit_turn
++        session = {"transport": transport, "source": live.source, "profile_home": str(authority.profile_id),
++                   "session_key": ref.session_id, "agent": agent}
++
++        def registered():
++            return (authority.sessions.get(ref.session_id) is live
++                    and not getattr(authority, "retired", False) and witness_current())
++
++        admitted = admit_turn(ref.session_id, session, agent, turn_author=None, display_kind=None,
++                              registered=registered)
++    private_turn_admission.bind(agent, admitted)
++    return admitted
++
++
++def release_for_agent(agent, admitted):
++    """End this turn's admission, including values already copied to tool workers."""
++    if admitted is not None:
++        from agent.private_turn_admission import release
++        release(agent, admitted)
+diff --git a/gateway/run_turn_runner.py b/gateway/run_turn_runner.py
+index 9492197..6a9d0f9 100644
+--- a/gateway/run_turn_runner.py
++++ b/gateway/run_turn_runner.py
+@@ -1360,9 +1360,14 @@ class TurnRunner(GatewayTurnProgressMixin, GatewaySessionAgentMixin):
+                     if turn_abandoned(ctx):  # history and attachment preparation can outlive the turn
+                         raise TurnAbandoned(ctx.session_key)
+                     from agent.anthropic_credentials import capture_claude_code_refusal
+-                    with capture_claude_code_refusal() as claude_refused:
+-                        result = agent.run_conversation(api_message, **kwargs)
+-                        _apply_claude_code_refusal_if_applicable(result, agent, claude_refused())
++                    from gateway.local_turn_admission import bind_for_agent, release_for_agent
++                    queued_admission = bind_for_agent(agent)
++                    try:
++                        with capture_claude_code_refusal() as claude_refused:
++                            result = agent.run_conversation(api_message, **kwargs)
++                            _apply_claude_code_refusal_if_applicable(result, agent, claude_refused())
++                    finally:
++                        release_for_agent(agent, queued_admission)
+                 finally:
+                     agent._silence_marker_needs_reply = False
+             if captured is not None:
+diff --git a/gateway/session_authority.py b/gateway/session_authority.py
+index 8642f56..6e922fe 100644
+--- a/gateway/session_authority.py
++++ b/gateway/session_authority.py
+@@ -1042,7 +1042,7 @@ class SessionAuthority:
+ 
+     async def submit(self, actor: SessionActor, request: Submission, *, queue_while_restarting=False,
+                      _kanban_card=None, replaces=None, supersedes=None, api_target=None, hosted=None,
+-                     resumes_hold=False):
++                     resumes_hold=False, _private_transport=None):
+         """``queue_while_restarting``: the caller is an interactive client attached to a restart's
+         after-turn wait, which commits the input queued for the next owner. Machine callers (a2a,
+         kanban, hosted rooms) keep the plain ``runtime_draining`` refusal and retry against the next
+@@ -1068,10 +1068,10 @@ class SessionAuthority:
+             with capture_lease():  # captured bytes are held from capture until commit or refusal
+                 return session_input_cancel.cancelled_input_receipt(self, actor, request) or await self._submit(
+                     actor, request, queue_only=queue_while_restarting is True, _kanban_card=_kanban_card, replaces=replaces,
+-                    supersedes=supersedes, api_target=api_target, hosted=hosted, resumes_hold=resumes_hold, _trace=received)
++                    supersedes=supersedes, api_target=api_target, hosted=hosted, resumes_hold=resumes_hold, _trace=received, _private_transport=_private_transport)
+ 
+     async def _submit(self, actor, request, *, queue_only=False, _kanban_card=None, replaces=None, supersedes=None,
+-                      api_target=None, hosted=None, resumes_hold=False, _trace=None):
++                      api_target=None, hosted=None, resumes_hold=False, _trace=None, _private_transport=None):
+         self._require_admission_open(queue_only=queue_only)
+         if (request.intent != 'queue' or not {'text'} <= set(request.payload) <= {
+                 'text', 'attachments', 'finite', 'unattended', 'hermes_launched', 'surface', 'voice_context', 'interrupted',
+@@ -1115,6 +1115,21 @@ class SessionAuthority:
+                     intent='redirect' if request.interrupt_admission_id else request.intent,
+                     gate=self.gate_refusal(queue_only=queue_only), replaces=replaces, supersedes=supersedes,
+                     api_target=api_target, hosted=hosted, resumes_hold=bool(resumes_hold), hold_result=decision)
++                if (created and _private_transport is not None
++                        and self.events.get(actor.transport_id) is _private_transport
++                        and not any(request.payload.get(k) for k in (
++                            'turn_author', 'unattended', 'finite', 'goal_resume',
++                            'hermes_launched', 'api_text'))
++                        and request.payload.get('display_kind') in (None, '', 'user')
++                        and _kanban_card is None and api_target is None and hosted is None):
++                    # A retry or recovered row cannot register a socket. This is the only
++                    # registration site, after the fresh write and before its dispatch.
++                    try:
++                        from gateway.local_turn_admission import stage
++                        stage(self, request.ref, actor.subject, request.request_id,
++                              row.admission_id, _private_transport)
++                    except Exception:
++                        pass  # chat still proceeds, without private admission
+                 return admission_row(row), created, decision.kept
+             except Exception:
+                 self._release_refused_capture(request, payload)
+diff --git a/gateway/session_controls.py b/gateway/session_controls.py
+index a0e2edf..b105b9c 100644
+--- a/gateway/session_controls.py
++++ b/gateway/session_controls.py
+@@ -1120,7 +1120,7 @@ class AuthorityConnection:
+         # The interactive WS is the one surface a restart's after-turn wait admits (#139041). The
+         # person's new input resumes the queue their Stop held (``session_queue_hold``).
+         receipt = await self.authority.submit(self.actor, submission, queue_while_restarting=self._operator is True,
+-                                              resumes_hold=True)
++                                              resumes_hold=True, _private_transport=self.transport)
+         if explicit_attachments:
+             self.staged_images.pop(ref.session_id, None)
+         elif records_staged:
+diff --git a/gateway/session_ingress.py b/gateway/session_ingress.py
+index 0893ce1..b8b4608 100644
+--- a/gateway/session_ingress.py
++++ b/gateway/session_ingress.py
+@@ -442,7 +442,9 @@ async def _execute_claimed(authority, ref, row):
+                 # Trusted execution, but the caller's own prompt: its row paints as the caller's words.
+                 from session_rules.display_kinds import PRESENTATION_KEY, USER_PRESENTATION
+                 event.metadata = {**(event.metadata or {}), PRESENTATION_KEY: USER_PRESENTATION}
+-            with _adapter_turn(authority.runner._adapter_for_source(event.source), event), \
++            from gateway.local_turn_admission import claimed as queued_local_turn
++            with queued_local_turn(authority, ref, row, live, local_policy), \
++                    _adapter_turn(authority.runner._adapter_for_source(event.source), event), \
+                     _wait_evidence(authority, ref, row, live.source, event):
+                 response = await authority.runner._handle_message(event)
+             result = captured.get('terminal_result', captured.get('result'))
 diff --git a/tui_gateway/private_turn_admission.py b/tui_gateway/private_turn_admission.py
 new file mode 100644
-index 00000000..d1c3c4be
+index 0000000..d1c3c4b
 --- /dev/null
 +++ b/tui_gateway/private_turn_admission.py
 @@ -0,0 +1,89 @@
@@ -260,7 +495,7 @@ index 00000000..d1c3c4be
 +        user_id=str(identity["user_id"]), session_id=str(session.get("session_key") or sid),
 +        turn_id=secrets.token_urlsafe(18), profile_home=profile_home, _recheck=recheck)
 diff --git a/tui_gateway/prompt_turn.py b/tui_gateway/prompt_turn.py
-index d517e4ba..5cde0e29 100644
+index d517e4b..5cde0e2 100644
 --- a/tui_gateway/prompt_turn.py
 +++ b/tui_gateway/prompt_turn.py
 @@ -1384,6 +1384,13 @@ def _run_prompt_submit(

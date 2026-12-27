@@ -30,6 +30,14 @@ ADMISSION_PATHS = frozenset({
     'agent/tool_executor.py',
     'agent/inline_tool_executors.py',
 })
+#: Added only on the v1.1.1 pin: correlate a local FIFO claim to the submitting browser transport.
+QUEUED_ADMISSION_PATHS = frozenset({
+    'gateway/local_turn_admission.py',
+    'gateway/session_controls.py',
+    'gateway/session_authority.py',
+    'gateway/session_ingress.py',
+    'gateway/run_turn_runner.py',
+})
 #: The second, additive patch: carries a verified dashboard login across the gateway relay. It amends a file
 #: the base patch creates, so it applies only after the base.
 RELAY_PATHS = frozenset({
@@ -72,6 +80,13 @@ REVISIONS: dict[str, HermesRevision] = {revision.commit: revision for revision i
 ADMISSION_BASE = '064c0c9df2d1df27a813b5978bcd11fd757dcb2d'
 ADMISSION_PATCH = REVISIONS[ADMISSION_BASE].base_patch
 RELAY_PATCH = REVISIONS[ADMISSION_BASE].relay_patch
+
+
+def _base_paths(revision: HermesRevision) -> frozenset[str]:
+    """Paths intentionally carried by each independently pinned host patch."""
+    if revision.commit == '4f19896848cf7d09d934ec99c12f1c2e6c7de6ec':
+        return ADMISSION_PATHS | QUEUED_ADMISSION_PATHS
+    return ADMISSION_PATHS
 
 
 def revision_of(source: Path) -> HermesRevision:
@@ -119,19 +134,38 @@ def _exact_sequence(source: Path, patches: list[str]) -> bool:
         return not (changed.returncode or changed.stdout.strip() or untracked.returncode or untracked.stdout.strip())
 
 
+DASHBOARD_PATHS = frozenset({
+    'hermes_cli/dashboard_auth/routes.py', 'hermes_cli/private_dashboard_login.py',
+    'hermes_cli/relayed_login.py', 'hermes_cli/web_routers/chat_ws.py',
+    'hermes_cli/web_routers/webapp.py', 'hermes_cli/web_server_chat.py',
+    'hermes_cli/web_server_session_relay.py',
+})
+
+
+def relay_sequence(revision: HermesRevision) -> list[Path]:
+    patches = [revision.relay_patch]
+    if revision.commit == '4f19896848cf7d09d934ec99c12f1c2e6c7de6ec':
+        dashboard = _DATA / 'hermes-private-dashboard-4f198968.patch'
+        if not dashboard.is_file() or _patch_names(dashboard) != DASHBOARD_PATHS:
+            raise HermesPatchError('Missing or unexpected dashboard patch paths.')
+        patches.append(dashboard)
+    return patches
+
+
 def _prepare_relay_host(source: Path, check: bool, revision: HermesRevision) -> dict:
     """Base then relay patch, in that order, on a clean (or exactly base-prepared) pinned checkout."""
     if not revision.relay_patch.is_file() or _patch_names(revision.relay_patch) != RELAY_PATHS:
         raise HermesPatchError('The packaged relay patch is missing or names unexpected files; refusing to apply it.')
-    base, relay = str(revision.base_patch.resolve()), str(revision.relay_patch.resolve())
+    base = str(revision.base_patch.resolve())
+    relay = [str(p.resolve()) for p in relay_sequence(revision)]
     result = {'ok': True, 'applied': False, 'already_prepared': False, 'relay': True,
               'source': str(source), 'base': revision.commit}
-    if _exact_sequence(source, [base, relay]):
+    if _exact_sequence(source, [base, *relay]):
         return {**result, 'already_prepared': True}
     if _exact_sequence(source, [base]):
-        todo = [relay]
+        todo = relay
     elif not _git(source, 'status', '--porcelain=v1', '--untracked-files=all').stdout.strip():
-        todo = [base, relay]
+        todo = [base, *relay]
     else:
         raise HermesPatchError('Refusing to modify a Hermes checkout with local changes. '
                                'Use a separate clean checkout.')
@@ -140,7 +174,7 @@ def _prepare_relay_host(source: Path, check: bool, revision: HermesRevision) -> 
         env = {'GIT_INDEX_FILE': str(Path(temporary) / 'index')}
         if _git(source, 'read-tree', 'HEAD', env=env).returncode:
             raise HermesPatchError('Git could not inspect the selected Hermes checkout.')
-        for patch in (base, relay):
+        for patch in (base, *relay):
             if _git(source, 'apply', '--cached', patch, env=env).returncode:
                 raise HermesPatchError('The packaged Hermes patches did not apply in order; no changes were made.')
     if not check:
@@ -148,7 +182,7 @@ def _prepare_relay_host(source: Path, check: bool, revision: HermesRevision) -> 
             if _git(source, 'apply', patch).returncode:
                 raise HermesPatchError('Git could not apply a packaged Hermes patch; inspect the selected '
                                        'checkout before retrying.')
-        if not _exact_sequence(source, [base, relay]):
+        if not _exact_sequence(source, [base, *relay]):
             raise HermesPatchError('The Hermes patches did not pass post-apply verification.')
         result['applied'] = True
     return result
@@ -165,7 +199,7 @@ def prepare_admission_host(source: Path, *, check: bool = False, relay: bool = F
     revision = revision_of(source)
     if not revision.base_patch.is_file():
         raise HermesPatchError('The Hermes checkout or the packaged admission patch is missing.')
-    if _patch_names(revision.base_patch) != ADMISSION_PATHS:
+    if _patch_names(revision.base_patch) != _base_paths(revision):
         raise HermesPatchError('The packaged admission patch names unexpected files; refusing to apply it.')
     if relay:
         return _prepare_relay_host(source, check, revision)

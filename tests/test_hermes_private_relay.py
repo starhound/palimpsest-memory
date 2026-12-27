@@ -90,7 +90,7 @@ class RealHost(unittest.TestCase):
                 self.assertEqual(archive.returncode, 0, archive.stderr)
                 self.assertEqual(subprocess.run(["tar", "-x", "-C", str(host)], input=archive.stdout).returncode, 0)
                 self.assertEqual(_git("init", "-q", cwd=host).returncode, 0)
-                for patch in (revision.base_patch, revision.relay_patch):
+                for patch in (revision.base_patch, *admission.relay_sequence(revision)):
                     result = _git("apply", "--check", str(patch), cwd=host)
                     self.assertEqual(result.returncode, 0, result.stderr)
                     self.assertEqual(_git("apply", str(patch), cwd=host).returncode, 0)
@@ -101,7 +101,10 @@ class RealHost(unittest.TestCase):
                 _git("init", "-q", cwd=lone)
                 self.assertNotEqual(_git("apply", "--check", str(revision.relay_patch), cwd=lone).returncode, 0)
                 target = host / "tests" / "gateway" / "test_private_relay_acceptance.py"
-                target.write_bytes(ACCEPTANCE.read_bytes())
+                content = ACCEPTANCE.read_bytes()
+                if len(admission.relay_sequence(revision)) > 1:
+                    content += b'\n' + (ROOT / 'tests/hermes_dashboard_ticket_cases.py').read_bytes()
+                target.write_bytes(content)
                 env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
                 env.pop("HERMES_HOME", None)
                 result = subprocess.run(

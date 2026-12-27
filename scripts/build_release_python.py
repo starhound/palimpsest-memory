@@ -106,6 +106,7 @@ FIXED_SOURCE = frozenset({
     "integrations/hermes/data/hermes-private-relay-064c0c9d.patch",
     "integrations/hermes/data/hermes-private-turn-admission-4f198968.patch",
     "integrations/hermes/data/hermes-private-relay-4f198968.patch",
+    "integrations/hermes/data/hermes-private-dashboard-4f198968.patch",
     "integrations/hermes/ui/dashboard/manifest.json", "integrations/hermes/ui/dashboard/plugin_api.py",
     "integrations/hermes/ui/dashboard/dist/library-v4.js", "integrations/hermes/ui/dashboard/dist/library-v3.css",
     "integrations/hermes/ui/desktop/plugin.js",
