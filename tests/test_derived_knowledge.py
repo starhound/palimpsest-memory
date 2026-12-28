@@ -1,8 +1,12 @@
 import unittest
 
-from palimpsest.domains.cognition.derived_knowledge import DerivedKnowledge
 from palimpsest.opensearch_aggregate import OpenSearchAggregate
 from palimpsest.opensearch_authority import OpenSearchAuthority
+
+from palimpsest.domains.cognition.derived_knowledge import (
+    DerivedKnowledge,
+    DerivedKnowledgeConsumer,
+)
 from tests.test_opensearch_authority import Embeddings
 from tests.test_opensearch_protected_review import SearchFixture
 
@@ -44,6 +48,74 @@ class DerivedKnowledgeTests(unittest.TestCase):
         self.assertIsNone(restarted.read(first["resource_id"]))
         self.assertIsNotNone(restarted.read(second["resource_id"]))
 
+    def test_restart_reconciliation_enumerates_missed_events_from_ledger(self):
+        a = self.auth.remember("Orchid shelf is green.", "fixture", t_valid="2026-01-01T00:00:00Z")
+        b = self.auth.remember("Orchid tea is warm.", "fixture", t_valid="2026-01-01T00:00:00Z")
+        c = self.auth.remember("Orchid vase is blue.", "fixture", t_valid="2026-01-01T00:00:00Z")
+        first = self.ledger.synthesize("summary one", [(a["id"], 1)], "one")
+        second = self.ledger.synthesize("summary two", [(b["id"], 1)], "two")
+        third = self.ledger.synthesize("summary three", [(c["id"], 1)], "three")
+        self.auth.correct(a["id"], "Orchid shelf is blue.", "fixture", 1,
+                          t_valid="2026-02-01T00:00:00Z", actor="synthetic", request_id="missed-correct-a")
+        receipt = self.ledger.reconcile_pending()
+        self.assertEqual(receipt["enumerated"], 2)
+        self.assertTrue(receipt["has_more"])
+        next_receipt = self.ledger.reconcile_pending(after=receipt["next_after"])
+        self.assertEqual(next_receipt["enumerated"], 1)
+        self.assertFalse(next_receipt["has_more"])
+        self.assertEqual(receipt["invalidated"] + next_receipt["invalidated"], 1)
+        self.assertIsNone(self.ledger.read(first["resource_id"]))
+        self.assertIsNotNone(self.ledger.read(second["resource_id"]))
+        self.assertIsNotNone(self.ledger.read(third["resource_id"]))
+
+    def test_opt_in_consumer_cache_hits_then_reauthorizes_and_evicts_on_correction(self):
+        summary = self.ledger.synthesize("consumer summary", [(self.source["id"], 1)], "Green.")
+        consumer = DerivedKnowledgeConsumer(self.ledger, enabled=True, max_entries=2)
+        first = consumer.read(summary["resource_id"])
+        second = consumer.read(summary["resource_id"])
+        self.assertEqual(first, second)
+        self.assertEqual(consumer.cache_hits, 1)
+        self.auth.correct(self.source["id"], "Orchid shelf is blue.", "fixture", 1,
+                          t_valid="2026-02-01T00:00:00Z", actor="synthetic", request_id="consumer-correction")
+        self.assertIsNone(consumer.read(summary["resource_id"]))
+        self.assertEqual(consumer.cache_size, 0)
+        restarted = DerivedKnowledgeConsumer(DerivedKnowledge(self.auth, self.repo), enabled=True)
+        self.assertIsNone(restarted.read(summary["resource_id"]))
+
+    def test_consumer_returns_detached_dependencies_on_miss_and_hit(self):
+        ident = self.ledger.synthesize("summary", [(self.source["id"], 1)], "Green.")["resource_id"]
+        consumer = DerivedKnowledgeConsumer(self.ledger, enabled=True)
+        for _ in range(2):
+            result = consumer.read(ident)
+            self.assertEqual(result["dependencies"][0]["id"], self.source["id"])
+            result["dependencies"][0]["id"] = "unrelated"
+        self.assertEqual(consumer.read(ident)["dependencies"][0]["id"], self.source["id"])
+
+    def test_consumer_reconciliation_does_not_prefetch_unscanned_rows(self):
+        ids = [self.ledger.synthesize(str(i), [(self.source["id"], 1)], "Green.")["resource_id"]
+               for i in range(3)]
+        consumer = DerivedKnowledgeConsumer(self.ledger, enabled=True)
+        self.assertEqual(consumer.reconcile(ids)["scanned"], 2)
+        self.assertEqual(consumer.cache_size, 0)
+
+    def test_consumer_reconciliation_evicts_expired_and_forgotten_sources(self):
+        expired = self.auth.remember("Orchid lamp is amber.", "fixture", t_valid="2026-01-01T00:00:00Z")
+        forgotten = self.auth.remember("Orchid bowl is white.", "fixture", t_valid="2026-01-01T00:00:00Z")
+        expired_summary = self.ledger.synthesize("expired", [(expired["id"], 1)], "Amber.")
+        forgotten_summary = self.ledger.synthesize("forgotten", [(forgotten["id"], 1)], "White.")
+        consumer = DerivedKnowledgeConsumer(self.ledger, enabled=True)
+        self.assertIsNotNone(consumer.read(expired_summary["resource_id"]))
+        self.assertIsNotNone(consumer.read(forgotten_summary["resource_id"]))
+        row = self.auth._read(expired["id"])
+        self.auth._write(expired["id"], dict(row["_source"], expires_at="2020-01-01T00:00:00Z"), row)
+        self.auth.forget(forgotten["id"], expected_revision=1,
+                         request_id="consumer-forget-source", actor="synthetic")
+        receipt = consumer.reconcile_pending()
+        self.assertEqual(receipt["invalidated"], 2)
+        self.assertEqual(consumer.cache_size, 0)
+        self.assertIsNone(consumer.read(expired_summary["resource_id"]))
+        self.assertIsNone(consumer.read(forgotten_summary["resource_id"]))
+
     def test_source_forget_withholds_derived_text_and_receipt_is_scoped(self):
         summary = self.ledger.synthesize("summary", [(self.source["id"], 1)], "Green.")
         self.auth.forget(self.source["id"], expected_revision=1, request_id="forget-source", actor="synthetic")
@@ -53,7 +125,10 @@ class DerivedKnowledgeTests(unittest.TestCase):
         self.assertFalse(receipt["backup_erasure_claimed"])
 
     def test_adjudicated_candidate_promotes_to_exact_authority_dependency(self):
-        from palimpsest.candidate_adjudication import CandidateAdjudicator, PersonalPolicy
+        from palimpsest.candidate_adjudication import (
+            CandidateAdjudicator,
+            PersonalPolicy,
+        )
         from palimpsest.opensearch_candidates import OpenSearchCandidateService
 
         candidates = OpenSearchAggregate(SearchFixture("derived-candidates", index_uuid="derived-candidates-index"), "synthetic", "derived-test")
@@ -78,6 +153,29 @@ class DerivedKnowledgeTests(unittest.TestCase):
         row = dict(doc["_source"], expires_at="2020-01-01T00:00:00Z")
         self.auth._write(self.source["id"], row, doc)
         self.assertIsNone(self.ledger.read(summary["resource_id"]))
+
+    def test_restart_reconciliation_withholds_expired_and_forgotten_source_caches(self):
+        expiring = self.auth.remember("Orchid lamp is amber.", "fixture", t_valid="2026-01-01T00:00:00Z")
+        forgotten = self.auth.remember("Orchid bowl is white.", "fixture", t_valid="2026-01-01T00:00:00Z")
+        expired_summary = self.ledger.synthesize(
+            "expired source cache", [(expiring["id"], 1)], "Amber.")
+        forgotten_summary = self.ledger.synthesize(
+            "forgotten source cache", [(forgotten["id"], 1)], "White.")
+        row = self.auth._read(expiring["id"])
+        expired = dict(row["_source"], expires_at="2020-01-01T00:00:00Z")
+        self.auth._write(expiring["id"], expired, row)
+        self.auth.forget(forgotten["id"], expected_revision=1,
+                         request_id="restart-forget-source", actor="synthetic")
+
+        restarted = DerivedKnowledge(self.auth, self.repo, max_scan=2)
+        receipt = restarted.reconcile_pending()
+
+        self.assertEqual(receipt["invalidated"], 2)
+        self.assertIsNone(restarted.read(expired_summary["resource_id"]))
+        self.assertIsNone(restarted.read(forgotten_summary["resource_id"]))
+        self.assertFalse(receipt["backup_erasure_claimed"])
+        self.assertEqual(restarted.forget(forgotten_summary["resource_id"]), {
+            "status": "withheld_from_ledger", "backup_erasure_claimed": False})
 
     def test_reviewed_fact_requires_configured_verifier_and_exact_evidence(self):
         with self.assertRaises(PermissionError):
