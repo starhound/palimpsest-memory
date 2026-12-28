@@ -85,6 +85,15 @@ class RetrievalAcceptanceV022Tests(unittest.TestCase):
         report = evaluate(DEVELOPMENT_CASES, rows)
         self.assertEqual(report["by_class"]["negative_missing"]["p95_latency_ms"], 1)
         self.assertEqual(report["by_class"]["negative_missing"]["stale_returns"], 0)
+        for metrics in report["by_class"].values():
+            with self.subTest(metric_class=metrics):
+                self.assertTrue({
+                    "case_count", "answerable_count", "recall_at_5", "top1_accuracy",
+                    "false_returns_on_negatives", "abstention_count", "abstention_precision",
+                    "p95_latency_ms", "stale_returns", "unauthorized_returns",
+                }.issubset(metrics))
+        self.assertEqual(report["by_class"]["exact_identifier"]["top1_accuracy"], 0.0)
+        self.assertEqual(report["by_class"]["negative_missing"]["abstention_precision"], 1.0)
 
     def test_partial_cases_never_qualify_and_each_backend_needs_full_suite(self):
         cases = [DEVELOPMENT_CASES[0]]
