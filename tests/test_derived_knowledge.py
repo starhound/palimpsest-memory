@@ -82,6 +82,20 @@ class DerivedKnowledgeTests(unittest.TestCase):
         restarted = DerivedKnowledgeConsumer(DerivedKnowledge(self.auth, self.repo), enabled=True)
         self.assertIsNone(restarted.read(summary["resource_id"]))
 
+    def test_revoked_revision_withdraws_projection_before_reconciliation(self):
+        source_id = self.source["id"]
+        ident = self.ledger.synthesize("summary", [(source_id, 1)], "Green.")["resource_id"]
+        consumer = DerivedKnowledgeConsumer(self.ledger, enabled=True)
+        self.assertIsNotNone(consumer.read(ident))
+        self.auth.set_revision_retention(source_id, 1, "2026-02-01T00:00:00Z",
+                                         "suppress", expected_revision=1)
+        self.assertIsNone(consumer.read(ident))
+        self.assertEqual(consumer.cache_size, 0)
+        restarted = DerivedKnowledge(self.auth, self.repo, max_scan=1)
+        self.assertIsNone(restarted.read(ident))
+        self.assertEqual(restarted.reconcile_pending()["invalidated"], 1)
+        self.assertEqual(restarted.reconcile_pending()["invalidated"], 0)
+
     def test_consumer_returns_detached_dependencies_on_miss_and_hit(self):
         ident = self.ledger.synthesize("summary", [(self.source["id"], 1)], "Green.")["resource_id"]
         consumer = DerivedKnowledgeConsumer(self.ledger, enabled=True)
