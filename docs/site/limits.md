@@ -13,6 +13,7 @@
 | Hermes private preview | Up to 8 exact references | A separate owner grant is required. The response is not a reusable permission. |
 | Hermes private chat | Up to 8 records and 4 KiB per evidence response, query up to 512 characters, up to 8 calls per admitted turn | Ask a narrower question. A new call still checks scope and current evidence. |
 | Cognition CLI | One JSON object up to 1 MiB on stdin | Submit a smaller request. A larger input budget would not increase the number of IDs. |
+| Opt-in coordinator | Default depth 4, fan-out 8, 65,536 bytes, 250 ms; candidate budget supplied per request and capped by `Limits` | Narrow routes or configure trusted limits deliberately. An incomplete budget is not evidence of absence. |
 
 [Working-set measurements and design tradeoffs](cognition-scale.md) · [Cognition overview](cognition.md)
 
