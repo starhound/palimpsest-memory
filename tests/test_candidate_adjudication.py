@@ -64,6 +64,27 @@ class Adjudication(AdjudicationBase):
                          ("conflict", "candidate_changed_after_adjudication_review"))
         self.assertEqual(self.service.inspect(cid)["status"], "pending")
 
+    def test_opposite_approval_at_rejection_boundary_wins_without_false_receipt(self):
+        self.capture("t1", "Orchid shelf is green.")
+        (cid,) = self.capture("t2", "Orchid shelf is green.")
+        original = self.service.reject
+        winner = {}
+
+        def approve_at_boundary(candidate_id, **kwargs):
+            row = self.service.inspect(candidate_id)
+            winner["row"] = self.service.approve(
+                candidate_id, row["confirmation_sha256"], actor="racer-approve",
+                request_id="race-approve", expected_revision=row["revision"])
+            return original(candidate_id, **kwargs)
+
+        with patch.object(self.service, "reject", side_effect=approve_at_boundary):
+            result = self.adjudicator.adjudicate(cid, self.full)
+        self.assertIn(result["status"], {"conflict", "held"})
+        self.assertEqual(self.service.inspect(cid)["decision"], "approved")
+        self.assertEqual(self.authority.search("Orchid shelf", 5), [])
+        self.assertNotEqual(result.get("adjudication", {}).get("payload", {}).get("outcome", {}).get("decision"),
+                            "rejected_duplicate")
+
     def test_interrupted_rejection_replays_exact_decision(self):
         self.capture("t1", "Orchid shelf is green.")
         (cid,) = self.capture("t2", "Orchid shelf is green.")
@@ -98,6 +119,27 @@ class Adjudication(AdjudicationBase):
         self.assertEqual(result["status"], "held")
         self.assertEqual(self.service.inspect(cid)["status"], "pending")
         self.assertEqual(self.authority.search("Orchid shelf", 5), [])
+
+    def test_opposite_rejection_at_approval_boundary_wins_without_promotion(self):
+        (cid,) = self.capture("t1", "Orchid shelf is green.")
+        original = self.service.approve_authoritative
+
+        def reject_at_boundary(candidate_id, confirmed_sha, authority, **kwargs):
+            row = self.service.inspect(candidate_id)
+            self.service.reject(candidate_id, actor="racer-reject", request_id="race-reject",
+                                expected_revision=row["revision"])
+            return original(candidate_id, confirmed_sha, authority, **kwargs)
+
+        with patch.object(self.service, "approve_authoritative", side_effect=reject_at_boundary):
+            result = self.adjudicator.adjudicate(cid, self.full)
+        self.assertIn(result["status"], {"conflict", "held"})
+        decided = self.service.inspect(cid)
+        self.assertEqual(decided["decision"], "rejected")
+        self.assertEqual(self.authority.search("Orchid shelf", 5), [])
+        self.assertNotEqual(result.get("adjudication", {}).get("payload", {}).get("outcome", {}).get("decision"),
+                            "approved")
+        replay = self.service.inspect(cid)
+        self.assertEqual(replay["decision"], "rejected")
 
     def test_metadata_revision_race_at_approval_boundary_is_refused(self):
         (cid,) = self.capture("t1", "Orchid shelf is green.")

@@ -13,12 +13,15 @@ selector is persisted and checked again before a reviewed fact is returned.
 Without a verifier, reviewed-fact synthesis and reads fail closed.
 
 `reconcile(resource_ids, after=...)` is a bounded repair pass (`max_scan` per
-call) and returns a continuation cursor and an invalidation count. The caller
-must supply a durable enumeration of derived resource IDs again after restart;
-the component does not claim it can enumerate all ledger rows or guarantee
-atomicity with a concurrent source write. A forgotten derived row is withheld
-in the ledger and reports `backup_erasure_claimed: false`; no backup or replica
-erasure is asserted. This module is opt-in and is not wired into default
-retrieval, candidate adjudication, or orchestration.
+call) and returns a continuation cursor and an invalidation count. For restart
+recovery, `reconcile_pending(after=...)` enumerates the aggregate ledger directly
+in stable resource-ID order, processes one bounded page, and returns its cursor;
+no caller-provided event list is needed. Continue until `has_more` is false.
+`read()` remains authoritative at each access, so a missed or not-yet-processed
+page cannot make a stale summary readable. Enumeration is not a transaction with
+a concurrent source write. A forgotten derived row is withheld in the ledger
+and reports `backup_erasure_claimed: false`; no backup or replica erasure is
+asserted. This module is opt-in and is not wired into default retrieval,
+candidate adjudication, or orchestration.
 
-Synthetic coverage: `PYTHONPATH=. /home/starhound/projects/pal-021-validation/ci/bin/python -B -m unittest tests.test_derived_knowledge` exercises real authority revisions using disposable in-memory search fixtures, plus restart-by-reconstruction and bounded reconciliation. Candidate-review lineage binding and consumer cache/projection integration remain follow-up work.
+Synthetic coverage: `PYTHONPATH=. /home/starhound/projects/pal-021-validation/ci/bin/python -B -m unittest tests.test_derived_knowledge` exercises exact revision binding, source correction/expiry/forget withdrawal, missed-event enumeration after reconstruction and bounded pagination using disposable in-memory search fixtures. Consumer projection/cache integration remains outside this module.
