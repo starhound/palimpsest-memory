@@ -17,6 +17,7 @@ const messages = new Map([
   ['runtime_missing', 'The local MiniLM runtime is unavailable.'],
   ['source_unavailable', 'The scoped source is not available.'],
   ['source_not_supported', 'This backend does not support cognition through this dashboard.'],
+  ['receipt_backend_unsupported', 'Evidence receipts are currently available only for Native sources.'],
   ['exact_metadata_check_required', 'Preview requires an exact revision check. Run a preview to verify access.'],
   ['exact_metadata_unavailable', 'The authority did not verify its identity and exact revision metadata.'],
   ['insufficient_space', 'Not enough local disk space. The index was not replaced.'],
@@ -44,6 +45,8 @@ function resetResult() {
   notice.textContent = '';
   feedbackTicket = null;
   byId('feedback').hidden = true;
+  byId('receipt-citations').hidden = true;
+  byId('receipt-citation-list').replaceChildren();
 }
 function show(data) {
   output.textContent = JSON.stringify(data, null, 2);
@@ -300,6 +303,36 @@ byId('review-sources').addEventListener('click', () => {
     byId('bind').disabled = !canBind || didBind;
     byId('lifecycle-bind').hidden = !lifecycleOn;
     syncLifecycleBind();
+    return true;
+  });
+});
+byId('receipt').addEventListener('click', () => {
+  if (!handle) return;
+  resetResult();
+  void run('receipt', {handle}, (data) => {
+    if (data.status !== 'ok' || !data.result || !Array.isArray(data.result.evidence)) return false;
+    show(data.result);
+    const list = byId('receipt-citation-list');
+    for (const citation of data.result.evidence) {
+      const row = document.createElement('li');
+      const open = item('button', `${citation.id} · revision ${citation.revision}`);
+      open.type = 'button';
+      open.addEventListener('click', () => {
+        void run('view', {handle, operation:'refs', args:{}}, (view) => {
+          if (view.status !== 'ok' || !Array.isArray(view.result?.items)) return false;
+          const source = view.result.items.find((candidate) =>
+            candidate.id === citation.id && candidate.revision === citation.revision);
+          if (!source) return false;
+          row.replaceChildren(open, item('pre', source.content));
+          notice.textContent = 'Exact cited source revision rechecked and opened.';
+          return true;
+        });
+      });
+      row.append(open);
+      list.append(row);
+    }
+    byId('receipt-citations').hidden = data.result.evidence.length === 0;
+    notice.textContent = 'Read-only receipt; citations and measured/configured limits only. No records were changed.';
     return true;
   });
 });
