@@ -102,6 +102,46 @@ class LifecycleBase:
         rebound = engine.bind("ttl-set", self.ids[:1], confirm=True, request_id="ttl-rebind")
         self.assertEqual((rebound["status"], rebound["generation"]), ("bound", 2))
 
+    def test_withdrawal_after_second_observation_withholds_output(self):
+        self.bind()
+        original = self.engine._observe
+        observations = []
+
+        def withdraw(record):
+            result = original(record)
+            observations.append(result)
+            if len(observations) == 2:
+                self.engine.forget("set-a", confirm=True, request_id="withdraw")
+            return result
+
+        with patch.object(self.engine, "_observe", side_effect=withdraw):
+            self.assertEqual(self.engine.output("set-a"), {"status": "unavailable"})
+        self.assertEqual(self.open().status("set-a")["status"], "forgotten")
+
+    def test_revocation_at_selection_boundary_preserves_prior_pins(self):
+        registry = CredentialRegistry(self.store)
+        reader = registry.provision("temporary", "test", "desk")
+        admin = registry.authenticate(registry.provision("ops", "test", "desk", "admin")["token"])
+        engine = self.open(token=reader["token"])
+        before = self.bind(engine)
+        original = engine.source.snapshot
+        calls = []
+
+        def revoke(ids, **kwargs):
+            result = original(ids, **kwargs)
+            if ids:
+                calls.append(result)
+                if len(calls) == 2:
+                    registry.revoke(reader["credential_id"], actor=admin)
+            return result
+
+        with patch.object(engine.source, "snapshot", side_effect=revoke):
+            result = engine.refresh("set-a", self.ids[1:], expected_generation=1,
+                                    confirm=True, request_id="revoked")
+        self.assertEqual(result, {"status": "unavailable"})
+        self.assertEqual(engine.store.get("set-a")["refs"], before["refs"])
+        self.assertEqual(self.open(token=reader["token"]).output("set-a"), {"status": "unavailable"})
+
     def test_task_context_ttl_expiry_during_delivery_withholds_items(self):
         engine = self.open(context_ttl_s=10)
         engine.bind("ttl-delivery", self.ids[:1], confirm=True, request_id="ttl-delivery-bind")
@@ -122,6 +162,25 @@ class LifecycleBase:
         self.assertEqual(result, {"status": "expired"})
         self.assertEqual(engine.store.get("ttl-delivery")["refs"], [])
 
+    def test_refresh_cannot_renew_context_expiring_during_selection(self):
+        engine = self.open(context_ttl_s=10)
+        self.bind(engine)
+        snapshot = engine.source.snapshot
+        expiry = self.clock.now + 10
+
+        def advance_clock(ids, **kwargs):
+            rows = snapshot(ids, **kwargs)
+            if ids:
+                self.clock.now = expiry
+            return rows
+
+        with patch.object(engine.source, "snapshot", side_effect=advance_clock):
+            result = engine.refresh("set-a", self.ids[1:], expected_generation=1,
+                                    confirm=True, request_id="refresh-expiring")
+        self.assertEqual(result, {"status": "expired"})
+        self.assertEqual(engine.store.get("set-a")["refs"], [])
+        self.assertIsNotNone(self.store.inspect(self.ids[0]))
+
     def test_refresh_replay_rechecks_owner_before_returning_receipt(self):
         bound = self.bind()
         refreshed = self.engine.refresh("set-a", self.ids[1:], expected_generation=bound["generation"],
@@ -134,6 +193,28 @@ class LifecycleBase:
             other_engine.refresh("set-a", self.ids[1:], expected_generation=bound["generation"],
                                  confirm=True, request_id="refresh-owner")
         self.assertEqual(self.engine.store.get("set-a")["generation"], refreshed["generation"])
+
+    def test_refresh_replay_cannot_renew_context_expiring_during_selection(self):
+        engine = self.open(context_ttl_s=10)
+        bound = self.bind(engine)
+        refreshed = engine.refresh("set-a", self.ids[1:], expected_generation=bound["generation"],
+                                   confirm=True, request_id="refresh-replay-expiry")
+        expiry = self.clock.now + 10
+        snapshot = engine.source.snapshot
+
+        def advance_clock(ids, **kwargs):
+            rows = snapshot(ids, **kwargs)
+            if ids:
+                self.clock.now = expiry
+            return rows
+
+        with patch.object(engine.source, "snapshot", side_effect=advance_clock):
+            result = engine.refresh("set-a", self.ids[1:], expected_generation=bound["generation"],
+                                    confirm=True, request_id="refresh-replay-expiry")
+        self.assertEqual(result, {"status": "expired"})
+        self.assertEqual(engine.store.get("set-a")["refs"], [])
+        self.assertEqual(refreshed["generation"], 2)
+        self.assertIsNotNone(self.store.inspect(self.ids[1]))
 
     def test_refresh_replay_repairs_schedule_after_committed_update_interruption(self):
         for failed_step in ("_purge", "register"):
