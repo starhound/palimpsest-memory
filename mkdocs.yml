@@ -187,6 +187,8 @@ nav:
               - Git documents: opensearch-git.md
               - Operations and recovery: opensearch-operations.md
               - Parity and migration: opensearch-parity-migration.md
+              - Cognition parity: opensearch-cognition-parity.md
+              - Cognition receipts: cognition-receipts.md
           - Attribution receipt recovery: opensearch-attribution-recovery.md
           - Revision retention and sidecar recovery: opensearch-ac3-retention-recovery.md
           - Vendor safeguards: vendor-safeguards.md

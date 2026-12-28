@@ -334,6 +334,71 @@ class HierarchyTests(Base):
         self.assertEqual(s1_new["event_count"], 3)
         self.assertEqual(self.call("status", {})["counts"]["pending_events"], 0)
 
+    def test_blocked_member_beyond_display_limit_withholds_episode(self):
+        records = [record("m1", "First deployment note."),
+                   record("m2", "Corrected rollback action.")]
+        self.append(records, [
+            self.event("e1", "deploy", ref("m1"), sequence=0),
+            self.event("e2", "deploy", ref("m2"), sequence=1),
+        ])
+        self.call("correct", {"records": records + [record("m3", "Replacement rollback.")],
+            "corrections": [{"prior": ref("m2"), "replacement": ref("m3")} ]})
+        self.call("rebuild", {"as_of": NOW})
+        out = self.recall(records, levels=["episode"], events_per_unit=1)
+        self.assertEqual(out["units"], [])
+        self.assertFalse(out["complete"])
+        self.assertNotIn("event_timeline", out["withheld"][0])
+        self.assertNotIn("m2", json.dumps(out["withheld"]))
+
+    def test_revoked_member_beyond_display_limit_withholds_episode(self):
+        records = [record("m1", "First deployment note."),
+                   record("m2", "Revoked rollback note.")]
+        self.append(records, [
+            self.event("e1", "deploy", ref("m1"), sequence=0),
+            self.event("e2", "deploy", ref("m2"), sequence=1),
+        ])
+        self.call("forget", {"tombstones": [{"id": "m2", "revision": "r1"}]})
+        self.call("rebuild", {"as_of": NOW})
+        out = self.recall(records, levels=["episode"], events_per_unit=1)
+        self.assertEqual(out["units"], [])
+        self.assertFalse(out["complete"])
+        self.assertNotIn("event_timeline", out["withheld"][0])
+        self.assertNotIn("m2", json.dumps(out["withheld"]))
+
+    def test_episode_recall_reports_event_and_known_times_sequence_gaps_and_conflicts(self):
+        records = [record("m1", "Deployment failed."), record("m2", "Rollback applied."),
+                   record("m3", "Deployment succeeded.")]
+        self.append(records, [
+            self.event("e1", "deploy", ref("m1"), sequence=0,
+                       occurred_at="2026-03-01T03:00:00Z"),
+            self.event("e2", "deploy", ref("m2"), sequence=2,
+                       occurred_at="2026-03-01T02:00:00Z"),
+            self.event("e3", "deploy", ref("m3"), sequence=3,
+                       occurred_at="2026-03-01T04:00:00Z"),
+        ], as_of="2026-03-10T00:00:00Z")
+        self.call("rebuild", {"as_of": NOW})
+        out = self.recall(records, levels=["episode"], events_per_unit=1)
+        unit = out["units"][0]
+        self.assertEqual(len(unit["evidence"]), 1)
+        self.assertEqual(len(unit["event_timeline"]), 1)
+        self.assertTrue(unit["timeline_truncated"])
+        self.assertEqual(unit["sequence_gaps"], [])
+        self.assertEqual(unit["sequence_conflicts"], [])
+        self.assertNotIn("m2", json.dumps(unit))
+        self.assertNotIn("m3", json.dumps(unit))
+
+        out = self.recall(records, levels=["episode"], events_per_unit=3)
+        unit = out["units"][0]
+        self.assertEqual([entry["ref"]["id"] for entry in unit["event_timeline"]],
+                         ["m1", "m2", "m3"])
+        self.assertFalse(unit["timeline_truncated"])
+        self.assertEqual(unit["event_timeline"][0]["occurred_at"], "2026-03-01T03:00:00Z")
+        self.assertEqual(unit["event_timeline"][0]["known_at"], "2026-03-10T00:00:00Z")
+        self.assertEqual(unit["sequence_gaps"], [{"after": 0, "before": 2}])
+        self.assertEqual(unit["sequence_conflicts"], [{"earlier_sequence": 0,
+                         "later_sequence": 2, "earlier_occurred_at": "2026-03-01T03:00:00Z",
+                         "later_occurred_at": "2026-03-01T02:00:00Z"}])
+
     def test_auto_sequences_and_explicit_sequence_order(self):
         records = [record("m1", "First"), record("m2", "Second")]
         self.append(records, [self.event("e1", "s1", ref("m1"))])
@@ -681,6 +746,8 @@ class RecallTests(Base):
             [entry["superseded_by"]["id"] for entry in episode["superseded"]], ["m4"]
         )
         self.assertNotIn("2026-03-01", episode["summary"])
+        self.assertNotIn("m1", json.dumps(episode["citations"]))
+        self.assertNotIn("m1", json.dumps(episode["event_timeline"]))
 
         blocked = self.recall(records)
         self.assertFalse(blocked["complete"])

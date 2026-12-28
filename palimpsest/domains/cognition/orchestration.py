@@ -8,6 +8,41 @@ from time import monotonic
 from .evidence_hierarchy import Limits, traverse
 
 
+_PRODUCER_SEAL = object()
+
+
+class _ProducerOutcome(dict):
+    """JSON-compatible coordinator output with an in-process integrity seal."""
+
+    def __init__(self, value, selections, seal):
+        if seal is not _PRODUCER_SEAL:
+            raise TypeError("producer-created outcome required")
+        super().__init__(value)
+        self._seal = seal
+        self._selections_json = tuple(
+            json.dumps(item, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+            for item in selections
+        )
+        self._content_json = json.dumps(self, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def producer_selections(outcome):
+    """Return coordinator-bound selections only for an intact producer result."""
+    if type(outcome) is not _ProducerOutcome or outcome._seal is not _PRODUCER_SEAL:
+        return None
+    try:
+        current = json.dumps(outcome, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+        if current != outcome._content_json:
+            return None
+        return [json.loads(item) for item in outcome._selections_json]
+    except (TypeError, ValueError):
+        return None
+
+
+def _produced(value, selections):
+    return _ProducerOutcome(value, selections, _PRODUCER_SEAL)
+
+
 def coordinate(source, routes, *, graph, scope, revisions, recheck, budget,
                limits=None, deadline=None, cancellation=None, opted_in=False,
                now=monotonic):
@@ -43,7 +78,7 @@ def coordinate(source, routes, *, graph, scope, revisions, recheck, budget,
             raise ValueError("routes require unique names and non-empty queries")
         names.add(route["name"])
     if not routes:
-        return empty
+        return _produced(empty, [])
 
     roots, coverage, selected = [], {}, []
     remaining = min(budget, limits.candidates)
@@ -93,7 +128,7 @@ def coordinate(source, routes, *, graph, scope, revisions, recheck, budget,
         omitted = any(value == "unavailable" for value in coverage.values())
         if not roots:
             status = "incomplete" if "incomplete" in coverage.values() or omitted else "unsupported"
-            return {"status": status, "evidence": [], "coverage": coverage}
+            return _produced({"status": status, "evidence": [], "coverage": coverage}, selected)
         if now() >= deadline or (cancellation is not None and cancellation.is_set()):
             raise TimeoutError
         traversal_deadline = deadline - now()
@@ -142,7 +177,7 @@ def coordinate(source, routes, *, graph, scope, revisions, recheck, budget,
                                     ensure_ascii=False).encode("utf-8"))
         if used_bytes > limits.bytes:
             raise ValueError("request byte limit exceeded")
-        return output
+        return _produced(output, selected)
     except (TimeoutError, PermissionError, RuntimeError, ValueError):
         return {"status": "unavailable", "evidence": [],
                 "coverage": {name: "unavailable" for name in names}}
