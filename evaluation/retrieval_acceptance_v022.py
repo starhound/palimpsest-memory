@@ -79,8 +79,12 @@ def _aggregate(cases: list[dict], rows: list[dict]) -> dict:
     return {"case_count": len(cases), "answerable_count": len(answerable), "recall_at_5": positives_hit / len(answerable) if answerable else None, "top1_accuracy": top1_hits / len(answerable) if answerable else None, "false_returns_on_negatives": false_returns, "abstention_count": len(abstentions), "abstention_precision": correct_abstentions / len(abstentions) if abstentions else None, "p95_latency_ms": _p95(latencies), "stale_returns": sum(row["stale_returns"] for row in matching_rows), "unauthorized_returns": sum(row["unauthorized_returns"] for row in matching_rows)}
 
 
-def evaluate(cases, rows) -> dict:
-    """Score exact case/run coverage and return class/backend reports + joint gate."""
+def _evaluate(cases, rows, *, independent: bool = False) -> dict:
+    """Score exact case/run coverage and return class/backend reports + joint gate.
+
+    Independent mode is reserved for score_fixture after its offline authorization
+    and identity checks; the default development-only guards remain unchanged.
+    """
     cases, rows = list(cases), list(rows)
     if not cases or len({c.get("id") for c in cases}) != len(cases):
         raise ValueError("cases must be nonempty with unique ids")
@@ -114,13 +118,34 @@ def evaluate(cases, rows) -> dict:
     identity_matches = all(case == canonical.get(case["id"]) for case in cases)
     complete_classes = ({case["class"] for case in cases} == required_classes and identity_matches
                         and {case["id"] for case in cases} == set(canonical))
-    full_ids = set(canonical)
+    if independent:
+        complete_classes = {case["class"] for case in cases} == required_classes
+    full_ids = {case["id"] for case in cases} if independent else set(canonical)
     backend_complete = bool(by_backend) and all(
         {row["case_id"] for row in rows if row["backend"] == name} == full_ids
         for name in by_backend
     )
-    gates = {"required_development_classes_present": complete_classes, "every_backend_has_complete_suite": backend_complete, "recall_at_5_at_least_85_percent": overall["recall_at_5"] is not None and overall["recall_at_5"] >= .85, "zero_false_returns_on_negatives": overall["false_returns_on_negatives"] == 0, "p95_under_150ms": overall["p95_latency_ms"] < 150, "zero_stale_returns": overall["stale_returns"] == 0, "zero_unauthorized_returns": overall["unauthorized_returns"] == 0}
-    return {"protocol_version": PROTOCOL_VERSION, "thresholds": dict(THRESHOLDS), "overall": overall, "by_class": by_class, "by_backend": by_backend, "gates": gates, "accepted": all(gates.values())}
+    backend_gates = {
+        name: {
+            "recall_at_5_at_least_85_percent": metrics["recall_at_5"] is not None and metrics["recall_at_5"] >= .85,
+            "zero_false_returns_on_negatives": metrics["false_returns_on_negatives"] == 0,
+            "p95_under_150ms": metrics["p95_latency_ms"] < 150,
+            "zero_stale_returns": metrics["stale_returns"] == 0,
+            "zero_unauthorized_returns": metrics["unauthorized_returns"] == 0,
+        }
+        for name, metrics in by_backend.items()
+    }
+    gates = {"required_development_classes_present" if not independent else "required_independent_classes_present": complete_classes, "every_backend_has_complete_suite": backend_complete, "each_backend_passes_all_thresholds": bool(backend_gates) and all(all(values.values()) for values in backend_gates.values()), "recall_at_5_at_least_85_percent": overall["recall_at_5"] is not None and overall["recall_at_5"] >= .85, "zero_false_returns_on_negatives": overall["false_returns_on_negatives"] == 0, "p95_under_150ms": overall["p95_latency_ms"] < 150, "zero_stale_returns": overall["stale_returns"] == 0, "zero_unauthorized_returns": overall["unauthorized_returns"] == 0}
+    return {"protocol_version": PROTOCOL_VERSION, "thresholds": dict(THRESHOLDS), "overall": overall, "by_class": by_class, "by_backend": by_backend, "backend_gates": backend_gates, "gates": gates, "accepted": all(gates.values())}
+
+
+def evaluate(cases, rows) -> dict:
+    """Development-only scoring; independent scoring uses the authorized path."""
+    cases = list(cases)
+    canonical = {case["id"]: case for case in DEVELOPMENT_CASES}
+    if any(canonical.get(case.get("id")) != case for case in cases):
+        raise ValueError("evaluate accepts only frozen development case identities")
+    return _evaluate(cases, rows)
 
 
 def fixture_identity(path: str | Path) -> str:
