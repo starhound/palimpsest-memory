@@ -1,11 +1,14 @@
 from email.message import Message
 from io import BytesIO
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+import uuid
+from urllib.error import URLError
 from urllib.response import addinfourl
+from unittest.mock import patch
 
 
 class OpenSearchCognition(unittest.TestCase):
@@ -79,10 +82,10 @@ class OpenSearchCognition(unittest.TestCase):
                                            enable_exact_revision_metadata=exact)
                 source = Authority(endpoint, 'demo', 'desk', read, exact_bridge=True)
                 calls = []
-                withdraw = False
+                state = {"withdraw": False}
                 broker = Bridge(base / 'absent')
                 with TestClient(app, base_url=endpoint, client=('127.0.0.1', 12345)) as transport:
-                    def local(request, *, timeout):
+                    def local(request, *, timeout, calls=calls, state=state, transport=transport):
                         payload = json.loads(request.data)
                         name = payload.get('params', {}).get('name', payload['method'])
                         calls.append(name)
@@ -91,14 +94,14 @@ class OpenSearchCognition(unittest.TestCase):
                         headers = Message()
                         headers['Content-Type'] = response.headers['content-type']
                         data = response.content
-                        if name == 'tools/list' and withdraw:
+                        if name == 'tools/list' and state['withdraw']:
                             self.assertIn('memory_select_retained_revision', data.decode())
                             data = data.replace(b'memory_select_retained_revision', b'memory_removed_retained_revision')
                         return addinfourl(BytesIO(data), headers, endpoint, response.status_code)
 
                     with patch.object(source._client._opener, 'open', side_effect=local):
-                        state = broker.call(source, 'browser', 'status', {}, lambda: True)
-                        self.assertEqual(state['state'], 'needs_configuration')
+                        result = broker.call(source, 'browser', 'status', {}, lambda: True)
+                        self.assertEqual(result['state'], 'needs_configuration')
                         self.assertEqual(calls, [])
                         result = broker.call(source, 'browser', 'preview', {'query': 'paper'}, lambda: True)
                         if not exact:
@@ -109,10 +112,163 @@ class OpenSearchCognition(unittest.TestCase):
                             self.assertIn('memory_select_retained_revision', calls)
                             self.assertLess(calls.index('tools/list'), calls.index('memory_inspect'))
                             handle = result['handle']
-                            withdraw = True
+                            state['withdraw'] = True
                             calls.clear()
                             view = broker.call(source, 'browser', 'view', {'handle': handle, 'operation': 'refs',
                                                'args': {}}, lambda: True)
                             self.assertEqual(view, {'status': 'selection_unavailable'})
                             self.assertEqual(calls, ['memory_health', 'tools/list'])
                 self.assertEqual(list(base.iterdir()), [])
+
+
+_PORT = os.environ.get('PALIMPSEST_TEST_OPENSEARCH_PORT')
+
+
+@unittest.skipUnless(_PORT, 'requires an explicit disposable loopback OpenSearch port')
+class LiveOpenSearchCognitionTests(unittest.TestCase):
+    def setUp(self):
+        from palimpsest.native_search_backends import NativeOpenSearchVectorStore
+        from palimpsest.opensearch_authority import OpenSearchAuthority
+        from tests.test_opensearch_authority import Embeddings
+
+        if not _PORT.isascii() or not _PORT.isdecimal() or not 1 <= int(_PORT) <= 65535:
+            self.fail('PALIMPSEST_TEST_OPENSEARCH_PORT must be a TCP port')
+        self.index = 'palimpsest-cognition-' + uuid.uuid4().hex
+        self.backend = NativeOpenSearchVectorStore(f'http://127.0.0.1:{int(_PORT)}', self.index, 2)
+        identity = self.backend._request('GET', '/', root=True)
+        self.assertEqual(identity['cluster_name'], 'palimpsest-authority-contract-test')
+        self.assertEqual(identity['version']['distribution'], 'opensearch')
+        template = '/_index_template/' + self.index
+        self.addCleanup(self.backend._request, 'DELETE', template, root=True, allow_not_found=True)
+        self.assertIs(self.backend._request('PUT', template, {
+            'index_patterns': [self.index], 'template': {'settings': {'number_of_replicas': 0}},
+        }, root=True).get('acknowledged'), True)
+        self.addCleanup(self.backend._request, 'DELETE', '', allow_not_found=True)
+        self.store = OpenSearchAuthority(self.backend, Embeddings(), 'cognition-test', 'synthetic')
+        self.store.initialize()
+
+    def test_live_exact_mcp_cognition_selection_scope_correction_and_outage(self):
+        from starlette.testclient import TestClient
+
+        from adapters.opensearch_authority_mcp import AuthorityCredentials, create_authority_app
+        from palimpsest.authority_client import AuthorityClientError
+        from palimpsest.cognition import Authority, revalidate_selection
+
+        row = self.store.remember('Synthetic deployment failed and needs correction.', 'fixture')
+        read, write = 'read-' + uuid.uuid4().hex, 'write-' + uuid.uuid4().hex
+        app = create_authority_app(self.store, AuthorityCredentials(read, write, self.store.workspace),
+                                   enable_exact_revision_metadata=True)
+        endpoint = f'http://127.0.0.1:{int(_PORT)}/mcp'
+        source = Authority(endpoint, self.store.namespace, self.store.workspace, read, exact_bridge=True)
+        available = True
+
+        def local(request, *, timeout):
+            nonlocal available
+            if not available:
+                raise URLError('synthetic isolated MCP transport outage')
+            response = client.post(request.full_url, headers=dict(request.header_items()), content=request.data)
+            headers = Message()
+            headers['Content-Type'] = response.headers['content-type']
+            return addinfourl(BytesIO(response.content), headers, endpoint, response.status_code)
+
+        with TestClient(app, base_url=endpoint, client=('127.0.0.1', 12346)) as client:
+            with patch.object(source._client._opener, 'open', side_effect=local):
+                selected = source.select('deployment failed', {'max_ids': 4, 'max_bytes': 4096})
+                self.assertEqual([item['id'] for item in selected['refs']], [row['id']])
+                self.assertEqual(revalidate_selection(source, selected)['status'], 'ok')
+                wrong_scope = Authority(endpoint, self.store.namespace, 'foreign-workspace', read, exact_bridge=True)
+                with patch.object(wrong_scope._client._opener, 'open', side_effect=local):
+                    with self.assertRaises(AuthorityClientError):
+                        wrong_scope.select('deployment failed', {'max_ids': 4, 'max_bytes': 4096})
+                self.store.correct(row['id'], 'Synthetic deployment failure corrected.', 'fixture', 1,
+                                   request_id='cognition-live-correction')
+                self.assertEqual(revalidate_selection(source, selected)['status'], 'selection_changed')
+                available = False
+                self.assertEqual(revalidate_selection(source, selected)['status'], 'selection_unavailable')
+                available = True
+                refreshed = source.select('deployment corrected', {'max_ids': 4, 'max_bytes': 4096})
+                self.assertEqual([item['id'] for item in refreshed['refs']], [row['id']])
+                self.assertEqual(revalidate_selection(source, refreshed)['status'], 'ok')
+                from concurrent.futures import ThreadPoolExecutor
+
+                with ThreadPoolExecutor(max_workers=4) as workers:
+                    concurrent = list(workers.map(
+                        lambda number: self.store.remember(
+                            f'Synthetic concurrent cognition write {number}.', 'fixture',
+                            request_id=f'cognition-live-concurrent-{number}'), range(4)))
+                self.assertEqual(len({item['id'] for item in concurrent}), 4)
+                self.store.set_retention(row['id'], '2000-01-01T00:00:00Z', expected_revision=2)
+                self.assertEqual(revalidate_selection(source, refreshed)['status'], 'selection_unavailable')
+
+
+@unittest.skipUnless(_PORT, 'requires an explicit disposable loopback OpenSearch port')
+class LiveCognitionNodeRestartTests(unittest.TestCase):
+    """Three-phase exact-citation drill against the workflow-owned node."""
+
+    def test_same_scoped_citation_is_unavailable_during_node_outage_and_recovers(self):
+        phase = os.environ.get('PALIMPSEST_COGNITION_NODE_PHASE')
+        state_path = os.environ.get('PALIMPSEST_COGNITION_NODE_STATE')
+        index = os.environ.get('PALIMPSEST_COGNITION_NODE_INDEX')
+        if phase not in {'seed', 'outage', 'recovery'} or not state_path or not index:
+            self.fail('node restart drill requires its explicit disposable workflow contract')
+
+        from starlette.testclient import TestClient
+
+        from adapters.opensearch_authority_mcp import AuthorityCredentials, create_authority_app
+        from palimpsest.cognition import Authority, revalidate_selection
+        from palimpsest.native_search_backends import NativeOpenSearchVectorStore
+        from palimpsest.opensearch_authority import OpenSearchAuthority
+        from tests.test_opensearch_authority import Embeddings
+
+        backend = NativeOpenSearchVectorStore(f'http://127.0.0.1:{int(_PORT)}', index, 2)
+        if phase != 'outage':
+            root = backend._request('GET', '/', root=True)
+            self.assertEqual(root['cluster_name'], 'palimpsest-authority-contract-test')
+            self.assertEqual(root['name'], 'disposable-contract-node')
+            self.assertEqual(root['version']['number'], '3.9.0')
+        store = OpenSearchAuthority(backend, Embeddings(), 'cognition-node-restart', 'synthetic')
+        if phase != 'outage':
+            template = '/_index_template/' + index
+            self.assertIs(backend._request('PUT', template, {
+                'index_patterns': [index], 'template': {'settings': {'number_of_replicas': 0}},
+            }, root=True).get('acknowledged'), True)
+            store.initialize()
+        state_file = Path(state_path)
+        if phase == 'seed':
+            row = store.remember('Synthetic deployment failed during node recovery drill.', 'fixture')
+            selected_id = row['id']
+        else:
+            saved = json.loads(state_file.read_text(encoding='utf-8'))
+            selected_id = saved['id']
+        read = 'read-' + uuid.uuid4().hex
+        app = create_authority_app(store, AuthorityCredentials(read, 'write-' + uuid.uuid4().hex,
+                                                               store.workspace),
+                                   enable_exact_revision_metadata=True)
+        endpoint = f'http://127.0.0.1:{int(_PORT)}/mcp'
+        source = Authority(endpoint, store.namespace, store.workspace, read, exact_bridge=True)
+
+        def local(request, *, timeout):
+            response = client.post(request.full_url, headers=dict(request.header_items()), content=request.data)
+            headers = Message()
+            headers['Content-Type'] = response.headers['content-type']
+            return addinfourl(BytesIO(response.content), headers, endpoint, response.status_code)
+
+        with TestClient(app, base_url=endpoint, client=('127.0.0.1', 12347)) as client:
+            with patch.object(source._client._opener, 'open', side_effect=local):
+                if phase == 'seed':
+                    selection = source.select('deployment failed node recovery',
+                                              {'max_ids': 4, 'max_bytes': 4096})
+                    self.assertEqual([item['id'] for item in selection['refs']], [selected_id])
+                    self.assertEqual(revalidate_selection(source, selection)['status'], 'ok')
+                    state_file.write_text(json.dumps({'id': selected_id, 'selection': selection}),
+                                          encoding='utf-8')
+                else:
+                    selection = saved['selection']
+                    result = revalidate_selection(source, selection)
+                    if phase == 'outage':
+                        self.assertEqual(result['status'], 'selection_unavailable')
+                    else:
+                        self.assertEqual(result['status'], 'ok')
+                        self.assertEqual([item['id'] for item in selection['refs']], [selected_id])
+                        backend._request('DELETE', '', allow_not_found=True)
+                        backend._request('DELETE', template, root=True, allow_not_found=True)
