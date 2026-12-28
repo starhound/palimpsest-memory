@@ -1,19 +1,20 @@
-from email.message import Message
-from io import BytesIO
 import json
 import os
-from pathlib import Path
 import tempfile
 import unittest
 import uuid
+from email.message import Message
+from io import BytesIO
+from pathlib import Path
+from unittest.mock import patch
 from urllib.error import URLError
 from urllib.response import addinfourl
-from unittest.mock import patch
 
 
 class OpenSearchCognition(unittest.TestCase):
     def test_benchmark_rejects_non_loopback_before_any_write(self):
         from types import SimpleNamespace
+
         from scripts.benchmark_cognition_opensearch import verify_disposable
 
         backend = SimpleNamespace(base_url='https://search.example.test', _request=lambda *a, **k: self.fail('request made'))
@@ -25,7 +26,8 @@ class OpenSearchCognition(unittest.TestCase):
 
         rows = fixture(1000)
         self.assertEqual(rows, fixture(1000))
-        self.assertEqual(digest(rows), digest(fixture(1000)))
+        from scripts.benchmark_cognition_scale import digest_fixture, make_fixture
+        self.assertEqual(digest(rows), digest_fixture(make_fixture(1000, 640064)))
         self.assertIn('cobalt-orbit-7391', rows[-1]['content'])
         self.assertIn('amber-archive-1824', rows[-2]['content'])
 
@@ -80,11 +82,15 @@ class OpenSearchCognition(unittest.TestCase):
             from mcp.server.fastmcp import FastMCP  # noqa: F401
         except ImportError:
             self.skipTest('MCP 1.x is required')
-        from adapters.opensearch_authority_mcp import AuthorityCredentials, create_authority_app
-        from palimpsest.cognition import Authority
         from palimpsest.cognition_bridge import Bridge
         from palimpsest.opensearch_authority import OpenSearchAuthority
         from starlette.testclient import TestClient
+
+        from adapters.opensearch_authority_mcp import (
+            AuthorityCredentials,
+            create_authority_app,
+        )
+        from palimpsest.cognition import Authority
         from tests.test_opensearch_authority import Embeddings, OpenSearchFixture
 
         authority = OpenSearchAuthority(OpenSearchFixture(), Embeddings(), 'demo', 'desk')
@@ -146,6 +152,7 @@ class LiveOpenSearchCognitionTests(unittest.TestCase):
     def setUp(self):
         from palimpsest.native_search_backends import NativeOpenSearchVectorStore
         from palimpsest.opensearch_authority import OpenSearchAuthority
+
         from tests.test_opensearch_authority import Embeddings
 
         if not _PORT.isascii() or not _PORT.isdecimal() or not 1 <= int(_PORT) <= 65535:
@@ -167,7 +174,10 @@ class LiveOpenSearchCognitionTests(unittest.TestCase):
     def test_live_exact_mcp_cognition_selection_scope_correction_and_outage(self):
         from starlette.testclient import TestClient
 
-        from adapters.opensearch_authority_mcp import AuthorityCredentials, create_authority_app
+        from adapters.opensearch_authority_mcp import (
+            AuthorityCredentials,
+            create_authority_app,
+        )
         from palimpsest.authority_client import AuthorityClientError
         from palimpsest.cognition import Authority, revalidate_selection
 
@@ -229,12 +239,15 @@ class LiveCognitionNodeRestartTests(unittest.TestCase):
         if phase not in {'seed', 'outage', 'recovery'} or not state_path or not index:
             self.fail('node restart drill requires its explicit disposable workflow contract')
 
-        from starlette.testclient import TestClient
-
-        from adapters.opensearch_authority_mcp import AuthorityCredentials, create_authority_app
-        from palimpsest.cognition import Authority, revalidate_selection
         from palimpsest.native_search_backends import NativeOpenSearchVectorStore
         from palimpsest.opensearch_authority import OpenSearchAuthority
+        from starlette.testclient import TestClient
+
+        from adapters.opensearch_authority_mcp import (
+            AuthorityCredentials,
+            create_authority_app,
+        )
+        from palimpsest.cognition import Authority, revalidate_selection
         from tests.test_opensearch_authority import Embeddings
 
         backend = NativeOpenSearchVectorStore(f'http://127.0.0.1:{int(_PORT)}', index, 2)
