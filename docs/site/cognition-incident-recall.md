@@ -39,7 +39,7 @@ revalidated, and projected into a receipt; a separate refresh is recorded; then
 the test verifies inspection did not mutate source tables. Run it with:
 
 ```sh
-PYTHONPATH="$PWD" /home/starhound/projects/pal-021-validation/ci/bin/python -B \
+PYTHONPATH="$PWD" python -P -B \
   -m unittest tests.test_cognition_receipts.ReceiptTests.test_real_native_producer_receipt_revalidates_transitive_citations -v
 ```
 
@@ -48,8 +48,12 @@ can be resolved from an isolated installed wheel by putting that target before
 the checkout in `PYTHONPATH`:
 
 ```sh
-TARGET=/absolute/path/to/isolated-wheel-target
-PYTHONPATH="$TARGET:$PWD" /home/starhound/projects/pal-021-validation/ci/bin/python -B \
+TARGET="$(mktemp -d)"
+python scripts/build_release_python.py --output-dir "$TARGET/dist"
+python -m pip install --no-index --no-deps --target "$TARGET/pkg" "$TARGET"/dist/*.whl
+TARGET="$TARGET/pkg"
+PYTHONPATH="$TARGET:$PWD" python -P -c 'import palimpsest; print(palimpsest.__file__)'
+PYTHONPATH="$TARGET:$PWD" python -P -B \
   -m unittest tests.test_cognition_receipts.ReceiptTests.test_real_native_producer_receipt_revalidates_transitive_citations -v
 ```
 
@@ -87,7 +91,7 @@ a distributed lock. See [consent and invalidation](cognition-lifecycle.md),
 | Binding / refresh | Explicit lifecycle operation | Local durable sidecar with conditional updates | Preview only; no remote durable sidecar writes | No automatic binding; separate explicit consent is required |
 | Discovery / learned retrieval | Experimental, quality target not met; disabled by default | Optional explicit routes | Different capability and ranking; not parity with SQLite | No automatic model download or capture promotion |
 
-The latest cited synthetic Native development check remains below its quality
+The independent blind synthetic Native evaluation remains below its quality
 gate: recall@5 was 60% cold and warm against an 85% threshold. This is not a
 production qualification or a reason to enable retrieval by default. Crash,
 restart, restore and acknowledged-write qualification gates also remain tracked
