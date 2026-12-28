@@ -12,6 +12,23 @@ from unittest.mock import patch
 
 
 class OpenSearchCognition(unittest.TestCase):
+    def test_benchmark_rejects_non_loopback_before_any_write(self):
+        from types import SimpleNamespace
+        from scripts.benchmark_cognition_opensearch import verify_disposable
+
+        backend = SimpleNamespace(base_url='https://search.example.test', _request=lambda *a, **k: self.fail('request made'))
+        with self.assertRaisesRegex(RuntimeError, 'loopback'):
+            verify_disposable(backend)
+
+    def test_benchmark_fixture_is_deterministic_and_has_distinct_controls(self):
+        from scripts.benchmark_cognition_opensearch import digest, fixture
+
+        rows = fixture(1000)
+        self.assertEqual(rows, fixture(1000))
+        self.assertEqual(digest(rows), digest(fixture(1000)))
+        self.assertIn('cobalt-orbit-7391', rows[-1]['content'])
+        self.assertIn('amber-archive-1824', rows[-2]['content'])
+
     def test_snapshot_times_filter_at_final_cutoff_and_bind_revision(self):
         from datetime import datetime, timezone
         from hashlib import sha256
