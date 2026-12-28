@@ -22,6 +22,7 @@ READS = frozenset({
 })
 TTL = 120
 MAX_REPLY = 32768
+MAX_RECEIPT_REPLY = 16384
 MAX_DERIVED_DB = 32 * 1024 * 1024
 
 
@@ -106,6 +107,11 @@ class Bridge:
                 # No private diagnostics, scope hash, query or content in this receipt.
                 return {'status': 'ok', 'handle': self._remember(audience, selection),
                         'expires_in': TTL, 'refs': [cognition._ref(ref) for ref in refs]}
+            if action == 'receipt' and set(args) == {'handle'}:
+                receipt = self._receipt(args['handle'], audience)
+                if receipt is None:
+                    return unavailable
+                return self._selection_receipt(source, receipt, admitted)
             if action == 'view' and set(args) == {'handle', 'operation', 'args'}:
                 receipt = self._receipt(args['handle'], audience)
                 if receipt is None or type(args['operation']) is not str or args['operation'] not in READS:
@@ -194,6 +200,99 @@ class Bridge:
 
             existing.backup(db, pages=64, progress=progress, sleep=0.01)
         yield True
+
+    def _selection_receipt(self, source, receipt, admitted):
+        """Coordinate a read-only receipt from one live, server-held preview."""
+        if type(source) is not cognition.Native:
+            return status('needs_configuration', 'receipt_backend_unsupported')
+        from palimpsest.domains.cognition.evidence_hierarchy import Limits
+        from palimpsest.domains.cognition.orchestration import coordinate
+        from palimpsest.domains.cognition.receipts import selection_receipt
+
+        state = self._current(source, receipt, admitted)
+        if state != {'status': 'ok'}:
+            return state
+        selected = receipt.selection
+        ids = [ref['id'] for ref in selected['refs']]
+        scope, rows = source.snapshot(ids)
+        expected = [cognition._ref(ref) for ref in selected['refs']]
+        if list(map(cognition._ref, rows)) != expected or not admitted():
+            return {'status': 'selection_unavailable'}
+        revisions = {row['id']: row['revision'] for row in rows}
+        graph = {
+            row['id']: {
+                'id': row['id'], 'scope': scope, 'revision': row['revision'],
+                'citation': f"{row['id']}@{row['revision']}", 'children': [],
+            }
+            for row in rows
+        }
+
+        class _StoredSelection:
+            def select(self, query, budget, principal=None, *, hook=False):
+                if (query != selected.get('query') or type(budget) is not dict
+                        or budget != {'max_ids': 8, 'max_bytes': 4096}):
+                    return {'status': 'unavailable'}
+                return selected
+
+            def revalidate(self, selection):
+                if selection != selected:
+                    return {'status': 'unavailable'}
+                return cognition.revalidate_selection(source, selection)
+
+        limits = Limits(depth=1, fanout=8, bytes=4096, candidates=8, timeout_ms=250)
+        deadline = monotonic() + limits.timeout_ms / 1000
+        outcome = coordinate(
+            _StoredSelection(), [{'name': 'history', 'query': selected['query']}],
+            graph=graph, scope=scope, revisions=revisions,
+            recheck=lambda row: self._receipt_witness(source, scope, row),
+            budget=8, limits=limits, opted_in=True,
+        )
+        if (not admitted() or receipt.deadline <= self.clock() or monotonic() >= deadline):
+            return {'status': 'selection_unavailable'}
+        result = selection_receipt(source, selected, outcome, authorized=admitted(),
+                                   budget={'candidates': 8, 'bytes': 4096})
+        if monotonic() >= deadline:
+            return {'status': 'selection_unavailable'}
+        if result.get('status') == 'unavailable':
+            return {'status': 'selection_unavailable'}
+        producer_budget = outcome.get('budget') if isinstance(outcome, dict) else None
+        measured = (producer_budget.get('candidates_used')
+                    if isinstance(producer_budget, dict) else None)
+        measured_bytes = (producer_budget.get('bytes_used')
+                          if isinstance(producer_budget, dict) else None)
+        if type(measured) is not int or measured < 0:
+            measured = len(selected['refs'])
+        if type(measured_bytes) is not int or measured_bytes < 0:
+            measured_bytes = len(json.dumps(selected, sort_keys=True, separators=(',', ':'),
+                                            ensure_ascii=False).encode('utf-8'))
+        configured_candidates = (producer_budget.get('candidates')
+                                 if isinstance(producer_budget, dict) else 8)
+        configured_bytes = (producer_budget.get('bytes')
+                            if isinstance(producer_budget, dict) else 4096)
+        if type(configured_candidates) is not int or type(configured_bytes) is not int:
+            return {'status': 'selection_unavailable'}
+        result['budget'] = {
+            'configured_candidates': configured_candidates, 'configured_bytes': configured_bytes,
+            'measured_candidates': measured, 'measured_serialized_bytes': measured_bytes,
+        }
+        reply = {'status': 'ok', 'result': result}
+        if len(json.dumps(reply, sort_keys=True, separators=(',', ':'), ensure_ascii=False,
+                          allow_nan=False).encode('utf-8')) > MAX_RECEIPT_REPLY:
+            return {'status': 'selection_unavailable'}
+        if (not admitted() or receipt.deadline <= self.clock()
+                or cognition.revalidate_selection(source, selected) != {'status': 'ok'}):
+            return {'status': 'selection_unavailable'}
+        return reply
+
+    @staticmethod
+    def _receipt_witness(source, expected_scope, row):
+        scope, current = source.snapshot([row['id']])
+        if scope != expected_scope or len(current) != 1:
+            raise cognition._Unavailable
+        exact = current[0]
+        if cognition._ref(exact) != {'id': row['id'], 'revision': row['revision']}:
+            raise cognition._Unavailable
+        return exact['revision']
 
     def _view(self, source, receipt, operation, args, admitted):
         state = cognition.revalidate_selection(source, receipt.selection)
