@@ -240,7 +240,9 @@ class LiveCognitionNodeRestartTests(unittest.TestCase):
         else:
             saved = json.loads(state_file.read_text(encoding='utf-8'))
             selected_id = saved['id']
-        read = 'read-' + uuid.uuid4().hex
+        # Each phase runs in a fresh process. Keep this synthetic read identity
+        # stable so the persisted selection's authority scope remains identical.
+        read = 'read-' + index
         app = create_authority_app(store, AuthorityCredentials(read, 'write-' + uuid.uuid4().hex,
                                                                store.workspace),
                                    enable_exact_revision_metadata=True)
