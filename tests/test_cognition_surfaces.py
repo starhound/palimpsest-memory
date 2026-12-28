@@ -180,6 +180,7 @@ class CognitionSurfaces(unittest.TestCase):
         self.assertEqual(admin.status, 200)
         origin = f'http://127.0.0.1:{self.browser.server_port}'
         requests = []
+        deny_receipt = {'enabled': False}
 
         def dispatch(route):
             request = route.request
@@ -191,6 +192,10 @@ class CognitionSurfaces(unittest.TestCase):
                        if key in {'cookie', 'origin', 'x-palimpsest-ui'}}
             if 'X-Palimpsest-Ui' in headers:
                 headers['X-Palimpsest-UI'] = headers.pop('X-Palimpsest-Ui')
+            if deny_receipt['enabled'] and body and body.get('action') == 'receipt':
+                requests.append((parsed.path, 'receipt-denied'))
+                return route.fulfill(status=403, headers={'Content-Type': 'application/json'},
+                                     body='{"status":"denied"}')
             reply, data = self.wire(self.browser, parsed.path, body, **headers)
             requests.append((parsed.path, body and body.get('action')))
             return route.fulfill(status=reply.status, headers={key: value for key, value in reply.getheaders()
@@ -266,6 +271,18 @@ class CognitionSurfaces(unittest.TestCase):
                 expect(page.locator('#notice')).to_have_text('Feedback recorded locally.')
                 self.assertEqual([a for _, a in requests if a].count('bind'), 1)
                 self.assertEqual([a for _, a in requests if a].count('receipt'), 2)
+                denied = context.new_page()
+                denied.goto(origin + '/cognition')
+                denied.get_by_label('Recall query').fill('cedar')
+                denied.get_by_role('button', name='Preview exact revisions').click()
+                deny_receipt['enabled'] = True
+                denied.get_by_role('button', name='Inspect evidence receipt').click()
+                expect(denied.locator('#notice')).to_have_text('Request refused.')
+                expect(denied.locator('#review')).to_be_hidden()
+                self.assertEqual([action for _, action in requests].count('receipt-denied'), 1)
+                self.assertEqual(denied.locator('#result').text_content(), '')
+                self.assertEqual(denied.locator('#refs').text_content(), '')
+                deny_receipt['enabled'] = False
                 other = context.new_page()
                 other.on('pageerror', lambda error: failures.append(str(error)))
                 other.goto(origin + '/cognition')
