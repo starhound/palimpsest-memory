@@ -2,10 +2,11 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from palimpsest.security import CredentialRegistry
+
 from palimpsest.cognition import Native
 from palimpsest.domains.cognition.orchestration import coordinate
 from palimpsest.domains.cognition.receipts import selection_receipt
-from palimpsest.security import CredentialRegistry
 from palimpsest.store import Store
 
 
@@ -79,7 +80,10 @@ class ReceiptTests(unittest.TestCase):
         self.assertEqual(result["routes"], {"history": "complete"})
         self.assertEqual([row["id"] for row in result["evidence"]],
                          [self.ids["incident"], self.ids["correction"], self.ids["success"]])
-        self.assertEqual(result["budget"], {"candidates": 3, "bytes": 1000})
+        self.assertEqual(result["budget"], {
+            "candidates": 3, "bytes": 65536, "depth": 4, "fanout": 8,
+            "timeout_ms": 250, "candidates_used": 1, "bytes_used": outcome["budget"]["bytes_used"],
+        })
         self.assertEqual(result["refresh"]["status"], "bound")
         self.assertEqual(result["consolidation"], None)
         with self.store.read_session(), self.store.read_connection() as db:
@@ -102,7 +106,7 @@ class ReceiptTests(unittest.TestCase):
         self.assertEqual(selection_receipt(self.source, selected, outcome)["status"], "unavailable")
         selected, outcome = self._producer()
         bad = dict(outcome)
-        bad["evidence"] = list(outcome["evidence"]) + [{
+        bad["evidence"] = [*outcome["evidence"], {
             "id": unrelated["id"], "revision": "wrong-revision", "route": "temporal"}]
         result = selection_receipt(self.source, selected, bad,
                                    budget={"candidates": 0}, refresh={"status": "refreshed"})
@@ -110,6 +114,21 @@ class ReceiptTests(unittest.TestCase):
         self.assertIsNone(result["evidence"])
         self.assertIsNone(result["budget"])
         self.assertIsNone(result["refresh"])
+
+    def test_caller_injected_ancillary_ref_cannot_probe_unrelated_record(self):
+        selected, outcome = self._producer()
+        unrelated = self.store.remember("Synthetic unrelated secret marker.", "fixture")
+        self.store.provenance_repair(unrelated["id"], source_ref="synthetic-receipt-test")
+        _, rows = self.source.snapshot([unrelated["id"]])
+        result = selection_receipt(
+            self.source, selected, outcome,
+            refresh={"status": "refreshed", "refs": [{
+                "id": unrelated["id"], "revision": rows[0]["revision"],
+            }]},
+        )
+        self.assertEqual(result["status"], "unavailable")
+        self.assertIsNone(result["refresh"])
+        self.assertIsNone(result["evidence"])
 
     def test_revocation_or_denial_withdraws_receipt_and_read_is_side_effect_free(self):
         selected, outcome = self._producer()

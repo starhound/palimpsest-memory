@@ -7,7 +7,6 @@ from time import monotonic
 
 from .evidence_hierarchy import Limits, traverse
 
-
 _PRODUCER_SEAL = object()
 
 
@@ -41,6 +40,18 @@ def producer_selections(outcome):
 
 def _produced(value, selections):
     return _ProducerOutcome(value, selections, _PRODUCER_SEAL)
+
+
+def _budget_receipt(requested, limits, candidates_used, bytes_used):
+    return {
+        "candidates": min(requested, limits.candidates),
+        "bytes": limits.bytes,
+        "depth": limits.depth,
+        "fanout": limits.fanout,
+        "timeout_ms": limits.timeout_ms,
+        "candidates_used": candidates_used,
+        "bytes_used": bytes_used,
+    }
 
 
 def coordinate(source, routes, *, graph, scope, revisions, recheck, budget,
@@ -77,12 +88,27 @@ def coordinate(source, routes, *, graph, scope, revisions, recheck, budget,
                 or route["name"] in names):
             raise ValueError("routes require unique names and non-empty queries")
         names.add(route["name"])
-    if not routes:
-        return _produced(empty, [])
-
     roots, coverage, selected = [], {}, []
     remaining = min(budget, limits.candidates)
     used_bytes = 0
+
+    def finish(status, assembled):
+        output = {"status": status, "evidence": assembled, "coverage": coverage,
+                  "budget": _budget_receipt(budget, limits,
+                                            min(budget, limits.candidates) - remaining,
+                                            used_bytes)}
+        # Include the encoded counter itself, even when there are no results.
+        base_bytes = used_bytes
+        while True:
+            reported_bytes = base_bytes + len(json.dumps(
+                output, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8"))
+            if output["budget"]["bytes_used"] == reported_bytes:
+                break
+            output["budget"]["bytes_used"] = reported_bytes
+        if reported_bytes > limits.bytes:
+            raise ValueError("request byte limit exceeded")
+        return _produced(output, selected)
+
     try:
         for route_index, route in enumerate(routes):
             if remaining <= 0:
@@ -128,7 +154,7 @@ def coordinate(source, routes, *, graph, scope, revisions, recheck, budget,
         omitted = any(value == "unavailable" for value in coverage.values())
         if not roots:
             status = "incomplete" if "incomplete" in coverage.values() or omitted else "unsupported"
-            return _produced({"status": status, "evidence": [], "coverage": coverage}, selected)
+            return finish(status, [])
         if now() >= deadline or (cancellation is not None and cancellation.is_set()):
             raise TimeoutError
         traversal_deadline = deadline - now()
@@ -172,12 +198,7 @@ def coordinate(source, routes, *, graph, scope, revisions, recheck, budget,
         if now() >= deadline or (cancellation is not None and cancellation.is_set()):
             raise TimeoutError
         status = "incomplete" if traversal["partial"] or omitted or "incomplete" in coverage.values() else "complete"
-        output = {"status": status, "evidence": assembled, "coverage": coverage}
-        used_bytes += len(json.dumps(output, sort_keys=True, separators=(",", ":"),
-                                    ensure_ascii=False).encode("utf-8"))
-        if used_bytes > limits.bytes:
-            raise ValueError("request byte limit exceeded")
-        return _produced(output, selected)
+        return finish(status, assembled)
     except (TimeoutError, PermissionError, RuntimeError, ValueError, OSError):
         return {"status": "unavailable", "evidence": [],
                 "coverage": {name: "unavailable" for name in names}}
