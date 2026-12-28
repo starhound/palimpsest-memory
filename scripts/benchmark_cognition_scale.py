@@ -45,6 +45,11 @@ def check_resource_gate(size: int, *, available_bytes: int, free_disk_bytes: int
         raise ValueError("resource gate: >100k requires --allow-large, >=16 GiB available RAM and >=50 GiB free disk")
 
 
+def headroom() -> tuple[int, int]:
+    return (int(os.sysconf("SC_AVPHYS_PAGES") * os.sysconf("SC_PAGE_SIZE")),
+            shutil.disk_usage(tempfile.gettempdir()).free)
+
+
 def percentile(values: list[float], fraction: float) -> float:
     ordered = sorted(values)
     return ordered[max(0, min(len(ordered) - 1, int(__import__("math").ceil(len(ordered) * fraction) - 1)))]
@@ -143,7 +148,7 @@ def run_tier(size: int, seed: int, repeats: int = 5) -> dict:
 
 
 def capacity_estimates(receipts: list[dict]) -> dict:
-    last = receipts[-1]
+    last = next(row for row in receipts if row["size"] == 100_000)
     rate = last["indexing_rate_records_per_second"]
     per_record = last["memory_peak_bytes_python_tracemalloc"] / last["size"]
     return {"method": "linear planning extrapolation from measured native 100k; not qualification",
@@ -158,25 +163,29 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--seed", type=int, default=640064)
     parser.add_argument("--allow-large", action="store_true", help="permit gated >100k tiers when explicitly selected")
-    parser.add_argument("--include-large", action="store_true", help="also run 1M and exploratory 10M tiers")
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument("--include-million", action="store_true", help="add 1M only, excluding exploratory 10M")
+    group.add_argument("--include-large", action="store_true", help="also run 1M and exploratory 10M tiers")
     args = parser.parse_args()
-    if args.include_large and not args.allow_large:
-        parser.error("--include-large requires explicit --allow-large")
-    available = int(os.sysconf("SC_AVPHYS_PAGES") * os.sysconf("SC_PAGE_SIZE"))
-    free_disk = shutil.disk_usage(Path.cwd()).free
+    if (args.include_large or args.include_million) and not args.allow_large:
+        parser.error("large tiers require explicit --allow-large")
+    available, free_disk = headroom()
     receipts = []
     sizes = (*TIERS, 1_000_000, 10_000_000) if args.include_large else TIERS
+    if args.include_million:
+        sizes = (*TIERS, 1_000_000)
     for size in sizes:
-        check_resource_gate(size, available_bytes=available, free_disk_bytes=free_disk,
+        ram, disk = headroom()
+        check_resource_gate(size, available_bytes=ram, free_disk_bytes=disk,
                             allow_large=args.allow_large)
         receipts.append(run_tier(size, args.seed))
         print(json.dumps(receipts[-1], sort_keys=True), flush=True)
     report = {"environment": {"python": sys.version.split()[0], "platform": platform.platform(),
                               "available_ram_bytes_at_start": available, "free_disk_bytes_at_start": free_disk},
               "backend": "native Palimpsest Store + cognition.Native.select",
-              "remote_baseline": "skipped: no locally available disposable OpenSearch distribution/container",
+              "remote_baseline": "separate: scripts.benchmark_cognition_opensearch",
               "tiers": receipts, "capacity_estimates": capacity_estimates(receipts),
-              "skipped_sizes": ["1M", "10M"]}
+              "skipped_sizes": [label for n, label in ((1_000_000, "1M"), (10_000_000, "10M")) if n not in sizes]}
     print(json.dumps(report, indent=2, sort_keys=True))
     return 0
 

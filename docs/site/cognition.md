@@ -23,6 +23,7 @@ For example, two release notes may describe different versions of the same proce
 - [Procedures and alternatives](cognition-procedures.md) — check prior outcomes before retrying.
 - [Pattern separation](cognition-pattern-separation.md) — compare similar records without merging them.
 - [Token search and discovery](cognition-discovery.md) — understand what requires an encoder and what stays lexical.
+- [Incident recall and upgrade paths](cognition-incident-recall.md) — bounded, cited orchestration and fail-closed troubleshooting.
 - [Operator checks](cognition-operations.md) — see why experimental discovery remains off by default.
 
 ## Maturity labels

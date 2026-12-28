@@ -13,8 +13,20 @@ existing full or minimal profile; do not use an RC or unverified local build.
 Refresh the Hermes integration separately in the same profile and scope. If you
 run the maintenance operator, provision `maintenance-scopes.json` first and
 preserve policy and pre-cutover holds. Verify a known recall, exact working-set
-revisions and denial after revocation before retiring the old runtime. Installing
-0.21.0 does not authorize an authority-generation change.
+revisions and denial after revocation before retiring the old runtime. Installing 0.21.0 does not authorize an authority-generation change.
+
+### Cognition upgrade guardrails
+
+The 0.21.0 procedure above is the current documented stable path; this section
+does not announce a 0.22 release. For any later candidate, use only its
+published, verified version-specific procedure. Rehearse on a restored copy,
+retain the old runtime and verified backup, and keep cognition/host grants
+opted out unless separately reviewed. A wheel update does not update Hermes,
+refresh cached client providers, migrate an authority, or imply ownership
+transfer. Verify package/import provenance, scoped recall, exact-revision
+refusal after a synthetic change, and denial after revocation. See [incident
+recall and upgrade paths](cognition-incident-recall.md#upgrade-from-0210) for
+the cognition-specific checklist and backend caveats.
 
 ### From 0.19.0
 
