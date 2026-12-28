@@ -32,6 +32,9 @@ class RetrievalAcceptanceV022Tests(unittest.TestCase):
         self.assertIn("temporal", report["by_class"])
         self.assertIn("synthetic-local", report["by_backend"])
         self.assertEqual(report["overall"]["false_returns_on_negatives"], 0)
+        self.assertEqual(report["overall"]["top1_accuracy"], 1.0)
+        self.assertEqual(report["overall"]["abstention_precision"], 1.0)
+        self.assertIn("abstention_precision", report["by_class"]["negative_missing"])
 
     def test_any_failed_gate_rejects_joint_acceptance(self):
         rows = [{"case_id": c["id"], "backend": "b", "returned_ids": list(c["expected_ids"][:1]), "latency_ms": 150, "stale_returns": 0, "unauthorized_returns": 0} for c in DEVELOPMENT_CASES]

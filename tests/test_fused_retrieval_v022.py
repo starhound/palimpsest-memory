@@ -1,0 +1,230 @@
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from palimpsest.security import CredentialRegistry
+
+from palimpsest.cognition import Native
+from palimpsest.store import Store
+from tests.retention_fixtures import remember_verified
+
+
+class FusedRetrievalPrivacyTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.store = Store(Path(self.temp.name) / "store.db", "demo", "desk")
+        self.registry = CredentialRegistry(self.store)
+        actor = self.registry.provision("one", "test", "desk")
+        self.source = Native(self.store, actor["token"])
+
+    def remember(self, content, **kwargs):
+        row = self.store.remember(content, "user", **kwargs)
+        self.store.provenance_repair(row["id"], source_ref="synthetic-test")
+        return row["id"]
+
+    def test_ablations_exclude_disabled_lanes(self):
+        remember_verified(self.store, "Juniper release plan", "user")
+        result = self.source.fused_candidates("Juniper", lanes=("lexical",))
+        self.assertEqual(result[0]["candidate_sources"], ["lexical"])
+        self.assertNotIn("bsc_similarity", result[0])
+        with self.assertRaises(ValueError):
+            self.source.fused_candidates("Juniper", lanes=("unknown",))
+
+    def test_nonaffirmative_authority_returns_unavailable(self):
+        unauthenticated = Native(self.store, "not-a-real-token")
+        self.assertEqual(
+            unauthenticated.fused_candidates("Juniper"),
+            {"status": "unavailable"},
+        )
+
+    def test_available_pinned_encoder_adds_real_dense_lane(self):
+        from palimpsest.domains.cognition.cog_token import (
+            OnnxMiniLMEncoder,
+            default_model_dir,
+        )
+
+        if not (Path(default_model_dir()) / "model.onnx").is_file():
+            self.skipTest("optional pinned encoder not installed")
+        OnnxMiniLMEncoder(default_model_dir()).encode(["semantic evidence probe"])
+        positive = remember_verified(
+            self.store,
+            "Juniper retirement plan predicts lower costs in the following year",
+            "user",
+        )
+
+        result = self.source.fused_candidates(
+            "Juniper future savings projection", limit=5
+        )
+
+        candidate = next(row for row in result if row["id"] == positive["id"])
+        self.assertIn("dense", candidate["candidate_sources"])
+        self.assertIn("dense_similarity", candidate)
+
+    def test_opt_in_abstention_filters_weak_tail_not_supported_candidate(self):
+        self.require_dense_model()
+        positive = remember_verified(
+            self.store,
+            "Juniper retirement plan predicts lower costs in the following year",
+            "user",
+        )
+        remember_verified(self.store, "Juniper quarterly weather report for coastal storms", "user")
+        with patch("palimpsest.cognition.FUSED_DENSE_ABSTAIN_THRESHOLD", 0.45):
+            decision = self.source.fused_candidates(
+                "Juniper future savings projection", limit=5, abstain=True
+            )
+        self.assertEqual(decision["status"], "supported")
+        self.assertIn(positive["id"], {row["id"] for row in decision["results"]})
+        self.assertTrue(all(row.get("dense_similarity", -1) >= 0.45 for row in decision["results"]))
+
+    def test_opt_in_abstention_rejects_all_weak_candidates(self):
+        self.require_dense_model()
+        remember_verified(self.store, "Juniper retirement plan predicts lower costs", "user")
+        with patch("palimpsest.cognition.FUSED_DENSE_ABSTAIN_THRESHOLD", 0.99):
+            decision = self.source.fused_candidates(
+                "Juniper future savings projection", abstain=True
+            )
+        self.assertEqual(decision["status"], "abstained")
+        self.assertEqual(decision["results"], [])
+
+    def require_dense_model(self):
+        from palimpsest.domains.cognition.cog_token import default_model_dir
+
+        if not (Path(default_model_dir()) / "model.onnx").is_file():
+            self.skipTest("optional pinned encoder not installed")
+
+    def test_missing_model_is_unavailable_not_abstained(self):
+        from palimpsest.domains.cognition import cog_token
+        remember_verified(self.store, "Juniper evidence", "user")
+        with patch.object(cog_token, "default_model_dir", return_value=str(Path(self.temp.name) / "missing")):
+            decision = self.source.fused_candidates("Juniper evidence", abstain=True)
+        self.assertEqual(decision, {"status": "unavailable"})
+
+    def test_missing_local_model_reports_dense_lane_unavailable(self):
+        from palimpsest.domains.cognition import cog_token
+
+        positive = remember_verified(self.store, "Juniper local evidence", "user")
+        with patch.object(
+            cog_token,
+            "default_model_dir",
+            return_value=str(Path(self.temp.name) / "missing"),
+        ):
+            result = self.source.fused_candidates("Juniper evidence", limit=5)
+
+        candidate = next(row for row in result if row["id"] == positive["id"])
+        self.assertNotIn("dense", candidate["candidate_sources"])
+        self.assertEqual(candidate["lane_status"]["dense"], "unavailable")
+
+    def test_explicit_query_date_matches_scoped_temporal_evidence(self):
+        positive = remember_verified(
+            self.store,
+            "Juniper budget approved",
+            "user",
+            t_valid="2026-12-20T10:00:00Z",
+        )
+
+        result = self.source.fused_candidates("Juniper on 2026-12-20", limit=5)
+
+        candidate = next(row for row in result if row["id"] == positive["id"])
+        self.assertIn("temporal", candidate["candidate_sources"])
+        self.assertEqual(candidate["temporal_evidence"], "2026-12-20")
+
+    def test_calendar_lookup_uses_exact_event_day_not_text_similarity(self):
+        event = remember_verified(self.store, "Maple census", "user", t_valid="2023-08-17T08:00:00Z")
+        remember_verified(self.store, "Events on 2023-08-17", "user", t_valid="2023-08-16T05:00:00Z")
+        for query in ("Events on 2023-08-17", "2023-08-17", "What occurred on 2023-08-17?"):
+            result = self.source.fused_candidates(query, lanes=("temporal", "lexical"), limit=1, abstain=True)
+            self.assertEqual(result["status"], "supported")
+            self.assertEqual([r["id"] for r in result["results"]], [event["id"]])
+        missing = self.source.fused_candidates("Events on 2023-08-18", lanes=("temporal",), abstain=True)
+        self.assertEqual(missing, {"status": "abstained", "results": []})
+        specific = self.source.fused_candidates("Flight delays on 2023-08-17", lanes=("temporal",), abstain=True)
+        self.assertEqual(specific, {"status": "unavailable"})
+
+    def test_entities_are_matched_only_after_native_eligibility(self):
+        positive = remember_verified(self.store, "Quarterly status update", "user")
+        with self.store.transaction() as db:
+            db.execute(
+                "INSERT INTO memory_entities(memory_id,entity_name) VALUES(?,?)",
+                (positive["id"], "Juniper"),
+            )
+        rows = self.source.fused_candidates("Juniper", limit=5)
+        match = next(row for row in rows if row["id"] == positive["id"])
+        self.assertIn("entity", match["candidate_sources"])
+        self.assertEqual(match["entity_match_score"], 1.0)
+
+    def test_scoped_pool_receives_real_bsc_scores(self):
+        positive = remember_verified(self.store, "Juniper vectorized evidence", "user")
+        rows = self.source.fused_candidates("Juniper vectorized", limit=5)
+        selected = next(row for row in rows if row["id"] == positive["id"])
+        self.assertEqual(selected["native_hms_status"], "scored")
+        self.assertIn("bsc_similarity", selected)
+        self.assertEqual(selected["bsc_dimensions"], 8192)
+
+    def test_revoked_top_candidate_is_refilled_from_fresh_eligible_pool(self):
+        top = remember_verified(self.store, "Juniper alpha beta first", "user")
+        fallback = remember_verified(self.store, "Juniper alpha second", "user")
+        original = self.source.snapshot_times
+        changed = False
+
+        def revoke_before_first_recheck(ids, *, partial=False):
+            nonlocal changed
+            if not changed:
+                changed = True
+                with self.store.transaction() as db:
+                    db.execute(
+                        "UPDATE memories SET status='inactive' WHERE id=?", (top["id"],)
+                    )
+            return original(ids, partial=partial)
+
+        self.source.snapshot_times = revoke_before_first_recheck
+        result = self.source.fused_candidates("Juniper alpha beta", limit=1)
+        self.assertEqual([row["id"] for row in result], [fallback["id"]])
+
+    def test_conflicted_and_superseded_records_never_enter_any_lane(self):
+        positive = remember_verified(self.store, "Juniper current account", "user")
+        conflicted = remember_verified(self.store, "Juniper disputed account", "user")
+        superseded = remember_verified(self.store, "Juniper superseded account", "user")
+        with self.store.transaction() as db:
+            db.execute(
+                "UPDATE memories SET conflict_status='unresolved' WHERE id=?",
+                (conflicted["id"],),
+            )
+            db.execute(
+                "UPDATE memories SET stale_status='superseded' WHERE id=?",
+                (superseded["id"],),
+            )
+
+        result = self.source.fused_candidates("Juniper account", limit=5)
+
+        self.assertIn(positive["id"], {row["id"] for row in result})
+        self.assertNotIn(conflicted["id"], {row["id"] for row in result})
+        self.assertNotIn(superseded["id"], {row["id"] for row in result})
+
+    def test_hidden_records_do_not_change_whole_fused_response(self):
+        visible = remember_verified(self.store, "Juniper private-only evidence", "user")
+        self.assertIsNotNone(visible)
+        self.assertTrue(visible["id"])
+        visible_only = self.source.fused_candidates("Juniper", limit=1)
+        self.assertTrue(visible_only, "paired privacy test requires a visible positive")
+        self.assertEqual(visible_only[0]["id"], visible["id"])
+
+        hidden = remember_verified(
+            self.store,
+            "Juniper private-only evidence with rank displacement",
+            "user",
+            visibility="private",
+            owner_agent="another-agent",
+            owner_deployment="test",
+        )
+        hidden_id = hidden["id"]
+        with_hidden = self.source.fused_candidates("Juniper", limit=1)
+
+        self.assertEqual(with_hidden, visible_only)
+        self.assertNotIn(hidden_id, json.dumps(with_hidden))
+
+
+if __name__ == "__main__":
+    unittest.main()
