@@ -647,6 +647,12 @@ class Engine:
                                 self.clock() + self.interval)
         return self._summary(record)
 
+    def _still_authorized(self, record: dict[str, Any]) -> bool:
+        try:
+            return self.owner() == record["owner"]
+        except _TRANSIENT:
+            return False
+
     def refresh(self, set_id: str, ids: list[str], *, expected_generation: int,
                 confirm: bool, request_id: str) -> dict[str, Any]:
         """Replace pins only after explicit confirmation and a conditional generation check."""
@@ -680,6 +686,13 @@ class Engine:
                 return {"status": "unavailable"}
             if _digest(scope) != record["owner"] or [_ref(row) for row in rows] != record["refs"]:
                 return {"status": "unavailable"}
+            if not self._still_authorized(record):
+                return {"status": "unavailable"}
+            latest = self.store.get(set_id)
+            if latest is None or latest["revision"] != record["revision"]:
+                raise WorkingSetConflict("working-set changed during refresh replay; inspect before retrying")
+            if self._expire_context(set_id, latest):
+                return {"status": "expired"}
             self._purge(set_id)
             self.state.register(set_id, owner, [ref["id"] for ref in record["refs"]],
                                 self.clock() + self.interval)
@@ -695,6 +708,15 @@ class Engine:
         owner, refs = _digest(scope), [_ref(row) for row in rows]
         if owner != record["owner"]:
             raise PermissionError("different working-set owner")
+        if not self._still_authorized(record):
+            return {"status": "unavailable"}
+        # Selection may take long enough for the caller's task context to expire.
+        # Re-check against the original expiry; a refresh must not renew stale context.
+        latest = self.store.get(set_id)
+        if latest is None or latest["revision"] != record["revision"]:
+            raise WorkingSetConflict("working-set changed during refresh; inspect before retrying")
+        if self._expire_context(set_id, latest):
+            return {"status": "expired"}
         generation = expected_generation + 1
         context_expires_at = (self.clock() + self.context_ttl_s
                              if self.context_ttl_s is not None
@@ -811,6 +833,12 @@ class Engine:
             return {"status": "unavailable"}
         if first != second or live != confirm:
             return {"status": "unavailable"}  # skew between reads proves nothing
+        # A concurrent withdrawal or replacement can leave both source reads unchanged.
+        if not self._still_authorized(record):
+            return {"status": "unavailable"}
+        latest = self.store.get(set_id)
+        if latest is None or latest["revision"] != record["revision"]:
+            return {"status": "unavailable"}
         if self._expire_context(set_id, record):
             return {"status": "expired"}
         if first:
