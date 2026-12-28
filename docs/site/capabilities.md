@@ -20,6 +20,7 @@ Choose a **store** first and a **client** second. MCP is a protocol, not a stora
 | Investigate history | Inspect evidence and correction history | Only available retained evidence; not the same history API |
 | Explore graph or connected sources | Local workspace with appropriate access | Not supplied by the read-only viewer bridge |
 | Use cognition | Opt-in native source with a registry credential | Opt-in scoped read access and exact revision metadata; no remote sidecar writes |
+| Coordinate cited incident evidence | Opt-in API building blocks; exact-revision selection and content-free receipt, not a universal agent workflow | Exact metadata required; partial reads fail closed; no cross-record transaction or SQLite fallback |
 
 ## Client contracts
 
@@ -30,6 +31,7 @@ Choose a **store** first and a **client** second. MCP is a protocol, not a stora
 | [MCP client](agents.md) | Tool discovery and an authenticated read against the intended server | All [Service operations](reference/operations.md) are exposed |
 | [Hermes provider](hermes-credentials.md) | Ordinary recall returns authorized evidence | Chat cognition or private preview is enabled |
 | [Hermes private cognition](cognition.md) · Opt-in | An admitted owner turn returns bounded, read-only evidence | Permission to capture, bind or approve anything |
+| [Incident recall](cognition-incident-recall.md) · Opt-in API building blocks | A producer-bound receipt reports validated citations and budgets | Complete orchestration, automatic delivery, or production quality |
 | [HTTP and Python](api.md) | The requested operation accepts the caller and returns its documented envelope | Identical defaults across adapters |
 
 For example, a green MCP health result plus an empty viewer is a reason to compare credentials, scope and backend, not to import another copy of the data. [Diagnose a missing record](troubleshooting.md#a-known-memory-is-missing).
