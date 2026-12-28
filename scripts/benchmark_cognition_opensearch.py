@@ -21,7 +21,9 @@ from palimpsest.cognition import Authority, revalidate_selection
 from palimpsest.domains.opensearch.authority import _digest
 from scripts.benchmark_cognition_scale import (
     TIERS,
+    check_resource_gate,
     digest_fixture,
+    headroom,
     make_fixture,
     summarize,
 )
@@ -90,11 +92,20 @@ def seed_rows(store, rows, cluster):
             conn.close()
 
 
-def run_tier(port, size, cluster):
-    rows = fixture(size)
+def run_tier(port, size, cluster, *, allow_large=False):
+    ram, disk = headroom()
+    check_resource_gate(size, available_bytes=ram, free_disk_bytes=disk, allow_large=allow_large)
     url = f'http://127.0.0.1:{port}'
     backend = NativeOpenSearchVectorStore(url, 'palimpsest-scale-' + uuid.uuid4().hex, 2, auth_mode='none')
     verify_disposable(backend, cluster)
+    if size > 100_000:
+        nodes = backend._request('GET', '/_nodes/_local/stats/fs', root=True)['nodes']
+        if len(nodes) != 1:
+            raise ValueError('cannot verify disposable node storage')
+        paths = next(iter(nodes.values()))['fs']['data']
+        free = min(path['available_in_bytes'] for path in paths)
+        check_resource_gate(size, available_bytes=ram, free_disk_bytes=free, allow_large=allow_large)
+    rows = fixture(size)
     second = NativeOpenSearchVectorStore(url, 'palimpsest-scale-' + uuid.uuid4().hex, 2, auth_mode='none')
     store = OpenSearchAuthority(backend, Embeddings(), 'bench', 'scope-a')
     other = OpenSearchAuthority(second, Embeddings(), 'bench', 'scope-b')
@@ -163,6 +174,7 @@ if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--port', type=int, required=True)
     parser.add_argument('--cluster-uuid', required=True)
-    parser.add_argument('--size', type=int, choices=TIERS, required=True)
+    parser.add_argument('--size', type=int, choices=(*TIERS, 1_000_000), required=True)
+    parser.add_argument('--allow-large', action='store_true')
     args = parser.parse_args()
-    print(json.dumps(run_tier(args.port, args.size, args.cluster_uuid), sort_keys=True))
+    print(json.dumps(run_tier(args.port, args.size, args.cluster_uuid, allow_large=args.allow_large), sort_keys=True))
