@@ -43,3 +43,25 @@ done
 ```
 
 Runner SHA-256: `4c3de73629b071515f0d1368be8b2477817924cdd76e9542a872a9c0c043f8d1`. See `docs/site/opensearch-cognition-parity.md` for unsupported capabilities and ownership boundaries.
+
+## Qualification rerun: isolated 1M gate (#80)
+
+Runner revision `3b5d2114717554c71ecb3efcada4a0c20b479fee`, same seed, fixture digests, controls and concurrency as above. OpenSearch 3.9.0 used a fresh PID-checked local JVM with a 768 MiB heap. Storage is SQLite database bytes or OpenSearch primary bytes; Python tracing excludes the JVM. Fixture indexing is not a write-throughput comparison.
+
+| Authority | Records | Rows/s | p50/p95/p99 ms | Python peak bytes | Storage bytes | Correct |
+|---|---:|---:|---|---:|---:|---:|
+| SQLite | 1000 | 13505.07 | 3.485/4.751/4.805 | 109668 | 1118208 | 25/25 |
+| OpenSearch | 1000 | 255.75 | 299.346/520.771/527.194 | 4522904 | 370770 | 25/25 |
+| SQLite | 10000 | 12394.96 | 3.412/5.11/5.13 | 109668 | 6615040 | 25/25 |
+| OpenSearch | 10000 | 2015.06 | 285.037/490.511/504.859 | 3298710 | 3193216 | 25/25 |
+| SQLite | 100000 | 12003.22 | 3.528/4.263/4.349 | 109668 | 62218240 | 25/25 |
+| OpenSearch | 100000 | 9613.47 | 297.864/512.789/529.417 | 5630191 | 31305490 | 25/25 |
+
+Both commands refused 1M before provisioning that tier. The local scratch check observed 6,569,660,416 free RAM bytes and 37,479,030,784 free disk bytes; the disposable node reported 37,883,744,256 available disk bytes. The unchanged minimums are 16 GiB RAM and 50 GiB disk. Neither 1M nor exploratory 10M is qualified. Use a host meeting both limits; no shared endpoints.
+
+```sh
+python -B -m scripts.benchmark_cognition_scale --allow-large --include-million
+python -B -m scripts.benchmark_cognition_opensearch --port "$PORT" --cluster-uuid "$CLUSTER_UUID" --size 1000000 --allow-large
+```
+
+The Native command reruns the smaller tiers first. Only the separate Native `--include-large --allow-large` option also requests 10M. OpenSearch checks both scratch and node storage for 1M.
