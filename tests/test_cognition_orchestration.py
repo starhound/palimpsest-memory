@@ -61,6 +61,18 @@ class OrchestrationTests(unittest.TestCase):
         self.assertEqual(coordinate(source, [], graph={}, scope="s", revisions={},
             recheck=lambda item: item["revision"], budget=2, opted_in=False)["status"], "unsupported")
 
+    def test_empty_response_includes_serialized_budget_cost(self):
+        import json
+        for routes in ([], [{"name": "history", "query": "missing"}]):
+            with self.subTest(routes=routes):
+                kwargs = dict(graph={}, scope="s", revisions={}, recheck=lambda _: None,
+                              budget=2, opted_in=True)
+                result = coordinate(Source(), routes, **kwargs)
+                size = len(json.dumps(result, separators=(",", ":")).encode())
+                self.assertGreaterEqual(result["budget"]["bytes_used"], size)
+                small = coordinate(Source(), routes, limits=Limits(bytes=80), **kwargs)
+                self.assertEqual(small["status"], "unavailable")
+
     def test_cancellation_is_propagated(self):
         event = threading.Event()
         event.set()

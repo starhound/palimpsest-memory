@@ -29,8 +29,10 @@ def _count(value):
 def _safe_budget(value):
     if not isinstance(value, Mapping):
         return None
-    result = {key: value[key] for key in ("candidates", "bytes", "depth", "fanout", "timeout_ms")
-              if key in value and _count(value[key])}
+    result = {key: value[key] for key in (
+        "candidates", "bytes", "depth", "fanout", "timeout_ms",
+        "candidates_used", "bytes_used",
+    ) if key in value and _count(value[key])}
     return result or None
 
 
@@ -97,6 +99,7 @@ def selection_receipt(source, selection, outcome, *, authorized=True, budget=Non
                     or not isinstance(row.get("revision"), str)):
                 return dict(_UNAVAILABLE)
             ids.append(row["id"])
+        authorized_ids = set(ids)
         for receipt in (refresh, consolidation):
             if receipt is not None:
                 if not isinstance(receipt, Mapping):
@@ -105,7 +108,8 @@ def selection_receipt(source, selection, outcome, *, authorized=True, budget=Non
                 if not isinstance(refs, list):
                     return dict(_UNAVAILABLE)
                 for ref in refs:
-                    if not isinstance(ref, Mapping) or not isinstance(ref.get("id"), str):
+                    if (not isinstance(ref, Mapping) or not isinstance(ref.get("id"), str)
+                            or ref["id"] not in authorized_ids):
                         return dict(_UNAVAILABLE)
                     ids.append(ref["id"])
         ids = list(dict.fromkeys(ids))
@@ -138,7 +142,7 @@ def selection_receipt(source, selection, outcome, *, authorized=True, budget=Non
                 routes[name] = status
         return {
             "status": outcome["status"], "routes": routes, "evidence": citations,
-            "budget": _safe_budget(budget),
+            "budget": _safe_budget(outcome.get("budget")),
             "refresh": _safe_receipt(refresh, current),
             "consolidation": _safe_receipt(consolidation, current),
         }
