@@ -255,12 +255,25 @@ class Bridge:
             return {'status': 'selection_unavailable'}
         if result.get('status') == 'unavailable':
             return {'status': 'selection_unavailable'}
-        measured = len(selected['refs'])
-        measured_bytes = len(json.dumps(selected, sort_keys=True, separators=(',', ':'),
-                                        ensure_ascii=False).encode('utf-8'))
+        producer_budget = outcome.get('budget') if isinstance(outcome, dict) else None
+        measured = (producer_budget.get('candidates_used')
+                    if isinstance(producer_budget, dict) else None)
+        measured_bytes = (producer_budget.get('bytes_used')
+                          if isinstance(producer_budget, dict) else None)
+        if type(measured) is not int or measured < 0:
+            measured = len(selected['refs'])
+        if type(measured_bytes) is not int or measured_bytes < 0:
+            measured_bytes = len(json.dumps(selected, sort_keys=True, separators=(',', ':'),
+                                            ensure_ascii=False).encode('utf-8'))
+        configured_candidates = (producer_budget.get('candidates')
+                                 if isinstance(producer_budget, dict) else 8)
+        configured_bytes = (producer_budget.get('bytes')
+                            if isinstance(producer_budget, dict) else 4096)
+        if type(configured_candidates) is not int or type(configured_bytes) is not int:
+            return {'status': 'selection_unavailable'}
         result['budget'] = {
-            'configured_candidates': 8, 'configured_source_bytes': 4096,
-            'measured_candidates': measured, 'measured_serialized_source_bytes': measured_bytes,
+            'configured_candidates': configured_candidates, 'configured_bytes': configured_bytes,
+            'measured_candidates': measured, 'measured_serialized_bytes': measured_bytes,
         }
         reply = {'status': 'ok', 'result': result}
         if len(json.dumps(reply, sort_keys=True, separators=(',', ':'), ensure_ascii=False,

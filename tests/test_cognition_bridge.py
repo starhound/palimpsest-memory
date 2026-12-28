@@ -62,6 +62,8 @@ class BridgeTests(unittest.TestCase):
         self.assertNotIn('paper', json.dumps(receipt).lower())
         self.assertEqual(receipt['result']['budget']['measured_candidates'], 1)
         self.assertEqual(receipt['result']['budget']['configured_candidates'], 8)
+        self.assertEqual(receipt['result']['budget']['configured_bytes'], 4096)
+        self.assertGreater(receipt['result']['budget']['measured_serialized_bytes'], 0)
         self.assertFalse(self.bridge._receipt(handle, 'browser-session').reviewed)
         self.assertEqual(self.invoke('receipt', handle=handle, ids=[self.hidden]),
                          {'status': 'selection_unavailable'})
