@@ -116,9 +116,9 @@ def coordinate(source, routes, *, graph, scope, revisions, recheck, budget,
                     raise RuntimeError("invalid route selection")
                 if revisions.get(ident) != revision:
                     raise ValueError("stale route selection")
-                if ident not in roots and remaining:
+                if ident not in roots:
                     roots.append(ident)
-                    remaining -= 1
+            remaining -= len(refs)
             if truncation == "none":
                 coverage[route["name"]] = "complete" if refs or not response.get("has_more", False) else "incomplete"
             else:
@@ -178,6 +178,6 @@ def coordinate(source, routes, *, graph, scope, revisions, recheck, budget,
         if used_bytes > limits.bytes:
             raise ValueError("request byte limit exceeded")
         return _produced(output, selected)
-    except (TimeoutError, PermissionError, RuntimeError, ValueError):
+    except (TimeoutError, PermissionError, RuntimeError, ValueError, OSError):
         return {"status": "unavailable", "evidence": [],
                 "coverage": {name: "unavailable" for name in names}}
