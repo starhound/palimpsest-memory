@@ -21,7 +21,7 @@ from palimpsest import cognition
 from palimpsest import cognition_bridge as bridge
 from palimpsest.domains.cognition.materialization import Materializer
 
-_READ_ACTIONS = frozenset({'status', 'preview', 'view'})
+_READ_ACTIONS = frozenset({'status', 'preview', 'view', 'receipt'})
 _LIFECYCLE_READS = frozenset({'lifecycle.status', 'lifecycle.history'})
 _LIFECYCLE_WRITES = frozenset({'lifecycle.bind', 'lifecycle.recheck', 'lifecycle.forget', 'lifecycle.tick'})
 # Every lifecycle action is private-operator only (separate management login, exact Origin).

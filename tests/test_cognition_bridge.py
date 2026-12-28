@@ -50,6 +50,30 @@ class BridgeTests(unittest.TestCase):
         self.assertNotIn('paper', json.dumps(preview).lower())
         self.assertFalse(self.target.exists())
 
+    def test_receipt_requires_live_handle_and_reports_only_current_flat_citations(self):
+        preview = self.preview()
+        handle = preview['handle']
+        receipt = self.invoke('receipt', handle=handle)
+        self.assertEqual(receipt['status'], 'ok')
+        self.assertEqual(receipt['result']['status'], 'complete')
+        self.assertEqual([item['id'] for item in receipt['result']['evidence']], [self.ident])
+        self.assertEqual(receipt['result']['evidence'][0]['revision'], preview['refs'][0]['revision'])
+        self.assertNotIn('content', json.dumps(receipt))
+        self.assertNotIn('paper', json.dumps(receipt).lower())
+        self.assertEqual(receipt['result']['budget']['measured_candidates'], 1)
+        self.assertEqual(receipt['result']['budget']['configured_candidates'], 8)
+        self.assertFalse(self.bridge._receipt(handle, 'browser-session').reviewed)
+        self.assertEqual(self.invoke('receipt', handle=handle, ids=[self.hidden]),
+                         {'status': 'selection_unavailable'})
+        self.assertFalse(self.target.exists())
+
+    def test_receipt_fails_shut_when_preview_revision_changes(self):
+        handle = self.preview()['handle']
+        with self.store.transaction() as db:
+            db.execute('UPDATE memories SET provenance_version=? WHERE id=?', ('receipt-changed', self.ident))
+        self.assertEqual(self.invoke('receipt', handle=handle), {'status': 'selection_changed'})
+        self.assertFalse(self.target.exists())
+
     def test_foreign_audience_and_delayed_login_expiry_get_no_results(self):
         handle = self.preview()['handle']
         args = {'handle': handle, 'operation': 'refs', 'args': {}}
@@ -101,6 +125,14 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(view, {'status': 'ok', 'storage': 'bound', 'result': {'facts': []}})
         self.assertEqual(path.read_bytes(), before)
         self.assertEqual(list(self.target.iterdir()), [path])
+
+    def test_revoked_preview_cannot_produce_receipt(self):
+        handle = self.preview()['handle']
+        admin = self.keys.provision('admin', 'test', 'desk', 'admin')
+        actor = self.keys.authenticate(admin['token'])
+        self.keys.revoke(self.actor['credential_id'], actor=actor)
+        self.assertEqual(self.invoke('receipt', handle=handle), {'status': 'selection_unavailable'})
+        self.assertFalse(self.target.exists())
 
     def test_credential_change_cannot_redeem_handle(self):
         handle = self.preview()['handle']

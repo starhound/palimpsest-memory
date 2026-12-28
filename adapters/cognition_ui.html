@@ -43,6 +43,7 @@
 <section id="review" hidden aria-labelledby="selection-heading">
 <h2 id="selection-heading">Selected source revisions</h2><ol id="refs"></ol>
 <button id="review-sources" type="button">Review source text</button>
+<button id="receipt" type="button">Inspect evidence receipt</button>
 <button id="bind" type="button" hidden disabled>Save this exact working set</button>
 <fieldset id="lifecycle-bind" hidden><legend>Pin as a named lifecycle working set</legend>
 <label for="lifecycle-name">Working-set name</label><input id="lifecycle-name" maxlength="128" pattern="[A-Za-z0-9][A-Za-z0-9._:\-]{0,127}" autocomplete="off">
@@ -61,6 +62,9 @@
 <textarea id="options" rows="3" maxlength="2500" required></textarea>
 <button>Read selected evidence</button>
 </fieldset></form>
+<section id="receipt-citations" hidden aria-labelledby="receipt-citations-heading">
+<h3 id="receipt-citations-heading">Citation drill-down</h3><ul id="receipt-citation-list"></ul>
+</section>
 <section id="operator" hidden aria-label="Local management">
 <form id="transition" hidden><fieldset><legend>Record a transition for this browser session</legend>
 <label for="transition-from">From source</label><select id="transition-from" required></select>
