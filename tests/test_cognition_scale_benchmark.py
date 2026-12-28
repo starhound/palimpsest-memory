@@ -1,9 +1,50 @@
+import io
+import json
 import unittest
+from unittest.mock import patch
 
 from scripts import benchmark_cognition_scale as benchmark
 
 
 class CognitionScaleBenchmarkTests(unittest.TestCase):
+    def test_million_does_not_schedule_exploratory_tier(self):
+        def measure(size, seed):
+            return dict(size=size, indexing_rate_records_per_second=1, memory_peak_bytes_python_tracemalloc=1)
+
+        with (patch('sys.argv', ['bench', '--include-million', '--allow-large']),
+              patch('sys.stdout', new_callable=io.StringIO) as output,
+              patch.object(benchmark, 'run_tier', side_effect=measure) as runner,
+              patch.object(benchmark.os, 'sysconf', return_value=2**20),
+              patch.object(benchmark.shutil, 'disk_usage') as disk):
+            disk.return_value.free = 51 * 1024**3
+            benchmark.main()
+            self.assertEqual([c.args[0] for c in runner.call_args_list], [*benchmark.TIERS, 1_000_000])
+            self.assertEqual(disk.call_args.args[0], benchmark.tempfile.gettempdir())
+            self.assertEqual(json.loads(output.getvalue().split('\n', 4)[4])['skipped_sizes'], ['10M'])
+
+    def test_remote_million_refuses_without_budget_before_fixture(self):
+        from scripts import benchmark_cognition_opensearch as remote
+        with patch.object(remote, 'fixture', side_effect=AssertionError('premature allocation')):
+            with self.assertRaisesRegex(ValueError, 'resource gate'):
+                remote.run_tier(19300, 1_000_000, 'synthetic')
+
+    def test_remote_checks_node_storage_before_writes(self):
+        from scripts import benchmark_cognition_opensearch as remote
+        with (patch.object(remote, 'headroom', return_value=(16 * 1024**3, 50 * 1024**3)),
+              patch.object(remote, 'NativeOpenSearchVectorStore') as backend,
+              patch.object(remote, 'fixture', side_effect=AssertionError('premature allocation'))):
+            node = backend.return_value
+            node.base_url = 'http://127.0.0.1:19300'
+            node._request.side_effect = [
+                {'name': 'disposable-scale64-node', 'cluster_name': 'palimpsest-authority-contract-test',
+                 'version': {'distribution': 'opensearch', 'number': '3.9.0'}, 'cluster_uuid': 'synthetic'},
+                {'nodes': {'local': {'fs': {'data': [{'available_in_bytes': 49 * 1024**3}]}}}},
+            ]
+            with self.assertRaisesRegex(ValueError, 'resource gate'):
+                remote.run_tier(19300, 1_000_000, 'synthetic', allow_large=True)
+            self.assertEqual([c.args for c in node._request.call_args_list],
+                             [('GET', '/'), ('GET', '/_nodes/_local/stats/fs')])
+
     def test_large_tier_requires_explicit_budget_and_headroom(self):
         for allow, ram, disk in ((False, 32, 100), (True, 8, 100), (True, 32, 20)):
             with self.subTest(allow=allow, ram=ram, disk=disk):
