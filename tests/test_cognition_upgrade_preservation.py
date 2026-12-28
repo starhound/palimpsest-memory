@@ -24,8 +24,11 @@ class CognitionUpgradePreservationTests(unittest.TestCase):
         for path in (home, tree, wheels):
             path.mkdir(mode=0o700)
         baseline = os.environ.get('PALIMPSEST_UPGRADE_FROM_0201') == '1'
-        previous_commit = '22b96b6975d15e07159399c02ef1faff728a1b60'
-        archive = subprocess.check_output(['git', '-C', str(ROOT), 'archive', previous_commit if baseline else 'HEAD'])
+        from_021 = os.environ.get('PALIMPSEST_UPGRADE_FROM_0210') == '1'
+        self.assertFalse(baseline and from_021, 'select only one release baseline')
+        previous_commit = ('1c9fd6f19da872f9540ec75983379de026758772' if from_021 else
+                           '22b96b6975d15e07159399c02ef1faff728a1b60')
+        archive = subprocess.check_output(['git', '-C', str(ROOT), 'archive', previous_commit if baseline or from_021 else 'HEAD'])
         subprocess.run(['tar', '-x', '-C', str(tree)], input=archive, check=True)
         env = {'HOME': str(home), 'PATH': os.environ['PATH'], 'PYTHON': sys.executable,
                'PIP_NO_INDEX': '1', 'PIP_FIND_LINKS': str(WHEELHOUSE.resolve()),
@@ -51,16 +54,17 @@ class CognitionUpgradePreservationTests(unittest.TestCase):
         old = run(python, '-I', '-c', probe)
         previous = build(old)
         run(python, '-I', str(ROOT / 'tests/upgrade_binding_fixture.py'), 'seed')
-        if baseline:
-            self.assertEqual(old, '0.20.1')
+        if baseline or from_021:
+            self.assertEqual(old, '0.21.0' if from_021 else '0.20.1')
             tree = root / 'candidate'
             tree.mkdir(mode=0o700)
             candidate = subprocess.check_output(['git', '-C', str(ROOT), 'archive', 'HEAD'])
             subprocess.run(['tar', '-x', '-C', str(tree)], input=candidate, check=True)
             project = (tree / 'pyproject.toml').read_text(encoding='utf-8')
             target = re.search(r'(?m)^version = "([0-9.]+)"$', project)[1]
-            self.assertNotEqual(old, target)
-        else:
+            if not from_021:
+                self.assertNotEqual(old, target)
+        if not (baseline or from_021) or old == target:
             # Only the disposable source copy gets a synthetic next patch version.
             major, minor, patch = old.split('.')
             target = f'{major}.{minor}.{int(patch) + 1}'
