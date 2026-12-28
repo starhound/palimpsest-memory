@@ -180,6 +180,7 @@ class CognitionSurfaces(unittest.TestCase):
         self.assertEqual(admin.status, 200)
         origin = f'http://127.0.0.1:{self.browser.server_port}'
         requests = []
+        deny_receipt = {'enabled': False}
 
         def dispatch(route):
             request = route.request
@@ -191,6 +192,10 @@ class CognitionSurfaces(unittest.TestCase):
                        if key in {'cookie', 'origin', 'x-palimpsest-ui'}}
             if 'X-Palimpsest-Ui' in headers:
                 headers['X-Palimpsest-UI'] = headers.pop('X-Palimpsest-Ui')
+            if deny_receipt['enabled'] and body and body.get('action') == 'receipt':
+                requests.append((parsed.path, 'receipt-denied'))
+                return route.fulfill(status=403, headers={'Content-Type': 'application/json'},
+                                     body='{"status":"denied"}')
             reply, data = self.wire(self.browser, parsed.path, body, **headers)
             requests.append((parsed.path, body and body.get('action')))
             return route.fulfill(status=reply.status, headers={key: value for key, value in reply.getheaders()
@@ -222,13 +227,40 @@ class CognitionSurfaces(unittest.TestCase):
                     expect(page.get_by_role('button', name='Save this exact working set')).to_be_enabled()
                     return page.locator('#refs').inner_text()
 
+                empty_query = page.get_by_label('Recall query')
+                empty_query.fill('no-synthetic-match')
+                page.get_by_role('button', name='Preview exact revisions').click()
+                expect(page.locator('#notice')).to_contain_text('No eligible source matched')
+                expect(page.locator('#review')).to_be_hidden()
+                self.assertEqual(page.locator('#result').text_content(), '')
+                receipt_button = page.get_by_role('button', name='Inspect evidence receipt')
                 old = review()
+                receipt_button.focus()
+                receipt_button.press('Enter')
+                expect(page.locator('#result')).to_contain_text('measured_candidates')
+                expect(page.locator('#result')).to_contain_text('configured_candidates')
+                self.assertNotIn('Cedar release', page.locator('#result').inner_text())
+                receipt_data = json.loads(page.locator('#result').inner_text())
+                citation_revision = receipt_data['evidence'][0]['revision']
+                page.get_by_role('button', name=f'{self.ident} · revision {citation_revision}').click()
+                expect(page.locator('#receipt-citations')).to_contain_text('Cedar release uses blue paper.')
+                for scheme in ('light', 'dark'):
+                    page.emulate_media(color_scheme=scheme)
+                    self.assertIn(scheme, page.locator('html').evaluate(
+                        "element => getComputedStyle(element).colorScheme"))
+                self.assertEqual(page.locator('body').evaluate(
+                    "element => element.scrollWidth <= window.innerWidth"), True)
                 with store.transaction() as conn:
                     conn.execute('UPDATE memories SET provenance_version=? WHERE id=?', ('browser-new', self.ident))
-                page.get_by_role('button', name='Save this exact working set').click()
+                receipt_button.click()
                 expect(page.locator('#notice')).to_contain_text('Source revisions changed')
+                expect(page.locator('#review')).to_be_hidden()
+                expect(page.locator('#receipt-citations')).to_be_hidden()
+                self.assertEqual(page.locator('#result').text_content(), '')
+                self.assertEqual(page.locator('#refs').text_content(), '')
                 self.assertFalse(default_sidecar(store).exists())
-                self.assertNotEqual(review(), old)
+                new = review()
+                self.assertNotEqual(new, old)
                 page.get_by_role('button', name='Save this exact working set').click()
                 expect(page.locator('#notice')).to_contain_text('saved locally')
                 page.get_by_label('Operation', exact=True).select_option('retrieve')
@@ -237,7 +269,20 @@ class CognitionSurfaces(unittest.TestCase):
                 expect(page.locator('#result')).to_contain_text('Cedar release')
                 page.get_by_role('button', name='Record helpful').click()
                 expect(page.locator('#notice')).to_have_text('Feedback recorded locally.')
-                self.assertEqual([a for _, a in requests if a].count('bind'), 2)
+                self.assertEqual([a for _, a in requests if a].count('bind'), 1)
+                self.assertEqual([a for _, a in requests if a].count('receipt'), 2)
+                denied = context.new_page()
+                denied.goto(origin + '/cognition')
+                denied.get_by_label('Recall query').fill('cedar')
+                denied.get_by_role('button', name='Preview exact revisions').click()
+                deny_receipt['enabled'] = True
+                denied.get_by_role('button', name='Inspect evidence receipt').click()
+                expect(denied.locator('#notice')).to_have_text('Request refused.')
+                expect(denied.locator('#review')).to_be_hidden()
+                self.assertEqual([action for _, action in requests].count('receipt-denied'), 1)
+                self.assertEqual(denied.locator('#result').text_content(), '')
+                self.assertEqual(denied.locator('#refs').text_content(), '')
+                deny_receipt['enabled'] = False
                 other = context.new_page()
                 other.on('pageerror', lambda error: failures.append(str(error)))
                 other.goto(origin + '/cognition')
