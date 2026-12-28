@@ -4,10 +4,11 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from palimpsest.security import CredentialRegistry
+
 from palimpsest.cognition import Native
 from palimpsest.domains.cognition.evidence_hierarchy import Limits
 from palimpsest.domains.cognition.orchestration import coordinate
-from palimpsest.security import CredentialRegistry
 from palimpsest.store import Store
 
 
@@ -133,6 +134,41 @@ class OrchestrationTests(unittest.TestCase):
         self.assertEqual(result["status"], "unavailable")
         self.assertEqual(result["evidence"], [])
 
+    def test_duplicate_route_candidates_still_consume_shared_budget(self):
+        source = Source()
+        result = coordinate(source, [
+            {"name": "history", "query": "incident"},
+            {"name": "episode", "query": "incident"},
+            {"name": "current", "query": "incident"},
+        ], graph={"incident": {"id": "incident", "scope": "s", "revision": "r1",
+                              "citation": "I-1", "children": []}},
+            scope="s", revisions={"incident": "r1"},
+            recheck=lambda item: item["revision"], budget=2, opted_in=True)
+        self.assertEqual(source.calls, [("incident", 1), ("incident", 1)])
+        self.assertEqual(result["status"], "incomplete")
+        self.assertEqual(result["coverage"], {
+            "history": "complete", "episode": "complete", "current": "unavailable"})
+
+    def test_partial_provider_failure_withholds_all_delivery(self):
+        source = Source()
+        original_select = source.select
+
+        def fail_second_route(query, budget):
+            if query == "current":
+                raise OSError("synthetic provider unavailable")
+            return original_select(query, budget)
+
+        source.select = fail_second_route
+        result = coordinate(source, [
+            {"name": "history", "query": "incident"},
+            {"name": "current", "query": "current"},
+        ], graph={"incident": {"id": "incident", "scope": "s", "revision": "r1",
+                              "citation": "I-1", "children": []}},
+            scope="s", revisions={"incident": "r1"},
+            recheck=lambda item: item["revision"], budget=2, opted_in=True)
+        self.assertEqual(result["status"], "unavailable")
+        self.assertEqual(result["evidence"], [])
+
     def test_confirmed_truncation_with_duplicate_identity_stops_without_spinning(self):
         source = Source()
         def repeated_selection(query, budget):
@@ -192,6 +228,8 @@ class NativeOrchestrationIntegration(unittest.TestCase):
         self.native = Native(self.store, self.actor["token"])
 
     def test_real_native_selection_revalidation_and_multi_hop_citations(self):
+        single_set = self.native.select("incident", {"max_ids": 1, "max_bytes": 4096})
+        self.assertEqual(len(single_set["refs"]), 1)
         routes = [
             {"name": "incident", "query": "incident"},
             {"name": "correction", "query": "correction"},
@@ -214,9 +252,14 @@ class NativeOrchestrationIntegration(unittest.TestCase):
         def recheck(row):
             _, current = self.native.snapshot([row["id"]])
             return current[0]["revision"] if current else None
+        baseline = coordinate(self.native, [routes[0]], graph=graph, scope="synthetic-scope",
+                              revisions=revisions, recheck=recheck, budget=3, opted_in=True)
         result = coordinate(self.native, routes, graph=graph, scope="synthetic-scope",
                             revisions=revisions, recheck=recheck, budget=3, opted_in=True)
+        self.assertEqual(baseline["status"], "complete")
+        self.assertEqual(len(baseline["evidence"]), 3)
         self.assertEqual(result["status"], "complete")
+        self.assertEqual(result["evidence"], baseline["evidence"])
         self.assertEqual([row["citation"] for row in result["evidence"]], [
             "synthetic://incident/1", "synthetic://correction/1", "synthetic://recovery/1"
         ])
@@ -236,9 +279,12 @@ class NativeOrchestrationIntegration(unittest.TestCase):
         self.assertEqual(result["evidence"], [])
 
     def test_real_native_no_answer_and_revoked_final_authorization(self):
-        no_answer = coordinate(self.native, [{"name": "missing", "query": "quartzmoon-unmatched"}],
+        query = "quartzmoon-unmatched"
+        single_set = self.native.select(query, {"max_ids": 1, "max_bytes": 4096})
+        no_answer = coordinate(self.native, [{"name": "missing", "query": query}],
             graph={}, scope="synthetic-scope", revisions={}, recheck=lambda row: row["revision"],
             budget=1, opted_in=True)
+        self.assertEqual(single_set["refs"], [])
         self.assertEqual(no_answer["status"], "unsupported")
         selected = self.native.select("incident", {"max_ids": 1, "max_bytes": 4096})
         ident = selected["refs"][0]["id"]

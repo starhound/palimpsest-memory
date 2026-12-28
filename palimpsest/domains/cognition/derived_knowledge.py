@@ -8,6 +8,8 @@ from __future__ import annotations
 import hashlib
 import json
 import uuid
+from collections import OrderedDict
+from copy import deepcopy
 
 from palimpsest.opensearch_aggregate import AggregateNotFound
 
@@ -141,9 +143,80 @@ class DerivedKnowledge:
                 "next_after": batch[-1] if len(ordered) > len(batch) and batch else None,
                 "backup_erasure_claimed": False}
 
+    def reconcile_pending(self, *, after=None):
+        """Enumerate ledger records and reconcile one bounded restart-safe page."""
+        page = self.ledger.list(limit=self.max_scan, after=after)
+        ids = [row["resource_id"] for row in page["results"]
+               if isinstance(row.get("payload"), dict)
+               and row["payload"].get("kind") in {"summary", "reviewed_fact"}]
+        result = self.reconcile(ids)
+        return {**result, "enumerated": len(page["results"]),
+                "has_more": page["has_more"],
+                "next_after": page["next_after"],
+                "backup_erasure_claimed": False}
+
     def forget(self, ident):
         row = self.ledger.get(ident)
         self.ledger.update(ident, expected_revision=row["revision"],
                            changes={"withheld": True, "text": None, "forget_receipt": "ledger-withheld"},
                            request_id="forget-derived-" + uuid.uuid4().hex)
         return {"status": "withheld_from_ledger", "backup_erasure_claimed": False}
+
+
+class DerivedKnowledgeConsumer:
+    """Bounded opt-in projection cache; every delivery reauthorizes its ledger row."""
+
+    def __init__(self, knowledge, *, enabled=False, max_entries=128):
+        if type(enabled) is not bool:
+            raise ValueError("enabled must be boolean")
+        if type(max_entries) is not int or not 1 <= max_entries <= 4096:
+            raise ValueError("max_entries must be 1 through 4096")
+        self.knowledge = knowledge
+        self.enabled = enabled
+        self.max_entries = max_entries
+        self._cache = OrderedDict()
+        self.cache_hits = 0
+
+    @property
+    def cache_size(self):
+        return len(self._cache)
+
+    def read(self, ident):
+        if not self.enabled:
+            return None
+        record = self.knowledge.read(ident)
+        scope = self.knowledge.ledger.scope
+        if record is None:
+            for key in tuple(self._cache):
+                if key[2] == ident and key[:2] == (scope["namespace"], scope["workspace"]):
+                    del self._cache[key]
+            return None
+        payload = record["payload"]
+        key = (scope["namespace"], scope["workspace"], ident, record["revision"],
+               tuple((d["id"], d["revision"]) for d in payload["dependencies"]))
+        cached = self._cache.get(key)
+        if cached is not None:
+            self._cache.move_to_end(key)
+            self.cache_hits += 1
+            return deepcopy(cached)
+        projection = {"id": ident, "revision": record["revision"], "kind": payload["kind"],
+                      "title": payload["title"], "text": payload["text"],
+                      "dependencies": [dict(item) for item in payload["dependencies"]]}
+        self._cache[key] = projection
+        while len(self._cache) > self.max_entries:
+            self._cache.popitem(last=False)
+        return deepcopy(projection)
+
+    def reconcile(self, resource_ids, *, after=None):
+        # Drop disposable projections instead of spending a second read budget.
+        self._cache.clear()
+        return self.knowledge.reconcile(resource_ids, after=after)
+
+    def reconcile_pending(self, *, after=None):
+        self._cache.clear()
+        return self.knowledge.reconcile_pending(after=after)
+
+    def forget(self, ident):
+        result = self.knowledge.forget(ident)
+        self.read(ident)
+        return result

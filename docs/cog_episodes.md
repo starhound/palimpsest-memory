@@ -155,7 +155,8 @@ Request:
   `CogEpisodesError`; events are immutable, append a new event instead.
 
 Response: `as_of`, `appended: [{event: ref, ref, episode_key, sequence}]`,
-`existing: [...]`, `counts: {appended, existing}`.
+`existing: [...]`, `counts: {appended, existing}`. The event's `created_at` is
+its `known_at`; callers can preserve distinct event and observation times.
 
 ### `episode_build`
 
@@ -165,7 +166,8 @@ Consolidate events into episodes. Request: `{"as_of"?, "episode_keys"?: [str]}`
 For each key the episode is derived deterministically:
 
 * episode id `cogep_<digest(scope, episode_key)>`;
-* membership ordered by `(sequence, occurred_at, event_id)`;
+* membership ordered by `(sequence, occurred_at, event_id)`; the sequence is the
+  explicit ordering, never a similarity-derived chronology;
 * `started_at` / `ended_at` are the min / max `occurred_at` of the members;
 * revision `ep1-…` hashes scope, key and the ordered membership (event refs,
   record refs, digests, sequences);
@@ -229,7 +231,16 @@ Request:
   id as tie-break. Skipped units do not consume the delivery limit, so recall
   may examine more than that limit. `truncated` reports unexamined rows.
 * `events_per_unit` 1..32 (default 8) caps evidence per episode; a larger
-  episode reports `evidence_truncated: true`.
+  episode reports `evidence_truncated: true`. Authorization still checks every
+  member before display; any blocked tail member withholds the entire episode.
+* `event_timeline` is bounded to displayed evidence only and reports each
+  member's explicit sequence, event time (`occurred_at`), first-known time
+  (`known_at`, the append `created_at`) and citation ref. `timeline_truncated`
+  explicitly marks omitted tail members; gap/conflict diagnostics are computed
+  only across displayed timeline entries and do not disclose hidden tail IDs or
+  timestamps. `sequence_gaps` reports missing integer sequence positions;
+  `sequence_conflicts` reports explicit sequence order that disagrees with event
+  times. Neither similarity nor a timestamp silently rewrites sequence order.
 * `episode_ids` / `project_ids` (at most 32 each) select explicitly; unknown ids
   are reported in `unknown` and make `complete` false.
 * `records` is the live snapshot. Without it every unit is withheld.
