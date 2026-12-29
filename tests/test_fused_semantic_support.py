@@ -184,6 +184,17 @@ class FusedSemanticSupportTests(unittest.TestCase):
         )
         self.assertEqual([r["id"] for r in result["results"]], [target])
 
+    def test_record_maintenance_does_not_supply_the_missing_field(self):
+        query = "What is the emergency contact for Dover Station?"
+        self.remember("Dover Station emergency contact details were updated.")
+        self.assertEqual(
+            self.source.fused_candidates(query, abstain=True),
+            {"status": "abstained", "results": []},
+        )
+        target = self.remember("The emergency contact for Dover Station is Maya.")
+        result = self.source.fused_candidates(query, abstain=True)
+        self.assertEqual([row["id"] for row in result["results"]], [target])
+
     def test_supported_paraphrase_remains_available(self):
         installation = self.remember(
             "The Northwind warehouse alarm was installed in May."

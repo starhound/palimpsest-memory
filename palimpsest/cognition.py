@@ -56,6 +56,12 @@ def _missing_fact(query, terms, evidence, content):
     """A topic mention alone cannot establish an explicitly requested fact."""
     from .fused_structured import missing_attribute, missing_serial_value
 
+    if re.match(r"\s*(?:what|who) (?:is|are|was|were)\b", query, re.I):
+        maintenance = {"updated", "reviewed", "verified", "edited", "redacted", "removed", "deleted"}
+        if maintenance & evidence and not maintenance.intersection(terms):
+            # A change notice with no new value is not the field itself.
+            if not evidence.difference(terms, maintenance, {"details", "information", "record", "field", "recently"}):
+                return True
     if missing_serial_value(terms, content) or missing_attribute(terms, content):
         return True
     if "owner" in terms and evidence.isdisjoint({"owner", "ownership", "member", "responsible", "manages", "managed"}):
@@ -215,6 +221,10 @@ def _requested_slot_supported(query, content):
 
 
 def _compatible(clause, terms, evidence, content):
+    from .fused_relations import missing_endpoint
+
+    if missing_endpoint(clause, content):
+        return False
     slot_supported = _requested_slot_supported(clause, content)
     if slot_supported is False:
         return False

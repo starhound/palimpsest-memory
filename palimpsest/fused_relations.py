@@ -87,6 +87,20 @@ def _phrases(clause, query_terms):
         phrase.clear()
 
 
+def missing_endpoint(query, content):
+    """A lone intermediate must not be treated as an answer to a second relation."""
+    if not re.match(r"\s*(?:who|where|which)\b", query, re.I):
+        return False
+    predicates = _RELATION.findall(query.casefold())
+    if len(predicates) < 2:
+        return False
+    where = query.strip().casefold().startswith("where ")
+    endpoint = predicates[-1 if where else 0]
+    if endpoint.endswith(("er", "or")) or not _terms(endpoint):
+        return False
+    return _terms(endpoint).isdisjoint(_terms(content))
+
+
 def retrieve_two_hop(query: str, fused_rows, *, max_rows: int = 128):
     """Select one unambiguous pair from the actual ranked, scoped candidates."""
     if (

@@ -171,6 +171,32 @@ class NativeDirectedGraphTests(unittest.TestCase):
             ids = [remember_verified(store, text, "user")["id"] for text in records]
             return ids, source.fused_candidates(query, abstain=True)
 
+    def test_missing_or_private_endpoint_never_promotes_an_intermediate(self):
+        for question, first, second, _, _ in CASES[:2]:
+            with self.subTest(question=question), tempfile.TemporaryDirectory() as tmp:
+                store = Store(Path(tmp) / "partial.db", "synthetic", "desk")
+                actor = CredentialRegistry(store).provision("synthetic", "test", "desk")
+                source = Native(store, actor["token"])
+                source._fused_dense_encoder = self.encoder
+                source._fused_dense_encoder_key = (
+                    str(Path(default_model_dir()).resolve()),
+                    self.encoder.name,
+                )
+                remember_verified(store, first, "user")
+                before = source.fused_candidates(question, abstain=True)
+                remember_verified(
+                    store,
+                    second,
+                    "user",
+                    visibility="private",
+                    owner_agent="someone-else",
+                    owner_deployment="desk",
+                )
+                self.assertEqual(
+                    source.fused_candidates(question, abstain=True), before
+                )
+                self.assertEqual(before, {"status": "abstained", "results": []})
+
     def test_twelve_synthesis_pairs_return_both_directed_witnesses_and_reject_controls(
         self,
     ):
