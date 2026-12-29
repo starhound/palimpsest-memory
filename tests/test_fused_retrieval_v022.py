@@ -52,6 +52,23 @@ class FusedRetrievalPrivacyTests(unittest.TestCase):
                 result = self.source.fused_candidates(query, lanes=("lexical", "temporal"), abstain=True)
                 self.assertEqual(result, {"status": "abstained", "results": []})
 
+    def test_serial_number_requires_a_value_not_a_denial(self):
+        self.require_dense_model()
+        for text in (
+            "Canoe inventory lists blue paddles but no serial number for a missing paddle.",
+            "Equipment AC-271 has serial number unknown.",
+            "Equipment AC-271 has no serial number recorded.",
+        ):
+            self.remember(text)
+        for query in ("What was the serial number of the missing blue canoe paddle?",
+                      "What is the serial number of equipment AC-271?"):
+            with self.subTest(query=query):
+                self.assertEqual(self.source.fused_candidates(query, abstain=True),
+                                 {"status": "abstained", "results": []})
+        target = self.remember("Equipment AC-271 has serial number: B-928.")
+        result = self.source.fused_candidates("What is the serial number of equipment AC-271?", abstain=True)
+        self.assertEqual([r["id"] for r in result["results"]], [target])
+
     def test_ablations_exclude_disabled_lanes(self):
         remember_verified(self.store, "Juniper release plan", "user")
         result = self.source.fused_candidates("Juniper", lanes=("lexical",))

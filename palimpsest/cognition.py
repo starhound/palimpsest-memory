@@ -39,6 +39,10 @@ def _pooled_embedding(encoding):
 
 def _missing_fact(query, terms, evidence, content):
     """A topic mention alone cannot establish an explicitly requested fact."""
+    from .fused_structured import missing_serial_value
+
+    if missing_serial_value(terms, content):
+        return True
     if "owner" in terms and evidence.isdisjoint({"owner", "ownership", "member", "responsible", "manages", "managed"}):
         return True
     if "code" in terms and not re.search(

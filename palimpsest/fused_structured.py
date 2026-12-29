@@ -71,6 +71,18 @@ def _predicates(words, *, facts=False):
     return result
 
 
+def missing_serial_value(terms, content):
+    """A serial-number field name is not evidence of its value."""
+    if not {"serial", "number"} <= set(terms):
+        return False
+    return not re.search(
+        r"\bserial\s+number\b\s*(?:(?:is|was)\b\s*)?[:#=]?\s*"
+        r"(?=[\w-]*\d)[\w-]+\b",
+        content,
+        re.I,
+    )
+
+
 def structured_candidates(query, fused, active):
     """None delegates to semantic admission; [] is an unsupported lookup."""
     text = normalize_dates(query)
@@ -85,6 +97,12 @@ def structured_candidates(query, fused, active):
         " ".join(text.split()),
         flags=re.I,
     )
+    subject = re.sub(
+        r"^(find|look up|retrieve|show|list) (?:the )?exact ", r"\1 ", subject, flags=re.I
+    )
+    # A supplied booking code is a constraint, not a request for a code.
+    subject = re.sub(r"\bbooked under\b", "booked", subject, flags=re.I)
+    subject = re.sub(r",\s*code\s+(?=[\w-]*\d[\w-]*[?.]?$)", " ", subject, flags=re.I)
     terms = set(query_support_tokens(subject))
     identifiers = {
         word
@@ -117,6 +135,7 @@ def structured_candidates(query, fused, active):
     }
     if dates:
         terms -= {
+            "its",
             "calendar",
             "event",
             "events",
@@ -166,10 +185,16 @@ def structured_candidates(query, fused, active):
 
     def supports(fragment):
         evidence = set(query_support_tokens(fragment))
-        if not identifiers <= evidence:
+        if not identifiers <= evidence or missing_serial_value(terms, fragment):
             return False
         if evidence & {"meet", "met", "meeting"} or {"calendar", "subject"} <= evidence:
             evidence.update({"meet", "met", "meeting"})
+        if dates and "time" in terms and terms & {"opening", "closing"}:
+            evidence.discard("time")
+        if dates and "time" in terms and re.search(
+            r"\b(?:[01]?\d|2[0-3]):[0-5]\d\b|\b(?:1[0-2]|[1-9])\s*[ap]m\b", fragment, re.I
+        ):
+            evidence.add("time")
         facts = _predicates(evidence - identifiers, facts=True)
         return all(_predicates({term}) & facts for term in terms - identifiers)
 

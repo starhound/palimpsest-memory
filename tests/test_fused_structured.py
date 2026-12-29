@@ -8,6 +8,30 @@ def row(id, content, **extra):
 
 
 class StructuredCandidatesTests(unittest.TestCase):
+    def test_exact_lookup_modifiers_and_booking_code_keep_the_subject(self):
+        item = row("a", "Booking PX-405 for project Alder uses room Elm-9.")
+        other = row("b", "Booking PX-405 for project Spruce uses room Oak-3.")
+        for query in (
+            "Find the exact entry for project Alder PX-405.",
+            "Look up the exact booking PX-405 for project Alder.",
+            "Which room is booked under project Alder, code PX-405?",
+        ):
+            with self.subTest(query=query):
+                self.assertEqual(structured_candidates(query, [other, item], {"lexical"}), [item])
+        for query in (
+            "What is the exact cost for project Alder PX-405?",
+            "What is the entry code for project Alder PX-405?",
+            "Which room is booked under project Maple, code PX-405?",
+        ):
+            with self.subTest(query=query):
+                self.assertEqual(structured_candidates(query, [item], {"lexical"}), [])
+
+    def test_dated_opening_time_requires_a_clock_not_just_a_day(self):
+        item = row("a", "Pool bulletin: Tuesday doors open at 09:30.", temporal_evidence="2024-01-09")
+        other = row("b", "Pool bulletin: Tuesday doors open, time unknown.", temporal_evidence="2024-01-09")
+        query = "What was the pool's Tuesday opening time in its 2024-01-09 bulletin?"
+        self.assertEqual(structured_candidates(query, [other, item], {"temporal", "lexical"}), [item])
+
     def test_identifier_query_survives_unrelated_dense_order(self):
         target = row(
             "target", "Ticket AB-123 was assigned to Mira", dense_similarity=0.01
