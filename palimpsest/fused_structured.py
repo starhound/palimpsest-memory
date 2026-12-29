@@ -75,7 +75,17 @@ def structured_candidates(query, fused, active):
     """None delegates to semantic admission; [] is an unsupported lookup."""
     text = normalize_dates(query)
     dates = set(_ISO.findall(text))
-    terms = set(query_support_tokens(text))
+    # Strip only a leading lookup frame. A field or qualifier after it is
+    # still required, even if it repeats a word from the frame itself.
+    subject = re.sub(
+        r"^(?:(?:what does|pull up|show|retrieve|list|find) (?:me )?(?:the )?"
+        r"(?:notes?|records?|entry|entries|details) (?:for|from|on) |"
+        r"(?:what|which) (?:note|entry|record) was (?:saved|logged|recorded) on )",
+        "",
+        " ".join(text.split()),
+        flags=re.I,
+    )
+    terms = set(query_support_tokens(subject))
     identifiers = {
         word
         for word in terms

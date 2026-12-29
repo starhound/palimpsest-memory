@@ -25,6 +25,33 @@ class FusedRetrievalPrivacyTests(unittest.TestCase):
         self.store.provenance_repair(row["id"], source_ref="synthetic-test")
         return row["id"]
 
+    def test_lookup_wrappers_keep_literal_event_and_requested_field(self):
+        target = self.remember("ZX-412: the boiler was inspected.", t_valid="2024-01-08T12:00:00Z")
+        self.remember("ZX-4120: cost on 2024-01-08 was $90.", t_valid="2024-01-09T12:00:00Z")
+        for query in (
+            "What does the note for ZX-412 say?",
+            "Pull up the details for ZX-412.",
+            "Which note was saved on January 8, 2024?",
+            "Show me the notes from 2024-01-08.",
+            "Retrieve the notes for ZX-412.",
+            "What entry was saved on 2024-01-08?",
+            "List the records from January 8, 2024.",
+        ):
+            with self.subTest(query=query):
+                result = self.source.fused_candidates(query, lanes=("lexical", "temporal"), abstain=True)
+                self.assertEqual(result["status"], "supported")
+                self.assertEqual([r["id"] for r in result["results"]], [target])
+        for query in (
+            "What does the note for ZX-412 say about cost?",
+            "Pull up the details for ZX-4121.",
+            "Which maintenance note was saved on January 8, 2024?",
+            "Show me the cost notes from 2024-01-08.",
+            "Who saved the note on 2024-01-08?",
+        ):
+            with self.subTest(query=query):
+                result = self.source.fused_candidates(query, lanes=("lexical", "temporal"), abstain=True)
+                self.assertEqual(result, {"status": "abstained", "results": []})
+
     def test_ablations_exclude_disabled_lanes(self):
         remember_verified(self.store, "Juniper release plan", "user")
         result = self.source.fused_candidates("Juniper", lanes=("lexical",))
