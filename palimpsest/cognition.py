@@ -41,6 +41,8 @@ def _missing_fact(query, terms, evidence, content):
     """A topic mention alone cannot establish an explicitly requested fact."""
     if "owner" in terms and evidence.isdisjoint({"owner", "ownership", "member", "responsible", "manages", "managed"}):
         return True
+    if "code" in terms and not re.search(r"(?:\bcode\b\s*(?:is|:|#)?\s*[A-Z0-9-]{3,}|\b[A-Z]{2,}-?\d{2,}\b)", content, re.I):
+        return True
     if "date" in terms and not re.search(
         r"\b(?:\d{4}|\d{1,2}/\d{1,2}|monday|tuesday|wednesday|thursday|friday|saturday|sunday|"
         r"january|february|march|april|may|june|july|august|september|october|november|december)\b",
@@ -54,85 +56,81 @@ def _missing_fact(query, terms, evidence, content):
             return True
         return not re.search(
             r"\b(?:because|due to|caus(?:e|ed|es|ing)|reason|led to|result(?:ed|ing) (?:in|from)|"
-            r"triggered|prompted|forced|after|following|owing to|prevented|so that)\b", content, re.I,
+            r"triggered|prompted|forced|after|following|followed|rejected|owing to|prevented|so that)\b", content, re.I,
         )
     return False
 
 
 def _question_parts(query):
     parts = re.split(r"\band\s+(?=(?:who|whom|whose|which|what|where|when|why|how)\b)",
-                     query.casefold(), maxsplit=4)
+                     query, maxsplit=4, flags=re.IGNORECASE)
     return parts if len(parts) <= 4 else [query]
 
 
 def _dense_witnesses(query, rows, encoder, vectors):
-    """A complete lexical clause may have a different witness from the rest."""
+    """Admit rows using the strongest bounded question-clause witness."""
     parts = _question_parts(query)
-    clauses = []
-    if len(parts) > 1:
-        for part, enc in zip(parts, encoder.encode(parts), strict=True):
-            terms = set(query_support_tokens(part))
-            vector = _pooled_embedding(enc)
-            if vector is not None and len(terms) >= 2:
-                clauses.append((terms, vector))
+    if len(parts) == 1:
+        yield from (row for row in rows if row.get("dense_similarity", -1) >= FUSED_DENSE_ABSTAIN_THRESHOLD)
+        return
+    clauses = [(part, set(query_support_tokens(part)), _pooled_embedding(enc))
+               for part, enc in zip(parts, encoder.encode(parts), strict=True)]
     for row in rows:
-        if row.get("dense_similarity", -1) >= FUSED_DENSE_ABSTAIN_THRESHOLD:
-            yield row
-        elif clauses and "dense_similarity" in row:
-            evidence = set(query_support_tokens(row["content"]))
-            for terms, vector in clauses:
-                if terms <= evidence:
-                    score = float(vector @ vectors[row["id"]])
-                    if score >= FUSED_DENSE_ABSTAIN_THRESHOLD:
-                        yield {**row, "clause_similarity": score}
-                        break
+        if row["id"] not in vectors:
+            continue
+        evidence = set(query_support_tokens(row["content"]))
+        best = -1.0
+        for part, terms, vector in clauses:
+            if vector is None or not terms or not _compatible(part, terms, evidence, row["content"]):
+                continue
+            score = float(vector @ vectors[row["id"]])
+            if terms & evidence:
+                best = max(best, score)
+            # An anaphoric follow-up can inherit the topic from the full question.
+            if re.search(r"\b(?:it|issue|problem|that|this|fix|fixed|corrected|repair)\b", part, re.I) and re.search(
+                r"\b(?:repaired|replaced|restored|resumed|corrected|resolved|succeeded|fixed|renewed|rotated)\b",
+                row["content"], re.I,
+            ):
+                best = max(best, row.get("dense_similarity", -1))
+        if best >= FUSED_DENSE_ABSTAIN_THRESHOLD:
+            yield {**row, "clause_similarity": best}
+
+
+def _compatible(clause, terms, evidence, content):
+    history = {"old", "former", "previous", "prior", "historical", "formerly", "previously"}
+    if terms & history and not evidence & history:
+        return False
+    literals = {term for term in terms if any(char.isdigit() for char in term)}
+    names = set(re.findall(r"(?<!^)\b[A-Z][a-zA-Z0-9_-]+\b", clause.strip()))
+    named = {name.casefold() for name in names} & terms
+    if not (literals | named) <= evidence:
+        return False
+    return not _missing_fact(clause, terms, evidence, content)
 
 
 def _topic_only_hits(query, candidates, encoder, vectors):
-    """Veto a partial match when removing a clause's missing detail improves it."""
-    raw_clauses = _question_parts(query)
-    terms_by_clause = [tuple(query_support_tokens(raw)) for raw in raw_clauses]
-    literals = {term for terms in terms_by_clause for term in terms
-                if any(ch.isdigit() for ch in term)}
-    history = {"old", "former", "previous", "prior", "historical", "formerly", "previously"}
-    historical = any(not history.isdisjoint(terms) for terms in terms_by_clause)
+    """Compound witnesses have already passed clause-local checks."""
+    if len(_question_parts(query)) > 1:
+        return set()
+    terms = tuple(dict.fromkeys(query_support_tokens(query)))
     rejected = set()
-    comparisons = {}
+    topics = {}
     for row in candidates:
         evidence = set(query_support_tokens(row["content"]))
-        if row.get("temporal_evidence"):
-            evidence.add(row["temporal_evidence"])
-        if not literals <= evidence or (historical and history.isdisjoint(evidence)):
+        if not _compatible(query, set(terms), evidence, row["content"]):
             rejected.add(row["id"])
             continue
-        if len(terms_by_clause) == 1 and _missing_fact(query, terms_by_clause[0], evidence, row["content"]):
-            rejected.add(row["id"])
-            continue
-        for terms in terms_by_clause:
-            common = [term for term in terms if term in evidence]
-            missing = set(terms) - evidence
-            if common and missing - {"happened", "occurred"}:
-                topic = " ".join(common)
-                clause = query if len(terms_by_clause) == 1 else " ".join(terms)
-                comparisons.setdefault((topic, clause), []).append(row)
-    if not comparisons:
-        return rejected
-    requests = list(dict.fromkeys(
-        text for topic, clause in comparisons for text in (topic, clause)
-    ))
-    embeddings = {
-        text: _pooled_embedding(encoding)
-        for text, encoding in zip(requests, encoder.encode(requests), strict=True)
-    }
-    if any(vector is None for vector in embeddings.values()):
-        raise _Unavailable
-    for (topic_text, clause_text), rows in comparisons.items():
-        topic = embeddings[topic_text]
-        clause = embeddings[clause_text]
-        for row in rows:
-            row_vector = vectors[row["id"]]
-            if float(topic @ row_vector) >= float(clause @ row_vector):
-                rejected.add(row["id"])
+        common = [term for term in terms if term in evidence]
+        if common and len(common) < len(terms):
+            topics.setdefault(" ".join(common), []).append(row)
+    if topics:
+        for rows, enc in zip(topics.values(), encoder.encode(list(topics)), strict=True):
+            topic = _pooled_embedding(enc)
+            if topic is None:
+                raise _Unavailable
+            for row in rows:
+                if float(topic @ vectors[row["id"]]) >= row["dense_similarity"]:
+                    rejected.add(row["id"])
     return rejected
 
 
@@ -899,7 +897,8 @@ class Native:
                         if "dense" not in active:
                             raise _Unavailable
                         try:
-                            selected = list(_dense_witnesses(query, fused[:5], dense_encoder, dense_vectors))
+                            # Reserve a bounded refill window before applying the caller's limit.
+                            selected = list(_dense_witnesses(query, fused[:16], dense_encoder, dense_vectors))
                             rejected = _topic_only_hits(query, selected, dense_encoder, dense_vectors)
                         except Exception as exc:
                             raise _Unavailable from exc

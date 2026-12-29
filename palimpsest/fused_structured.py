@@ -38,6 +38,39 @@ def normalize_dates(query):
     return _NAMED.sub(iso, query)
 
 
+def _predicates(words, *, facts=False):
+    # Never stem identifiers. Only expand implications from facts to requests,
+    # e.g. assignment is evidence of ownership, not the converse.
+    result = set(words)
+    for word in words:
+        if word.isalpha() and len(word) > 4:
+            base = re.sub(r"(?:ing|ed)$", "", word)
+            if base != word and len(base) > 2:
+                result.add(base)
+                if base[-1] == base[-2]:
+                    result.add(base[:-1])
+    if result & {"ship", "send", "sent", "dispatch"}:
+        result.update({"ship", "send", "sent", "dispatch"})
+    if facts:
+        if result & {"assigned", "responsible", "managed"}:
+            result.add("owner")
+        if result & {
+            "awaiting",
+            "pending",
+            "open",
+            "resolved",
+            "closed",
+            "blocked",
+            "completed",
+        }:
+            result.add("status")
+        if result & {"confirmed", "resolved", "concluded", "completed", "decided"}:
+            result.add("outcome")
+        if result & {"repaired", "replaced", "replacing", "corrected", "fixed"}:
+            result.add("fix")
+    return result
+
+
 def structured_candidates(query, fused, active):
     """None delegates to semantic admission; [] is an unsupported lookup."""
     text = normalize_dates(query)
@@ -61,10 +94,29 @@ def structured_candidates(query, fused, active):
         "lookup",
         "show",
         "describe",
+        "tell",
+        "please",
+        "know",
+        "look",
+        "up",
+        "do",
+        "you",
+        "me",
         "at",
+        "get",
     }
     if dates:
-        terms -= {"calendar", "event", "events", "subject", "date"}
+        terms -= {
+            "calendar",
+            "event",
+            "events",
+            "subject",
+            "date",
+            "recorded",
+            "logged",
+        }
+    if identifiers:
+        terms -= {"still", "now"}
     if (
         terms
         and not identifiers
@@ -79,6 +131,9 @@ def structured_candidates(query, fused, active):
         evidence = set(query_support_tokens(row["content"]))
         if evidence & {"meet", "met", "meeting"} or {"calendar", "subject"} <= evidence:
             evidence.update({"meet", "met", "meeting"})
-        if terms <= evidence:
+        if identifiers and not identifiers <= evidence:
+            continue
+        facts = _predicates(evidence - identifiers, facts=True)
+        if all(_predicates({term}) & facts for term in terms - identifiers):
             out.append(row)
     return out

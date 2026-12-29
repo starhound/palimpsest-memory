@@ -79,6 +79,33 @@ class FusedSemanticSupportTests(unittest.TestCase):
         )
         self.assertEqual({row["id"] for row in result["results"]}, {repair, delay})
 
+    def test_supported_cause_survives_unrelated_ownership_clause(self):
+        cause = self.remember(
+            "Copper deployment failed because an expired certificate blocked authentication."
+        )
+        ownership = self.remember("The billing dashboard is owned by the finance team.")
+
+        result = self.source.fused_candidates(
+            "Why did Copper deployment fail, and who owns the billing dashboard?",
+            abstain=True,
+        )
+
+        self.assertEqual(result["status"], "supported")
+        self.assertEqual({row["id"] for row in result["results"]}, {cause, ownership})
+
+    def test_related_wrong_entity_is_not_a_cause_witness(self):
+        right = self.remember(
+            "Copper deployment failed because an expired certificate blocked authentication."
+        )
+        self.remember("Bronze deployment failed because a database was unavailable.")
+
+        result = self.source.fused_candidates(
+            "Why did Copper deployment fail?", abstain=True
+        )
+
+        self.assertEqual(result["status"], "supported")
+        self.assertEqual([row["id"] for row in result["results"]], [right])
+
     def test_supported_paraphrase_remains_available(self):
         installation = self.remember(
             "The Northwind warehouse alarm was installed in May."

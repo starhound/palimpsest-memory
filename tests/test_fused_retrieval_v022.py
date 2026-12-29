@@ -111,6 +111,21 @@ class FusedRetrievalPrivacyTests(unittest.TestCase):
         self.assertEqual(result["status"], "supported")
         self.assertEqual([r["id"] for r in result["results"]], [target["id"]])
 
+    def test_rejected_shortlist_is_refilled_before_result_limit(self):
+        self.require_dense_model()
+        for color in ("blue", "red", "green", "gold", "purple", "yellow", "grey"):
+            remember_verified(self.store, f"Northwind warehouse alarm in the {color} wing.", "user")
+        query = "Northwind warehouse alarm"
+        first = self.source.fused_candidates(query, limit=5)
+        self.assertEqual(len(first), 5)
+        vetoed = {row["id"] for row in first}
+        # Isolate shortlist pagination from the semantic policy under test elsewhere.
+        with patch("palimpsest.cognition._topic_only_hits", return_value=vetoed):
+            result = self.source.fused_candidates(query, limit=1, abstain=True)
+        self.assertEqual(result["status"], "supported")
+        self.assertEqual(len(result["results"]), 1)
+        self.assertNotIn(result["results"][0]["id"], vetoed)
+
     def test_shared_topic_does_not_supply_a_missing_attribute(self):
         self.require_dense_model()
         installation = remember_verified(

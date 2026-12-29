@@ -75,6 +75,77 @@ class StructuredCandidatesTests(unittest.TestCase):
                 self.assertEqual(structured_candidates(q, rows, {"lexical"}), [])
         self.assertEqual(structured_candidates("AX-791", rows, {"dense"}), [])
 
+    def test_identifier_is_literal_but_generic_question_carriers_are_not_required(self):
+        target = row("a", "Purchase order PO-6628 belongs to Northstar Calibration.")
+        for query in (
+            "Which purchase order belongs to PO-6628?",
+            "Please look up purchase order PO-6628 for me",
+            "Do you know the purchase order for PO-6628?",
+        ):
+            with self.subTest(query=query):
+                self.assertEqual(
+                    structured_candidates(query, [target], {"lexical"}), [target]
+                )
+
+    def test_identifier_requires_requested_attribute(self):
+        target = row("a", "PO-6628 belongs to Northstar Calibration.")
+        for query in ("What is the cost of PO-6628?", "Who owns PO-6628?"):
+            with self.subTest(query=query):
+                self.assertEqual(
+                    structured_candidates(query, [target], {"lexical"}), []
+                )
+
+    def test_calendar_metadata_needs_real_subject_and_not_date_mention(self):
+        event = row(
+            "a",
+            "The team postponed the Harbor sensor rollout.",
+            temporal_evidence="2026-01-14",
+            event_timestamp="2026-01-14T10:30:00Z",
+        )
+        prose = row(
+            "b",
+            "On 2026-01-14, routine notes were filed.",
+            temporal_evidence="2026-01-14",
+            event_timestamp="2026-01-14T10:30:00Z",
+        )
+        self.assertEqual(
+            structured_candidates(
+                "What happened on 2026-01-14?", [event, prose], {"temporal"}
+            ),
+            [event, prose],
+        )
+        self.assertEqual(
+            structured_candidates(
+                "What happened to the Harbor rollout on 2026-01-14?",
+                [event, prose],
+                {"temporal"},
+            ),
+            [event],
+        )
+
+    def test_identifier_accepts_inflection_but_not_unrelated_attribute(self):
+        item = row("a", "Package RL-802 shipped to Tacoma.")
+        for question in (
+            "Where did package RL-802 ship?",
+            "Where was package RL-802 sent?",
+        ):
+            self.assertEqual(
+                structured_candidates(question, [item], {"lexical"}), [item]
+            )
+        self.assertEqual(
+            structured_candidates("What date did RL-802 ship?", [item], {"lexical"}), []
+        )
+
+    def test_generic_event_question_does_not_use_unbound_prose(self):
+        event = row("a", "A bridge closed.", temporal_evidence="2025-06-09")
+        prose = row("b", "A bridge closed on 2025-06-09.")
+        self.assertEqual(
+            structured_candidates(
+                "What was recorded on 2025-06-09?", [event, prose], {"temporal"}
+            ),
+            [event],
+        )
+
     def test_non_structured_query_returns_none(self):
         self.assertIsNone(
             structured_candidates("Tell me about project planning", [], {"lexical"})
