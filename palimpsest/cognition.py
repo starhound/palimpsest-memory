@@ -876,6 +876,7 @@ class Native:
                     check_time()
                     import re
                     from .fused_structured import (
+                        event_window, within_window,
                         join_two_record_evidence,
                         normalize_dates,
                         structured_candidates,
@@ -883,12 +884,17 @@ class Native:
                     requested_dates = set(
                         re.findall(r"\b\d{4}-\d{2}-\d{2}\b", normalize_dates(query) if abstain else query)
                     )
+                    window = event_window(normalize_dates(query)) if abstain and requested_dates else None
                     temporal_ranked = []
                     if requested_dates and "temporal" in active:
                         for row in eligible:
                             occurred_at = eligible_times.get(row["id"], {}).get(
                                 "occurred_at", ""
                             )
+                            if window is not None:
+                                if isinstance(occurred_at, str) and within_window(window, occurred_at[:10]):
+                                    temporal_ranked.append((row["id"], occurred_at[:10]))
+                                continue
                             matched = next(
                                 (date for date in sorted(requested_dates)
                                  if isinstance(occurred_at, str)
@@ -897,6 +903,8 @@ class Native:
                             )
                             if matched is not None:
                                 temporal_ranked.append((row["id"], matched))
+                    if window:
+                        temporal_ranked.sort(key=lambda item: item[1], reverse=window[0] in {"before", "as of"})
                     temporal_ranked = temporal_ranked[:64]
                     temporal_ranks = {
                         ident: rank for rank, (ident, _) in enumerate(temporal_ranked, 1)

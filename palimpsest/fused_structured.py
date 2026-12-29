@@ -38,6 +38,46 @@ def normalize_dates(query):
     return _NAMED.sub(iso, query)
 
 
+_WINDOW = re.compile(
+    r"\b(?P<op>before|after|as of|since|between)\s+(?P<start>\d{4}-\d{2}-\d{2})"
+    r"(?:\s+and\s+(?P<end>\d{4}-\d{2}-\d{2}))?\b",
+    re.I,
+)
+
+
+def event_window(text):
+    """Parse one calendar-day filter. Ambiguous ranges never become point lookups."""
+    match = _WINDOW.search(text)
+    if not match or re.search(r"\b(?:scheduled|planned)\b", text, re.I):
+        return None
+    op, start, end = match.groups()
+    op = op.lower()
+    if (op == "between") != bool(end) or _ISO.findall(text) != [
+        d for d in (start, end) if d
+    ]:
+        return ()
+    try:
+        if date.fromisoformat(start) > date.fromisoformat(end or start):
+            return ()
+    except ValueError:
+        return ()
+    return op, start, end
+
+
+def within_window(window, day):
+    if not window or not _ISO.fullmatch(day):
+        return False
+    op, start, end = window
+    if op == "between":
+        return start <= day <= end
+    return {
+        "before": day < start,
+        "after": day > start,
+        "since": day >= start,
+        "as of": day <= start,
+    }[op]
+
+
 def _predicates(words, *, facts=False):
     # Never stem identifiers. Only expand implications from facts to requests,
     # e.g. assignment is evidence of ownership, not the converse.
@@ -114,7 +154,30 @@ def structured_candidates(query, fused, active):
     }
     if not dates and not identifiers:
         return None
-    if dates and (len(dates) != 1 or "temporal" not in active):
+    window = event_window(text) if dates else None
+    nearest = False
+    if window is not None:
+        if not window or "temporal" not in active:
+            return []
+        terms -= set(query_support_tokens(_WINDOW.search(text)[0]))
+        nearest = bool(
+            re.search(
+                r"\b(?:immediately|most recent|latest|earliest|first|last)\b",
+                text,
+                re.I,
+            )
+        )
+        if nearest:
+            terms -= {
+                "immediately",
+                "most",
+                "recent",
+                "latest",
+                "earliest",
+                "first",
+                "last",
+            }
+    elif dates and (len(dates) != 1 or "temporal" not in active):
         return []
     if identifiers and not {"lexical", "entity"}.intersection(active):
         return []
@@ -207,6 +270,26 @@ def structured_candidates(query, fused, active):
         facts = _predicates(evidence - identifiers, facts=True)
         return all(_predicates({term}) & facts for term in terms - identifiers)
 
+    if window:
+        matched = [
+            row
+            for row in fused
+            if within_window(window, row.get("temporal_evidence", ""))
+            and supports(row["content"])
+        ]
+        reverse = window[0] in {"before", "as of"}
+        if re.search(r"\b(?:earliest|first)\b", text, re.I):
+            reverse = False
+        elif re.search(r"\b(?:latest|last|most recent)\b", text, re.I):
+            reverse = True
+        matched.sort(key=lambda row: row["temporal_evidence"], reverse=reverse)
+        if nearest and matched:
+            return [
+                r
+                for r in matched
+                if r["temporal_evidence"] == matched[0]["temporal_evidence"]
+            ]
+        return matched
     if schedule:
         day = next(iter(dates))
         # Require local evidence, except for an explicit field of a single ticket.
