@@ -98,7 +98,10 @@ def structured_candidates(query, fused, active):
         flags=re.I,
     )
     subject = re.sub(
-        r"^(find|look up|retrieve|show|list) (?:the )?exact ", r"\1 ", subject, flags=re.I
+        r"^(find|look up|retrieve|show|list) (?:the )?exact ",
+        r"\1 ",
+        subject,
+        flags=re.I,
     )
     # A supplied booking code is a constraint, not a request for a code.
     subject = re.sub(r"\bbooked under\b", "booked", subject, flags=re.I)
@@ -191,8 +194,14 @@ def structured_candidates(query, fused, active):
             evidence.update({"meet", "met", "meeting"})
         if dates and "time" in terms and terms & {"opening", "closing"}:
             evidence.discard("time")
-        if dates and "time" in terms and re.search(
-            r"\b(?:[01]?\d|2[0-3]):[0-5]\d\b|\b(?:1[0-2]|[1-9])\s*[ap]m\b", fragment, re.I
+        if (
+            dates
+            and "time" in terms
+            and re.search(
+                r"\b(?:[01]?\d|2[0-3]):[0-5]\d\b|\b(?:1[0-2]|[1-9])\s*[ap]m\b",
+                fragment,
+                re.I,
+            )
         ):
             evidence.add("time")
         facts = _predicates(evidence - identifiers, facts=True)
@@ -245,3 +254,88 @@ def _schedule_clauses(content, day):
         plan = re.search(r"\b(?:planned|scheduled)\b", clause, re.I)
         if plan and _ISO.findall(clause) == [day] and day in clause[plan.end() :]:
             yield clause
+
+
+# Only attempt a join when the requested relationship can be checked on
+# both sides. Other questions continue through ordinary semantic admission.
+_CHAIN_ROLES = (
+    (
+        r"which team (?:handles|should bring) (?:the )?equipment (?:required by|that) ",
+        r"\b(?:requires?|needs?|specifies)\b",
+        r"\b(?:crew|team|group)\b.*?\b(?:stores?|handles?|brings?|supplies)\b",
+    ),
+    (
+        r"which (?:vendor|supplier) (?:can provide|supplies) (?:the )?(?:replacement )?(?:part|equipment) (?:specified for|that) ",
+        r"\b(?:requires?|needs?|specifies|calls for)\b",
+        r"\b(?:stocks?|supplies|provides?|sells?)\b",
+    ),
+    (
+        r"who (?:should be contacted|manages) (?:to arrange |for )?access to (?:the )?room used for ",
+        r"\b(?:installed|located|housed) in\b",
+        r"\b(?:manages|controls|coordinates)\b(?=.+\baccess\b)",
+    ),
+)
+_CHAIN_NEGATION = re.compile(
+    r"\b(?:not|never|no|without|except|unless|if|cannot|may|might|previously|formerly)\b|n['’]t\b|\?",
+    re.I,
+)
+
+
+def _bridge_object(text):
+    # Preserve single-letter room labels, quantities and object modifiers.
+    text = re.split(r"\b(?:and|for|access|or)\b", text, maxsplit=1, flags=re.I)[0]
+    words = re.findall(r"[\w-]+", text.casefold())
+    if words and words[0] in {"a", "an", "the"}:
+        words.pop(0)
+    if not 2 <= len(words) <= 8:
+        return ()
+    if len(words[-1]) > 4 and words[-1].endswith("s") and not words[-1].endswith("ss"):
+        words[-1] = words[-1][:-1]
+    return tuple(words)
+
+
+def join_two_record_evidence(query, fused, *, max_candidates=16):
+    """Join a scoped subject to a custodian or supplier through a shared object."""
+    for pattern, source, destination in _CHAIN_ROLES:
+        frame = re.match(pattern, query.strip(), re.I)
+        if frame:
+            break
+    else:
+        return []
+    subject = re.sub(
+        r"\s+(?:specifically )?needs?[?.]?$",
+        "",
+        frame.string[frame.end() :],
+        flags=re.I,
+    )
+    anchors = set(query_support_tokens(subject))
+    if len(anchors) < 2 or _CHAIN_NEGATION.search(subject.rstrip("?")):
+        return []
+    sources, targets = [], []
+    for row in fused[:max_candidates]:
+        if row.get("eligible") is False or not row.get("candidate_sources"):
+            continue
+        content = row["content"]
+        if len(content) > 2048 or _CHAIN_NEGATION.search(content):
+            continue
+        for clause in re.split(r"[.!?;,\n]|\b(?:but|whereas)\b", content, flags=re.I)[
+            :8
+        ]:
+            left = re.search(source, clause, re.I)
+            if left and anchors <= set(query_support_tokens(clause[: left.start()])):
+                if re.search(r"\b(?:and|or)\b", clause[left.end() :], re.I):
+                    return []
+                sources.append((row, _bridge_object(clause[left.end() :])))
+            right = re.search(destination, clause, re.I)
+            if right and clause[: right.start()].strip():
+                tail = re.sub(
+                    r"^\s*and checks? out\s+", "", clause[right.end() :], flags=re.I
+                )
+                targets.append((row, _bridge_object(tail)))
+    matches = [
+        (a, b)
+        for a, x in sources
+        for b, y in targets
+        if a["id"] != b["id"] and x and x == y
+    ]
+    return list(matches[0]) if len(matches) == 1 else []

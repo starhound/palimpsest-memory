@@ -853,7 +853,11 @@ class Native:
                             dense_encoder = None
                     check_time()
                     import re
-                    from .fused_structured import normalize_dates, structured_candidates
+                    from .fused_structured import (
+                        join_two_record_evidence,
+                        normalize_dates,
+                        structured_candidates,
+                    )
                     requested_dates = set(
                         re.findall(r"\b\d{4}-\d{2}-\d{2}\b", normalize_dates(query) if abstain else query)
                     )
@@ -986,6 +990,10 @@ class Native:
                             return scope, structured[:limit]
                         if "dense" not in active:
                             raise _Unavailable
+                        check_time()
+                        chain = join_two_record_evidence(query, fused, max_candidates=16)
+                        if len(chain) == 2 and limit >= 2:
+                            return scope, chain[:limit]
                         try:
                             # Reserve a bounded refill window before applying the caller's limit.
                             selected = list(_dense_witnesses(dense_query, fused[:16], dense_encoder, dense_vectors))
