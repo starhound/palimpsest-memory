@@ -158,7 +158,66 @@ def _dense_witnesses(query, rows, encoder, vectors):
             yield {**row, "clause_similarity": best}
 
 
+_TIME_VALUE = re.compile(
+    r"\b(?:\d{4}|\d{1,2}:\d{2}|\d{1,2}\s*[ap]m|noon|midnight|dawn|dusk|"
+    r"today|tomorrow|yesterday|spring|summer|autumn|winter|morning|evening|"
+    r"(?:mon|tues|wednes|thurs|fri|satur|sun)days?|january|february|march|april|may|june|"
+    r"july|august|september|october|november|december|"
+    r"(?:at|by|until|around|from) (?:\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve))\b", re.I,
+)
+_PLACE_VALUE = re.compile(
+    r"\b(?:at|in|on|inside|near|beside|behind|under|within|outside|to)\s+"
+    r"(?:(?:a|an|the)\s+)?([\w-]+)", re.I,
+)
+
+
+def _requested_slot_supported(query, content):
+    """Require an answer in the same clause for simple predicate questions."""
+    normalized = " ".join(query.casefold().split()).rstrip("?.!")
+    count = re.fullmatch(r"how many ([\w-]+) does (.+?) have", normalized)
+    match = re.fullmatch(r"(when|where) (does|did|is|was) (.+)", normalized)
+    if not count and not match:
+        return None
+    clauses = [part for part in re.split(r"[.!?;]|\b(?:but|whereas)\b", content, flags=re.I)
+               if not re.search(r"\b(?:not|no|never|unknown|if|unless)\b|n['’]t\b", part, re.I)]
+    if count:
+        subject = set(query_support_tokens(count[2]))
+        return any(subject <= set(query_support_tokens(part))
+                   and re.search(rf"(?<![\w.-])\d+\s+{re.escape(count[1])}\b", part, re.I)
+                   for part in clauses)
+    kind, auxiliary, body = match.groups()
+    words = body.split()
+    if len(words) < 2 or set(words) & {"that", "which", "where", "of", "at", "by", "after", "before"}:
+        return None
+    # Copular location questions can end in a name rather than a verb.
+    if auxiliary in {"is", "was"} and not words[-1].endswith("ed") and words[-1] not in {"open", "due"}:
+        return None
+    predicate = words[-1]
+    for verb in ("store", "make", "keep", "put", "produce", "sell", "grow"):
+        if verb in words[1:]:
+            predicate = verb
+            break
+    subject = set(query_support_tokens(body)) - set(query_support_tokens(predicate))
+    if not subject or not predicate.isalpha():
+        return None
+    stem = predicate.removesuffix("e")
+    forms = {predicate, predicate + "s", stem + "ed", stem + "ing"}
+    for part in clauses:
+        if not subject <= set(query_support_tokens(part)):
+            continue
+        if not forms.intersection(re.findall(r"[\w-]+", part.casefold())):
+            continue
+        if kind == "when" and _TIME_VALUE.search(part):
+            return True
+        if kind == "where" and any(not _TIME_VALUE.fullmatch(m[1]) for m in _PLACE_VALUE.finditer(part)):
+            return True
+    return False
+
+
 def _compatible(clause, terms, evidence, content):
+    slot_supported = _requested_slot_supported(clause, content)
+    if slot_supported is False:
+        return False
     history = {"old", "former", "previous", "prior", "historical", "formerly", "previously"}
     if terms & history and not evidence & history:
         return False
