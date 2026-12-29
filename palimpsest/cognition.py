@@ -64,6 +64,13 @@ def _missing_fact(query, terms, evidence, content):
     ):
         return True
     if re.match(r"\s*(?:why\b|what (?:caused|led to)\b)", query, re.I):
+        if re.search(
+            r"(?:\b(?:not|never|no)|n['’]t)\b[^.!?;]{0,48}\b"
+            r"(?:because|due to|caus(?:e|ed|es|ing)|result(?:ed|ing)? from|owing to)\b",
+            content,
+            re.I,
+        ):
+            return True
         if set(terms) & {"fail", "failed", "failure"} and evidence.isdisjoint(
             {"fail", "failed", "failure", "broke", "stopped", "outage", "malfunctioned"}
         ):
@@ -79,6 +86,32 @@ def _question_parts(query):
     parts = re.split(r"\band\s+(?=(?:who|whom|whose|which|what|where|when|why|how)\b)",
                      query, maxsplit=4, flags=re.IGNORECASE)
     return parts if len(parts) <= 4 else [query]
+
+
+_INCIDENT_TYPES = {"incident", "outage", "failure", "fire", "accident", "breach"}
+
+
+def _canonical_causal_query(query, rows):
+    """Resolve a generic incident only against unambiguous scoped evidence."""
+    prepared = re.sub(
+        r"^\s*what\s+(?:set\s+off|triggered|precipitated|brought\s+about)\b",
+        "What caused", query, flags=re.I,
+    )
+    match = re.fullmatch(r"What caused (.+?) incident[?.]?", prepared, re.I)
+    if not match or len(_question_parts(query)) != 1:
+        return prepared
+    subject = set(query_support_tokens(match[1]))
+    if not subject:
+        return prepared
+    events = set()
+    for row in rows:
+        for sentence in re.split(r"[.!?;]", row["content"]):
+            words = set(query_support_tokens(sentence))
+            if subject <= words:
+                events.update(words & _INCIDENT_TYPES)
+    if len(events) == 1:
+        return f"What caused {match[1]} {next(iter(events))}?"
+    return prepared
 
 
 def _dense_witnesses(query, rows, encoder, vectors):
@@ -113,6 +146,8 @@ def _dense_witnesses(query, rows, encoder, vectors):
 def _compatible(clause, terms, evidence, content):
     history = {"old", "former", "previous", "prior", "historical", "formerly", "previously"}
     if terms & history and not evidence & history:
+        return False
+    if re.match(r"\s*what caused\b", clause, re.I) and not (terms & _INCIDENT_TYPES) <= evidence:
         return False
     literals = {term for term in terms if any(char.isdigit() for char in term)}
     names = set(re.findall(r"(?<!^)\b[A-Z][a-zA-Z0-9_-]+\b", clause.strip()))
@@ -716,11 +751,12 @@ class Native:
                         (store.workspace, *params, now, now, now, 1),
                     )
                     eligible, eligible_times, scope = [], {}, None
-                    for (ident,) in cursor:
+                    while batch := cursor.fetchmany(128):
                         check_time()
                         row_times = {}
                         scope, rows = self._snapshot_rows(
-                            db, store, actor, [ident], partial=True, times=row_times
+                            db, store, actor, [item[0] for item in batch],
+                            partial=True, times=row_times,
                         )
                         if rows:
                             eligible.extend(rows)
@@ -762,8 +798,12 @@ class Native:
                             if self._fused_dense_encoder is None:
                                 self._fused_dense_encoder = OnnxMiniLMEncoder(str(model_dir))
                             dense_encoder = self._fused_dense_encoder
+                            dense_query = _canonical_causal_query(query, eligible) if abstain else query
                             encoded = dense_encoder.encode(
-                                [query, *(row["content"] for row in eligible)]
+                                [
+                                    dense_query,
+                                    *(row["content"] for row in eligible),
+                                ]
                             )
                             pooled = [_pooled_embedding(item) for item in encoded]
                             query_vector = pooled[0]
@@ -912,8 +952,8 @@ class Native:
                             raise _Unavailable
                         try:
                             # Reserve a bounded refill window before applying the caller's limit.
-                            selected = list(_dense_witnesses(query, fused[:16], dense_encoder, dense_vectors))
-                            rejected = _topic_only_hits(query, selected, dense_encoder, dense_vectors)
+                            selected = list(_dense_witnesses(dense_query, fused[:16], dense_encoder, dense_vectors))
+                            rejected = _topic_only_hits(dense_query, selected, dense_encoder, dense_vectors)
                         except Exception as exc:
                             raise _Unavailable from exc
                         check_time()
