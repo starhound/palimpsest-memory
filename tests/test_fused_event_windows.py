@@ -19,7 +19,7 @@ class EventWindowTests(unittest.TestCase):
         for day in (10, 14, 16, 18, 23):
             self.ids[day] = remember_verified(
                 store,
-                f"Harbor inspection log {day}. Next review 2024-01-18.",
+                f"Harbor inspection log {day}: staff inspected a winch. Next review 2024-01-18.",
                 "user",
                 t_valid=f"2024-01-{day}T12:00:00Z",
             )["id"]
@@ -59,6 +59,31 @@ class EventWindowTests(unittest.TestCase):
                 )
                 for row in result["results"]:
                     self.assertIn("temporal", row["candidate_sources"])
+
+    def test_event_description_projection_preserves_subject_and_action(self):
+        for query in (
+            "Identify the action at Harbor dated 2024-01-14.",
+            "For Harbor on 2024-01-14, what inspection task was completed?",
+            "Read the Harbor entry dated 2024-01-14: what was logged?",
+            "Which item was inspected at Harbor on 2024-01-14?",
+        ):
+            with self.subTest(query=query):
+                result = self.source.fused_candidates(
+                    query, lanes=("lexical", "temporal"), abstain=True
+                )
+                self.assertEqual([r["id"] for r in result["results"]], [self.ids[14]])
+        for query in (
+            "Which item was certified at Harbor on 2024-01-14?",
+            "Identify the action at Hill dated 2024-01-14.",
+            "Which instrument was calibrated at Harbor on 2024-01-14?",
+            "What was moved at Harbor on 2024-01-14?",
+            "Which component was replaced at Harbor on 2024-01-14?",
+        ):
+            with self.subTest(query=query):
+                result = self.source.fused_candidates(
+                    query, lanes=("lexical", "temporal"), abstain=True
+                )
+                self.assertEqual(result, {"status": "abstained", "results": []})
 
     def test_disabled_temporal_cannot_use_prose_dates(self):
         result = self.source.fused_candidates(

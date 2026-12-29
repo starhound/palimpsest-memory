@@ -39,9 +39,9 @@ def _pooled_embedding(encoding):
 
 def _missing_fact(query, terms, evidence, content):
     """A topic mention alone cannot establish an explicitly requested fact."""
-    from .fused_structured import missing_serial_value
+    from .fused_structured import missing_attribute, missing_serial_value
 
-    if missing_serial_value(terms, content):
+    if missing_serial_value(terms, content) or missing_attribute(terms, content):
         return True
     if "owner" in terms and evidence.isdisjoint({"owner", "ownership", "member", "responsible", "manages", "managed"}):
         return True
@@ -226,6 +226,9 @@ def _topic_only_hits(query, candidates, encoder, vectors):
         if measured is not None:
             if not measured:
                 rejected.add(row["id"])
+            continue
+        # Reporting verbs add no requested attribute to a record lookup.
+        if "record" in terms and set(terms) - evidence <= {"specify", "state", "list", "give"}:
             continue
         common = [term for term in terms if term in evidence]
         if common and len(common) < len(terms):

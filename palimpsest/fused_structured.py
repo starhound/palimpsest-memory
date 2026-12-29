@@ -87,11 +87,24 @@ def _predicates(words, *, facts=False):
             base = re.sub(r"(?:ing|ed)$", "", word)
             if base != word and len(base) > 2:
                 result.add(base)
+                if word.endswith("ed"):
+                    result.add(base + "e")
                 if base[-1] == base[-2]:
                     result.add(base[:-1])
     if result & {"ship", "send", "sent", "dispatch"}:
         result.update({"ship", "send", "sent", "dispatch"})
     if facts:
+        if result & {"relocated", "transferred"}:
+            result.add("moved")
+        if result & {
+            "reopened",
+            "closed",
+            "replaced",
+            "updated",
+            "relocated",
+            "revised",
+        }:
+            result.add("changed")
         if result & {"assigned", "responsible", "managed"}:
             result.add("owner")
         if result & {
@@ -109,6 +122,42 @@ def _predicates(words, *, facts=False):
         if result & {"repaired", "replaced", "replacing", "corrected", "fixed"}:
             result.add("fix")
     return result
+
+
+_ATTRIBUTES = (
+    ({"temperature"}, r"temperature|degrees?|celsius|fahrenheit"),
+    ({"weight", "weighs", "weigh"}, r"weigh(?:s|ed|t)?|kg|grams?|pounds?"),
+    (
+        {"color", "colour"},
+        r"colou?r|red|blue|green|yellow|black|white|purple|orange|grey|gray",
+    ),
+    ({"quantity"}, r"quantity|count|units?"),
+    ({"material"}, r"material|made (?:of|from)"),
+    ({"author"}, r"author(?:ed)?|written by"),
+    ({"approver"}, r"approver|approved by"),
+    ({"deadline"}, r"deadline|due|by"),
+)
+
+
+def missing_attribute(terms, content):
+    """A denial or an unsigned draft cannot establish a requested record field."""
+    if "signed" in terms and not re.search(r"\bsigned\b", content, re.I):
+        return True
+    for names, field in _ATTRIBUTES:
+        if names.isdisjoint(terms):
+            continue
+        for clause in re.split(r"[;\n]|\.(?!\d)|\bbut\b", content, flags=re.I):
+            if not re.search(rf"\b(?:{field})\b", clause, re.I):
+                continue
+            if not re.search(
+                r"\b(?:no|not|never|without|unknown|missing|unspecified|unavailable|omitted|absent)\b|n['’]t\b|\?",
+                clause,
+                re.I,
+            ):
+                break
+        else:
+            return True
+    return False
 
 
 def missing_serial_value(terms, content):
@@ -200,6 +249,25 @@ def structured_candidates(query, fused, active):
         "get",
     }
     if dates:
+        # Project reference language, not the event predicate or its subject.
+        if re.match(
+            r"\s*(?:read|name|identify|find|list|show|what|which|on|for)\b", text, re.I
+        ):
+            terms -= {"identify", "read", "dated", "entry", "record", "note"}
+            if re.search(
+                r"\b(?:identify|describe|name|state) (?:the )?(?:action|work|task)\b",
+                text,
+                re.I,
+            ):
+                terms -= {"action", "work", "performed", "state", "from"}
+            if re.search(
+                r"\b(?:which|what|name) (?:the )?(?:item|object|component|instrument)\b",
+                text,
+                re.I,
+            ):
+                terms -= {"name", "item", "object", "component", "instrument"}
+            if re.search(r"\baccording to\b", text, re.I):
+                terms.discard("according")
         terms -= {
             "its",
             "calendar",
@@ -249,9 +317,30 @@ def structured_candidates(query, fused, active):
             return []
         terms -= {"planned", "scheduled"}
 
+    completed_task = bool(dates and re.search(r"\btask was completed\b", text, re.I))
+    if completed_task:
+        terms -= {"task", "completed"}
+
     def supports(fragment):
         evidence = set(query_support_tokens(fragment))
-        if not identifiers <= evidence or missing_serial_value(terms, fragment):
+        if completed_task and (
+            not re.search(
+                r"\b(?:completed|finished|reconciled|repaired|installed|inspected|certified|"
+                r"calibrated|replaced|resolved|processed|delivered|verified|approved|fixed)\b",
+                fragment, re.I,
+            )
+            or re.search(
+                r"\b(?:not|never|pending|planned|scheduled|cancelled|if|unsigned|delayed|postponed)\b",
+                fragment,
+                re.I,
+            )
+        ):
+            return False
+        if (
+            not identifiers <= evidence
+            or missing_serial_value(terms, fragment)
+            or missing_attribute(terms, fragment)
+        ):
             return False
         if evidence & {"meet", "met", "meeting"} or {"calendar", "subject"} <= evidence:
             evidence.update({"meet", "met", "meeting"})

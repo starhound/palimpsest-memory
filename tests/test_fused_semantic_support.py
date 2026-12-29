@@ -131,8 +131,10 @@ class FusedSemanticSupportTests(unittest.TestCase):
             "After the trial the field radio lost 3 hours of battery life.",
         ):
             self.remember(content)
-        self.assertEqual(self.source.fused_candidates(query, abstain=True),
-                         {"status": "abstained", "results": []})
+        self.assertEqual(
+            self.source.fused_candidates(query, abstain=True),
+            {"status": "abstained", "results": []},
+        )
         expected = self.remember(
             "Following field test, portable radio retained 11 hours of battery life."
         )
@@ -150,6 +152,37 @@ class FusedSemanticSupportTests(unittest.TestCase):
             "Where should visitors leave wet boots at the lodge?", limit=1, abstain=True
         )
         self.assertEqual([row["id"] for row in result["results"]], [target])
+
+    def test_missing_attributes_and_wrong_document_status_are_not_answers(self):
+        self.remember(
+            "An unsigned note discusses Fairview Wharf but gives no temperature."
+        )
+        self.remember(
+            "The signed Fairview Wharf ledger lists a sample jar as the sole item."
+        )
+        self.remember(
+            "The unsigned Fairview Wharf draft gives a temperature of 16 degrees."
+        )
+        self.remember("An unsigned note about Fairview Wharf provides no weight.")
+        self.remember("The Fairview Wharf record gives no quantity or material.")
+        for question in (
+            "Does the signed Fairview Wharf record specify a temperature?",
+            "How much does the Fairview Wharf record say the item weighs?",
+            "What quantity does the Fairview Wharf record give?",
+            "Which material is specified in the Fairview Wharf record?",
+        ):
+            with self.subTest(question=question):
+                self.assertEqual(
+                    self.source.fused_candidates(question, abstain=True),
+                    {"status": "abstained", "results": []},
+                )
+        target = self.remember(
+            "Signed Fairview Wharf record: temperature was 22 degrees."
+        )
+        result = self.source.fused_candidates(
+            "Does the signed Fairview Wharf record specify a temperature?", abstain=True
+        )
+        self.assertEqual([r["id"] for r in result["results"]], [target])
 
     def test_supported_paraphrase_remains_available(self):
         installation = self.remember(
