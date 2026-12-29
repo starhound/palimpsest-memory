@@ -12,13 +12,15 @@ from palimpsest.store import Store
 from tests.retention_fixtures import remember_verified
 
 
+# Discovery needs a skip receipt for each case, not one for setUpClass.
+@unittest.skipUnless(
+    (Path(default_model_dir()) / "model.onnx").is_file(),
+    "pinned offline semantic model is not installed",
+)
 class FusedSemanticSupportTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        model_dir = Path(default_model_dir())
-        if not (model_dir / "model.onnx").is_file():
-            raise unittest.SkipTest("pinned offline semantic model is not installed")
-        cls.encoder = OnnxMiniLMEncoder(model_dir)
+        cls.encoder = OnnxMiniLMEncoder(Path(default_model_dir()))
         cls.encoder.encode(["offline pinned-model readiness probe"])
 
     def setUp(self):
