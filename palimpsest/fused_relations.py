@@ -18,7 +18,7 @@ _NEGATIVE = re.compile(
 # Broad relation predicates; require affirmative relational evidence on both
 # sides rather than treating any token overlap as a fact.
 _RELATION = re.compile(
-    r"\b(?:authoriz\w*|locat\w*|giv\w*|connect\w*|nam\w*|record\w*|cover\w*|find\w*|assign\w*|link\w*|specif\w*|identif\w*|mention\w*|associat\w*|request\w*|describ\w*|mark\w*|tie\w*|support\w*|operat\w*|fund\w*|require\w*|need\w*|store\w*|manag\w*|administer\w*|stock\w*|supply\w*|provid\w*|sell\w*|house\w*|install\w*|control\w*|coordinate\w*|contain\w*|hold\w*|place\w*|transfer\w*|move\w*|use\w*|own\w*|belong\w*|carry\w*|include\w*|list\w*|state\w*|show\w*|indicate\w*)\b",
+    r"\b(?:authoriz\w*|locat\w*|giv\w*|connect\w*|nam\w*|record\w*|cover\w*|find\w*|assign\w*|link\w*|specif\w*|identif\w*|mention\w*|associat\w*|request\w*|describ\w*|mark\w*|tie\w*|support\w*|operat\w*|fund\w*|require\w*|need\w*|store\w*|manag\w*|administer\w*|stock\w*|suppl\w*|provid\w*|sell\w*|house\w*|install\w*|control\w*|coordinat\w*|contain\w*|hold\w*|place\w*|transfer\w*|move\w*|use\w*|own\w*|belong\w*|carry\w*|include\w*|list\w*|state\w*|show\w*|indicate\w*|work\w*|live\w*|review\w*|lead\w*|repair\w*|inspect\w*|deliver\w*|calibrat\w*|maintain\w*)\b",
     re.I,
 )
 _REF = re.compile(
@@ -72,6 +72,11 @@ def _phrases(clause, query_terms):
     # Keep bridge words adjacent and retain proper names. A predicate repeated
     # on both sides is not an independent linking phrase.
     words = re.findall(r"[\w-]+", clause.casefold())
+    # A single proper name may be the only shared spelling of an intermediate.
+    for word in clause.split():
+        clean = word.strip(".,:;!?()[]{}\"'")
+        if clean[:1].isupper() and clean.casefold() not in _QUERY_STOP | query_terms:
+            yield (clean.casefold(),)
     phrase = []
     for word in [*words, ""]:
         if word and word not in _QUERY_STOP and not _RELATION.fullmatch(word):
@@ -119,7 +124,17 @@ def retrieve_two_hop(query: str, fused_rows, *, max_rows: int = 128):
     # Never pair a labelled record through weaker incidental prose. Index each
     # assertion by its full reference set, or by its contiguous bridge phrases.
     index = {}
-    pair = None
+    count = 0
+    matches = {}
+    predicates = _RELATION.findall(query.lower())
+    roles = [
+        word[:-2]
+        for word in predicates
+        if word.endswith(("er", "or")) and word != "deliver"
+    ]
+    verbs = [word for word in predicates if word[:-2] not in roles]
+    where = query.lower().startswith("where ")
+    endpoint = _terms(verbs[-1 if where else 0]) if verbs else set()
     for row in fused_rows:
         if (
             not row.get("candidate_sources")
@@ -134,29 +149,57 @@ def retrieve_two_hop(query: str, fused_rows, *, max_rows: int = 128):
         for clause in clauses[:16]:
             if not _RELATION.search(clause):
                 continue
-            anchors = _terms(clause) & qterms
-            if len(anchors) < 2:
+            terms = _terms(clause)
+            anchors = terms & qterms
+            if not anchors:
                 continue
             refs = frozenset(value.casefold() for value in _REF.findall(clause))
             if not refs and _REF.search(content):
                 continue
             keys = [refs] if refs else _phrases(clause, qterms)
             for key in keys:
+                count += 1
+                if count > 512:
+                    return []
                 bucket = index.setdefault(key, [])
-                for prior, other in bucket:
+                current = (row, anchors, terms, clause)
+                for prior in bucket:
+                    other = prior[1]
                     if (
-                        prior["id"] == row["id"]
-                        or not anchors - other
-                        or not other - anchors
+                        prior[0]["id"] == row["id"]
+                        or not constraints <= anchors | other
                     ):
                         continue
-                    if not constraints <= anchors | other:
+                    if not anchors - other or not other - anchors:
                         continue
-                    if pair and (pair[0]["id"], pair[1]["id"]) != (
-                        prior["id"],
-                        row["id"],
-                    ):
+                    if refs or len(key) > 1:
+                        # Labelled or full-phrase joins need independent evidence
+                        # on both records, even when a relation verb is omitted.
+                        if min(len(anchors), len(other)) >= 2:
+                            matches[frozenset((prior[0]["id"], row["id"]))] = (
+                                prior[0],
+                                row,
+                            )
+                        continue
+                    for source, target in ((prior, current), (current, prior)):
+                        if len(source[1]) < 2 or not target[1] & endpoint:
+                            continue
+                        if not target[2] - qterms - set(key):
+                            continue
+                        if any(
+                            not any(term.startswith(role) for term in source[2])
+                            for role in roles
+                        ):
+                            continue
+                        if where and not re.search(
+                            r"\b(?:at|in|near|inside|beside)\s+\w+", target[3], re.I
+                        ):
+                            continue
+                        matches[frozenset((source[0]["id"], target[0]["id"]))] = (
+                            source[0],
+                            target[0],
+                        )
+                    if len(matches) > 1:
                         return []
-                    pair = (prior, row)
-                bucket.append((row, anchors))
-    return list(pair) if pair else []
+                bucket.append(current)
+    return list(next(iter(matches.values()))) if len(matches) == 1 else []
