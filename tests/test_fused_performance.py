@@ -9,6 +9,26 @@ from palimpsest.store import Store
 
 
 class FusedCandidatesPerformanceTests(unittest.TestCase):
+    def test_length_batches_preserve_every_position_and_check_deadline(self):
+        from palimpsest.cognition import _encode_by_length
+        from unittest.mock import Mock
+
+        texts = ["query"] + ["ab" * (i % 31) for i in range(65)]
+        encoder = Mock()
+        encoder.encode.side_effect = lambda batch: [s.upper() for s in batch]
+        check = Mock()
+        result = _encode_by_length(encoder, texts, check)
+        self.assertEqual(result, [s.upper() for s in texts])
+        batches = [call.args[0] for call in encoder.encode.call_args_list]
+        self.assertEqual(len(batches), check.call_count)
+        self.assertLess(sum(len(b) * max(map(len, b)) for b in batches),
+                        len(texts) * max(map(len, texts)))
+        check.side_effect = TimeoutError
+        encoder.reset_mock()
+        with self.assertRaises(TimeoutError):
+            _encode_by_length(encoder, texts, check)
+        encoder.encode.assert_not_called()
+
     def test_collect_batches_snapshot_rows_for_varied_length_corpus(self):
         with tempfile.TemporaryDirectory() as tmp:
             store = Store(Path(tmp) / "store.db", "perf", "desk")

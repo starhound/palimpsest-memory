@@ -29,7 +29,7 @@ ROOT_MODULES = frozenset(
         "palimpsest": (
             "__init__ __main__ audit_cli authority_client autonomous_loop backend_lifecycle "
             "backend_projection cli cognition corpus_snapshot deployment_plan diversity_evaluation "
-            "extension_migrations fused_structured google_oauth_http google_oauth_http_worker installer layers "
+            "extension_migrations fused_relations fused_structured google_oauth_http google_oauth_http_worker installer layers "
             "legacy_migration legacy_schema_preflight maintenance metric_separation "
             "microsoft_oauth_http microsoft_oauth_http_worker native_tls_inspection "
             "native_tls_probe_worker negative_query_evaluation pal_cog parser_identity parser_worker "

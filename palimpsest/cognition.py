@@ -37,6 +37,21 @@ def _pooled_embedding(encoding):
     return vector / norm if norm else None
 
 
+def _encode_by_length(encoder, texts, check_time):
+    """Reduce batch padding without dropping or reassigning evidence."""
+    if len(texts) <= 24:
+        return encoder.encode(texts)
+    order = sorted(range(len(texts)), key=lambda i: len(texts[i]))
+    result = [None] * len(texts)
+    for start in range(0, len(order), 24):
+        check_time()
+        positions = order[start:start + 24]
+        encoded = encoder.encode([texts[i] for i in positions])
+        for position, vector in zip(positions, encoded, strict=True):
+            result[position] = vector
+    return result
+
+
 def _missing_fact(query, terms, evidence, content):
     """A topic mention alone cannot establish an explicitly requested fact."""
     from .fused_structured import missing_attribute, missing_serial_value
@@ -860,12 +875,9 @@ class Native:
                                 self._fused_dense_encoder = OnnxMiniLMEncoder(str(model_dir))
                             dense_encoder = self._fused_dense_encoder
                             dense_query = _canonical_causal_query(query, eligible) if abstain else query
-                            encoded = dense_encoder.encode(
-                                [
-                                    dense_query,
-                                    *(row["content"] for row in eligible),
-                                ]
-                            )
+                            texts = [dense_query, *(row["content"] for row in eligible)]
+                            encoded = (_encode_by_length(dense_encoder, texts, check_time)
+                                       if abstain else dense_encoder.encode(texts))
                             pooled = [_pooled_embedding(item) for item in encoded]
                             query_vector = pooled[0]
                             if query_vector is not None:
@@ -884,6 +896,7 @@ class Native:
                         normalize_dates,
                         structured_candidates,
                     )
+                    from .fused_relations import retrieve_two_hop
                     requested_dates = set(
                         re.findall(r"\b\d{4}-\d{2}-\d{2}\b", normalize_dates(query) if abstain else query)
                     )
@@ -1024,6 +1037,11 @@ class Native:
                         if "dense" not in active:
                             raise _Unavailable
                         check_time()
+                        # Compose only from actual fused rows. Preserve lane and
+                        # scoring metadata so the existing snapshot revalidation applies.
+                        chain = retrieve_two_hop(query, fused[:128], max_rows=128)
+                        if len(chain) == 2 and limit >= 2:
+                            return scope, chain[:limit]
                         chain = join_two_record_evidence(query, fused, max_candidates=16)
                         if len(chain) == 2 and limit >= 2:
                             return scope, chain[:limit]
