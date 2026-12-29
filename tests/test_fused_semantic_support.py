@@ -121,6 +121,24 @@ class FusedSemanticSupportTests(unittest.TestCase):
                     "abstained",
                 )
 
+    def test_duration_is_bound_to_metric_and_phase(self):
+        query = "How much battery life did the field radio have after the trial?"
+        for content in (
+            "Before the trial the field radio had 13 hours of battery life.",
+            "After the trial the field radio battery life was unknown.",
+            "After the trial the field radio was tested for 4 hours; battery life was unknown.",
+            "After the trial the field radio retained 80 percent charge.",
+            "After the trial the field radio lost 3 hours of battery life.",
+        ):
+            self.remember(content)
+        self.assertEqual(self.source.fused_candidates(query, abstain=True),
+                         {"status": "abstained", "results": []})
+        expected = self.remember(
+            "Following field test, portable radio retained 11 hours of battery life."
+        )
+        result = self.source.fused_candidates(query, abstain=True)
+        self.assertEqual([row["id"] for row in result["results"]], [expected])
+
     def test_supported_paraphrase_remains_available(self):
         installation = self.remember(
             "The Northwind warehouse alarm was installed in May."

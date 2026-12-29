@@ -157,6 +157,37 @@ def _compatible(clause, terms, evidence, content):
     return not _missing_fact(clause, terms, evidence, content)
 
 
+def _measured_quantity(query, content):
+    """Bind an explicit amount to its requested metric, subject and phase."""
+    match = re.fullmatch(r"how much ([\w -]+?) did (.+?) have (after|before) (.+?)[?.]?", query, re.I)
+    if not match:
+        return None
+    metric, subject, phase, event = match.groups()
+    anchors = set(query_support_tokens(subject))
+    context = set(query_support_tokens(event))
+    if not anchors or not context:
+        return False
+    value = r"\d+(?:\.\d+)?\s+[a-z]+\b"
+    label = re.escape(metric)
+    amount = rf"\b(?:(?:retained|had|has|held)\s+{value}\s+of\s+{label}\b|{label}\s+(?:was|is|of)\s+{value})"
+    phase = phase.casefold()
+    required = anchors | context | {phase}
+    opposite = "before" if phase == "after" else "after"
+    for clause in re.split(r"[;!?]|\.(?!\d)", content):
+        words = set(query_support_tokens(clause))
+        if "test" in words:
+            words.add("trial")
+        if "following" in words:
+            words.add("after")
+        if not required <= words or words & {"never", "unknown", "unverified", opposite}:
+            continue
+        if re.search(r"\b(?:not|no)\b|n['’]t\b", clause, re.I):
+            continue
+        if re.search(amount, clause, re.I):
+            return True
+    return False
+
+
 def _topic_only_hits(query, candidates, encoder, vectors):
     """Compound witnesses have already passed clause-local checks."""
     if len(_question_parts(query)) > 1:
@@ -168,6 +199,11 @@ def _topic_only_hits(query, candidates, encoder, vectors):
         evidence = set(query_support_tokens(row["content"]))
         if not _compatible(query, set(terms), evidence, row["content"]):
             rejected.add(row["id"])
+            continue
+        measured = _measured_quantity(query, row["content"])
+        if measured is not None:
+            if not measured:
+                rejected.add(row["id"])
             continue
         common = [term for term in terms if term in evidence]
         if common and len(common) < len(terms):
