@@ -121,6 +121,19 @@ def _predicates(words, *, facts=False):
             result.add("outcome")
         if result & {"repaired", "replaced", "replacing", "corrected", "fixed"}:
             result.add("fix")
+        if result & {
+            "red",
+            "blue",
+            "green",
+            "yellow",
+            "black",
+            "white",
+            "purple",
+            "orange",
+            "grey",
+            "gray",
+        }:
+            result.add("color")
     return result
 
 
@@ -172,9 +185,25 @@ def missing_serial_value(terms, content):
     )
 
 
+def _requires_cause(text):
+    """Causal questions need an explicit causal relation, not event membership."""
+    return bool(re.search(r"\b(?:why|cause|causes|caused|reason)\b", text, re.I))
+
+
+def _has_causal_evidence(text):
+    return bool(
+        re.search(
+            r"\b(?:because|due to|caused by|result(?:ed|s)? from|reason for)\b",
+            text,
+            re.I,
+        )
+    )
+
+
 def structured_candidates(query, fused, active):
     """None delegates to semantic admission; [] is an unsupported lookup."""
     text = normalize_dates(query)
+    requires_cause = _requires_cause(text)
     dates = set(_ISO.findall(text))
     # Strip only a leading lookup frame. A field or qualifier after it is
     # still required, even if it repeats a word from the frame itself.
@@ -196,6 +225,13 @@ def structured_candidates(query, fused, active):
     subject = re.sub(r"\bbooked under\b", "booked", subject, flags=re.I)
     subject = re.sub(r",\s*code\s+(?=[\w-]*\d[\w-]*[?.]?$)", " ", subject, flags=re.I)
     terms = set(query_support_tokens(subject))
+    count = re.search(r"\bhow many\s+([\w-]+)", text, re.I)
+    if count:
+        terms.discard("many")
+    destination = bool(
+        re.search(r"\bwhere\b", text, re.I)
+        and terms & {"sent", "shipped", "dispatched"}
+    )
     identifiers = {
         word
         for word in terms
@@ -322,12 +358,43 @@ def structured_candidates(query, fused, active):
         terms -= {"task", "completed"}
 
     def supports(fragment):
+        if requires_cause or count or destination:
+            # Keep the requested value with its event and literal anchor.
+            return any(
+                supports_clause(clause)
+                for clause in re.split(r"[;!?\n]|\.(?!\d)", fragment)
+                if not re.search(
+                    r"\b(?:not|no|never|unknown|unless|if)\b|n['’]t\b", clause, re.I
+                )
+            )
+        return supports_clause(fragment)
+
+    def supports_clause(fragment):
         evidence = set(query_support_tokens(fragment))
+        if requires_cause and not _has_causal_evidence(fragment):
+            return False
+        if count and not re.search(
+            rf"(?<![\w.-])\d+(?:,\d{{3}})*\s+{re.escape(count[1])}\b", fragment, re.I
+        ):
+            return False
+        if destination:
+            if not re.search(
+                r"\b(?:went|sent|shipped|dispatched)\s+to\s+(?!an? unknown\b)\w+",
+                fragment,
+                re.I,
+            ):
+                return False
+            evidence.update({"sent", "shipped", "dispatched"})
+        if re.search(
+            r"\b(?:reached|arrived|departed|passed|completed)\b", text, re.I
+        ) and re.search(r"\b(?:scheduled|planned|expected)\b", fragment, re.I):
+            return False
         if completed_task and (
             not re.search(
                 r"\b(?:completed|finished|reconciled|repaired|installed|inspected|certified|"
                 r"calibrated|replaced|resolved|processed|delivered|verified|approved|fixed)\b",
-                fragment, re.I,
+                fragment,
+                re.I,
             )
             or re.search(
                 r"\b(?:not|never|pending|planned|scheduled|cancelled|if|unsigned|delayed|postponed)\b",
