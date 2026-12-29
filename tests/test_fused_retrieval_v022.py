@@ -79,6 +79,38 @@ class FusedRetrievalPrivacyTests(unittest.TestCase):
         self.assertIn(positive["id"], {row["id"] for row in decision["results"]})
         self.assertTrue(all(row.get("dense_similarity", -1) >= 0.45 for row in decision["results"]))
 
+    def test_literal_lookup_revalidates_the_matching_revision(self):
+        saved = remember_verified(self.store, "Tracking ticket ZV-9152 cleared customs.", "user")
+        remember_verified(self.store, "Tracking ticket ZV-9153 cleared customs.", "user")
+        query = "ZV-9152"
+        kwargs = {"abstain": True, "lanes": ("lexical",), "limit": 1}
+        positive = self.source.fused_candidates(query, **kwargs)
+        self.assertEqual(positive["status"], "supported")
+        self.assertEqual([r["id"] for r in positive["results"]], [saved["id"]])
+        original = self.source.snapshot_times
+
+        def revoke(ids, *, partial=False):
+            with self.store.transaction() as db:
+                db.execute("UPDATE memories SET status='inactive' WHERE id=?", (saved["id"],))
+            return original(ids, partial=partial)
+
+        with patch.object(self.source, "snapshot_times", side_effect=revoke) as check:
+            result = self.source.fused_candidates(query, **kwargs)
+        check.assert_called_once()
+        self.assertEqual(result, {"status": "abstained", "results": []})
+
+    def test_dated_subject_needs_matching_event_not_a_date_in_prose(self):
+        target = remember_verified(self.store, "Silverpine opened its depot.", "user",
+                                   t_valid="2024-04-21T12:00:00Z")
+        remember_verified(self.store, "Silverpine announced a vote for 2024-04-21.", "user",
+                          t_valid="2024-04-20T12:00:00Z")
+        remember_verified(self.store, "Sandbank closed the library.", "user",
+                          t_valid="2024-04-21T12:00:00Z")
+        result = self.source.fused_candidates("What happened to Silverpine on 2024-04-21?",
+                                              lanes=("lexical", "temporal"), abstain=True)
+        self.assertEqual(result["status"], "supported")
+        self.assertEqual([r["id"] for r in result["results"]], [target["id"]])
+
     def test_shared_topic_does_not_supply_a_missing_attribute(self):
         self.require_dense_model()
         installation = remember_verified(

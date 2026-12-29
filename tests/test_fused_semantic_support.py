@@ -1,0 +1,111 @@
+"""Synthetic opt-in fused semantic-support regressions using the pinned model."""
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from palimpsest.security import CredentialRegistry
+
+from palimpsest.cognition import Native
+from palimpsest.domains.cognition.cog_token import OnnxMiniLMEncoder, default_model_dir
+from palimpsest.store import Store
+from tests.retention_fixtures import remember_verified
+
+
+class FusedSemanticSupportTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        model_dir = Path(default_model_dir())
+        if not (model_dir / "model.onnx").is_file():
+            raise unittest.SkipTest("pinned offline semantic model is not installed")
+        cls.encoder = OnnxMiniLMEncoder(model_dir)
+        cls.encoder.encode(["offline pinned-model readiness probe"])
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        store = Store(Path(self.temp.name) / "semantic.db", "demo", "desk")
+        actor = CredentialRegistry(store).provision("synthetic", "test", "desk")
+        self.source = Native(store, actor["token"])
+        self.source._fused_dense_encoder = self.encoder
+        self.source._fused_dense_encoder_key = (
+            str(Path(default_model_dir()).resolve()),
+            self.encoder.name,
+        )
+        self.store = store
+
+    def remember(self, content):
+        return remember_verified(self.store, content, "user")["id"]
+
+    def test_known_subject_does_not_supply_a_missing_fact(self):
+        self.remember("The Northwind warehouse alarm was installed in May.")
+
+        result = self.source.fused_candidates(
+            "What is the Northwind warehouse alarm code?", abstain=True
+        )
+
+        self.assertEqual(result, {"status": "abstained", "results": []})
+
+    def test_missing_role_date_and_explanation_are_not_topic_matches(self):
+        self.remember(
+            "The Lakeside clinic moved its vaccine freezer during the inspection."
+        )
+        for question in (
+            "Who owns the Lakeside clinic vaccine freezer?",
+            "What date was the Lakeside clinic inspection?",
+            "Why was the Lakeside clinic vaccine freezer moved?",
+        ):
+            with self.subTest(question=question):
+                self.assertEqual(
+                    self.source.fused_candidates(question, abstain=True),
+                    {"status": "abstained", "results": []},
+                )
+
+    def test_repair_timing_is_not_the_cause_of_failure(self):
+        self.remember("The Lakeside clinic vaccine freezer was repaired after a storm.")
+        result = self.source.fused_candidates(
+            "Why did the Lakeside clinic vaccine freezer fail?", abstain=True
+        )
+        self.assertEqual(result, {"status": "abstained", "results": []})
+
+    def test_independent_questions_retain_a_literal_witness(self):
+        repair = self.remember(
+            "The compressor was repaired by replacing a damaged seal."
+        )
+        delay = self.remember("The freight shipment delay was caused by a snowstorm.")
+        result = self.source.fused_candidates(
+            "What repaired the compressor, and what caused the freight shipment delay?",
+            abstain=True,
+        )
+        self.assertEqual({row["id"] for row in result["results"]}, {repair, delay})
+
+    def test_supported_paraphrase_remains_available(self):
+        installation = self.remember(
+            "The Northwind warehouse alarm was installed in May."
+        )
+
+        result = self.source.fused_candidates(
+            "In which month was the Northwind warehouse alarm installed?", abstain=True
+        )
+
+        self.assertEqual(result["status"], "supported")
+        self.assertEqual([row["id"] for row in result["results"]], [installation])
+
+    def test_compound_multi_hop_keeps_both_supported_witnesses(self):
+        failed = self.remember(
+            "Copper deployment failed because of an expired certificate."
+        )
+        fixed = self.remember("Renewing the certificate fixed the Copper deployment.")
+        near_match = self.remember("Copper deployment was scheduled for June.")
+
+        result = self.source.fused_candidates(
+            "Why did the Copper deployment fail and what fixed it?", abstain=True
+        )
+
+        self.assertEqual(result["status"], "supported")
+        self.assertEqual({row["id"] for row in result["results"]}, {failed, fixed})
+        self.assertNotIn(near_match, {row["id"] for row in result["results"]})
+
+
+if __name__ == "__main__":
+    unittest.main()

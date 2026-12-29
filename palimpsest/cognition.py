@@ -37,18 +37,67 @@ def _pooled_embedding(encoding):
     return vector / norm if norm else None
 
 
-def _topic_only_hits(query, candidates, encoder, vectors):
-    """Veto a partial match when removing the missing detail improves it."""
-    from .retrieval import query_support_clauses
+def _missing_fact(query, terms, evidence, content):
+    """A topic mention alone cannot establish an explicitly requested fact."""
+    if "owner" in terms and evidence.isdisjoint({"owner", "ownership", "member", "responsible", "manages", "managed"}):
+        return True
+    if "date" in terms and not re.search(
+        r"\b(?:\d{4}|\d{1,2}/\d{1,2}|monday|tuesday|wednesday|thursday|friday|saturday|sunday|"
+        r"january|february|march|april|may|june|july|august|september|october|november|december)\b",
+        content, re.I,
+    ):
+        return True
+    if re.match(r"\s*(?:why\b|what (?:caused|led to)\b)", query, re.I):
+        if set(terms) & {"fail", "failed", "failure"} and evidence.isdisjoint(
+            {"fail", "failed", "failure", "broke", "stopped", "outage", "malfunctioned"}
+        ):
+            return True
+        return not re.search(
+            r"\b(?:because|due to|caus(?:e|ed|es|ing)|reason|led to|result(?:ed|ing) (?:in|from)|"
+            r"triggered|prompted|forced|after|following|owing to|prevented|so that)\b", content, re.I,
+        )
+    return False
 
-    # Separate witnesses can answer different questions in a compound request.
-    compound = len(query_support_clauses(query)) > 1
-    terms = tuple(dict.fromkeys(query_support_tokens(query)))
-    literals = {term for term in terms if any(ch.isdigit() for ch in term)}
+
+def _question_parts(query):
+    parts = re.split(r"\band\s+(?=(?:who|whom|whose|which|what|where|when|why|how)\b)",
+                     query.casefold(), maxsplit=4)
+    return parts if len(parts) <= 4 else [query]
+
+
+def _dense_witnesses(query, rows, encoder, vectors):
+    """A complete lexical clause may have a different witness from the rest."""
+    parts = _question_parts(query)
+    clauses = []
+    if len(parts) > 1:
+        for part, enc in zip(parts, encoder.encode(parts), strict=True):
+            terms = set(query_support_tokens(part))
+            vector = _pooled_embedding(enc)
+            if vector is not None and len(terms) >= 2:
+                clauses.append((terms, vector))
+    for row in rows:
+        if row.get("dense_similarity", -1) >= FUSED_DENSE_ABSTAIN_THRESHOLD:
+            yield row
+        elif clauses and "dense_similarity" in row:
+            evidence = set(query_support_tokens(row["content"]))
+            for terms, vector in clauses:
+                if terms <= evidence:
+                    score = float(vector @ vectors[row["id"]])
+                    if score >= FUSED_DENSE_ABSTAIN_THRESHOLD:
+                        yield {**row, "clause_similarity": score}
+                        break
+
+
+def _topic_only_hits(query, candidates, encoder, vectors):
+    """Veto a partial match when removing a clause's missing detail improves it."""
+    raw_clauses = _question_parts(query)
+    terms_by_clause = [tuple(query_support_tokens(raw)) for raw in raw_clauses]
+    literals = {term for terms in terms_by_clause for term in terms
+                if any(ch.isdigit() for ch in term)}
     history = {"old", "former", "previous", "prior", "historical", "formerly", "previously"}
-    historical = not history.isdisjoint(terms)
+    historical = any(not history.isdisjoint(terms) for terms in terms_by_clause)
     rejected = set()
-    topics = {}
+    comparisons = {}
     for row in candidates:
         evidence = set(query_support_tokens(row["content"]))
         if row.get("temporal_evidence"):
@@ -56,21 +105,33 @@ def _topic_only_hits(query, candidates, encoder, vectors):
         if not literals <= evidence or (historical and history.isdisjoint(evidence)):
             rejected.add(row["id"])
             continue
-        if compound:
+        if len(terms_by_clause) == 1 and _missing_fact(query, terms_by_clause[0], evidence, row["content"]):
+            rejected.add(row["id"])
             continue
-        common = [term for term in terms if term in evidence]
-        missing = set(terms) - evidence
-        if common and missing - {"happened", "occurred"}:
-            topics.setdefault(" ".join(common), []).append(row)
-    if not topics:
+        for terms in terms_by_clause:
+            common = [term for term in terms if term in evidence]
+            missing = set(terms) - evidence
+            if common and missing - {"happened", "occurred"}:
+                topic = " ".join(common)
+                clause = query if len(terms_by_clause) == 1 else " ".join(terms)
+                comparisons.setdefault((topic, clause), []).append(row)
+    if not comparisons:
         return rejected
-    # At most one counterfactual per shortlisted row, in a single local batch.
-    for rows, encoding in zip(topics.values(), encoder.encode(list(topics)), strict=True):
-        topic = _pooled_embedding(encoding)
-        if topic is None:
-            raise _Unavailable
+    requests = list(dict.fromkeys(
+        text for topic, clause in comparisons for text in (topic, clause)
+    ))
+    embeddings = {
+        text: _pooled_embedding(encoding)
+        for text, encoding in zip(requests, encoder.encode(requests), strict=True)
+    }
+    if any(vector is None for vector in embeddings.values()):
+        raise _Unavailable
+    for (topic_text, clause_text), rows in comparisons.items():
+        topic = embeddings[topic_text]
+        clause = embeddings[clause_text]
         for row in rows:
-            if float(topic @ vectors[row["id"]]) >= row["dense_similarity"]:
+            row_vector = vectors[row["id"]]
+            if float(topic @ row_vector) >= float(clause @ row_vector):
                 rejected.add(row["id"])
     return rejected
 
@@ -704,8 +765,9 @@ class Native:
                             dense_encoder = None
                     check_time()
                     import re
+                    from .fused_structured import normalize_dates, structured_candidates
                     requested_dates = set(
-                        re.findall(r"\b\d{4}-\d{2}-\d{2}\b", query)
+                        re.findall(r"\b\d{4}-\d{2}-\d{2}\b", normalize_dates(query) if abstain else query)
                     )
                     temporal_ranked = []
                     if requested_dates and "temporal" in active:
@@ -827,12 +889,17 @@ class Native:
                                                   row["content"], re.IGNORECASE)
                             ]
                     selected = fused[:limit]
-                    if abstain and not calendar_only and not dense_unavailable and "dense" in active:
-                        selected = [
-                            row for row in fused[:5]
-                            if row.get("dense_similarity", -1) >= FUSED_DENSE_ABSTAIN_THRESHOLD
-                        ]
+                    if abstain and not calendar_only:
+                        if dense_unavailable:
+                            raise _Unavailable
+                        structured = structured_candidates(query, fused, active)
+                        check_time()
+                        if structured is not None:
+                            return scope, structured[:limit]
+                        if "dense" not in active:
+                            raise _Unavailable
                         try:
+                            selected = list(_dense_witnesses(query, fused[:5], dense_encoder, dense_vectors))
                             rejected = _topic_only_hits(query, selected, dense_encoder, dense_vectors)
                         except Exception as exc:
                             raise _Unavailable from exc
@@ -857,11 +924,7 @@ class Native:
                 fresh_by_id = {row["id"]: row for row in fresh}
                 if (fresh_scope == scope and len(fresh_by_id) == len(selected)
                         and all(fresh_by_id[r["id"]]["revision"] == r["revision"] for r in selected)):
-                    if calendar_only:
-                        return {"status": "supported", "results": selected}
                     if abstain:
-                        if "dense" not in active or dense_unavailable:
-                            return {"status": "unavailable"}
                         return {"status": "supported", "results": selected}
                     return selected
                 if attempt:
