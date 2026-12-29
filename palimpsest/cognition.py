@@ -41,7 +41,17 @@ def _missing_fact(query, terms, evidence, content):
     """A topic mention alone cannot establish an explicitly requested fact."""
     if "owner" in terms and evidence.isdisjoint({"owner", "ownership", "member", "responsible", "manages", "managed"}):
         return True
-    if "code" in terms and not re.search(r"(?:\bcode\b\s*(?:is|:|#)?\s*[A-Z0-9-]{3,}|\b[A-Z]{2,}-?\d{2,}\b)", content, re.I):
+    if "code" in terms and not re.search(
+        r"\bcode\b\s*(?:is\b|:|#)?\s*(?=[\w-]*\d)[\w-]{3,}\b", content, re.I,
+    ):
+        return True
+    if set(terms) & {"cost", "price", "budget"} and not re.search(
+        r"[$€£]\s*\d|\b\d+(?:[.,]\d+)?\s*(?:usd|dollars?|euros?|pounds?)\b|\bfree of charge\b", content, re.I,
+    ):
+        return True
+    if re.match(r"\s*who\s+\w+ed\b", query, re.I) and not set(terms) & evidence & {
+        term for term in terms if term.endswith("ed")
+    } and "owner" not in terms:
         return True
     if "date" in terms and not re.search(
         r"\b(?:\d{4}|\d{1,2}/\d{1,2}|monday|tuesday|wednesday|thursday|friday|saturday|sunday|"

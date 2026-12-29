@@ -115,6 +115,28 @@ def structured_candidates(query, fused, active):
             "recorded",
             "logged",
         }
+    # A record lookup projects the whole entry, not the literal word "entry".
+    # Preserve the subject and any requested field; actor questions still need
+    # evidence of the action rather than just a timestamp or matching key.
+    if re.match(
+        r"(?:what|which|find|show|retrieve|look|describe|please|list|give|tell)\b",
+        text.strip(),
+        re.I,
+    ):
+        terms -= {
+            "retrieve",
+            "list",
+            "give",
+            "record",
+            "records",
+            "entry",
+            "entries",
+            "identifier",
+        }
+        if identifiers:
+            terms -= {"refer", "say"}
+        if dates:
+            terms -= {"entered", "dated"}
     if identifiers:
         terms -= {"still", "now"}
     if (
@@ -124,16 +146,67 @@ def structured_candidates(query, fused, active):
     ):
         if not re.search(r"\b(?:who|when|which|what|where)\b", text, re.I):
             return None
-    out = []
-    for row in fused:
-        if dates and row.get("temporal_evidence") not in dates:
-            continue
-        evidence = set(query_support_tokens(row["content"]))
+    # Explicit schedule questions concern the stated plan, not the timestamp
+    # of the record describing it. Never substitute a prose date for event time.
+    schedule = dates and terms.intersection({"planned", "scheduled"})
+    if schedule:
+        if "lexical" not in active:
+            return []
+        terms -= {"planned", "scheduled"}
+
+    def supports(fragment):
+        evidence = set(query_support_tokens(fragment))
+        if not identifiers <= evidence:
+            return False
         if evidence & {"meet", "met", "meeting"} or {"calendar", "subject"} <= evidence:
             evidence.update({"meet", "met", "meeting"})
-        if identifiers and not identifiers <= evidence:
-            continue
         facts = _predicates(evidence - identifiers, facts=True)
-        if all(_predicates({term}) & facts for term in terms - identifiers):
-            out.append(row)
-    return out
+        return all(_predicates({term}) & facts for term in terms - identifiers)
+
+    if schedule:
+        day = next(iter(dates))
+        # Require local evidence, except for an explicit field of a single ticket.
+        return [
+            row
+            for row in fused
+            if any(
+                supports(fragment)
+                for fragment in _schedule_clauses(row["content"], day)
+            )
+        ]
+    return [
+        row
+        for row in fused
+        if (not dates or row.get("temporal_evidence") in dates)
+        and supports(row["content"])
+    ]
+
+
+def _schedule_clauses(content, day):
+    # A labelled date field may qualify the immediately preceding ticket.
+    # Do not inherit from free prose or a record with multiple potential subjects.
+    normalized = normalize_dates(content)
+    field = re.fullmatch(
+        r"\s*(?:ticket|case|order|request)\s+[\w-]+\s+for\s+([^.!?;,\n]+)\.\s+"
+        r"(?:the\s+)?(?:planned|scheduled)\s+(\w+)\s+date\s*(?:is|:)\s*"
+        + re.escape(day)
+        + r"\.?\s*",
+        normalized,
+        re.I,
+    )
+    if field and not re.search(
+        r"\b(?:and|but|while|whereas|not|never|cancelled|canceled)\b", field[1], re.I
+    ):
+        yield normalized
+    for clause in re.split(
+        r"[.!?;,\n]|\b(?:and|but|while|whereas)\b", normalized, flags=re.I
+    ):
+        if re.search(
+            r"\b(?:not|never|no|cancelled|canceled|tentative|if)\b|n['\u2019]t\b",
+            clause,
+            re.I,
+        ):
+            continue
+        plan = re.search(r"\b(?:planned|scheduled)\b", clause, re.I)
+        if plan and _ISO.findall(clause) == [day] and day in clause[plan.end() :]:
+            yield clause

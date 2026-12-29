@@ -146,6 +146,108 @@ class StructuredCandidatesTests(unittest.TestCase):
             [event],
         )
 
+    def test_lookup_projection_preserves_qualifiers_and_timestamps(self):
+        item = row(
+            "a",
+            "RV-805: a pressure switch was replaced.",
+            temporal_evidence="2024-01-10",
+        )
+        other = row(
+            "b", "RV-8051: scheduled for 2024-01-10.", temporal_evidence="2024-01-09"
+        )
+        for question in (
+            "Retrieve the entry for RV-805",
+            "What does RV-805 refer to?",
+            "What is the record with identifier RV-805?",
+            "Which record was entered on 2024-01-10?",
+            "What was the event dated January 10, 2024?",
+        ):
+            with self.subTest(question=question):
+                self.assertEqual(
+                    structured_candidates(
+                        question, [other, item], {"lexical", "temporal"}
+                    ),
+                    [item],
+                )
+        for question in (
+            "What does the record for RV-805 say about cost?",
+            "Who entered RV-805?",
+            "What date was RV-805 entered?",
+            "Which generator record was entered on 2024-01-10?",
+        ):
+            with self.subTest(question=question):
+                self.assertEqual(
+                    structured_candidates(question, [item], {"lexical", "temporal"}), []
+                )
+
+    def test_schedule_is_content_not_record_time(self):
+        entry = row(
+            "a",
+            "Keel inspection is scheduled for 2026-10-01.",
+            temporal_evidence="2026-02-11",
+        )
+        other = row(
+            "b",
+            "Keel inspection cancelled on 2026-10-01.",
+            temporal_evidence="2026-10-01",
+        )
+        lanes = {"lexical", "temporal"}
+        self.assertEqual(
+            structured_candidates(
+                "Which Keel inspection was planned for 2026-10-01?",
+                [other, entry],
+                lanes,
+            ),
+            [entry],
+        )
+        self.assertEqual(
+            structured_candidates(
+                "Which Keel record was entered on 2026-10-01?", [other, entry], lanes
+            ),
+            [other],
+        )
+
+    def test_schedule_requires_local_affirmative_subject(self):
+        query = "Which Keel inspection was planned for 2026-10-01?"
+        lanes = {"lexical", "temporal"}
+        for text in (
+            "Keel inspection was discussed. Boiler work is scheduled for 2026-10-01.",
+            "Keel inspection was discussed; boiler work is scheduled for 2026-10-01.",
+            "Keel inspection was discussed and boiler work is scheduled for 2026-10-01.",
+            "Keel inspection is not scheduled for 2026-10-01.",
+            "Keel inspection was scheduled for 2026-09-30, boiler work for 2026-10-01.",
+            "Keel inspection is scheduled for 2026-09-30. Boiler inspection is scheduled for 2026-10-01.",
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(
+                    structured_candidates(query, [row("x", text)], lanes), []
+                )
+        target = row(
+            "y",
+            "Boiler work was discussed. Keel inspection is scheduled for October 1, 2026.",
+        )
+        self.assertEqual(structured_candidates(query, [target], lanes), [target])
+
+    def test_schedule_field_may_inherit_only_the_immediate_subject(self):
+        target = row(
+            "a", "Ticket XY-43 for Orion. The planned visit date is 2026-10-01."
+        )
+        wrong = row(
+            "b",
+            "Orion was discussed. Ticket XY-45 for Delta. The planned visit date is 2026-10-01.",
+        )
+        other = row(
+            "c", "Ticket XY-43 for Orion. The planned Delta visit date is 2026-10-01."
+        )
+        self.assertEqual(
+            structured_candidates(
+                "Which Orion visit was scheduled for 2026-10-01?",
+                [wrong, target, other],
+                {"lexical", "temporal"},
+            ),
+            [target],
+        )
+
     def test_non_structured_query_returns_none(self):
         self.assertIsNone(
             structured_candidates("Tell me about project planning", [], {"lexical"})

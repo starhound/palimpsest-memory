@@ -106,6 +106,19 @@ class FusedSemanticSupportTests(unittest.TestCase):
         self.assertEqual(result["status"], "supported")
         self.assertEqual([row["id"] for row in result["results"]], [right])
 
+    def test_ticket_identifier_is_not_a_gate_code(self):
+        self.remember("Ticket LB-914 for the Hearth library is assigned to Lou.")
+        for question in (
+            "What is the Hearth library gate code?",
+            "Who designed the Hearth library gate?",
+            "How much did the Hearth library gate cost?",
+        ):
+            with self.subTest(question=question):
+                self.assertEqual(
+                    self.source.fused_candidates(question, abstain=True)["status"],
+                    "abstained",
+                )
+
     def test_supported_paraphrase_remains_available(self):
         installation = self.remember(
             "The Northwind warehouse alarm was installed in May."
