@@ -79,6 +79,57 @@ class FusedRetrievalPrivacyTests(unittest.TestCase):
         self.assertIn(positive["id"], {row["id"] for row in decision["results"]})
         self.assertTrue(all(row.get("dense_similarity", -1) >= 0.45 for row in decision["results"]))
 
+    def test_shared_topic_does_not_supply_a_missing_attribute(self):
+        self.require_dense_model()
+        installation = remember_verified(
+            self.store, "The Northwind warehouse alarm was installed in May.", "user"
+        )
+        query = "What is the Northwind warehouse alarm code?"
+        raw = self.source.fused_candidates(query)
+        self.assertEqual(raw[0]["id"], installation["id"])
+        self.assertGreater(raw[0]["dense_similarity"], 0.45)
+        self.assertEqual(self.source.fused_candidates(query, abstain=True),
+                         {"status": "abstained", "results": []})
+        code = remember_verified(self.store, "Northwind warehouse alarm code: 8315.", "user")
+        supported = self.source.fused_candidates(query, abstain=True)
+        self.assertEqual([r["id"] for r in supported["results"]], [code["id"]])
+
+    def test_explicit_constraints_survive_high_similarity(self):
+        self.require_dense_model()
+        for text in ("Swift courier handled parcel PT-481.",
+                     "The current Harbor backup location is Dublin."):
+            remember_verified(self.store, text, "user")
+        for question in ("Which courier handled parcel PT-482?",
+                         "What was the previous Harbor backup location?"):
+            with self.subTest(question=question):
+                self.assertEqual(self.source.fused_candidates(question, abstain=True),
+                                 {"status": "abstained", "results": []})
+        for fact, question in (
+            ("Swift courier handled parcel PT-482.", "What happened to parcel PT-482?"),
+            ("The previous Harbor backup location was Oslo.",
+             "What was the previous Harbor backup location?"),
+        ):
+            saved = remember_verified(self.store, fact, "user")
+            decision = self.source.fused_candidates(question, abstain=True)
+            self.assertEqual([row["id"] for row in decision["results"]], [saved["id"]])
+
+    def test_calendar_action_requires_both_event_time_and_action(self):
+        day = "2024-08-16T12:00:00Z"
+        opening = remember_verified(self.store, "The river watch began at dawn.", "user", t_valid=day)
+        remember_verified(self.store, "The annual audit ended at noon.", "user", t_valid=day)
+        remember_verified(self.store, "A new shift began at dusk.", "user",
+                          t_valid="2024-08-17T12:00:00Z")
+        remember_verified(self.store, "The evening shift never started.", "user", t_valid=day)
+        result = self.source.fused_candidates(
+            "What started on 2024-08-16?", lanes=("temporal",), abstain=True
+        )
+        self.assertEqual(result["status"], "supported")
+        self.assertEqual([r["id"] for r in result["results"]], [opening["id"]])
+        absent = self.source.fused_candidates(
+            "What ended on 2024-08-17?", lanes=("temporal",), abstain=True
+        )
+        self.assertEqual(absent, {"status": "abstained", "results": []})
+
     def test_opt_in_abstention_rejects_all_weak_candidates(self):
         self.require_dense_model()
         remember_verified(self.store, "Juniper retirement plan predicts lower costs", "user")

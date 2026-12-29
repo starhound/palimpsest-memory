@@ -24,6 +24,57 @@ from .temporal import instant_value
 FUSED_DENSE_ABSTAIN_THRESHOLD = 0.45
 
 
+def _pooled_embedding(encoding):
+    valid = [
+        index for index, (attended, special) in enumerate(
+            zip(encoding.attention, encoding.special, strict=True)
+        ) if attended and not special
+    ]
+    if not valid:
+        return None
+    vector = encoding.vectors[valid].mean(axis=0)
+    norm = float((vector @ vector) ** 0.5)
+    return vector / norm if norm else None
+
+
+def _topic_only_hits(query, candidates, encoder, vectors):
+    """Veto a partial match when removing the missing detail improves it."""
+    from .retrieval import query_support_clauses
+
+    # Separate witnesses can answer different questions in a compound request.
+    compound = len(query_support_clauses(query)) > 1
+    terms = tuple(dict.fromkeys(query_support_tokens(query)))
+    literals = {term for term in terms if any(ch.isdigit() for ch in term)}
+    history = {"old", "former", "previous", "prior", "historical", "formerly", "previously"}
+    historical = not history.isdisjoint(terms)
+    rejected = set()
+    topics = {}
+    for row in candidates:
+        evidence = set(query_support_tokens(row["content"]))
+        if row.get("temporal_evidence"):
+            evidence.add(row["temporal_evidence"])
+        if not literals <= evidence or (historical and history.isdisjoint(evidence)):
+            rejected.add(row["id"])
+            continue
+        if compound:
+            continue
+        common = [term for term in terms if term in evidence]
+        missing = set(terms) - evidence
+        if common and missing - {"happened", "occurred"}:
+            topics.setdefault(" ".join(common), []).append(row)
+    if not topics:
+        return rejected
+    # At most one counterfactual per shortlisted row, in a single local batch.
+    for rows, encoding in zip(topics.values(), encoder.encode(list(topics)), strict=True):
+        topic = _pooled_embedding(encoding)
+        if topic is None:
+            raise _Unavailable
+        for row in rows:
+            if float(topic @ vectors[row["id"]]) >= row["dense_similarity"]:
+                rejected.add(row["id"])
+    return rejected
+
+
 class _Unavailable(Exception):
     pass
 
@@ -549,6 +600,14 @@ class Native:
             r"(?:(?:what (?:happened|occurred)|(?:list |show )?events?) (?:on |for )?)?"
             r"[0-9]{4}-[0-9]{2}-[0-9]{2}[?.]?", " ".join(query.casefold().split())
         ))
+        action = re.fullmatch(
+            r"what (started|began|ended|finished) on [0-9]{4}-[0-9]{2}-[0-9]{2}[?.]?",
+            " ".join(query.casefold().split()),
+        ) if abstain and "temporal" in active else None
+        if action:
+            calendar_only = True
+            verbs = ({"started", "began"} if action[1] in {"started", "began"}
+                     else {"ended", "finished"})
         tokens = set(query_support_tokens(query))
         if not tokens and not calendar_only:
             return {"status": "abstained", "results": []} if abstain else []
@@ -615,6 +674,7 @@ class Native:
                             )
                     check_time()
                     dense_scores = {}
+                    dense_vectors = {}
                     if not dense_unavailable and "dense" in active:
                         try:
                             from .domains.cognition.cog_token import (
@@ -632,24 +692,12 @@ class Native:
                             encoded = dense_encoder.encode(
                                 [query, *(row["content"] for row in eligible)]
                             )
-                            pooled = []
-                            for token_encoding in encoded:
-                                valid = [
-                                    index for index, (attended, special) in enumerate(
-                                        zip(token_encoding.attention,
-                                            token_encoding.special, strict=True)
-                                    ) if attended and not special
-                                ]
-                                if not valid:
-                                    pooled.append(None)
-                                    continue
-                                vector = token_encoding.vectors[valid].mean(axis=0)
-                                norm = float((vector @ vector) ** 0.5)
-                                pooled.append(vector / norm if norm else None)
+                            pooled = [_pooled_embedding(item) for item in encoded]
                             query_vector = pooled[0]
                             if query_vector is not None:
                                 for row, vector in zip(eligible, pooled[1:], strict=True):
                                     if vector is not None:
+                                        dense_vectors[row["id"]] = vector
                                         dense_scores[row["id"]] = float(query_vector @ vector)
                         except Exception:
                             dense_unavailable = True
@@ -771,7 +819,26 @@ class Native:
                         fused.append(candidate)
                     if calendar_only:
                         fused = [row for row in fused if "temporal_evidence" in row]
-                    return scope, fused[:limit]
+                        if action:
+                            fused = [
+                                row for row in fused
+                                if not verbs.isdisjoint(query_support_tokens(row["content"]))
+                                and not re.search(r"\b(?:not|never|no|if|unless)\b|n['\u2019]t\b|\?",
+                                                  row["content"], re.IGNORECASE)
+                            ]
+                    selected = fused[:limit]
+                    if abstain and not calendar_only and not dense_unavailable and "dense" in active:
+                        selected = [
+                            row for row in fused[:5]
+                            if row.get("dense_similarity", -1) >= FUSED_DENSE_ABSTAIN_THRESHOLD
+                        ]
+                        try:
+                            rejected = _topic_only_hits(query, selected, dense_encoder, dense_vectors)
+                        except Exception as exc:
+                            raise _Unavailable from exc
+                        check_time()
+                        selected = [row for row in selected if row["id"] not in rejected][:limit]
+                    return scope, selected
                 finally:
                     db.set_progress_handler(None, 0)
 
@@ -795,13 +862,7 @@ class Native:
                     if abstain:
                         if "dense" not in active or dense_unavailable:
                             return {"status": "unavailable"}
-                        supported = [
-                            row for row in selected
-                            if row.get("dense_similarity", -1) >= FUSED_DENSE_ABSTAIN_THRESHOLD
-                        ]
-                        if not supported:
-                            return {"status": "abstained", "results": []}
-                        return {"status": "supported", "results": supported}
+                        return {"status": "supported", "results": selected}
                     return selected
                 if attempt:
                     return {"status": "unavailable"}
