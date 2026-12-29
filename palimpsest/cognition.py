@@ -157,6 +157,28 @@ def _compatible(clause, terms, evidence, content):
     return not _missing_fact(clause, terms, evidence, content)
 
 
+def _rank_location_evidence(query, rows):
+    """Prefer a new location over a repetition of the one in the question."""
+    if len(rows) < 2 or not re.match(r"\s*where\b", query, re.I):
+        return rows
+    known = set(query_support_tokens(query))
+
+    def has_location(row):
+        content = row["content"]
+        if re.search(r"\b(?:never|not|no|unknown)\b|n['’]t\b", content, re.I):
+            return False
+        for match in re.finditer(
+            r"\b(?:at|in|on|inside|beside|behind|under|near|above|below|next to)\s+"
+            r"(?:(?:a|an|the)\s+)?([\w-]+)", content, re.I,
+        ):
+            if set(query_support_tokens(match[1])) - known:
+                return True
+        return False
+
+    # Stable partition only; never admit a rejected row or change other lanes.
+    return sorted(rows, key=has_location, reverse=True)
+
+
 def _measured_quantity(query, content):
     """Bind an explicit amount to its requested metric, subject and phase."""
     match = re.fullmatch(r"how much ([\w -]+?) did (.+?) have (after|before) (.+?)[?.]?", query, re.I)
@@ -1001,7 +1023,8 @@ class Native:
                         except Exception as exc:
                             raise _Unavailable from exc
                         check_time()
-                        selected = [row for row in selected if row["id"] not in rejected][:limit]
+                        selected = [row for row in selected if row["id"] not in rejected]
+                        selected = _rank_location_evidence(query, selected)[:limit]
                     return scope, selected
                 finally:
                     db.set_progress_handler(None, 0)

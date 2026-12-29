@@ -139,6 +139,18 @@ class FusedSemanticSupportTests(unittest.TestCase):
         result = self.source.fused_candidates(query, abstain=True)
         self.assertEqual([row["id"] for row in result["results"]], [expected])
 
+    def test_where_ranks_a_specific_location_before_a_topic_echo(self):
+        self.remember(
+            "Visitors leave wet boots at the lodge after a hike, then request directions from the staff."
+        )
+        target = self.remember(
+            "Visitors bringing wet boots to the lodge must store them on the rack by the door."
+        )
+        result = self.source.fused_candidates(
+            "Where should visitors leave wet boots at the lodge?", limit=1, abstain=True
+        )
+        self.assertEqual([row["id"] for row in result["results"]], [target])
+
     def test_supported_paraphrase_remains_available(self):
         installation = self.remember(
             "The Northwind warehouse alarm was installed in May."
