@@ -39,6 +39,22 @@ class FusedSemanticSupportTests(unittest.TestCase):
     def remember(self, content):
         return remember_verified(self.store, content, "user")["id"]
 
+    def test_selection_requires_both_choice_and_unique_title(self):
+        query = "What is the autumn film society selection called?"
+        first = self.remember(
+            "The film society chose the documentary as its autumn pick."
+        )
+        empty = {"status": "abstained", "results": []}
+        self.assertEqual(self.source.fused_candidates(query, abstain=True), empty)
+        second = self.remember("The documentary is titled Blue Lantern.")
+        result = self.source.fused_candidates(query, abstain=True)
+        self.assertEqual([r["id"] for r in result["results"]], [first, second])
+        self.assertEqual(
+            self.source.fused_candidates(query, abstain=True, limit=1), empty
+        )
+        self.remember("The documentary is titled Stone Orchard.")
+        self.assertEqual(self.source.fused_candidates(query, abstain=True), empty)
+
     def test_subject_alone_does_not_establish_requested_action(self):
         query = "Which emblem appears on the garden gate?"
         self.remember("The garden gate opens onto a courtyard beside the fountain.")

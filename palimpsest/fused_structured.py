@@ -200,10 +200,50 @@ def _has_causal_evidence(text):
     )
 
 
+def _reference_value_request(text):
+    """Parse only single-reference value lookups; preserve the entire field."""
+    ref = r"reference (?P<ref>[\w-]*\d[\w-]*)"
+    for frame in (
+        rf"(?:(?:could|can) you )?(?:check|look up) (?:the )?(?:\w+ )?{ref} and tell me what value it (?:gives|lists|records)",
+        rf"what value does {ref} (?:give|list|record)",
+    ):
+        match = re.fullmatch(
+            frame + r" for (?:the )?([\w-]+(?: [\w-]+)*)[?.]?",
+            " ".join(text.split()),
+            re.I,
+        )
+        if match:
+            return match["ref"], match[2]
+    return None
+
+
+def _supports_reference_value(content, reference, field):
+    """Require a direct assertion, not incidental words or another field's value."""
+    assertion = re.compile(
+        rf"\breference {re.escape(reference)} (?:records|states|lists|says) (?:that )?(?:the )?"
+        rf"{re.escape(field)} (?:is|are|was|were|equals) (.+)",
+        re.I,
+    )
+    for clause in re.split(r"[;.!?\n]", content):
+        match = assertion.search(" ".join(clause.split()))
+        if (
+            match
+            and not re.search(
+                r"\b(?:no|not|never|unknown|missing|unavailable|omitted|absent|unspecified|pending|redacted|unconfirmed|if|unless)\b|n['’]t\b",
+                clause,
+                re.I,
+            )
+            and re.search(r"\w", match[1])
+        ):
+            return True
+    return False
+
+
 def structured_candidates(query, fused, active):
     """None delegates to semantic admission; [] is an unsupported lookup."""
     text = normalize_dates(query)
     requires_cause = _requires_cause(text)
+    reference_value = _reference_value_request(text)
     dates = set(_ISO.findall(text))
     # Strip only a leading lookup frame. A field or qualifier after it is
     # still required, even if it repeats a word from the frame itself.
@@ -371,6 +411,9 @@ def structured_candidates(query, fused, active):
 
     def supports_clause(fragment):
         evidence = set(query_support_tokens(fragment))
+        if reference_value:
+            reference, field = reference_value
+            return _supports_reference_value(fragment, reference, field)
         if requires_cause and not _has_causal_evidence(fragment):
             return False
         if count and not re.search(
@@ -460,7 +503,8 @@ def structured_candidates(query, fused, active):
     return [
         row
         for row in fused
-        if (not dates or row.get("temporal_evidence") in dates)
+        if row.get("eligible") is not False
+        and (not dates or row.get("temporal_evidence") in dates)
         and supports(row["content"])
     ]
 

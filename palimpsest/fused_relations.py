@@ -87,8 +87,24 @@ def _phrases(clause, query_terms):
         phrase.clear()
 
 
+def _title_request(query):
+    return re.fullmatch(
+        r"what (?:is|was) (?:the )?(.+?) (?:selection|choice|pick) (?:called|named|titled)\??",
+        query.strip(),
+        re.I,
+    )
+
+
 def missing_endpoint(query, content):
     """A lone intermediate must not be treated as an answer to a second relation."""
+    title = _title_request(query)
+    if title:
+        return not any(
+            _terms(title[1]) <= _terms(clause)
+            and re.search(r"\b(?:is|was) (?:called|named|titled) \w+", clause, re.I)
+            and not _NEGATIVE.search(clause)
+            for clause in re.split(r"[.!?;\n]", content)
+        )
     if not re.match(r"\s*(?:who|where|which)\b", query, re.I):
         return False
     predicates = _RELATION.findall(query.casefold())
@@ -101,6 +117,57 @@ def missing_endpoint(query, content):
     return _terms(endpoint).isdisjoint(_terms(content))
 
 
+def _selection_title(query, rows):
+    """Bind a selection's object to the grammatical subject of a naming clause."""
+    request = _title_request(query)
+    if not request:
+        return None
+    anchors = _terms(request[1])
+    if len(anchors) < 2:
+        return []
+    choices = []
+    titles = []
+    for row in rows:
+        if (
+            not row.get("candidate_sources")
+            or not row.get("lane_status")
+            or row.get("eligible") is False
+        ):
+            continue
+        content = row.get("content", "")
+        if len(content) > 4096 or _NEGATIVE.search(content):
+            continue
+        for clause in re.split(r"[.!?;:\n]", content.casefold())[:16]:
+            clause = " ".join(clause.split())
+            choice = re.search(
+                r"\b(?:voted for|chose|selected|picked) (?:the |a |an )?([\w-]+(?: [\w-]+){0,4}?)(?: as (?:its|their|the) (.+))?$",
+                clause,
+            )
+            if (
+                choice
+                and anchors <= _terms(clause)
+                and not re.search(r"\b(?:or|and|if|unless)\b", clause)
+            ):
+                choices.append((row, choice[1]))
+            title = re.fullmatch(
+                r"(?:the )?([\w-]+(?: [\w-]+){0,4}) (?:is|was) (?:titled|named|called) (.+)",
+                clause,
+            )
+            if title and not re.search(
+                r"\b(?:or|and|unknown|pending|unavailable)\b", title[2]
+            ):
+                titles.append((row, title[1]))
+    if len(choices) != 1:
+        return []
+    left, obj = choices[0]
+    matches = [row for row, subject in titles if subject in {obj, obj.split()[-1]}]
+    return (
+        [left, matches[0]]
+        if len(matches) == 1 and matches[0]["id"] != left["id"]
+        else []
+    )
+
+
 def retrieve_two_hop(query: str, fused_rows, *, max_rows: int = 128):
     """Select one unambiguous pair from the actual ranked, scoped candidates."""
     if (
@@ -111,6 +178,9 @@ def retrieve_two_hop(query: str, fused_rows, *, max_rows: int = 128):
         return []
     if len(fused_rows) > max_rows or _NEGATIVE.search(query.strip().rstrip("?")):
         return []
+    selection = _selection_title(query, fused_rows)
+    if selection is not None:
+        return selection
     qterms = _terms(query)
     if len(qterms) < 3:
         return []
