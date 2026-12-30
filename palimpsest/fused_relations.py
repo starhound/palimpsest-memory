@@ -168,6 +168,73 @@ def _selection_title(query, rows):
     )
 
 
+def _link_clauses(rows):
+    for row in rows:
+        text = row.get("content", "")
+        if (
+            not row.get("candidate_sources")
+            or not row.get("lane_status")
+            or row.get("eligible") is False
+            or len(text) > 4096
+            or _NEGATIVE.search(text)
+        ):
+            continue
+        refs = frozenset(ref.casefold() for ref in _REF.findall(text))
+        for clause in re.split(r"[!;:\n]|\.(?!\d)", text)[:16]:
+            clause = " ".join(clause.split())
+            yield row, clause, refs
+
+
+def selected_container_pair(query, rows):
+    """An unqualified packing statement needs one unambiguous selected object."""
+    request = re.fullmatch(
+        r"(?:what|which) container (?:held|contained) the ([\w-]+(?: [\w-]+){0,3}) "
+        r"(?:chosen|picked|selected) for the ([\w-]+(?: [\w-]+){0,5})\??",
+        " ".join(query.casefold().split()),
+    )
+    if not request:
+        return None
+    obj, event = request.groups()
+    first = re.compile(
+        rf"\b(?:selected|chose|picked) the ((?:[\w-]+ ){{0,3}}{re.escape(obj)}) for the (.+)$",
+        re.I,
+    )
+    second = re.compile(
+        rf"the ((?:[\w-]+ ){{0,3}}{re.escape(obj)}) was (?:packed|stored|placed|sealed) (?:in|inside) (?:a|an|the) [\w-]+(?: [\w-]+){{0,4}}",
+        re.I,
+    )
+
+    def event_key(value):
+        return re.sub(r"\b(?:display|exhibit)$", "exhibition", value.casefold())
+
+    choices, containers = [], []
+    for row, clause, refs in _link_clauses(rows):
+        if re.search(
+            r"\b(?:and|or|unknown|pending|unavailable|unidentified|either)\b",
+            clause,
+            re.I,
+        ):
+            continue
+        chosen = first.search(clause)
+        if chosen:
+            choices.append((row, chosen[1].casefold(), refs, event_key(chosen[2])))
+        packed = second.fullmatch(clause)
+        if packed:
+            containers.append((row, packed[1].casefold(), refs))
+    selected = [choice for choice in choices if choice[3] == event_key(event)]
+    if len(selected) != 1:
+        return []
+    source, name, refs, _ = selected[0]
+    matches = [
+        row
+        for row, item, labels in containers
+        if labels == refs and (item == name or (item == obj and len(choices) == 1))
+    ]
+    if len(matches) != 1 or matches[0]["id"] == source["id"]:
+        return []
+    return [source, matches[0]]
+
+
 def measurement_pair(query, rows):
     """Resolve a named object before measuring its offset from a fixed landmark."""
     request = re.fullmatch(
@@ -190,27 +257,15 @@ def measurement_pair(query, rows):
         re.I,
     )
     sources, targets = [], []
-    for row in rows:
-        text = row.get("content", "")
-        if (
-            not row.get("candidate_sources")
-            or not row.get("lane_status")
-            or row.get("eligible") is False
-            or len(text) > 4096
-            or _NEGATIVE.search(text)
-        ):
-            continue
-        refs = frozenset(ref.casefold() for ref in _REF.findall(text))
-        for clause in re.split(r"[!;:\n]|\.(?!\d)", text)[:16]:
-            clause = " ".join(clause.split())
-            for pattern, bucket in ((first, sources), (second, targets)):
-                match = (
-                    pattern.search(clause)
-                    if pattern is first
-                    else pattern.fullmatch(clause)
-                )
-                if match:
-                    bucket.append((row, match[1].casefold(), refs))
+    for row, clause, refs in _link_clauses(rows):
+        for pattern, bucket in ((first, sources), (second, targets)):
+            match = (
+                pattern.search(clause)
+                if pattern is first
+                else pattern.fullmatch(clause)
+            )
+            if match:
+                bucket.append((row, match[1].casefold(), refs))
     if len(sources) != 1:
         return []
     source, name, refs = sources[0]

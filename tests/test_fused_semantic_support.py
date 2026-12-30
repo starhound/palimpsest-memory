@@ -39,6 +39,35 @@ class FusedSemanticSupportTests(unittest.TestCase):
     def remember(self, content):
         return remember_verified(self.store, content, "user")["id"]
 
+    def test_selected_object_needs_a_unique_matching_container(self):
+        question = "Which container held the model chosen for the regional fair?"
+        empty = {"status": "abstained", "results": []}
+        box = self.remember("The model was packed in a cedar crate.")
+        self.assertEqual(self.source.fused_candidates(question, abstain=True), empty)
+        self.remember("The team picked the bronze statue for the winter fair.")
+        self.remember("The team did not select the metal model for the regional fair.")
+        self.assertEqual(self.source.fused_candidates(question, abstain=True), empty)
+        choice = self.remember(
+            "The team selected the wooden model for the regional fair."
+        )
+        self.assertEqual(
+            self.source.fused_candidates(question, abstain=True, limit=1), empty
+        )
+        result = self.source.fused_candidates(question, abstain=True)
+        self.assertEqual([row["id"] for row in result["results"]], [choice, box])
+        self.remember("The wooden model was stored in a silver case.")
+        self.assertEqual(self.source.fused_candidates(question, abstain=True), empty)
+
+    def test_selection_must_not_borrow_another_objects_container(self):
+        query = "What container held the vase selected for the spring auction?"
+        self.remember("Mia chose the porcelain vase for the spring auction.")
+        self.remember("The glass vase was packed in a blue case.")
+        self.remember("The porcelain vase was not stored in a white carton.")
+        self.assertEqual(
+            self.source.fused_candidates(query, abstain=True),
+            {"status": "abstained", "results": []},
+        )
+
     def test_storage_location_belongs_to_the_requested_object(self):
         query = "Where does the Willow Bay nursery keep seed packets?"
         for text in (
