@@ -184,6 +184,43 @@ _PLACE_VALUE = re.compile(
 )
 
 
+def _dated_action(query, content):
+    """Check an explicit date, completed action and its object in a single assertion."""
+    text = " ".join(query.casefold().split()).rstrip("?.!")
+    request = re.fullmatch(r"(?:give|tell me|what is) the date when (?:the )?(.+?) (?:was|were) (first )?(\w+ed)", text)
+    arrival = re.fullmatch(r"when did (?:the )?(.+?) arrive", text)
+    check = re.fullmatch(r"when (?:was|were) (?:the )?(.+?) checked", text)
+    match = request or arrival or check
+    if not match:
+        return None
+    words = match[1].split()
+    if not 1 <= len(words) <= 7 or not all(w.isalpha() for w in words):
+        return None
+    for clause in re.split(r"[.!?;\n]|\b(?:but|whereas|and)\b", content.casefold()):
+        dates = re.findall(r"\b\d{4}-\d{2}-\d{2}\b", clause)
+        if len(dates) != 1 or re.search(r"\b(?:no|not|never|unknown|if|unless|planned|scheduled|expected|cancelled|before|after|by|until)\b|n['’]t\b", clause):
+            continue
+        try:
+            datetime.fromisoformat(dates[0])
+        except ValueError:
+            continue
+        clause = " ".join(clause.split())
+        if request:
+            ordinal = request[2] or ""
+            pattern = rf"\b{ordinal}{request[3]} (?:the )?{request[1]}\b"
+            if re.search(pattern, clause) or re.search(rf"\b{request[1]} (?:was|were) {request[2] or ''}{request[3]}\b", clause):
+                return True
+        elif len(words) > 1:
+            verb = "delivered" if arrival else "(?:tested|inspected)"
+            prep = "to" if arrival else "(?:at|in|on)"
+            for i in range(1, len(words)):
+                place, obj = " ".join(words[:i]), " ".join(words[i:])
+                if re.search(rf"\b{verb} (?:the )?(?:new )?{obj} {prep} (?:the )?{place}(?:[ ,]*$|,)", clause):
+                    return True
+    # Other date phrasings continue through normal predicate checks.
+    return False if request and re.search(r"\b\d{4}-\d{2}-\d{2}\b", content) else None
+
+
 def _requested_slot_supported(query, content):
     """Require an answer in the same clause for simple predicate questions."""
     normalized = " ".join(query.casefold().split()).rstrip("?.!")
@@ -232,7 +269,9 @@ def _compatible(clause, terms, evidence, content):
 
     if missing_endpoint(clause, content):
         return False
-    slot_supported = _requested_slot_supported(clause, content)
+    slot_supported = _dated_action(clause, content)
+    if slot_supported is None:
+        slot_supported = _requested_slot_supported(clause, content)
     if slot_supported is False:
         return False
     history = {"old", "former", "previous", "prior", "historical", "formerly", "previously"}
@@ -312,6 +351,8 @@ def _topic_only_hits(query, candidates, encoder, vectors):
         evidence = set(query_support_tokens(row["content"]))
         if not _compatible(query, set(terms), evidence, row["content"]):
             rejected.add(row["id"])
+            continue
+        if _dated_action(query, row["content"]) is True:
             continue
         measured = _measured_quantity(query, row["content"])
         if measured is not None:

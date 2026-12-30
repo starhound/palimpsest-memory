@@ -39,6 +39,39 @@ class FusedSemanticSupportTests(unittest.TestCase):
     def remember(self, content):
         return remember_verified(self.store, content, "user")["id"]
 
+    def test_dated_actions_require_a_completed_event_and_its_own_subject(self):
+        for query, fact, unrelated in (
+            (
+                "When did the station generator arrive?",
+                "On 2025-02-06 the crew delivered the new generator to the station.",
+                "On 2025-02-06 the crew delivered fuel to the station generator.",
+            ),
+            (
+                "When was the upper reservoir pump checked?",
+                "On 2025-03-04 the crew tested the pump at the upper reservoir.",
+                "On 2025-03-04 the crew tested a valve near the upper reservoir pump.",
+            ),
+            (
+                "Give the date when the orange trees were first planted.",
+                "On 2025-04-05 the gardeners first planted the orange trees.",
+                "On 2025-04-05 the gardeners planted the first basket of orange trees.",
+            ),
+        ):
+            with self.subTest(query=query):
+                self.remember(unrelated)
+                self.remember(
+                    fact.replace("the crew", "the crew never").replace(
+                        "gardeners", "gardeners never"
+                    )
+                )
+                self.assertEqual(
+                    self.source.fused_candidates(query, abstain=True),
+                    {"status": "abstained", "results": []},
+                )
+                target = self.remember(fact)
+                result = self.source.fused_candidates(query, abstain=True)
+                self.assertEqual([row["id"] for row in result["results"]], [target])
+
     def test_selection_requires_both_choice_and_unique_title(self):
         query = "What is the autumn film society selection called?"
         first = self.remember(
