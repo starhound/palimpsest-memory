@@ -39,6 +39,42 @@ class FusedSemanticSupportTests(unittest.TestCase):
     def remember(self, content):
         return remember_verified(self.store, content, "user")["id"]
 
+    def test_storage_location_belongs_to_the_requested_object(self):
+        query = "Where does the Willow Bay nursery keep seed packets?"
+        for text in (
+            "The nursery at Willow Bay keeps seed packets.",
+            "The nursery at Willow Bay keeps pots in the shed and sells seed packets.",
+            "The nursery at Willow Bay keeps seed envelopes near the fountain only if it rains.",
+            "The nursery at Willow Bay keeps cash envelopes in the drawer.",
+            "The nursery at Willow Bay keeps seed packets in winter.",
+        ):
+            self.remember(text)
+        self.assertEqual(
+            self.source.fused_candidates(query, abstain=True),
+            {"status": "abstained", "results": []},
+        )
+        target = self.remember(
+            "The nursery at Willow Bay keeps its seed envelopes in a metal box."
+        )
+        result = self.source.fused_candidates(query, abstain=True)
+        self.assertEqual([r["id"] for r in result["results"]], [target])
+
+    def test_storage_action_cannot_borrow_a_neighboring_location(self):
+        query = "Where does the Elm library store maps?"
+        self.remember("The Elm library stores maps and displays globes in the lobby.")
+        self.remember(
+            "The Elm library visitor says another library stores maps in a vault."
+        )
+        self.assertEqual(
+            self.source.fused_candidates(query, abstain=True),
+            {"status": "abstained", "results": []},
+        )
+        target = self.remember(
+            "The Elm library keeps its maps inside the reading room."
+        )
+        result = self.source.fused_candidates(query, abstain=True)
+        self.assertEqual([r["id"] for r in result["results"]], [target])
+
     def test_dated_actions_require_a_completed_event_and_its_own_subject(self):
         for query, fact, unrelated in (
             (

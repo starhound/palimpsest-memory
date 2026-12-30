@@ -221,8 +221,48 @@ def _dated_action(query, content):
     return False if request and re.search(r"\b\d{4}-\d{2}-\d{2}\b", content) else None
 
 
+def _storage_location(query, content):
+    """Bind the holder before the verb, then the stored object and its location."""
+    request = re.fullmatch(
+        r"where (does|did) (.+?) (?:keep|store) (?:the )?([\w-]+(?: [\w-]+){0,5})",
+        " ".join(query.casefold().split()).rstrip("?.!"),
+    )
+    if not request:
+        return None
+    holder = request[2].removeprefix("the ").split()
+    if not 1 <= len(holder) <= 8:
+        return None
+    # These are equivalent as seed packaging, not as arbitrary containers.
+    obj = re.escape(request[3])
+    if request[3] in {"seed packets", "seed envelopes"}:
+        obj = r"seed (?:packets|envelopes)"
+    verbs = r"(?:keeps?|stores?)" if request[1] == "does" else r"(?:kept|stored)"
+    action = re.compile(rf"\b{verbs} (?:the |its |their )?{obj} ")
+    for part in re.split(r"[.!?;\n]|\b(?:but|whereas|and|while)\b", content.casefold()):
+        part = " ".join(part.split())
+        if re.search(r"\b(?:no|not|never|unknown|if|unless|might|may|could|would|formerly|previously)\b|n['’]t\b", part):
+            continue
+        match = action.search(part)
+        if not match:
+            continue
+        before = part[:match.start()].split()
+        # A named holder can be expressed as “Hill library” or “library at Hill”.
+        if before[-len(holder):] != holder and not any(
+            before[-len(holder)-1:] == holder[i:] + [prep] + holder[:i]
+            for i in range(1, len(holder)) for prep in ("at", "in", "on")
+        ):
+            continue
+        place = _PLACE_VALUE.match(part, match.end())
+        if place and not _TIME_VALUE.match(part, place.start(1)) and place[1] not in {"unknown", "transit", "storage"}:
+            return True
+    return False
+
+
 def _requested_slot_supported(query, content):
     """Require an answer in the same clause for simple predicate questions."""
+    stored = _storage_location(query, content)
+    if stored is not None:
+        return stored
     normalized = " ".join(query.casefold().split()).rstrip("?.!")
     count = re.fullmatch(r"how many ([\w-]+) does (.+?) have", normalized)
     match = re.fullmatch(r"(when|where) (does|did|is|was) (.+)", normalized)
