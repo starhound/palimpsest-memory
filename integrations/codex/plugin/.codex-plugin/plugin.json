@@ -1,6 +1,6 @@
 {
   "name": "palimpsest",
-  "version": "0.21.0",
+  "version": "0.22.0",
   "description": "Usage guidance for the Palimpsest memory tools that `palimpsest install codex` configures. Declares no server.",
   "author": {
     "name": "Wesley Reid",
