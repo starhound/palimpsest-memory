@@ -39,6 +39,51 @@ class FusedSemanticSupportTests(unittest.TestCase):
     def remember(self, content):
         return remember_verified(self.store, content, "user")["id"]
 
+    def test_subject_alone_does_not_establish_requested_action(self):
+        query = "Which emblem appears on the garden gate?"
+        self.remember("The garden gate opens onto a courtyard beside the fountain.")
+        self.assertEqual(
+            self.source.fused_candidates(query, abstain=True),
+            {"status": "abstained", "results": []},
+        )
+        target = self.remember("A bronze owl emblem appears on the garden gate.")
+        result = self.source.fused_candidates(query, abstain=True)
+        self.assertEqual([row["id"] for row in result["results"]], [target])
+
+    def test_passive_question_requires_more_than_a_shared_setting(self):
+        query = "What meal was served aboard the evening train?"
+        self.remember("The evening train carried a blue dining car.")
+        self.assertEqual(
+            self.source.fused_candidates(query, abstain=True),
+            {"status": "abstained", "results": []},
+        )
+        target = self.remember("Fresh soup was served aboard the evening train.")
+        result = self.source.fused_candidates(query, abstain=True)
+        self.assertEqual([row["id"] for row in result["results"]], [target])
+
+    def test_setting_overlap_does_not_supply_an_action_or_its_object(self):
+        from palimpsest.cognition import _compatible, query_support_tokens
+
+        for query, text in (
+            (
+                "Which animal name appears on the attic door?",
+                "The attic door is painted red.",
+            ),
+            (
+                "What dessert was served on the river cruise?",
+                "The river cruise departed at noon.",
+            ),
+        ):
+            with self.subTest(query=query):
+                self.assertFalse(
+                    _compatible(
+                        query,
+                        set(query_support_tokens(query)),
+                        set(query_support_tokens(text)),
+                        text,
+                    )
+                )
+
     def test_known_subject_does_not_supply_a_missing_fact(self):
         self.remember("The Northwind warehouse alarm was installed in May.")
 

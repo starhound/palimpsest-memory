@@ -62,6 +62,13 @@ def _missing_fact(query, terms, evidence, content):
             # A change notice with no new value is not the field itself.
             if not evidence.difference(terms, maintenance, {"details", "information", "record", "field", "recently"}):
                 return True
+    # A shared setting cannot establish either the requested object or action.
+    action = re.match(
+        r"\s*(?:which|what)\s+((?:[\w-]+\s+){1,3}?(?:(?:is|are|was|were)\s+\w+ed|\w+s))"
+        r"\s+(?:on|in|at|aboard|under|inside|beside|near|during)\s+", query, re.I,
+    )
+    if action and evidence.isdisjoint(query_support_tokens(action[1])):
+        return True
     if missing_serial_value(terms, content) or missing_attribute(terms, content):
         return True
     if "owner" in terms and evidence.isdisjoint({"owner", "ownership", "member", "responsible", "manages", "managed"}):
