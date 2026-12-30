@@ -239,9 +239,51 @@ def _supports_reference_value(content, reference, field):
     return False
 
 
+def _maintenance_candidates(query, fused):
+    """Distinguish keeping an object operational from possessing it."""
+    request = re.fullmatch(
+        r"(?:who|which person) (?:maintains (?:the )?([a-z]+(?: [a-z]+){0,4})|"
+        r"(?:is responsible for keeping|keeps) (?:the )?([a-z]+(?: [a-z]+){0,4}) (?:working|running))\??",
+        " ".join(query.casefold().split()),
+    )
+    if not request:
+        return None
+    obj = request[1] or request[2]
+    if re.search(r"\b(?:at|by|in|for|of|and|or|from|that|which)\b", obj):
+        return None
+    if obj.endswith(" timepiece"):
+        obj = obj.removesuffix("timepiece") + "(?:timepiece|clock)"
+    noun = rf"(?:the )?(?:public )?{obj}"
+    action = re.compile(
+        rf"\b(?:maintains {noun}|keeps {noun} (?:running|working|operational))\b", re.I
+    )
+    results = []
+    for row in fused:
+        if row.get("eligible") is False:
+            continue
+        for clause in re.split(r"[.!;\n]", row["content"]):
+            if re.search(
+                r"\b(?:no|not|never|without|if|unless|formerly|previously|might|may)\b|n['’]t\b|\?",
+                clause,
+                re.I,
+            ):
+                continue
+            match = action.search(clause)
+            if match and re.search(
+                r"(?:^|,\s*)[A-Z][\w'-]+(?: [A-Z][\w'-]+){1,3}(?:, an? [\w -]+,)?$",
+                clause[: match.start()].strip(),
+            ):
+                results.append(row)
+                break
+    return results
+
+
 def structured_candidates(query, fused, active):
     """None delegates to semantic admission; [] is an unsupported lookup."""
     text = normalize_dates(query)
+    maintenance = _maintenance_candidates(query, fused) if "dense" in active else None
+    if maintenance is not None:
+        return maintenance
     requires_cause = _requires_cause(text)
     reference_value = _reference_value_request(text)
     dates = set(_ISO.findall(text))

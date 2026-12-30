@@ -168,6 +168,60 @@ def _selection_title(query, rows):
     )
 
 
+def measurement_pair(query, rows):
+    """Resolve a named object before measuring its offset from a fixed landmark."""
+    request = re.fullmatch(
+        r"how far (upstream|downstream|above|below) is the ([a-z]+(?:[- ][a-z]+){0,4}) ([a-z]+) from the ([a-z]+(?: [a-z]+){0,3})\??",
+        " ".join(query.casefold().split()),
+    )
+    if not request:
+        return None
+    direction, context, kind, landmark = request.groups()
+    context = context.replace("-", " ")
+    if landmark == "path":
+        landmark = "(?:foot)?path"
+    first = re.compile(
+        rf"\b(?:selected|chose|picked) (?:the )?{kind} ([\w-]+) for the {context}$",
+        re.I,
+    )
+    second = re.compile(
+        rf"(?:the )?{kind} ([\w-]+) (?:stands|is|lies|sits) \d+(?:\.\d+)? "
+        rf"(?:met(?:er|re)s?|kilomet(?:er|re)s?|feet|foot|miles?|yards?|km|m|ft) {direction} from the {landmark}$",
+        re.I,
+    )
+    sources, targets = [], []
+    for row in rows:
+        text = row.get("content", "")
+        if (
+            not row.get("candidate_sources")
+            or not row.get("lane_status")
+            or row.get("eligible") is False
+            or len(text) > 4096
+            or _NEGATIVE.search(text)
+        ):
+            continue
+        refs = frozenset(ref.casefold() for ref in _REF.findall(text))
+        for clause in re.split(r"[!;:\n]|\.(?!\d)", text)[:16]:
+            clause = " ".join(clause.split())
+            for pattern, bucket in ((first, sources), (second, targets)):
+                match = (
+                    pattern.search(clause)
+                    if pattern is first
+                    else pattern.fullmatch(clause)
+                )
+                if match:
+                    bucket.append((row, match[1].casefold(), refs))
+    if len(sources) != 1:
+        return []
+    source, name, refs = sources[0]
+    matches = [row for row, key, labels in targets if key == name and labels == refs]
+    return (
+        [source, matches[0]]
+        if len(matches) == 1 and matches[0]["id"] != source["id"]
+        else []
+    )
+
+
 def retrieve_two_hop(query: str, fused_rows, *, max_rows: int = 128):
     """Select one unambiguous pair from the actual ranked, scoped candidates."""
     if (

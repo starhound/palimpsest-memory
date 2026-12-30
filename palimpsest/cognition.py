@@ -1053,7 +1053,7 @@ class Native:
                         normalize_dates,
                         structured_candidates,
                     )
-                    from .fused_relations import retrieve_two_hop
+                    from .fused_relations import measurement_pair, retrieve_two_hop
                     requested_dates = set(
                         re.findall(r"\b\d{4}-\d{2}-\d{2}\b", normalize_dates(query) if abstain else query)
                     )
@@ -1196,6 +1196,9 @@ class Native:
                         check_time()
                         # Compose only from actual fused rows. Preserve lane and
                         # scoring metadata so the existing snapshot revalidation applies.
+                        measured = measurement_pair(query, fused[:128])
+                        if measured is not None:
+                            return scope, measured if limit >= 2 else []
                         chain = retrieve_two_hop(query, fused[:128], max_rows=128)
                         if len(chain) == 2 and limit >= 2:
                             return scope, chain[:limit]
