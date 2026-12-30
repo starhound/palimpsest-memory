@@ -9,8 +9,8 @@ param([switch]$Doctor, [switch]$Minimal, [switch]$AcceptLegacySubset, [switch]$S
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
-$revision = '999a31bbbb96d56ac2244cbbfe25c444ef8853f4'
-$digest = '634a6d5fa47c7ec0e3333b54345ad55c7d2d819abd67243abf70cd6f5ccaacdd'
+$revision = '5641f08e2a4967c04a5cd1c7fb4dc1eaf25e23fd'
+$digest = '7fb52a07b4bb9ca460d9b4080ea060eadf15a93130604a2013b488b5e64f4858'
 $windowsHost = [IO.Path]::DirectorySeparatorChar -eq '\'
 if (-not $env:LOCALAPPDATA -or -not [IO.Path]::IsPathRooted($env:LOCALAPPDATA) -or
     ($windowsHost -and $env:LOCALAPPDATA -notmatch '^[A-Za-z]:[\\/]')) {
