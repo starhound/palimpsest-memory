@@ -71,6 +71,20 @@ class FusedActorRoleTests(unittest.TestCase):
         )
         self.assertEqual(result, {"status": "abstained", "results": []})
 
+    def test_maintenance_does_not_promote_a_related_object(self):
+        query = "Who maintains the station pump?"
+        related = [
+            "Dana Green maintains the station pump manual.",
+            "Casey King maintains the station pump's records.",
+            "Rosa Brown maintains the station pump-inventory database.",
+        ]
+        _, missing = self.run_native(query, related)
+        self.assertEqual(missing, {"status": "abstained", "results": []})
+        ids, result = self.run_native(
+            query, related + ["Leah Miles maintains the station pump every week."]
+        )
+        self.assertEqual([row["id"] for row in result["results"]], [ids[-1]])
+
     def test_feature_owner_paraphrase(self):
         ids, result = self.run_native(
             "Which person is responsible for keeping the hall timepiece working?",

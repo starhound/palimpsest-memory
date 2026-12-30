@@ -255,7 +255,10 @@ def _maintenance_candidates(query, fused):
         obj = obj.removesuffix("timepiece") + "(?:timepiece|clock)"
     noun = rf"(?:the )?(?:public )?{obj}"
     action = re.compile(
-        rf"\b(?:maintains {noun}|keeps {noun} (?:running|working|operational))\b", re.I
+        # A word boundary also matches possessives and noun prefixes.
+        rf"\b(?:maintains {noun}|keeps {noun} (?:running|working|operational))"
+        r"(?=\s*(?:$|,)|\s+(?:at|in|on|for|since|during|every|daily|weekly|monthly|annually)\b)",
+        re.I,
     )
     results = []
     for row in fused:
