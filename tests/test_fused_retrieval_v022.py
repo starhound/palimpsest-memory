@@ -25,6 +25,50 @@ class FusedRetrievalPrivacyTests(unittest.TestCase):
         self.store.provenance_repair(row["id"], source_ref="synthetic-test")
         return row["id"]
 
+    def test_lookup_wrappers_keep_literal_event_and_requested_field(self):
+        target = self.remember("ZX-412: the boiler was inspected.", t_valid="2024-01-08T12:00:00Z")
+        self.remember("ZX-4120: cost on 2024-01-08 was $90.", t_valid="2024-01-09T12:00:00Z")
+        for query in (
+            "What does the note for ZX-412 say?",
+            "Pull up the details for ZX-412.",
+            "Which note was saved on January 8, 2024?",
+            "Show me the notes from 2024-01-08.",
+            "Retrieve the notes for ZX-412.",
+            "What entry was saved on 2024-01-08?",
+            "List the records from January 8, 2024.",
+        ):
+            with self.subTest(query=query):
+                result = self.source.fused_candidates(query, lanes=("lexical", "temporal"), abstain=True)
+                self.assertEqual(result["status"], "supported")
+                self.assertEqual([r["id"] for r in result["results"]], [target])
+        for query in (
+            "What does the note for ZX-412 say about cost?",
+            "Pull up the details for ZX-4121.",
+            "Which maintenance note was saved on January 8, 2024?",
+            "Show me the cost notes from 2024-01-08.",
+            "Who saved the note on 2024-01-08?",
+        ):
+            with self.subTest(query=query):
+                result = self.source.fused_candidates(query, lanes=("lexical", "temporal"), abstain=True)
+                self.assertEqual(result, {"status": "abstained", "results": []})
+
+    def test_serial_number_requires_a_value_not_a_denial(self):
+        self.require_dense_model()
+        for text in (
+            "Canoe inventory lists blue paddles but no serial number for a missing paddle.",
+            "Equipment AC-271 has serial number unknown.",
+            "Equipment AC-271 has no serial number recorded.",
+        ):
+            self.remember(text)
+        for query in ("What was the serial number of the missing blue canoe paddle?",
+                      "What is the serial number of equipment AC-271?"):
+            with self.subTest(query=query):
+                self.assertEqual(self.source.fused_candidates(query, abstain=True),
+                                 {"status": "abstained", "results": []})
+        target = self.remember("Equipment AC-271 has serial number: B-928.")
+        result = self.source.fused_candidates("What is the serial number of equipment AC-271?", abstain=True)
+        self.assertEqual([r["id"] for r in result["results"]], [target])
+
     def test_ablations_exclude_disabled_lanes(self):
         remember_verified(self.store, "Juniper release plan", "user")
         result = self.source.fused_candidates("Juniper", lanes=("lexical",))
@@ -78,6 +122,104 @@ class FusedRetrievalPrivacyTests(unittest.TestCase):
         self.assertEqual(decision["status"], "supported")
         self.assertIn(positive["id"], {row["id"] for row in decision["results"]})
         self.assertTrue(all(row.get("dense_similarity", -1) >= 0.45 for row in decision["results"]))
+
+    def test_literal_lookup_revalidates_the_matching_revision(self):
+        saved = remember_verified(self.store, "Tracking ticket ZV-9152 cleared customs.", "user")
+        remember_verified(self.store, "Tracking ticket ZV-9153 cleared customs.", "user")
+        query = "ZV-9152"
+        kwargs = {"abstain": True, "lanes": ("lexical",), "limit": 1}
+        positive = self.source.fused_candidates(query, **kwargs)
+        self.assertEqual(positive["status"], "supported")
+        self.assertEqual([r["id"] for r in positive["results"]], [saved["id"]])
+        original = self.source.snapshot_times
+
+        def revoke(ids, *, partial=False):
+            with self.store.transaction() as db:
+                db.execute("UPDATE memories SET status='inactive' WHERE id=?", (saved["id"],))
+            return original(ids, partial=partial)
+
+        with patch.object(self.source, "snapshot_times", side_effect=revoke) as check:
+            result = self.source.fused_candidates(query, **kwargs)
+        check.assert_called_once()
+        self.assertEqual(result, {"status": "abstained", "results": []})
+
+    def test_dated_subject_needs_matching_event_not_a_date_in_prose(self):
+        target = remember_verified(self.store, "Silverpine opened its depot.", "user",
+                                   t_valid="2024-04-21T12:00:00Z")
+        remember_verified(self.store, "Silverpine announced a vote for 2024-04-21.", "user",
+                          t_valid="2024-04-20T12:00:00Z")
+        remember_verified(self.store, "Sandbank closed the library.", "user",
+                          t_valid="2024-04-21T12:00:00Z")
+        result = self.source.fused_candidates("What happened to Silverpine on 2024-04-21?",
+                                              lanes=("lexical", "temporal"), abstain=True)
+        self.assertEqual(result["status"], "supported")
+        self.assertEqual([r["id"] for r in result["results"]], [target["id"]])
+
+    def test_rejected_shortlist_is_refilled_before_result_limit(self):
+        self.require_dense_model()
+        for color in ("blue", "red", "green", "gold", "purple", "yellow", "grey"):
+            remember_verified(self.store, f"Northwind warehouse alarm in the {color} wing.", "user")
+        query = "Northwind warehouse alarm"
+        first = self.source.fused_candidates(query, limit=5)
+        self.assertEqual(len(first), 5)
+        vetoed = {row["id"] for row in first}
+        # Isolate shortlist pagination from the semantic policy under test elsewhere.
+        with patch("palimpsest.cognition._topic_only_hits", return_value=vetoed):
+            result = self.source.fused_candidates(query, limit=1, abstain=True)
+        self.assertEqual(result["status"], "supported")
+        self.assertEqual(len(result["results"]), 1)
+        self.assertNotIn(result["results"][0]["id"], vetoed)
+
+    def test_shared_topic_does_not_supply_a_missing_attribute(self):
+        self.require_dense_model()
+        installation = remember_verified(
+            self.store, "The Northwind warehouse alarm was installed in May.", "user"
+        )
+        query = "What is the Northwind warehouse alarm code?"
+        raw = self.source.fused_candidates(query)
+        self.assertEqual(raw[0]["id"], installation["id"])
+        self.assertGreater(raw[0]["dense_similarity"], 0.45)
+        self.assertEqual(self.source.fused_candidates(query, abstain=True),
+                         {"status": "abstained", "results": []})
+        code = remember_verified(self.store, "Northwind warehouse alarm code: 8315.", "user")
+        supported = self.source.fused_candidates(query, abstain=True)
+        self.assertEqual([r["id"] for r in supported["results"]], [code["id"]])
+
+    def test_explicit_constraints_survive_high_similarity(self):
+        self.require_dense_model()
+        for text in ("Swift courier handled parcel PT-481.",
+                     "The current Harbor backup location is Dublin."):
+            remember_verified(self.store, text, "user")
+        for question in ("Which courier handled parcel PT-482?",
+                         "What was the previous Harbor backup location?"):
+            with self.subTest(question=question):
+                self.assertEqual(self.source.fused_candidates(question, abstain=True),
+                                 {"status": "abstained", "results": []})
+        for fact, question in (
+            ("Swift courier handled parcel PT-482.", "What happened to parcel PT-482?"),
+            ("The previous Harbor backup location was Oslo.",
+             "What was the previous Harbor backup location?"),
+        ):
+            saved = remember_verified(self.store, fact, "user")
+            decision = self.source.fused_candidates(question, abstain=True)
+            self.assertEqual([row["id"] for row in decision["results"]], [saved["id"]])
+
+    def test_calendar_action_requires_both_event_time_and_action(self):
+        day = "2024-08-16T12:00:00Z"
+        opening = remember_verified(self.store, "The river watch began at dawn.", "user", t_valid=day)
+        remember_verified(self.store, "The annual audit ended at noon.", "user", t_valid=day)
+        remember_verified(self.store, "A new shift began at dusk.", "user",
+                          t_valid="2024-08-17T12:00:00Z")
+        remember_verified(self.store, "The evening shift never started.", "user", t_valid=day)
+        result = self.source.fused_candidates(
+            "What started on 2024-08-16?", lanes=("temporal",), abstain=True
+        )
+        self.assertEqual(result["status"], "supported")
+        self.assertEqual([r["id"] for r in result["results"]], [opening["id"]])
+        absent = self.source.fused_candidates(
+            "What ended on 2024-08-17?", lanes=("temporal",), abstain=True
+        )
+        self.assertEqual(absent, {"status": "abstained", "results": []})
 
     def test_opt_in_abstention_rejects_all_weak_candidates(self):
         self.require_dense_model()

@@ -24,6 +24,398 @@ from .temporal import instant_value
 FUSED_DENSE_ABSTAIN_THRESHOLD = 0.45
 
 
+def _pooled_embedding(encoding):
+    valid = [
+        index for index, (attended, special) in enumerate(
+            zip(encoding.attention, encoding.special, strict=True)
+        ) if attended and not special
+    ]
+    if not valid:
+        return None
+    vector = encoding.vectors[valid].mean(axis=0)
+    norm = float((vector @ vector) ** 0.5)
+    return vector / norm if norm else None
+
+
+def _encode_by_length(encoder, texts, check_time):
+    """Reduce batch padding without dropping or reassigning evidence."""
+    if len(texts) <= 24:
+        return encoder.encode(texts)
+    order = sorted(range(len(texts)), key=lambda i: len(texts[i]))
+    result = [None] * len(texts)
+    for start in range(0, len(order), 24):
+        check_time()
+        positions = order[start:start + 24]
+        encoded = encoder.encode([texts[i] for i in positions])
+        for position, vector in zip(positions, encoded, strict=True):
+            result[position] = vector
+    return result
+
+
+def _missing_fact(query, terms, evidence, content):
+    """A topic mention alone cannot establish an explicitly requested fact."""
+    from .fused_structured import missing_attribute, missing_serial_value
+
+    if re.match(r"\s*(?:what|who) (?:is|are|was|were)\b", query, re.I):
+        maintenance = {"updated", "reviewed", "verified", "edited", "redacted", "removed", "deleted"}
+        if maintenance & evidence and not maintenance.intersection(terms):
+            # A change notice with no new value is not the field itself.
+            if not evidence.difference(terms, maintenance, {"details", "information", "record", "field", "recently"}):
+                return True
+    # A shared setting cannot establish either the requested object or action.
+    action = re.match(
+        r"\s*(?:which|what)\s+((?:[\w-]+\s+){1,3}?(?:(?:is|are|was|were)\s+\w+ed|\w+s))"
+        r"\s+(?:on|in|at|aboard|under|inside|beside|near|during)\s+", query, re.I,
+    )
+    if action and evidence.isdisjoint(query_support_tokens(action[1])):
+        return True
+    if missing_serial_value(terms, content) or missing_attribute(terms, content):
+        return True
+    if "owner" in terms and evidence.isdisjoint({"owner", "ownership", "member", "responsible", "manages", "managed"}):
+        return True
+    if "code" in terms and not re.search(
+        r"\bcode\b\s*(?:is\b|:|#)?\s*(?=[\w-]*\d)[\w-]{3,}\b", content, re.I,
+    ):
+        return True
+    if set(terms) & {"cost", "price", "budget"} and not re.search(
+        r"[$€£]\s*\d|\b\d+(?:[.,]\d+)?\s*(?:usd|dollars?|euros?|pounds?)\b|\bfree of charge\b", content, re.I,
+    ):
+        return True
+    if re.match(r"\s*who\s+\w+ed\b", query, re.I) and not set(terms) & evidence & {
+        term for term in terms if term.endswith("ed")
+    } and "owner" not in terms:
+        return True
+    if "date" in terms and not re.search(
+        r"\b(?:\d{4}|\d{1,2}/\d{1,2}|monday|tuesday|wednesday|thursday|friday|saturday|sunday|"
+        r"january|february|march|april|may|june|july|august|september|october|november|december)\b",
+        content, re.I,
+    ):
+        return True
+    if re.match(r"\s*(?:why\b|what (?:caused|led to)\b)", query, re.I):
+        if re.search(
+            r"(?:\b(?:not|never|no)|n['’]t)\b[^.!?;]{0,48}\b"
+            r"(?:because|due to|caus(?:e|ed|es|ing)|result(?:ed|ing)? from|owing to)\b",
+            content,
+            re.I,
+        ):
+            return True
+        if set(terms) & {"fail", "failed", "failure"} and evidence.isdisjoint(
+            {"fail", "failed", "failure", "broke", "stopped", "outage", "malfunctioned"}
+        ):
+            return True
+        return not re.search(
+            r"\b(?:because|due to|caus(?:e|ed|es|ing)|reason|led to|result(?:ed|ing) (?:in|from)|"
+            r"triggered|prompted|forced|after|following|followed|rejected|owing to|prevented|so that)\b", content, re.I,
+        )
+    return False
+
+
+def _question_parts(query):
+    parts = re.split(r"\band\s+(?=(?:who|whom|whose|which|what|where|when|why|how)\b)",
+                     query, maxsplit=4, flags=re.IGNORECASE)
+    return parts if len(parts) <= 4 else [query]
+
+
+_INCIDENT_TYPES = {"incident", "outage", "failure", "fire", "accident", "breach"}
+
+
+def _canonical_causal_query(query, rows):
+    """Resolve a generic incident only against unambiguous scoped evidence."""
+    prepared = re.sub(
+        r"^\s*what\s+(?:set\s+off|triggered|precipitated|brought\s+about)\b",
+        "What caused", query, flags=re.I,
+    )
+    match = re.fullmatch(r"What caused (.+?) incident[?.]?", prepared, re.I)
+    if not match or len(_question_parts(query)) != 1:
+        return prepared
+    subject = set(query_support_tokens(match[1]))
+    if not subject:
+        return prepared
+    events = set()
+    for row in rows:
+        for sentence in re.split(r"[.!?;]", row["content"]):
+            words = set(query_support_tokens(sentence))
+            if subject <= words:
+                events.update(words & _INCIDENT_TYPES)
+    if len(events) == 1:
+        return f"What caused {match[1]} {next(iter(events))}?"
+    return prepared
+
+
+def _dense_witnesses(query, rows, encoder, vectors):
+    """Admit rows using the strongest bounded question-clause witness."""
+    parts = _question_parts(query)
+    if len(parts) == 1:
+        yield from (row for row in rows if row.get("dense_similarity", -1) >= FUSED_DENSE_ABSTAIN_THRESHOLD)
+        return
+    clauses = [(part, set(query_support_tokens(part)), _pooled_embedding(enc))
+               for part, enc in zip(parts, encoder.encode(parts), strict=True)]
+    for row in rows:
+        if row["id"] not in vectors:
+            continue
+        evidence = set(query_support_tokens(row["content"]))
+        best = -1.0
+        for part, terms, vector in clauses:
+            if vector is None or not terms or not _compatible(part, terms, evidence, row["content"]):
+                continue
+            score = float(vector @ vectors[row["id"]])
+            if terms & evidence:
+                best = max(best, score)
+            # An anaphoric follow-up can inherit the topic from the full question.
+            if re.search(r"\b(?:it|issue|problem|that|this|fix|fixed|corrected|repair)\b", part, re.I) and re.search(
+                r"\b(?:repaired|replaced|restored|resumed|corrected|resolved|succeeded|fixed|renewed|rotated)\b",
+                row["content"], re.I,
+            ):
+                best = max(best, row.get("dense_similarity", -1))
+        if best >= FUSED_DENSE_ABSTAIN_THRESHOLD:
+            yield {**row, "clause_similarity": best}
+
+
+_TIME_VALUE = re.compile(
+    r"\b(?:\d{4}|\d{1,2}:\d{2}|\d{1,2}\s*[ap]m|noon|midnight|dawn|dusk|"
+    r"today|tomorrow|yesterday|spring|summer|autumn|winter|morning|evening|"
+    r"(?:mon|tues|wednes|thurs|fri|satur|sun)days?|january|february|march|april|may|june|"
+    r"july|august|september|october|november|december|"
+    r"(?:at|by|until|around|from) (?:\d{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve))\b", re.I,
+)
+_PLACE_VALUE = re.compile(
+    r"\b(?:at|in|on|inside|near|beside|behind|under|within|outside|to)\s+"
+    r"(?:(?:a|an|the)\s+)?([\w-]+)", re.I,
+)
+
+
+def _dated_action(query, content):
+    """Check an explicit date, completed action and its object in a single assertion."""
+    text = " ".join(query.casefold().split()).rstrip("?.!")
+    request = re.fullmatch(r"(?:give|tell me|what is) the date when (?:the )?(.+?) (?:was|were) (first )?(\w+ed)", text)
+    arrival = re.fullmatch(r"when did (?:the )?(.+?) arrive", text)
+    check = re.fullmatch(r"when (?:was|were) (?:the )?(.+?) checked", text)
+    match = request or arrival or check
+    if not match:
+        return None
+    words = match[1].split()
+    if not 1 <= len(words) <= 7 or not all(w.isalpha() for w in words):
+        return None
+    for clause in re.split(r"[.!?;\n]|\b(?:but|whereas|and)\b", content.casefold()):
+        dates = re.findall(r"\b\d{4}-\d{2}-\d{2}\b", clause)
+        if len(dates) != 1 or re.search(r"\b(?:no|not|never|unknown|if|unless|planned|scheduled|expected|cancelled|before|after|by|until)\b|n['’]t\b", clause):
+            continue
+        try:
+            datetime.fromisoformat(dates[0])
+        except ValueError:
+            continue
+        clause = " ".join(clause.split())
+        if request:
+            ordinal = request[2] or ""
+            pattern = rf"\b{ordinal}{request[3]} (?:the )?{request[1]}\b"
+            if re.search(pattern, clause) or re.search(rf"\b{request[1]} (?:was|were) {request[2] or ''}{request[3]}\b", clause):
+                return True
+        elif len(words) > 1:
+            verb = "delivered" if arrival else "(?:tested|inspected)"
+            prep = "to" if arrival else "(?:at|in|on)"
+            for i in range(1, len(words)):
+                place, obj = " ".join(words[:i]), " ".join(words[i:])
+                if re.search(rf"\b{verb} (?:the )?(?:new )?{obj} {prep} (?:the )?{place}(?:[ ,]*$|,)", clause):
+                    return True
+    # Other date phrasings continue through normal predicate checks.
+    return False if request and re.search(r"\b\d{4}-\d{2}-\d{2}\b", content) else None
+
+
+def _storage_location(query, content):
+    """Bind the holder before the verb, then the stored object and its location."""
+    request = re.fullmatch(
+        r"where (does|did) (.+?) (?:keep|store) (?:the )?([\w-]+(?: [\w-]+){0,5})",
+        " ".join(query.casefold().split()).rstrip("?.!"),
+    )
+    if not request:
+        return None
+    holder = request[2].removeprefix("the ").split()
+    if not 1 <= len(holder) <= 8:
+        return None
+    # These are equivalent as seed packaging, not as arbitrary containers.
+    obj = re.escape(request[3])
+    if request[3] in {"seed packets", "seed envelopes"}:
+        obj = r"seed (?:packets|envelopes)"
+    verbs = r"(?:keeps?|stores?)" if request[1] == "does" else r"(?:kept|stored)"
+    action = re.compile(rf"\b{verbs} (?:the |its |their )?{obj} ")
+    for part in re.split(r"[.!?;\n]|\b(?:but|whereas|and|while)\b", content.casefold()):
+        part = " ".join(part.split())
+        if re.search(r"\b(?:no|not|never|unknown|if|unless|might|may|could|would|formerly|previously)\b|n['’]t\b", part):
+            continue
+        match = action.search(part)
+        if not match:
+            continue
+        before = part[:match.start()].split()
+        # A named holder can be expressed as “Hill library” or “library at Hill”.
+        if before[-len(holder):] != holder and not any(
+            before[-len(holder)-1:] == holder[i:] + [prep] + holder[:i]
+            for i in range(1, len(holder)) for prep in ("at", "in", "on")
+        ):
+            continue
+        place = _PLACE_VALUE.match(part, match.end())
+        if place and not _TIME_VALUE.match(part, place.start(1)) and place[1] not in {"unknown", "transit", "storage"}:
+            return True
+    return False
+
+
+def _requested_slot_supported(query, content):
+    """Require an answer in the same clause for simple predicate questions."""
+    stored = _storage_location(query, content)
+    if stored is not None:
+        return stored
+    normalized = " ".join(query.casefold().split()).rstrip("?.!")
+    count = re.fullmatch(r"how many ([\w-]+) does (.+?) have", normalized)
+    match = re.fullmatch(r"(when|where) (does|did|is|was) (.+)", normalized)
+    if not count and not match:
+        return None
+    clauses = [part for part in re.split(r"[.!?;]|\b(?:but|whereas)\b", content, flags=re.I)
+               if not re.search(r"\b(?:not|no|never|unknown|if|unless)\b|n['’]t\b", part, re.I)]
+    if count:
+        subject = set(query_support_tokens(count[2]))
+        return any(subject <= set(query_support_tokens(part))
+                   and re.search(rf"(?<![\w.-])\d+\s+{re.escape(count[1])}\b", part, re.I)
+                   for part in clauses)
+    kind, auxiliary, body = match.groups()
+    words = body.split()
+    if len(words) < 2 or set(words) & {"that", "which", "where", "of", "at", "by", "after", "before"}:
+        return None
+    # Copular location questions can end in a name rather than a verb.
+    if auxiliary in {"is", "was"} and not words[-1].endswith("ed") and words[-1] not in {"open", "due"}:
+        return None
+    predicate = words[-1]
+    for verb in ("store", "make", "keep", "put", "produce", "sell", "grow"):
+        if verb in words[1:]:
+            predicate = verb
+            break
+    subject = set(query_support_tokens(body)) - set(query_support_tokens(predicate))
+    if not subject or not predicate.isalpha():
+        return None
+    stem = predicate.removesuffix("e")
+    forms = {predicate, predicate + "s", stem + "ed", stem + "ing"}
+    for part in clauses:
+        if not subject <= set(query_support_tokens(part)):
+            continue
+        if not forms.intersection(re.findall(r"[\w-]+", part.casefold())):
+            continue
+        if kind == "when" and _TIME_VALUE.search(part):
+            return True
+        if kind == "where" and any(not _TIME_VALUE.fullmatch(m[1]) for m in _PLACE_VALUE.finditer(part)):
+            return True
+    return False
+
+
+def _compatible(clause, terms, evidence, content):
+    from .fused_relations import missing_endpoint
+
+    if missing_endpoint(clause, content):
+        return False
+    slot_supported = _dated_action(clause, content)
+    if slot_supported is None:
+        slot_supported = _requested_slot_supported(clause, content)
+    if slot_supported is False:
+        return False
+    history = {"old", "former", "previous", "prior", "historical", "formerly", "previously"}
+    if terms & history and not evidence & history:
+        return False
+    if re.match(r"\s*what caused\b", clause, re.I) and not (terms & _INCIDENT_TYPES) <= evidence:
+        return False
+    literals = {term for term in terms if any(char.isdigit() for char in term)}
+    names = set(re.findall(r"(?<!^)\b[A-Z][a-zA-Z0-9_-]+\b", clause.strip()))
+    named = {name.casefold() for name in names} & terms
+    if not (literals | named) <= evidence:
+        return False
+    return not _missing_fact(clause, terms, evidence, content)
+
+
+def _rank_location_evidence(query, rows):
+    """Prefer a new location over a repetition of the one in the question."""
+    if len(rows) < 2 or not re.match(r"\s*where\b", query, re.I):
+        return rows
+    known = set(query_support_tokens(query))
+
+    def has_location(row):
+        content = row["content"]
+        if re.search(r"\b(?:never|not|no|unknown)\b|n['’]t\b", content, re.I):
+            return False
+        for match in re.finditer(
+            r"\b(?:at|in|on|inside|beside|behind|under|near|above|below|next to)\s+"
+            r"(?:(?:a|an|the)\s+)?([\w-]+)", content, re.I,
+        ):
+            if set(query_support_tokens(match[1])) - known:
+                return True
+        return False
+
+    # Stable partition only; never admit a rejected row or change other lanes.
+    return sorted(rows, key=has_location, reverse=True)
+
+
+def _measured_quantity(query, content):
+    """Bind an explicit amount to its requested metric, subject and phase."""
+    match = re.fullmatch(r"how much ([\w -]+?) did (.+?) have (after|before) (.+?)[?.]?", query, re.I)
+    if not match:
+        return None
+    metric, subject, phase, event = match.groups()
+    anchors = set(query_support_tokens(subject))
+    context = set(query_support_tokens(event))
+    if not anchors or not context:
+        return False
+    value = r"\d+(?:\.\d+)?\s+[a-z]+\b"
+    label = re.escape(metric)
+    amount = rf"\b(?:(?:retained|had|has|held)\s+{value}\s+of\s+{label}\b|{label}\s+(?:was|is|of)\s+{value})"
+    phase = phase.casefold()
+    required = anchors | context | {phase}
+    opposite = "before" if phase == "after" else "after"
+    for clause in re.split(r"[;!?]|\.(?!\d)", content):
+        words = set(query_support_tokens(clause))
+        if "test" in words:
+            words.add("trial")
+        if "following" in words:
+            words.add("after")
+        if not required <= words or words & {"never", "unknown", "unverified", opposite}:
+            continue
+        if re.search(r"\b(?:not|no)\b|n['’]t\b", clause, re.I):
+            continue
+        if re.search(amount, clause, re.I):
+            return True
+    return False
+
+
+def _topic_only_hits(query, candidates, encoder, vectors):
+    """Compound witnesses have already passed clause-local checks."""
+    if len(_question_parts(query)) > 1:
+        return set()
+    terms = tuple(dict.fromkeys(query_support_tokens(query)))
+    rejected = set()
+    topics = {}
+    for row in candidates:
+        evidence = set(query_support_tokens(row["content"]))
+        if not _compatible(query, set(terms), evidence, row["content"]):
+            rejected.add(row["id"])
+            continue
+        if _dated_action(query, row["content"]) is True:
+            continue
+        measured = _measured_quantity(query, row["content"])
+        if measured is not None:
+            if not measured:
+                rejected.add(row["id"])
+            continue
+        # Reporting verbs add no requested attribute to a record lookup.
+        if "record" in terms and set(terms) - evidence <= {"specify", "state", "list", "give"}:
+            continue
+        common = [term for term in terms if term in evidence]
+        if common and len(common) < len(terms):
+            topics.setdefault(" ".join(common), []).append(row)
+    if topics:
+        for rows, enc in zip(topics.values(), encoder.encode(list(topics)), strict=True):
+            topic = _pooled_embedding(enc)
+            if topic is None:
+                raise _Unavailable
+            for row in rows:
+                if float(topic @ vectors[row["id"]]) >= row["dense_similarity"]:
+                    rejected.add(row["id"])
+    return rejected
+
+
 class _Unavailable(Exception):
     pass
 
@@ -549,6 +941,14 @@ class Native:
             r"(?:(?:what (?:happened|occurred)|(?:list |show )?events?) (?:on |for )?)?"
             r"[0-9]{4}-[0-9]{2}-[0-9]{2}[?.]?", " ".join(query.casefold().split())
         ))
+        action = re.fullmatch(
+            r"what (started|began|ended|finished) on [0-9]{4}-[0-9]{2}-[0-9]{2}[?.]?",
+            " ".join(query.casefold().split()),
+        ) if abstain and "temporal" in active else None
+        if action:
+            calendar_only = True
+            verbs = ({"started", "began"} if action[1] in {"started", "began"}
+                     else {"ended", "finished"})
         tokens = set(query_support_tokens(query))
         if not tokens and not calendar_only:
             return {"status": "abstained", "results": []} if abstain else []
@@ -584,11 +984,12 @@ class Native:
                         (store.workspace, *params, now, now, now, 1),
                     )
                     eligible, eligible_times, scope = [], {}, None
-                    for (ident,) in cursor:
+                    while batch := cursor.fetchmany(128):
                         check_time()
                         row_times = {}
                         scope, rows = self._snapshot_rows(
-                            db, store, actor, [ident], partial=True, times=row_times
+                            db, store, actor, [item[0] for item in batch],
+                            partial=True, times=row_times,
                         )
                         if rows:
                             eligible.extend(rows)
@@ -615,6 +1016,7 @@ class Native:
                             )
                     check_time()
                     dense_scores = {}
+                    dense_vectors = {}
                     if not dense_unavailable and "dense" in active:
                         try:
                             from .domains.cognition.cog_token import (
@@ -629,42 +1031,43 @@ class Native:
                             if self._fused_dense_encoder is None:
                                 self._fused_dense_encoder = OnnxMiniLMEncoder(str(model_dir))
                             dense_encoder = self._fused_dense_encoder
-                            encoded = dense_encoder.encode(
-                                [query, *(row["content"] for row in eligible)]
-                            )
-                            pooled = []
-                            for token_encoding in encoded:
-                                valid = [
-                                    index for index, (attended, special) in enumerate(
-                                        zip(token_encoding.attention,
-                                            token_encoding.special, strict=True)
-                                    ) if attended and not special
-                                ]
-                                if not valid:
-                                    pooled.append(None)
-                                    continue
-                                vector = token_encoding.vectors[valid].mean(axis=0)
-                                norm = float((vector @ vector) ** 0.5)
-                                pooled.append(vector / norm if norm else None)
+                            dense_query = _canonical_causal_query(query, eligible) if abstain else query
+                            texts = [dense_query, *(row["content"] for row in eligible)]
+                            encoded = (_encode_by_length(dense_encoder, texts, check_time)
+                                       if abstain else dense_encoder.encode(texts))
+                            pooled = [_pooled_embedding(item) for item in encoded]
                             query_vector = pooled[0]
                             if query_vector is not None:
                                 for row, vector in zip(eligible, pooled[1:], strict=True):
                                     if vector is not None:
+                                        dense_vectors[row["id"]] = vector
                                         dense_scores[row["id"]] = float(query_vector @ vector)
                         except Exception:
                             dense_unavailable = True
                             dense_encoder = None
                     check_time()
                     import re
-                    requested_dates = set(
-                        re.findall(r"\b\d{4}-\d{2}-\d{2}\b", query)
+                    from .fused_structured import (
+                        event_window, within_window,
+                        join_two_record_evidence,
+                        normalize_dates,
+                        structured_candidates,
                     )
+                    from .fused_relations import measurement_pair, retrieve_two_hop, selected_container_pair
+                    requested_dates = set(
+                        re.findall(r"\b\d{4}-\d{2}-\d{2}\b", normalize_dates(query) if abstain else query)
+                    )
+                    window = event_window(normalize_dates(query)) if abstain and requested_dates else None
                     temporal_ranked = []
                     if requested_dates and "temporal" in active:
                         for row in eligible:
                             occurred_at = eligible_times.get(row["id"], {}).get(
                                 "occurred_at", ""
                             )
+                            if window is not None:
+                                if isinstance(occurred_at, str) and within_window(window, occurred_at[:10]):
+                                    temporal_ranked.append((row["id"], occurred_at[:10]))
+                                continue
                             matched = next(
                                 (date for date in sorted(requested_dates)
                                  if isinstance(occurred_at, str)
@@ -673,6 +1076,8 @@ class Native:
                             )
                             if matched is not None:
                                 temporal_ranked.append((row["id"], matched))
+                    if window:
+                        temporal_ranked.sort(key=lambda item: item[1], reverse=window[0] in {"before", "as of"})
                     temporal_ranked = temporal_ranked[:64]
                     temporal_ranks = {
                         ident: rank for rank, (ident, _) in enumerate(temporal_ranked, 1)
@@ -771,7 +1176,46 @@ class Native:
                         fused.append(candidate)
                     if calendar_only:
                         fused = [row for row in fused if "temporal_evidence" in row]
-                    return scope, fused[:limit]
+                        if action:
+                            fused = [
+                                row for row in fused
+                                if not verbs.isdisjoint(query_support_tokens(row["content"]))
+                                and not re.search(r"\b(?:not|never|no|if|unless)\b|n['\u2019]t\b|\?",
+                                                  row["content"], re.IGNORECASE)
+                            ]
+                    selected = fused[:limit]
+                    if abstain and not calendar_only:
+                        if dense_unavailable:
+                            raise _Unavailable
+                        structured = structured_candidates(query, fused, active)
+                        check_time()
+                        if structured is not None:
+                            return scope, structured[:limit]
+                        if "dense" not in active:
+                            raise _Unavailable
+                        check_time()
+                        # Compose only from actual fused rows. Preserve lane and
+                        # scoring metadata so the existing snapshot revalidation applies.
+                        for resolve in (measurement_pair, selected_container_pair):
+                            pair = resolve(query, fused[:128])
+                            if pair is not None:
+                                return scope, pair if limit >= 2 else []
+                        chain = retrieve_two_hop(query, fused[:128], max_rows=128)
+                        if len(chain) == 2 and limit >= 2:
+                            return scope, chain[:limit]
+                        chain = join_two_record_evidence(query, fused, max_candidates=16)
+                        if len(chain) == 2 and limit >= 2:
+                            return scope, chain[:limit]
+                        try:
+                            # Reserve a bounded refill window before applying the caller's limit.
+                            selected = list(_dense_witnesses(dense_query, fused[:16], dense_encoder, dense_vectors))
+                            rejected = _topic_only_hits(dense_query, selected, dense_encoder, dense_vectors)
+                        except Exception as exc:
+                            raise _Unavailable from exc
+                        check_time()
+                        selected = [row for row in selected if row["id"] not in rejected]
+                        selected = _rank_location_evidence(query, selected)[:limit]
+                    return scope, selected
                 finally:
                     db.set_progress_handler(None, 0)
 
@@ -790,18 +1234,8 @@ class Native:
                 fresh_by_id = {row["id"]: row for row in fresh}
                 if (fresh_scope == scope and len(fresh_by_id) == len(selected)
                         and all(fresh_by_id[r["id"]]["revision"] == r["revision"] for r in selected)):
-                    if calendar_only:
-                        return {"status": "supported", "results": selected}
                     if abstain:
-                        if "dense" not in active or dense_unavailable:
-                            return {"status": "unavailable"}
-                        supported = [
-                            row for row in selected
-                            if row.get("dense_similarity", -1) >= FUSED_DENSE_ABSTAIN_THRESHOLD
-                        ]
-                        if not supported:
-                            return {"status": "abstained", "results": []}
-                        return {"status": "supported", "results": supported}
+                        return {"status": "supported", "results": selected}
                     return selected
                 if attempt:
                     return {"status": "unavailable"}
