@@ -396,3 +396,165 @@ def retrieve_two_hop(query: str, fused_rows, *, max_rows: int = 128):
                         return []
                 bucket.append(current)
     return list(next(iter(matches.values()))) if len(matches) == 1 else []
+
+
+_CHAIN_LABEL = r"[\w-]+(?: [\w-]+){0,7}"
+_CHAIN_DENIAL = re.compile(
+    r"\b(?:and|or|but|might|could|would|should|allegedly|reportedly|possibly|"
+    r"claims?|claimed|says?|said|suggests?|suggested|speculates?|speculated|"
+    r"proposes?|proposed|suspected|probably|instead|perhaps|"
+    r"formerly|previously|unknown|unverified|planned|only|pending|whether)\b"
+)
+_SCHEDULE = re.compile(
+    rf"(?:when|what time) does (?:the )?({_CHAIN_LABEL}) for (?:the )?({_CHAIN_LABEL}) (open|close|start|end)"
+)
+_CLOCK = (
+    r"(?:dawn|dusk|sunrise|sunset|midday|noon|midnight|"
+    r"(?:1[0-2]|0?[1-9])(?::[0-5]\d)? ?[ap]m|(?:[01]?\d|2[0-3]):[0-5]\d)"
+)
+
+
+def _nested_request(query):
+    # X acts on Y required by Z managed by A. Reversing any edge changes
+    # the answer, even if both records have the same bag of words.
+    if not query.startswith("which ") or query.count(" by ") != 2:
+        return None
+    outer, middle, owner = query[6:].split(" by ")
+    pairs = list(_RELATION.finditer(outer))
+    if len(pairs) != 2 or " " not in middle:
+        return None
+    action, need = pairs
+    resource, manage = middle.rsplit(" ", 1)
+    if not _RELATION.fullmatch(manage) or need.end() != len(outer):
+        return None
+    labels = (
+        owner.removeprefix("the "),
+        resource.removeprefix("the "),
+        outer[action.end():need.start()].strip().removeprefix("the "),
+        outer[:action.start()].strip(),
+    )
+    verbs = (manage, need[0], action[0])
+    if not all(re.fullmatch(_CHAIN_LABEL, label) for label in labels):
+        return None
+    if not (manage.endswith("ed") and need[0].endswith("ed") and action[0].endswith("s")):
+        return None
+    return labels, verbs
+
+
+def _nested_link(text, step, anchor, labels, verbs):
+    matches = [m for m in _RELATION.finditer(text) if _terms(m[0]) == _terms(verbs[step])]
+    if len(matches) != 1 or not matches[0][0].endswith("s"):
+        return None
+    verb = matches[0]
+    subject = text[:verb.start()].strip().removeprefix("the ")
+    obj = text[verb.end():].strip().removeprefix("the ")
+    if not all(re.fullmatch(_CHAIN_LABEL, side) for side in (subject, obj)):
+        return None
+    if step == 2:
+        # The outer assertion names the requested actor, not its object.
+        return subject if obj == anchor and subject.endswith(" " + labels[3]) else None
+    if subject != anchor or obj == labels[step + 1]:
+        return None
+    if f" {labels[step + 1]} " in f" {obj} ":
+        return obj
+    return None
+
+
+def _schedule_link(text, step, anchor, request):
+    place, activity, event = request.groups()
+    label = re.escape(anchor)
+    if step == 0:
+        # The entire assigned subject must match, including project qualifiers.
+        match = re.fullmatch(
+            rf"(?:(?:{_CHAIN_LABEL} )?(?:assigned|routed|directed|allocated) (?:the )?{label}"
+            rf"|(?:the )?{label} (?:is|are|was|were) (?:assigned|routed|directed|allocated))"
+            rf" to (?:the )?({_CHAIN_LABEL})", text,
+        )
+        return match[1] if match else None
+    if step == 1:
+        match = re.fullmatch(
+            rf"(?:the )?{label} (?:accepts|receives|processes|handles) (?:the )?({_CHAIN_LABEL}) "
+            rf"at (?:the )?({_CHAIN_LABEL})", text,
+        )
+        # A generic type can resolve to a named point. Once the query
+        # supplies a qualifier, it names the whole point, not a suffix.
+        if not match:
+            return None
+        named = match[2] == place if " " in place else match[2].endswith(" " + place)
+        if not named:
+            return None
+        # A passenger counter is not a freight counter at the same facility.
+        kinds = {activity, activity.split()[-1]}
+        if kinds & {"deliveries", "shipments", "freight", "cargo", "parcels"}:
+            kinds.update({"freight", "cargo"})
+        return match[2] if match[1] in kinds else None
+    match = re.fullmatch(rf"(?:the )?{label} {event}s at ({_CLOCK})", text)
+    return match[1] if match else None
+
+
+def three_hop_evidence(query, fused, active, *, check_time=None):
+    """Follow three directed assertions in the eligible pool, without new reads.
+
+    None delegates unrelated questions. A recognized question with a missing,
+    conflicting or cyclic edge must abstain instead of leaking a partial chain.
+    """
+    if not isinstance(query, str) or len(query) > 4096 or not set(active) & {"lexical", "dense", "entity", "bsc"}:
+        return None
+    question = " ".join(query.casefold().split()).rstrip("?.")
+    schedule = _SCHEDULE.fullmatch(question)
+    nested = _nested_request(question) if not schedule else None
+    if not schedule and not nested:
+        return None
+    if not isinstance(fused, (list, tuple)) or len(fused) > 128:
+        return []
+    anchor = schedule[2] if schedule else nested[0][0]
+    seen = {anchor}
+    rows = {}
+    for row in fused:
+        if check_time:
+            check_time()
+        if not isinstance(row, dict) or row.get("eligible") is False:
+            continue
+        ident, content = row.get("id"), row.get("content")
+        if not isinstance(ident, str) or not ident or not row.get("revision"):
+            continue
+        if not isinstance(content, str) or len(content) > 4096 or _NEGATIVE.search(content):
+            continue
+        if not any(lane in active and row.get("lane_status", {}).get(lane) in {"available", "scored"}
+                   for lane in row.get("candidate_sources", ())):
+            continue
+        text = " ".join(content.casefold().split()).removesuffix(".")
+        if _CHAIN_DENIAL.search(text):
+            continue
+        if ident in rows and rows[ident] != (text, row):
+            return []
+        rows[ident] = (text, row)
+
+    if schedule:
+        # A direct assertion has no missing joins. Preserve normal one-row
+        # admission, including its existing dense threshold and slot checks.
+        direct = re.compile(
+            rf"(?:the )?{re.escape(schedule[1])} for (?:the )?{re.escape(anchor)} {schedule[3]}s at {_CLOCK}"
+        )
+        if any(direct.fullmatch(text) for text, _ in rows.values()):
+            return None
+
+    chain = []
+    for step in range(3):
+        witness = None
+        for text, row in rows.values():
+            if check_time:
+                check_time()
+            link = (_schedule_link(text, step, anchor, schedule) if schedule
+                    else _nested_link(text, step, anchor, *nested))
+            if link is None:
+                continue
+            if witness is not None or link in seen or row in chain:
+                return []
+            witness = (link, row)
+        if witness is None:
+            return []
+        anchor, fact = witness
+        seen.add(anchor)
+        chain.append(fact)
+    return chain

@@ -224,7 +224,7 @@ def _dated_action(query, content):
 def _storage_location(query, content):
     """Bind the holder before the verb, then the stored object and its location."""
     request = re.fullmatch(
-        r"where (does|did) (.+?) (?:keep|store) (?:the )?([\w-]+(?: [\w-]+){0,5})",
+        r"where (does|did) (.+?) (?:keep|store) (?:(?:the|its|their) )?([\w-]+(?: [\w-]+){0,5})",
         " ".join(query.casefold().split()).rstrip("?.!"),
     )
     if not request:
@@ -238,6 +238,8 @@ def _storage_location(query, content):
         obj = r"seed (?:packets|envelopes)"
     verbs = r"(?:keeps?|stores?)" if request[1] == "does" else r"(?:kept|stored)"
     action = re.compile(rf"\b{verbs} (?:the |its |their )?{obj} ")
+    if "?" in content:
+        return False
     for part in re.split(r"[.!?;\n]|\b(?:but|whereas|and|while)\b", content.casefold()):
         part = " ".join(part.split())
         if re.search(r"\b(?:no|not|never|unknown|if|unless|might|may|could|would|formerly|previously)\b|n['’]t\b", part):
@@ -245,16 +247,20 @@ def _storage_location(query, content):
         match = action.search(part)
         if not match:
             continue
-        before = part[:match.start()].split()
-        # A named holder can be expressed as “Hill library” or “library at Hill”.
-        if before[-len(holder):] != holder and not any(
-            before[-len(holder)-1:] == holder[i:] + [prep] + holder[:i]
+        before = part[:match.start()].removeprefix("the ").split()
+        # Match the whole holder: a longer name can designate a different site.
+        if before != holder and not any(
+            before == [*holder[i:], prep, *holder[:i]]
             for i in range(1, len(holder)) for prep in ("at", "in", "on")
         ):
             continue
         place = _PLACE_VALUE.match(part, match.end())
-        if place and not _TIME_VALUE.match(part, place.start(1)) and place[1] not in {"unknown", "transit", "storage"}:
-            return True
+        if place:
+            location = part[place.start(1):].removeprefix("its ").removeprefix("their ")
+            if not _TIME_VALUE.match(location) and not re.match(
+                r"(?:its|their|a|an|the|location|unknown|undisclosed|transit|storage|good condition)\b", location
+            ):
+                return True
     return False
 
 
@@ -380,10 +386,89 @@ def _measured_quantity(query, content):
     return False
 
 
-def _topic_only_hits(query, candidates, encoder, vectors):
+_STATE_CHANGES = {
+    "break": "broke", "crack": "cracked", "freeze": "froze", "melt": "melted",
+    "overheat": "overheated", "shatter": "shattered", "sink": "sank",
+    "spoil": "spoiled", "go bad": "spoiled", "thaw": "thawed",
+}
+_NOUN_PHRASE = r"[\w-]+(?: [\w-]+){0,5}"
+_UNCERTAIN_CAUSE = re.compile(
+    r"\b(?:not|never|no|unknown|unconfirmed|uncertain|if|unless|may|might|could|would|"
+    r"allegedly|reportedly|claimed|claims|denied|said|thought|suspected|possibly|"
+    r"whether|doubts?|doubted|says?|suggested|speculated|believed|rumored|perhaps|"
+    r"nearly|almost|or|previously|formerly|without)\b|n['\u2019]t\b|\?", re.I,
+)
+
+
+def _state_change_rejections(query, candidates, encoder, check_time):
+    """Require an affirmative cause, effect and patient in a single assertion."""
+    match = re.fullmatch(
+        rf"what caused (?:the )?({_NOUN_PHRASE}) to (\w+(?: \w+)?)[?.]?", " ".join(query.split()), re.I
+    )
+    if not match or not (effect := _STATE_CHANGES.get(match[2].casefold())):
+        return None
+    requested = match[1]
+    # Match only within a clause; never join a cause or effect from elsewhere.
+    subject = r"(?:the |a |an )?[\w-]+(?: [\w-]+){0,2}"
+    active = re.compile(rf"{subject} {effect} (?:the |a |an )?({_NOUN_PHRASE})", re.I)
+    causal = re.compile(
+        rf"(?:the |a |an )?({_NOUN_PHRASE}) {effect} (?:because(?: of)?|due to|owing to) {_NOUN_PHRASE}", re.I
+    )
+    explicit = re.compile(
+        rf"{subject} caused (?:the |a |an )?({_NOUN_PHRASE}) to {re.escape(match[2])}", re.I
+    )
+    supported, comparisons = set(), {}
+    for row in candidates:
+        clauses = re.split(
+            r"(?<=[.!?;])\s+|\b(?:but|whereas)\b|\band\s+(?=it\b)",
+            " ".join(row["content"].split()),
+        )
+        for clause in clauses:
+            clause = clause.strip()
+            if clause.endswith((".", "!", ";")):
+                clause = clause[:-1].rstrip()
+            if not clause or _UNCERTAIN_CAUSE.search(clause):
+                continue
+            hit = causal.fullmatch(clause) or explicit.fullmatch(clause) or active.fullmatch(clause)
+            if not hit:
+                continue
+            observed = hit[1]
+            if requested.casefold() == observed.casefold():
+                supported.add(row["id"])
+                break
+            if (len(requested.split()) == len(observed.split()) == 2
+                    # A changed modifier on the same head can distinguish two
+                    # objects even when the model treats them as nearly identical.
+                    and requested.split()[1] != observed.split()[1]
+                    and all(word.isalpha() and word.islower() for word in (requested + " " + observed).split())):
+                comparisons[row["id"]] = observed
+    if comparisons and not supported:
+        # A similar sentence is not enough. Require both modifier and head
+        # to align separately. Never substitute names or identifiers.
+        phrases = [requested, *comparisons.values()]
+        texts = list(dict.fromkeys(s for phrase in phrases for s in (phrase, *phrase.split())))
+        check_time()
+        encoded = encoder.encode(texts)
+        check_time()
+        vectors = dict(zip(texts, map(_pooled_embedding, encoded), strict=True))
+        if any(v is None for v in vectors.values()):
+            raise _Unavailable
+        for ident, phrase in comparisons.items():
+            pairs = zip((requested, *requested.split()), (phrase, *phrase.split()), strict=True)
+            if all(float(vectors[left] @ vectors[right]) >= 0.60 for left, right in pairs):
+                supported.add(ident)
+        if len({comparisons[i] for i in supported}) > 1:
+            supported.clear()  # competing paraphrases cannot identify a unique object
+    return {row["id"] for row in candidates} - supported
+
+
+def _topic_only_hits(query, candidates, encoder, vectors, check_time):
     """Compound witnesses have already passed clause-local checks."""
     if len(_question_parts(query)) > 1:
         return set()
+    state_change = _state_change_rejections(query, candidates, encoder, check_time)
+    if state_change is not None:
+        return state_change
     terms = tuple(dict.fromkeys(query_support_tokens(query)))
     rejected = set()
     topics = {}
@@ -392,7 +477,10 @@ def _topic_only_hits(query, candidates, encoder, vectors):
         if not _compatible(query, set(terms), evidence, row["content"]):
             rejected.add(row["id"])
             continue
-        if _dated_action(query, row["content"]) is True:
+        # An explicit predicate, object and location in the same clause is
+        # stronger than a small similarity advantage for the subject alone.
+        if (_dated_action(query, row["content"]) is True
+                or _storage_location(query, row["content"]) is True):
             continue
         measured = _measured_quantity(query, row["content"])
         if measured is not None:
@@ -1053,7 +1141,9 @@ class Native:
                         normalize_dates,
                         structured_candidates,
                     )
-                    from .fused_relations import measurement_pair, retrieve_two_hop, selected_container_pair
+                    from .fused_relations import (
+                        measurement_pair, retrieve_two_hop, selected_container_pair, three_hop_evidence,
+                    )
                     requested_dates = set(
                         re.findall(r"\b\d{4}-\d{2}-\d{2}\b", normalize_dates(query) if abstain else query)
                     )
@@ -1196,6 +1286,10 @@ class Native:
                         check_time()
                         # Compose only from actual fused rows. Preserve lane and
                         # scoring metadata so the existing snapshot revalidation applies.
+                        triple = three_hop_evidence(query, fused, active, check_time=check_time)
+                        check_time()
+                        if triple is not None:
+                            return scope, triple if len(triple) == 3 and limit >= 3 else []
                         for resolve in (measurement_pair, selected_container_pair):
                             pair = resolve(query, fused[:128])
                             if pair is not None:
@@ -1209,7 +1303,9 @@ class Native:
                         try:
                             # Reserve a bounded refill window before applying the caller's limit.
                             selected = list(_dense_witnesses(dense_query, fused[:16], dense_encoder, dense_vectors))
-                            rejected = _topic_only_hits(dense_query, selected, dense_encoder, dense_vectors)
+                            rejected = _topic_only_hits(
+                                dense_query, selected, dense_encoder, dense_vectors, check_time
+                            )
                         except Exception as exc:
                             raise _Unavailable from exc
                         check_time()
