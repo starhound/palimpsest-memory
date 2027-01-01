@@ -1,10 +1,11 @@
-# Native retrieval baseline for 0.23 development
+# Retrieval baselines for 0.23 development
 
 **No-go for qualification.** Against the released 0.22.0 engine, default Native
 selection found complete evidence for 4 of 15 answerable questions. Opt-in
 fusion found 11 of 15 (73.3%). Neither reached 85%. Both returned nothing on
-all six negatives. No defaults changed. These public examples are not blind
-results, OpenSearch measurements, or a comparison with a prior private corpus.
+all six negatives. No defaults changed. These public Native examples are not blind
+results or a comparison with a prior private corpus. The OpenSearch default
+was measured separately below.
 
 ## Reproduce
 
@@ -63,7 +64,7 @@ this does not make the internal algorithms or work performed identical.
   inconsistent traces, including bypasses for calendar-only queries, stay
   unattributed. No score is taken from the instrumented call.
 
-## 0.22.0 results
+## Native 0.22.0 results
 
 Python 3.14.9, SQLite 3.53.1. Encoder: `onnx-minilm-l6-v2|rev=1110a243fdf4|model=6fd5d72fe4589f18|tok=be50c3628f2bf5bb|dim=384|max=128|ort=1.32.0`.
 Setup took 282.92 ms. Cold and warm returned the same ordered fixture IDs
@@ -118,6 +119,93 @@ recall ≥85%, p95 <150 ms, complete chains, zero negative hits, zero stale or
 unauthorized returns and no outages. Any cold/warm decision disagreement
 blocks the joint development pass. There is no OpenSearch fusion entry point
 in this baseline. A Native run cannot qualify another backend.
+
+## OpenSearch 3.9.0: released default only
+
+The published 0.22.0 wheel exposes `Authority.select`, but not an OpenSearch
+fused selector. The latter is **unsupported**, not a zero and not a Native
+result. This separate diagnostic does not participate in the paired Native
+gate or in independent qualification.
+
+Use the [disposable-node procedure](opensearch-parity-64-79.md#reproduction-and-verification)
+with a fresh `disposable-scale64-node` and its verified cluster UUID. Never
+point this at a persistent service. The runner creates and removes two
+randomly named indices. Confirm no `palimpsest-quality-` indices remain and
+stop the node after the run. For the release baseline, install the verified
+wheel offline into a new private target (`$TARGET`). The source checkout
+supplies the evaluation harness, not the engine. With Python 3.11 or later,
+the CI dependencies and the pinned local encoder, run from the checkout:
+
+```sh
+python -I -m pip --isolated install --no-deps --no-index --target "$TARGET" "$WHEEL"
+PYTHONPATH="$TARGET:$PWD" python -PB -m evaluation.opensearch_default_v023 \
+  --wheel "$WHEEL" --port "$PORT" --cluster-uuid "$CLUSTER_UUID" > opensearch-default.json
+```
+
+The runner checks the pinned 0.22.0 wheel, its `RECORD`, the installed files
+and the origins of the loaded modules before and after the replay. The MCP
+adapter must come from the release; the benchmark bridge comes from the
+checkout. `-P` keeps Python from putting the current directory first. A
+checkout engine or a mixed installation is not valid baseline evidence.
+Exit 2 with a complete report denotes a failed development check. An
+exception or missing report is not an abstention or a quality result.
+
+For the offline install and refusal tests, set `PALIMPSEST_RELEASED_WHEELS`
+to the parent of `v0.22.0/` containing the wheel, then run
+`python -B -m unittest tests.test_opensearch_default_v023` from the checkout
+without the target on `PYTHONPATH`. Without that variable the installed-wheel
+test is skipped. The report contains local paths; share only redacted results.
+
+The authority writes each fixture record with its original validity time.
+Three inaccessible records use a separate workspace and index with a positive
+readback there. This checks isolation across workspaces, **not** private
+ownership within one workspace. The pinned MiniLM encoder supplies normalized
+384-dimensional vectors, not the scale test's two-dimensional fixture.
+Timing includes the in-process MCP bridge, actual OpenSearch requests and
+exact revalidation of nonempty selections. Even an empty selection must
+match the query, scope, budget, filters and digest. Invalid envelopes and
+failed revalidation abort the run. First and repeat mean consecutive requests on a ready node; the first
+request is not a cold startup. An untimed third call observes records entering
+`_select_candidates` only for attribution, not scoring.
+
+The released default returned complete answers on **4/15** positives and no
+hits on **6/6** negatives in both passes. None of the eleven misses had a
+complete candidate pool at the selection boundary. This observation does
+not say which earlier search step lost a record. No stale, unauthorized or
+unavailable results occurred. Recall and p95 both missed their targets.
+
+| Class | Correct / cases | First / repeat p95 (ms) |
+| --- | ---: | ---: |
+| `exact_identifier` | 3/3 | 248.06 / 179.78 |
+| `entity` | 1/3 | 163.53 / 158.68 |
+| `paraphrase` | 0/3 | 70.33 / 67.99 |
+| `temporal` | 0/3 | 104.06 / 66.15 |
+| `multi_hop` | 0/3 | 160.61 / 160.26 |
+| `negative_missing` | 3/3 | 68.31 / 66.12 |
+| `negative_ineligible` | 3/3 | 63.99 / 64.32 |
+
+Correct means the full answer in the first five results or an empty result
+on a negative. The table shows the CLI run. The isolated API run and the
+CLI run used distinct disposable nodes. They agreed on all 42 ordered
+decisions and discovery classifications. First / repeat p95 was
+193.16 / 169.11 ms and 191.37 / 168.48 ms, respectively. Model setup took
+278.91 and 384.81 ms outside the request clock. Both runs used Linux
+x86-64, Python 3.14.9, ONNX Runtime 1.32.0 and OpenSearch 3.9.0 with a
+768 MiB heap, two JVM processors and no index replicas. Both removed their
+test indices and stopped their nodes.
+
+Two [earlier development runs](https://github.com/starhound/palimpsest-memory/issues/104#issuecomment-8292437128)
+used external artifact checks and did not validate empty responses in the
+runner. Their results are retained separately, not pooled with these runs.
+
+```text
+wheel_sha256 493a1b27c52cd3d1c3314c8516824cdf087a13def878aacf70da8a051b4227b9
+runtime_sha256 73067e05aa14370ec259acbf6077ec03f845564e7b0eb4a323ddd0728e859a1e
+runner_sha256 2365674e4118a9f3a4354b25a0d2f91620fcab1243c314a652b8b63b504bbb6e
+adapter_sha256 08e403d66596a817a57ff8bcc4838e49c29ec681c7a8b47eab691e73b338a6e7
+bridge_sha256 cad0a8aeca25a3e58e91e8a68766c3404cb4c4ab3102d2c122535a0915893d28
+fixture_sha256 58888cec545c736123c8af4822731bb6d267cdb5c151d48adc79ecc72b158dc8
+```
 
 ## Independent operator handoff
 
