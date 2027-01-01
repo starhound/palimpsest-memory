@@ -1,6 +1,7 @@
 """Matched fixture provisioning and real OpenSearch-backed MCP selection; disposable only."""
 import argparse
 import json
+import statistics
 import time
 import tracemalloc
 import uuid
@@ -25,9 +26,122 @@ from scripts.benchmark_cognition_scale import (
     digest_fixture,
     headroom,
     make_fixture,
+    percentile,
     summarize,
 )
 from tests.test_opensearch_authority import Embeddings
+
+_TRACE_STAGES = ('candidate_discovery', 'candidate_validation', 'preflight', 'other')
+
+
+def _rpc_stage(method):
+    if method == 'memory_search_hybrid':
+        return 'candidate_discovery'
+    if method in {'memory_inspect', 'memory_select_retained_revision'}:
+        return 'candidate_validation'
+    if method in {'memory_health', 'tools/list'}:
+        return 'preflight'
+    return 'other'
+
+
+def _rpc_latency(values):
+    if not values:
+        return {'total': 0.0, 'p50': None, 'p95': None, 'p99': None}
+    return {'total': round(sum(values), 3),
+            'p50': round(statistics.median(values), 3),
+            'p95': round(percentile(values, .95), 3),
+            'p99': round(percentile(values, .99), 3)}
+
+
+def summarize_control_latencies(latencies_by_control):
+    result = {}
+    for name, values in sorted(latencies_by_control.items()):
+        summary = _rpc_latency(values)
+        result[name] = {'sample_count': len(values),
+                        'latency_ms': {key: summary[key] for key in ('p50', 'p95', 'p99')}}
+    return result
+
+
+def _distribution(values):
+    return {'request_count': len(values), 'latency_ms': _rpc_latency(values)}
+
+
+def _backend_operation(path):
+    route = path.partition('?')[0]
+    if route in {'/_search', '/_msearch'}:
+        return 'search'
+    if route.startswith('/_doc/') or route == '/_mget':
+        return 'source_read'
+    if route in {'', '/', '/_mapping'}:
+        return 'identity'
+    return 'other'
+
+
+class BridgeTrace:
+    """Trace serial benchmark calls only; nested timings are not additive."""
+
+    boundary = 'AuthorityClient JSON-RPC request through the benchmark MCP bridge'
+
+    def __init__(self, *, clock_ns=time.perf_counter_ns):
+        self._clock_ns = clock_ns
+        self._phase = 'selection'
+        self.events = []
+        self._backend = []
+
+    @contextmanager
+    def measure(self, method):
+        started = self._clock_ns()
+        try:
+            yield
+        finally:
+            elapsed_ms = max(0, self._clock_ns() - started) / 1e6
+            self.events.append((self._phase, method, elapsed_ms))
+
+    @contextmanager
+    def backend_requests(self, backend):
+        request = backend._request
+
+        def measured(method, path, *args, **kwargs):
+            operation = _backend_operation(path)
+            started = self._clock_ns()
+            try:
+                return request(method, path, *args, **kwargs)
+            finally:
+                elapsed_ms = max(0, self._clock_ns() - started) / 1e6
+                self._backend.append((self._phase, operation, elapsed_ms))
+
+        with patch.object(backend, '_request', new=measured):
+            yield
+
+    @contextmanager
+    def post_selection(self):
+        self._phase = 'post_selection'
+        try:
+            yield
+        finally:
+            self._phase = 'selection'
+
+    def clear(self):
+        self.events.clear()
+        self._backend.clear()
+
+    @staticmethod
+    def _summary(events):
+        stages = {stage: _distribution([ms for _, method, ms in events if _rpc_stage(method) == stage])
+                  for stage in _TRACE_STAGES}
+        methods = {name: _distribution([ms for _, method, ms in events if method == name])
+                   for name in sorted({method for _, method, _ in events})}
+        return {'request_count': len(events), 'stages': stages, 'methods': methods}
+
+    def report(self):
+        phases = {}
+        for phase in ('selection', 'post_selection'):
+            phases[phase] = self._summary([event for event in self.events if event[0] == phase])
+            phases[phase]['backend'] = {
+                kind: _distribution([ms for p, operation, ms in self._backend if p == phase and operation == kind])
+                for kind in ('search', 'source_read', 'identity', 'other')
+            }
+        return {'boundary': self.boundary, 'phases': phases, **self._summary(self.events)}
 
 
 def fixture(size, seed=640064):
@@ -51,14 +165,23 @@ def verify_disposable(backend, expected_uuid=None):
 
 
 @contextmanager
-def bridge(store, endpoint):
-    read = uuid.uuid4().hex
-    app = create_authority_app(store, AuthorityCredentials(read, uuid.uuid4().hex, store.workspace),
+def bridge(store, endpoint, *, trace=None, read_token=None, write_token=None):
+    read = read_token or uuid.uuid4().hex
+    write = write_token or uuid.uuid4().hex
+    app = create_authority_app(store, AuthorityCredentials(read, write, store.workspace),
                                enable_exact_revision_metadata=True)
     source = Authority(endpoint, store.namespace, store.workspace, read, exact_bridge=True)
 
     def local(request, *, timeout):
-        response = client.post(request.full_url, headers=dict(request.header_items()), content=request.data)
+        if trace is None:
+            response = client.post(request.full_url, headers=dict(request.header_items()), content=request.data)
+        else:
+            payload = json.loads(request.data)
+            params = payload.get('params', {})
+            method = params.get('name') if isinstance(params, dict) else None
+            method = method if isinstance(method, str) else payload.get('method', 'unknown')
+            with trace.measure(method):
+                response = client.post(request.full_url, headers=dict(request.header_items()), content=request.data)
         headers = Message()
         headers['Content-Type'] = response.headers['content-type']
         return addinfourl(BytesIO(response.content), headers, endpoint, response.status_code)
@@ -135,32 +258,40 @@ def run_tier(port, size, cluster, *, allow_large=False):
         with bridge(other, url + '/mcp') as control:
             if control.snapshot([cross])[1][0]['id'] != cross:
                 raise RuntimeError('missing cross-scope positive control')
-        with bridge(store, url + '/mcp') as source:
+        trace = BridgeTrace()
+        with bridge(store, url + '/mcp', trace=trace) as source, trace.backend_requests(backend):
             expected = {row['id']: row['revision'] for row in source.snapshot([last, stale])[1]}
+            trace.clear()
             probes = [('beyond_prefix', 'cobalt-orbit-7391', last), ('absent', 'absent-answer-0000', None),
                       ('stale_revision', 'amber-archive-1824', None), ('superseding_revision', 'slate-harbor-4492', stale),
                       ('cross_scope', 'violet-bridge-2836', None)]
-            latency, hits, controls = [], [], {}
+            latency, hits, controls, control_latency = [], [], {}, {}
             tracemalloc.start()
             for name, query, target in probes:
+                control_latency[name] = []
                 for _ in range(5):
                     started = time.perf_counter()
                     selection = source.select(query, {'max_ids': 32, 'max_bytes': 8192})
-                    latency.append((time.perf_counter() - started) * 1000)
+                    elapsed_ms = (time.perf_counter() - started) * 1000
+                    latency.append(elapsed_ms)
+                    control_latency[name].append(elapsed_ms)
                     refs = selection['refs']
                     ids = {ref['id']: ref['revision'] for ref in refs}
                     ok = (ids.get(target) == expected[target] if target else
                           (stale not in ids if name == 'stale_revision' else cross not in ids if name == 'cross_scope' else not ids))
                     # Empty selections carry no pins to revalidate. Require a complete negative.
-                    current = (revalidate_selection(source, selection)['status'] == 'ok' if refs
-                               else selection['truncation'] == 'none')
+                    with trace.post_selection():
+                        current = (revalidate_selection(source, selection)['status'] == 'ok' if refs
+                                   else selection['truncation'] == 'none')
                     hits.append(ok and cross not in ids and selection.get('status') != 'unavailable' and current)
                 controls[name] = sum(hits[-5:])
             peak = tracemalloc.get_traced_memory()[1]
             tracemalloc.stop()
         return dict(size=size, seed=640064, fixture_sha256=digest(rows), concurrency=1, controls=controls,
                     indexing_seconds=elapsed, fixture_rows_per_second=size / elapsed, python_peak_bytes=peak,
-                    primary_bytes=stats['store']['size_in_bytes'] + control_stats['store']['size_in_bytes'], **summarize(latency, hits))
+                    primary_bytes=stats['store']['size_in_bytes'] + control_stats['store']['size_in_bytes'],
+                    matched_control_latency_ms=summarize_control_latencies(control_latency),
+                    authority_rpc=trace.report(), **summarize(latency, hits))
     finally:
         if tracemalloc.is_tracing():
             tracemalloc.stop()
