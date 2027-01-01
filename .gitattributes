@@ -4,3 +4,5 @@ integrations/hermes/data/hermes-private-relay-064c0c9d.patch whitespace=-blank-a
 integrations/hermes/data/hermes-private-turn-admission-064c0c9d.patch whitespace=-blank-at-eol
 integrations/hermes/data/hermes-private-relay-4f198968.patch whitespace=-blank-at-eol
 integrations/hermes/data/hermes-private-turn-admission-4f198968.patch whitespace=-blank-at-eol
+# The public replay hashes the exact input bytes before seeding a store.
+evaluation/retrieval_development_v023.json text eol=lf
