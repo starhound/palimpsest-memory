@@ -1,19 +1,82 @@
 """Run inside the disposable installed interpreter, never the source checkout."""
 import json
 import os
-from pathlib import Path
 import sys
+from pathlib import Path
+
+from palimpsest.security import AuthenticationError, CredentialRegistry
 
 from palimpsest import cognition
-from palimpsest.security import AuthenticationError, CredentialRegistry
 from palimpsest.store import Store
 
 
 def main(phase):
     os.umask(0o077)
     root = Path.home()
-    store = Store(root / 'memory.db', 'demo', 'desk')
+    if phase not in {'seed', 'verify'} and (root != Path.cwd() or not root.name.startswith('case-')):
+        raise ValueError('release phases require an isolated rehearsal home')
+    path = root / ('restored.db' if phase == 'check-restore' else 'memory.db')
+    if phase != 'seed' and not path.is_file():
+        raise ValueError('missing rehearsal database')
     fixture = root / 'fixture.json'
+    identity = root / 'seed-identity'
+    if phase == 'backup':
+        from palimpsest.recovery_drill import backup, restore_drill
+
+        # The seeding process has exited. Use its ID, not one inferred from
+        # the backup or supplied by the runtime being tested.
+        expected = identity.read_text()
+        archive, evidence = root / 'backup.db', root / 'backup.json'
+        saved = backup(path, archive, evidence, expected_database_id=expected)
+        try:
+            restore_drill(archive, root / 'wrong.db', evidence,
+                          expected_database_id='not-the-original')
+        except ValueError:
+            assert not (root / 'wrong.db').exists()
+        else:
+            raise AssertionError('accepted a different database identity')
+        restored = restore_drill(archive, root / 'restored.db', evidence,
+                                 expected_database_id=expected)
+        assert saved['status'] == restored['status'] == 'verified'
+        assert saved['snapshot'] == restored['snapshot']
+        return
+    store = Store(path, 'demo', 'desk')
+    health = store.health()
+    assert health['status'] == 'ok' and health['database_identity']
+    if phase == 'seed':
+        identity.write_text(health['database_identity'])
+    else:
+        assert health['database_identity'] == identity.read_text()
+    if phase == 'check-restore':
+        ident, token, refs, _, _ = json.loads(fixture.read_text())
+        source = cognition.Native(store, token)
+        _, records = source.snapshot([ident])
+        assert [(r['id'], r['revision']) for r in records] == [
+            (r['id'], r['revision']) for r in refs]
+        assert records[0]['content'] == 'Synthetic continuity note.'
+        return
+    if phase == 'write-after-switch':
+        note = store.remember('Synthetic post-switch witness.', 'user')
+        store.provenance_repair(note['id'], source_ref='upgrade-witness')
+        (root / 'witness').write_text(note['id'])
+        return
+    if phase == 'check-after-switch':
+        ident, revoked, _, _, admin = json.loads(fixture.read_text())
+        registry = CredentialRegistry(store)
+        try:
+            registry.authenticate(revoked)
+        except AuthenticationError:
+            pass
+        else:
+            raise AssertionError('revocation was lost on restart')
+        actor = registry.authenticate(admin)
+        assert not [r for r in store.search('Synthetic continuity note', principal=actor)
+                    if r['id'] == ident]
+        assert store.inspect(ident, principal=actor)['status'] == 'deleted'
+        witness = (root / 'witness').read_text()
+        hits = store.search('Synthetic post-switch witness', principal=actor)
+        assert [r['citation']['fact_id'] for r in hits if r['id'] == witness] == [witness]
+        return
     db = cognition.sidecar(root / 'private')
     second_db = None
     try:

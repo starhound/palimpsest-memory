@@ -77,3 +77,58 @@ probe). Rollback: delete that drop-in, `daemon-reload`, restart. Existing drop-i
 * The new engine omits `protected_review` from `memory_health` unless it is true; the old engine reported an explicit `false`. The engine's own clients (old and new) and remote maintenance treat absence as false and passed; any other consumer that requires the key must be checked.
 * The distribution version string did not change, so `--expect-version` guards cannot tell the builds apart; compare the `RECORD` digest.
 * Not exercised: TLS and basic-auth to OpenSearch, the real embedding service, multi-node replication (replicas were set to 0 on the one-node fixture), Hermes host plugins, the UI and other installs that read the same indexes, and any traffic volume or latency. Fixture documents are a past snapshot, not the current index.
+
+## 7. Published SQLite wheel rehearsal (0.22.0)
+
+This is a separate test of the released Native SQLite wheels, not the OpenSearch
+service change described above. On Linux with CPython 3.14.9 and pip 26.2.2,
+the following direct transitions passed using fictional data. No intermediate
+release was needed for this fixture.
+
+| From | To | Verified restore before switch | Reopen with previous runtime after a new write | Return to 0.22.0 |
+| --- | --- | --- | --- | --- |
+| 0.20.0 | 0.22.0 | Pass | Pass | Pass |
+| 0.20.1 | 0.22.0 | Pass | Pass | Pass |
+| 0.21.0 | 0.22.0 | Pass | Pass | Pass |
+
+From a checkout with the test, stage the four public GitHub Release wheels
+in a new private directory. The test does not fetch anything. It checks every
+wheel against the [pinned digests](../tests/test_released_upgrade.py) before
+installing any of them. The staging commands require GitHub CLI and GNU
+coreutils (`sha256sum --ignore-missing`). Run the test on POSIX with a Python
+interpreter whose pip supports `--python`.
+
+```sh
+set -eu
+export PALIMPSEST_RELEASED_WHEELS="$(mktemp -d)"
+for tag in v0.20.0 v0.20.1 v0.21.0 v0.22.0; do
+  dir="$PALIMPSEST_RELEASED_WHEELS/$tag"
+  mkdir -m 700 "$dir"
+  gh release download "$tag" -R starhound/palimpsest-memory -D "$dir" \
+    -p '*.whl' -p SHA256SUMS
+  (cd "$dir" && sha256sum -c SHA256SUMS --ignore-missing)
+done
+python -B -m unittest tests.test_released_upgrade -v
+```
+
+A skipped test is not evidence. The test checks the installed version, import
+origin and CLI startup independently in each environment. Each database has a
+single synthetic owner and each subprocess exits before the next one starts.
+The original runtime seeds the database and a bound working set, saves the
+database identity, then makes a verified backup. A wrong-identity restore must
+fail without publishing a database. Both runtimes read the separate restore
+using the original grant and exact revision before testing the original path.
+
+The 0.22.0 process checks citations and the saved binding, revokes one reader,
+checks a second reader independently, and forgets the original record. After
+a new write, fresh processes running 0.22.0, the previous wheel, then 0.22.0
+again check the same database identity, revoked grant, tombstone and new
+citation. The backup database digest must not change.
+
+**Rollback limits:** switching the runtime back on the current database kept
+the post-switch write in this test. Restoring the pre-switch backup instead
+would lose that write and undo later revocations and deletions. If an older
+runtime cannot safely read the current schema or enforce policy, keep writers
+fenced and reconcile later changes before serving a recovery copy. This test
+is not a production writer fence. It does not qualify protected review queues,
+client opt-outs, Hermes provider rollback, authenticated HTTP or OpenSearch.
