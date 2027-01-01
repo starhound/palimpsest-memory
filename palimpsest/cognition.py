@@ -1142,7 +1142,8 @@ class Native:
                         structured_candidates,
                     )
                     from .fused_relations import (
-                        measurement_pair, retrieve_two_hop, selected_container_pair, three_hop_evidence,
+                        cause_remedy_evidence, cause_remedy_request, measurement_pair, retrieve_two_hop,
+                        selected_container_pair, three_hop_evidence,
                     )
                     requested_dates = set(
                         re.findall(r"\b\d{4}-\d{2}-\d{2}\b", normalize_dates(query) if abstain else query)
@@ -1294,12 +1295,14 @@ class Native:
                             pair = resolve(query, fused[:128])
                             if pair is not None:
                                 return scope, pair if limit >= 2 else []
-                        chain = retrieve_two_hop(query, fused[:128], max_rows=128)
-                        if len(chain) == 2 and limit >= 2:
-                            return scope, chain[:limit]
-                        chain = join_two_record_evidence(query, fused, max_candidates=16)
-                        if len(chain) == 2 and limit >= 2:
-                            return scope, chain[:limit]
+                        request = cause_remedy_request(query)
+                        if request is None:
+                            chain = retrieve_two_hop(query, fused[:128], max_rows=128)
+                            if len(chain) == 2 and limit >= 2:
+                                return scope, chain[:limit]
+                            chain = join_two_record_evidence(query, fused, max_candidates=16)
+                            if len(chain) == 2 and limit >= 2:
+                                return scope, chain[:limit]
                         try:
                             # Reserve a bounded refill window before applying the caller's limit.
                             selected = list(_dense_witnesses(dense_query, fused[:16], dense_encoder, dense_vectors))
@@ -1310,6 +1313,12 @@ class Native:
                             raise _Unavailable from exc
                         check_time()
                         selected = [row for row in selected if row["id"] not in rejected]
+                        if request is not None:
+                            dependent = cause_remedy_evidence(
+                                request, selected, contradiction_candidates=fused[:128]
+                            )
+                            check_time()
+                            return scope, dependent if len(dependent) <= limit else []
                         selected = _rank_location_evidence(query, selected)[:limit]
                     return scope, selected
                 finally:

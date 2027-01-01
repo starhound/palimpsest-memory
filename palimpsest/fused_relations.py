@@ -492,6 +492,147 @@ def _schedule_link(text, step, anchor, request):
     return match[1] if match else None
 
 
+_DEPENDENT_QUESTION = re.compile(
+    rf"why (?:was|did) (?:the )?({_CHAIN_LABEL}) (fail|[\w-]+ed),? and "
+    r"what (fixed|restored|repaired|resolved|corrected|restarted) it[?.]?"
+)
+_UNCONFIRMED_LINK = re.compile(
+    r"\b(?:almost|nearly|possible|unlikely|unclear|undetermined|unspecified|undisclosed|"
+    r"unexplained|mystery|rumou?rs?|rumou?red|supposedly|apparently|alleged|reported|"
+    r"thinks?|thought|believes?|believed|denies|denied|doubts?|doubted|hypothetical|"
+    r"tbd|unproven|failed to|tried to|seemed to)\b"
+)
+
+
+def cause_remedy_request(query):
+    """Identify dependent requests before a generic two-record join can claim them."""
+    return _DEPENDENT_QUESTION.fullmatch(" ".join(query.casefold().split()))
+
+
+def cause_remedy_evidence(request, selected, contradiction_candidates=None):
+    """Require explicit cause and remedy assertions with no matching denial."""
+    subject, action, remedy = request.groups()
+    if action == "fail":
+        action = "failed"
+    # Either the whole subject precedes the predicate, or the subject
+    # includes the actor and object on opposite sides of an active verb.
+    subjects = [rf"(?:the )?{re.escape(subject)} (?:was )?{action}"]
+    denial_subjects = [
+        rf"(?:the )?{re.escape(subject)} (?:was not|wasn['\u2019]t) {action}",
+        rf"(?:the )?{re.escape(subject)} (?:was )?{action},? not",
+    ]
+    if action == "failed":
+        # In an active denial, the auxiliary carries the past tense.
+        denial_subjects.append(
+            rf"(?:the )?{re.escape(subject)} (?:(?:did not|didn['\u2019]t) fail|never failed)"
+        )
+    words = subject.split()
+    for split in range(1, len(words)):
+        actor, obj = " ".join(words[:split]), " ".join(words[split:])
+        subjects.append(
+            rf"(?:the )?{re.escape(actor)} {action} (?:the )?{re.escape(obj)}"
+        )
+        denial_subjects.append(
+            rf"(?:the )?{re.escape(actor)} {action} (?:the )?{re.escape(obj)},? not"
+        )
+    causal = r"(?:because(?: of)?|due to|owing to)"
+    cause = re.compile(rf"(?:{'|'.join(subjects)}) {causal} (.+)")
+    denied_cause = re.compile(rf"(?:{'|'.join(denial_subjects)}) {causal} (.+)")
+    not_because = re.compile(rf"(?:(?:{'|'.join(subjects)}),? not) {causal} (.+)")
+    fix = re.compile(rf"({_CHAIN_LABEL}) {remedy} (?:the )?{re.escape(subject)}")
+    remedy_forms = "|".join(re.escape(value) for value in {remedy, *_terms(remedy)})
+    denied_fix = re.compile(
+        rf"({_CHAIN_LABEL}) (?:never|did not|didn['\u2019]t|does not|doesn['\u2019]t|"
+        rf"was not|wasn['\u2019]t) (?:{remedy_forms}) (?:the )?{re.escape(subject)}"
+    )
+    split_remedy = re.compile(
+        rf",?\s+and\s+(?=(?:{_CHAIN_LABEL}) {re.escape(remedy)}\b)"
+    )
+
+    def usable(row):
+        if not isinstance(row, dict) or row.get("eligible") is False:
+            return False
+        if not row.get("candidate_sources") or not isinstance(
+            row.get("lane_status"), dict
+        ):
+            return False
+        return any(
+            row["lane_status"].get(lane) in {"available", "scored"}
+            for lane in row["candidate_sources"]
+        )
+
+    def assertions(row):
+        text = row.get("content", "")
+        if not isinstance(text, str) or len(text) > 4096:
+            return
+        for sentence in re.split(r"[.!;\n]", text.casefold()):
+            normalized = " ".join(sentence.split())
+            for coordinated in re.split(r"\bbut\b", normalized):
+                for clause in split_remedy.split(coordinated):
+                    clause = " ".join(clause.split())
+                    if clause and len(clause) <= 512:
+                        yield clause
+
+    def cause_key(text):
+        terms = []
+        for token in query_support_tokens(text):
+            token = token.casefold()
+            if token in _QUERY_STOP | {"cause", "reason"}:
+                continue
+            if token in {"failure", "failures"}:
+                token = "fail"
+            normalized = _terms(token)
+            if normalized:
+                terms.append(next(iter(normalized)))
+        return tuple(terms)
+
+    reasons, remedies, denials, remedy_denials = {}, {}, set(), set()
+    candidates = (
+        selected if contradiction_candidates is None else contradiction_candidates
+    )
+    if not isinstance(candidates, (list, tuple)) or len(candidates) > 128:
+        return []
+    for row in candidates:
+        if not usable(row):
+            continue
+        for clause in assertions(row):
+            if _CHAIN_DENIAL.search(clause) or _UNCONFIRMED_LINK.search(clause):
+                continue
+            if match := denied_fix.fullmatch(clause):
+                remedy_denials.add(match[1])
+            match = denied_cause.fullmatch(clause) or not_because.fullmatch(clause)
+            if match and not _NEGATIVE.search(match[1]):
+                terms = cause_key(match[1])
+                if terms:
+                    denials.add(terms)
+    for row in selected:
+        if not usable(row):
+            continue
+        for clause in assertions(row):
+            if (
+                _NEGATIVE.search(clause)
+                or _CHAIN_DENIAL.search(clause)
+                or _UNCONFIRMED_LINK.search(clause)
+            ):
+                continue
+            if match := cause.fullmatch(clause):
+                terms = cause_key(match[1])
+                if terms:
+                    reasons[row["id"], terms] = row
+            if match := fix.fullmatch(clause):
+                if _terms(match[1]):
+                    remedies[row["id"], match[1]] = row
+    if len(reasons) != 1 or len(remedies) != 1:
+        return []
+    reason_key, cause_row = next(iter(reasons.items()))
+    if reason_key[1] in denials:
+        return []
+    remedy_key, fix_row = next(iter(remedies.items()))
+    if remedy_key[1] in remedy_denials:
+        return []
+    return [cause_row] if cause_row["id"] == fix_row["id"] else [cause_row, fix_row]
+
+
 def three_hop_evidence(query, fused, active, *, check_time=None):
     """Follow three directed assertions in the eligible pool, without new reads.
 
