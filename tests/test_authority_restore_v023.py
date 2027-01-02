@@ -4,6 +4,7 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from scripts import authority_upgrade_rehearsal as rehearsal
@@ -51,6 +52,53 @@ class RestoreChecks(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     rehearsal.restore(self.root, target)
                 rpc.assert_not_called()
+
+    def test_same_count_wrong_source_or_identity_cannot_pass(self):
+        self.save("search", self.baseline([self.hit]))
+        item = {"create": {"_index": "trial", "_id": "one", "status": 201}}
+        exact = dict(self.hit, found=True)
+        for docs in ([], [dict(exact, _source={"value": True})], [dict(exact, _id="other")],
+                     [dict(exact, _index="other")], [dict(exact, found=False)], [dict(exact, error={})]):
+            with self.subTest(docs=docs), patch.object(rehearsal, "os_req", side_effect=[
+                {"acknowledged": True}, {"errors": False, "items": [item]},
+                {"count": 1, "_shards": self.shards}, {"docs": docs},
+            ]), self.assertRaises(ValueError):
+                rehearsal.restore(self.root)
+
+    def test_verified_copy_reads_in_bounded_batches(self):
+        hits = [dict(self.hit, _id=str(i)) for i in range(501)]
+        self.save("search", self.baseline(hits))
+        batches = []
+
+        def rpc(method, path, body=None, *args):
+            if method == "PUT":
+                return {"acknowledged": True}
+            if path == "/copy/_count":
+                return {"count": len(hits), "_shards": self.shards}
+            if path.startswith("/_bulk"):
+                return {"errors": False, "items": [
+                    {"create": dict(json.loads(line)["create"], status=201)}
+                    for line in body.splitlines()[::2]]}
+            self.assertEqual(path, "/copy/_mget")
+            ids = json.loads(body)["ids"]
+            batches.append(len(ids))
+            return {"docs": [dict(self.hit, _index="copy", _id=i, found=True) for i in ids]}
+
+        with patch.object(rehearsal, "os_req", side_effect=rpc):
+            self.assertEqual(rehearsal.restore(self.root, "copy")["documents"], 501)
+        self.assertEqual(batches, [500, 1])
+
+    def test_existing_default_cannot_bypass_verified_restore(self):
+        args = SimpleNamespace(baseline=self.root, work=self.root, old_runtime=self.root, new_runtime=self.root)
+        with (
+            patch.object(rehearsal, "require_disposable"),
+            patch.object(rehearsal, "adopt_baseline_scope"),
+            patch.object(rehearsal, "os_req", return_value={"count": 1}),
+            patch.object(rehearsal, "restore", side_effect=ValueError("target exists")),
+            patch.object(rehearsal, "index_state", side_effect=AssertionError("reused existing index")),
+            self.assertRaisesRegex(ValueError, "target exists"),
+        ):
+            rehearsal.rehearsal(args)
 
     def test_mismatched_restore_is_not_success(self):
         self.save("search", self.baseline([self.hit]))

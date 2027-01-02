@@ -163,7 +163,30 @@ def restore(baseline: Path, name_override: str | None = None) -> dict:
     _complete_response(response, search=False)
     if type(response.get("count")) is not int or response["count"] != len(hits):
         raise ValueError("restored count mismatch")
+    _verify_sources(target, hits)
     return {"index": target, "documents": response["count"], "expected": len(hits)}
+
+
+def _verify_sources(index: str, hits: list[dict]) -> dict:
+    """Verify every original ID, even when later phases add unrelated documents."""
+    digest = hashlib.sha256()
+    for offset in range(0, len(hits), 500):
+        batch = hits[offset:offset + 500]
+        body = json.dumps({"ids": [hit["_id"] for hit in batch]}).encode()
+        result = os_req("POST", f"/{index}/_mget", body)
+        docs = result.get("docs")
+        if "error" in result or not isinstance(docs, list) or len(docs) != len(batch):
+            raise ValueError("incomplete restore readback")
+        for expected, actual in zip(batch, docs, strict=True):
+            if (not isinstance(actual, dict) or "error" in actual or actual.get("found") is not True
+                    or actual.get("_index") != index or actual.get("_id") != expected["_id"]
+                    or not isinstance(actual.get("_source"), dict)):
+                raise ValueError("restore identity mismatch")
+            source = json.dumps(actual["_source"], sort_keys=True, allow_nan=False)
+            if source != json.dumps(expected["_source"], sort_keys=True, allow_nan=False):
+                raise ValueError("restore source mismatch")
+            digest.update(json.dumps([actual["_id"], actual["_source"]], sort_keys=True).encode() + b"\n")
+    return {"documents": len(hits), "sha256": digest.hexdigest()}
 
 
 def index_state(name: str) -> dict:
@@ -190,11 +213,8 @@ def single_node_replicas() -> None:
 
 def source_digest(index: str, baseline: Path) -> dict:
     """Digest of the originally restored documents (by id) as they exist now."""
-    ids = [h["_id"] for h in json.loads((baseline / "_search.json").read_text())["hits"]["hits"]]
-    body = json.dumps({"size": len(ids), "sort": ["_id"], "query": {"ids": {"values": ids}}}).encode()
-    hits = os_req("POST", f"/{index}/_search", body)["hits"]["hits"]
-    blob = json.dumps([[h["_id"], h["_source"]] for h in hits], sort_keys=True).encode()
-    return {"documents": len(hits), "sha256": hashlib.sha256(blob).hexdigest()}
+    hits = json.loads((baseline / "_search.json").read_text())["hits"]["hits"]
+    return _verify_sources(index, hits)
 
 
 def server_env(scope: dict, tokens: dict, index: str | None = None) -> dict:
@@ -452,10 +472,8 @@ def rehearsal(args) -> int:
         return out
 
     # Phase 0: default authority index = restored snapshot; run the OLD runtime's init for the rest.
-    try:
-        phases["restore"] = {"default": os_req("GET", f"/{SCOPES['default']['index']}/_count")["count"]}
-    except urllib.error.HTTPError:
-        phases["restore"] = restore(Path(args.baseline))
+    # Creation must succeed: never adopt state left by an interrupted run.
+    phases["restore"] = restore(Path(args.baseline))
     before_init = index_state(SCOPES["default"]["index"])
     phases["old_init"] = {s: run_init(old, SCOPES[s], tokens) for s in SCOPES}
     after_init = snap()

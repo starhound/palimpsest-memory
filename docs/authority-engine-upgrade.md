@@ -23,8 +23,12 @@ All other flags, `PALIMPSEST_COGNITION=1` and the environment file stay exactly 
 `authority_upgrade_rehearsal.py run` refuses any OpenSearch that is not a loopback node whose cluster name is
 `pal-upgrade-rehearsal`, generates throwaway MCP tokens and uses a deterministic fake embedding endpoint. Operator
 inputs: the old and new runtime directories and a snapshot of the default authority index (`_mapping.json`,
-`_settings.json`, `_search.json`). The sequence, for the default scope (the restored snapshot) and a synthetic
-profile scope:
+`_settings.json`, `_search.json`). Use a fresh disposable cluster for each run. The rehearsal refuses to reuse
+an existing default index. It checks every restored ID and JSON source against the snapshot in batches of up to
+500 before initialization, then checks the original documents again after initialization and each serving phase.
+The digest covers ID/source pairs in snapshot order; compare it only within the same rehearsal.
+
+The sequence for the restored default scope and a synthetic profile scope:
 
 1. the old engine's `--initialize-authority` runs once (creates the candidate and profile indexes; verifies the restored index);
 2. old engine serves: health (read and write), browse, search, remember, inspect, `retention_only` (must be refused), candidate capture and list, forget, forgotten record hidden;
