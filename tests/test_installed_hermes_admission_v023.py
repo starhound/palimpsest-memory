@@ -1,0 +1,597 @@
+"""Offline installed-wheel qualification for the pinned Hermes direct-turn lifecycle.
+
+The opt-in run archives only the tracked supported Hermes tree, prepares that disposable host with the
+released wheel's shipped patch, and executes a focused acceptance suite in fresh child interpreters. It
+never uses the Palimpsest checkout as an import source or contacts a live authority. MCP SDK 1.x is an
+explicit test-runner dependency exposed through a private compatibility overlay; it is not a host-code
+patch or a network install.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import importlib.metadata
+import importlib.util
+import json
+import os
+import subprocess
+import sys
+import sysconfig
+import tempfile
+import unittest
+from pathlib import Path
+
+from tests.test_released_upgrade import PINS
+
+ROOT = Path(__file__).resolve().parents[1]
+HERMES_SOURCE = os.environ.get("PALIMPSEST_HERMES_ADMISSION_SOURCE")
+HOST_SITE = os.environ.get("PALIMPSEST_ADMISSION_SITE")
+WHEELS = os.environ.get("PALIMPSEST_RELEASED_WHEELS")
+SCRATCH = os.environ.get("TMPDIR")
+HOST_COMMIT = "4f19896848cf7d09d934ec99c12f1c2e6c7de6ec"
+HOST_TREE = "7855a0fa8d9dd1c9bf3c375fcc4838068df1daf3"
+VERSIONS = ("0.21.0", "0.22.0")
+EXPECTED_SUCCESS_CASE_IDS = (
+    "tests.hermes_admission_acceptance.CaseInventoryGate.test_same_count_replacement_is_rejected",
+    "tests.hermes_admission_acceptance.InstalledWheelLifecycle.test_cross_profile_and_revoked_grant_withhold_exact_evidence",
+    "tests.hermes_admission_acceptance.InstalledWheelLifecycle.test_opt_out_removes_the_tool_without_authority_requests",
+    "tests.hermes_admission_acceptance.InstalledWheelLifecycle.test_ordinary_prefetch_recall_still_returns_the_synthetic_record",
+    "tests.hermes_admission_acceptance.InstalledWheelLifecycle.test_real_turn_returns_the_exact_independently_read_witness",
+)
+EXPECTED_CASES = len(EXPECTED_SUCCESS_CASE_IDS)
+
+_RUN_ACCEPTANCE = r"""
+import importlib
+import importlib.metadata
+import importlib.util
+import io
+import json
+import os
+from pathlib import Path
+import sys
+import unittest
+
+host = Path(os.environ["PALIMPSEST_ADMISSION_HOST"]).resolve()
+wheel_site = Path(os.environ["PALIMPSEST_ADMISSION_WHEEL_SITE"]).resolve()
+compat_site = Path(os.environ["PALIMPSEST_ADMISSION_COMPAT_SITE"]).resolve()
+compat_source = Path(os.environ["PALIMPSEST_ADMISSION_COMPAT_SOURCE"]).resolve()
+host_site = Path(os.environ["PALIMPSEST_ADMISSION_SITE"]).resolve()
+expected_mcp = os.environ["PALIMPSEST_ADMISSION_COMPAT_MCP_VERSION"]
+tests_root = Path(os.environ["PALIMPSEST_ADMISSION_TEST_ROOT"]).resolve() / "tests"
+expected_version = os.environ["PALIMPSEST_ADMISSION_EXPECTED_VERSION"]
+expected_ids = tuple(json.loads(os.environ["PALIMPSEST_ADMISSION_EXPECTED_CASE_IDS"]))
+
+# Keep only stdlib paths from the isolated runtime and explicitly order the pinned host,
+# installed wheel, existing test-runner compatibility packages, then the designated host deps.
+stdlib = [entry for entry in sys.path if entry and "site-packages" not in entry
+          and "dist-packages" not in entry]
+ordered = [host, wheel_site, compat_site, host_site]
+sys.path[:] = list(dict.fromkeys([str(path) for path in ordered] + stdlib))
+if str(Path(os.environ["PALIMPSEST_ADMISSION_TEST_ROOT"]).resolve()) in {
+        str(Path(entry).resolve()) for entry in sys.path if entry}:
+    raise RuntimeError("Palimpsest checkout root must not be an import path")
+
+# Load only the repository's tests package while keeping its checkout root off sys.path.
+spec = importlib.util.spec_from_file_location(
+    "tests", tests_root / "__init__.py", submodule_search_locations=[str(tests_root)])
+package = importlib.util.module_from_spec(spec)
+sys.modules["tests"] = package
+spec.loader.exec_module(package)
+
+import hermes_bootstrap  # noqa: F401 - use the archived host's normal bootstrap first
+import mcp
+import palimpsest
+from integrations.hermes import admission, authority, authority_store
+
+
+def inside(module, root):
+    filename = getattr(module, "__file__", None)
+    if not filename or not Path(filename).resolve().is_relative_to(root):
+        raise RuntimeError(f"unexpected module origin for {module.__name__}: {filename}")
+
+
+def audit(stage):
+    if importlib.metadata.version("palimpsest-memory") != expected_version:
+        raise RuntimeError(f"unexpected installed distribution version at {stage}")
+    if importlib.metadata.version("mcp") != expected_mcp or not expected_mcp.startswith("1."):
+        raise RuntimeError(f"unexpected test-runner MCP 1.x SDK at {stage}")
+    inside(mcp, compat_source)
+    for module in (palimpsest, admission, authority, authority_store):
+        inside(module, wheel_site)
+    for name in ("agent", "hermes_cli", "tui_gateway"):
+        module = importlib.import_module(name)
+        inside(module, host)
+    for name, module in tuple(sys.modules.items()):
+        if module is None or not hasattr(module, "__file__"):
+            continue
+        if name == "palimpsest" or name.startswith("palimpsest.") or name.startswith("integrations.hermes"):
+            inside(module, wheel_site)
+        elif name == "agent" or name.startswith("agent.") or name == "hermes_cli" \
+                or name.startswith("hermes_cli.") or name == "tui_gateway" or name.startswith("tui_gateway."):
+            inside(module, host)
+        elif name == "tests" or name.startswith("tests."):
+            inside(module, tests_root)
+    if "tests" not in sys.modules or not Path(sys.modules["tests"].__file__).resolve().is_relative_to(tests_root):
+        raise RuntimeError("acceptance tests were not loaded from the project test tree")
+
+
+audit("before acceptance")
+module = importlib.import_module("tests.hermes_admission_acceptance")
+require_exact_case_ids = module.require_exact_case_ids
+loader = unittest.defaultTestLoader
+inventory_suite = loader.loadTestsFromTestCase(module.CaseInventoryGate)
+
+# Prove the inventory regression catches a same-count replacement under a count-only mutant.
+original_gate = module.require_exact_case_ids
+
+def count_only_gate(expected, actual, *, label="case"):
+    if len(tuple(expected)) != len(tuple(actual)):
+        raise AssertionError(f"{label} count mismatch")
+
+module.require_exact_case_ids = count_only_gate
+try:
+    mutant_result = unittest.TextTestRunner(stream=io.StringIO(), verbosity=0).run(
+        loader.loadTestsFromTestCase(module.CaseInventoryGate))
+finally:
+    module.require_exact_case_ids = original_gate
+mutation_detected = (
+    mutant_result.testsRun == 1
+    and len(mutant_result.failures) == 1
+    and len(mutant_result.errors) == 0
+    and len(mutant_result.skipped) == 0
+    and len(mutant_result.expectedFailures) == 0
+    and len(mutant_result.unexpectedSuccesses) == 0
+)
+if not mutation_detected:
+    raise RuntimeError("same-count replacement mutation was not detected")
+
+suite = unittest.TestSuite((inventory_suite, loader.loadTestsFromTestCase(module.InstalledWheelLifecycle)))
+
+
+def flatten_cases(test_suite):
+    for test in test_suite:
+        if isinstance(test, unittest.TestSuite):
+            yield from flatten_cases(test)
+        else:
+            yield test
+
+
+case_ids = [case.id() for case in flatten_cases(suite)]
+require_exact_case_ids(expected_ids, case_ids, label="discovered")
+
+
+class InventoryResult(unittest.TextTestResult):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.success_ids = []
+
+    def addSuccess(self, test):
+        self.success_ids.append(test.id())
+        super().addSuccess(test)
+
+
+result = unittest.TextTestRunner(stream=sys.stderr, verbosity=2, resultclass=InventoryResult).run(suite)
+audit("after acceptance")
+success_ids = result.success_ids
+require_exact_case_ids(expected_ids, success_ids, label="addSuccess")
+summary = {
+    "version": expected_version,
+    "mcp_version": expected_mcp,
+    "mcp_source": str(compat_source),
+    "case_ids": case_ids,
+    "success_ids": success_ids,
+    "same_count_replacement_mutation_detected": mutation_detected,
+    "tests_run": result.testsRun,
+    "failures": len(result.failures),
+    "errors": len(result.errors),
+    "skips": len(result.skipped),
+    "expected_failures": len(result.expectedFailures),
+    "unexpected_successes": len(result.unexpectedSuccesses),
+}
+print("PALIMPSEST_ADMISSION_RESULT=" + json.dumps(summary, sort_keys=True))
+strict_success = (
+    result.wasSuccessful()
+    and result.testsRun == len(expected_ids)
+    and len(result.failures) == 0
+    and len(result.errors) == 0
+    and len(result.skipped) == 0
+    and len(result.expectedFailures) == 0
+    and len(result.unexpectedSuccesses) == 0
+)
+raise SystemExit(0 if strict_success else 1)
+"""
+
+
+@unittest.skipUnless(
+    HERMES_SOURCE and HOST_SITE and WHEELS and SCRATCH,
+    "set the pinned Hermes source, host dependency site, and offline release-wheel directory",
+)
+class InstalledHermesAdmission(unittest.TestCase):
+    """Clean 0.22.0 install plus an actual 0.21.0 to 0.22.0 offline upgrade."""
+
+    maxDiff = None
+
+    def _run(
+        self, args, *, cwd: Path, env: dict[str, str], timeout: int = 600
+    ) -> subprocess.CompletedProcess:
+        result = subprocess.run(
+            [str(arg) for arg in args],
+            cwd=cwd,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+        )
+        self.assertEqual(result.returncode, 0, (result.stdout + result.stderr)[-5000:])
+        return result
+
+    def _scratch(self, prefix: str):
+        scratch = Path(SCRATCH).resolve()
+        self.assertTrue(scratch.is_dir(), "the configured TMPDIR must exist")
+        return tempfile.TemporaryDirectory(prefix=prefix, dir=scratch)
+
+    def _environment(self, root: Path) -> dict[str, str]:
+        home = root / "home"
+        hermes_home = root / "hermes-home"
+        temporary = root / "tmp"
+        for path in (home, hermes_home, temporary):
+            path.mkdir(mode=0o700)
+        return {
+            "PATH": os.environ.get("PATH", ""),
+            "HOME": str(home),
+            "HERMES_HOME": str(hermes_home),
+            "TMPDIR": str(temporary),
+            "PYTHONNOUSERSITE": "1",
+            "PYTHONDONTWRITEBYTECODE": "1",
+            "PIP_CONFIG_FILE": os.devnull,
+        }
+
+    def _compat_site(self, root: Path) -> tuple[Path, Path, str]:
+        source = Path(sysconfig.get_paths()["purelib"]).resolve()
+        version = importlib.metadata.version("mcp")
+        self.assertTrue(
+            version.startswith("1."),
+            f"the test-runner MCP 1.x compatibility package is required, got {version}",
+        )
+        overlay = root / "mcp-v1-compat"
+        overlay.mkdir(mode=0o700)
+        for distribution, package in (
+            ("mcp", "mcp"),
+            ("httpx-sse", "httpx_sse"),
+            ("pydantic-settings", "pydantic_settings"),
+        ):
+            package_path = source / package
+            self.assertTrue(
+                package_path.is_dir(), f"compatibility package is missing: {package}"
+            )
+            metadata_name = distribution.lower().replace("_", "-") + "-"
+            metadata_paths = [
+                path
+                for path in source.glob("*.dist-info")
+                if path.name.lower().replace("_", "-").startswith(metadata_name)
+            ]
+            self.assertEqual(
+                len(metadata_paths),
+                1,
+                f"expected one installed {distribution} metadata directory",
+            )
+            (overlay / package).symlink_to(package_path, target_is_directory=True)
+            (overlay / metadata_paths[0].name).symlink_to(
+                metadata_paths[0], target_is_directory=True
+            )
+        return overlay, source, version
+
+    def _stage_wheel(self, version: str, root: Path) -> Path:
+        source = (
+            Path(WHEELS)
+            / f"v{version}"
+            / f"palimpsest_memory-{version}-py3-none-any.whl"
+        )
+        self.assertTrue(source.is_file(), f"offline wheel is missing for {version}")
+        payload = source.read_bytes()
+        digest = hashlib.sha256(payload).hexdigest()
+        self.assertEqual(
+            digest, PINS[version], f"released wheel digest mismatch for {version}"
+        )
+
+        # Install only the exact hashed bytes, from an owner-private exclusive stage.
+        stage_dir = root / "wheel-stage"
+        stage_dir.mkdir(mode=0o700, exist_ok=True)
+        self.assertEqual(
+            stage_dir.stat().st_mode & 0o077, 0, "wheel stage must be owner-private"
+        )
+        staged = stage_dir / source.name
+        fd = os.open(
+            staged, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600
+        )
+        with os.fdopen(fd, "wb") as output:
+            output.write(payload)
+            output.flush()
+            os.fsync(output.fileno())
+        self.assertEqual(
+            staged.stat().st_mode & 0o077, 0, "staged wheel must be owner-private"
+        )
+        self.assertEqual(
+            hashlib.sha256(staged.read_bytes()).hexdigest(),
+            digest,
+            "staged wheel bytes differ from the checked release bytes",
+        )
+        return staged
+
+    def _new_runtime(self, root: Path, env: dict[str, str]) -> tuple[Path, Path, Path]:
+        prefix = root / "release-runtime"
+        self._run(
+            [sys.executable, "-I", "-m", "venv", "--without-pip", prefix],
+            cwd=root,
+            env=env,
+        )
+        python = prefix / "bin" / "python"
+        site = (
+            prefix
+            / "lib"
+            / f"python{sys.version_info.major}.{sys.version_info.minor}"
+            / "site-packages"
+        )
+        self.assertTrue(python.is_file())
+        self.assertTrue(site.is_dir())
+        return prefix, python, site
+
+    def _install(
+        self,
+        python: Path,
+        wheel: Path,
+        root: Path,
+        env: dict[str, str],
+        *,
+        upgrade: bool,
+    ) -> None:
+        command = [
+            sys.executable,
+            "-I",
+            "-m",
+            "pip",
+            "--isolated",
+            "--python",
+            str(python),
+            "install",
+            "--no-index",
+            "--no-deps",
+            "--no-cache-dir",
+        ]
+        if upgrade:
+            command.append("--upgrade")
+        command.append(str(wheel))
+        self._run(command, cwd=root, env=env)
+
+    def _verify_installed(
+        self, python: Path, site: Path, expected: str, root: Path, env: dict[str, str]
+    ) -> dict:
+        probe = r"""
+import importlib.metadata
+import importlib.util
+import json
+from pathlib import Path
+import sys
+site = Path(sys.argv[1]).resolve()
+expected = sys.argv[2]
+version = importlib.metadata.version("palimpsest-memory")
+import palimpsest
+if version != expected or not Path(palimpsest.__file__).resolve().is_relative_to(site):
+    raise SystemExit(f"wrong installed package/version: {version} {palimpsest.__file__}")
+paths = {name: importlib.util.find_spec(name).origin for name in
+         ("integrations.hermes.admission", "integrations.hermes.authority",
+          "integrations.hermes.authority_store")}
+if any(not path or not Path(path).resolve().is_relative_to(site) for path in paths.values()):
+    raise SystemExit(f"Hermes integration is not from the installed wheel: {paths}")
+print(json.dumps({"version": version, "prefix": sys.prefix,
+                  "palimpsest": str(Path(palimpsest.__file__).resolve()),
+                  "integrations": paths}, sort_keys=True))
+"""
+        result = self._run(
+            [python, "-I", "-B", "-c", probe, site, expected], cwd=root, env=env
+        )
+        return json.loads(result.stdout.strip())
+
+    def _prepare_host_from_wheel(
+        self,
+        python: Path,
+        root: Path,
+        env: dict[str, str],
+        host: Path,
+        *,
+        already_prepared: bool,
+    ) -> dict:
+        script = r"""
+import json
+from pathlib import Path
+import sys
+from integrations.hermes.admission import prepare_admission_host
+print(json.dumps(prepare_admission_host(Path(sys.argv[1]), check=sys.argv[2] == "check", relay=False)))
+"""
+        operation = "check" if already_prepared else "apply"
+        result = self._run(
+            [python, "-I", "-B", "-c", script, host, operation], cwd=root, env=env
+        )
+        return json.loads(result.stdout.strip())
+
+    def _archived_host(self, root: Path, env: dict[str, str]) -> Path:
+        source = Path(HERMES_SOURCE).resolve()
+        host = root / "hermes-host"
+        host.mkdir(mode=0o700)
+        archived = subprocess.run(
+            ["git", "-C", str(source), "archive", HOST_COMMIT],
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            check=False,
+            env=env,
+        )
+        self.assertEqual(
+            archived.returncode, 0, archived.stderr.decode(errors="replace")[-3000:]
+        )
+        extracted = subprocess.run(
+            ["tar", "-x", "-C", str(host)],
+            input=archived.stdout,
+            capture_output=True,
+            check=False,
+            env=env,
+        )
+        self.assertEqual(
+            extracted.returncode, 0, extracted.stderr.decode(errors="replace")[-3000:]
+        )
+
+        def fixture_git(*args: str) -> subprocess.CompletedProcess:
+            return subprocess.run(
+                ["git", "-C", str(host), *args],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                text=True,
+                check=False,
+                env=env,
+            )
+
+        initialized = fixture_git("init", "-q")
+        self.assertEqual(initialized.returncode, 0, initialized.stderr)
+        added = fixture_git("add", "-A", "-f")
+        self.assertEqual(added.returncode, 0, added.stderr)
+        committed = fixture_git(
+            "-c",
+            "user.name=Palimpsest test fixture",
+            "-c",
+            "user.email=palimpsest-test-fixture@example.invalid",
+            "commit",
+            "-qm",
+            "archived Hermes test fixture",
+        )
+        self.assertEqual(committed.returncode, 0, committed.stderr)
+        tree = fixture_git("rev-parse", "HEAD^{tree}")
+        self.assertEqual(tree.returncode, 0, tree.stderr)
+        self.assertEqual(
+            tree.stdout.strip(),
+            HOST_TREE,
+            "archive did not reproduce the pinned tracked tree",
+        )
+        status = fixture_git("status", "--porcelain=v1", "--untracked-files=all")
+        self.assertEqual(status.returncode, 0, status.stderr)
+        self.assertEqual(
+            status.stdout,
+            "",
+            "the disposable host must be clean before patch preparation",
+        )
+        return host
+
+    def _run_acceptance(
+        self, python: Path, site: Path, host: Path, expected: str, root: Path
+    ) -> dict:
+        process_root = root / f"process-{expected}-{len(list(root.glob('process-*')))}"
+        process_root.mkdir(mode=0o700)
+        env = self._environment(process_root)
+        compat_site, compat_source, compat_mcp = self._compat_site(process_root)
+        env.update(
+            {
+                "PALIMPSEST_ADMISSION_HOST": str(host),
+                "PALIMPSEST_ADMISSION_WHEEL_SITE": str(site),
+                "PALIMPSEST_ADMISSION_COMPAT_SITE": str(compat_site),
+                "PALIMPSEST_ADMISSION_COMPAT_SOURCE": str(compat_source),
+                "PALIMPSEST_ADMISSION_COMPAT_MCP_VERSION": compat_mcp,
+                "PALIMPSEST_ADMISSION_SITE": str(Path(HOST_SITE).resolve()),
+                "PALIMPSEST_ADMISSION_TEST_ROOT": str(ROOT),
+                "PALIMPSEST_ADMISSION_EXPECTED_VERSION": expected,
+                "PALIMPSEST_ADMISSION_EXPECTED_CASE_IDS": json.dumps(
+                    EXPECTED_SUCCESS_CASE_IDS
+                ),
+            }
+        )
+        result = self._run(
+            [python, "-I", "-B", "-c", _RUN_ACCEPTANCE],
+            cwd=process_root,
+            env=env,
+            timeout=600,
+        )
+        output = result.stdout + result.stderr
+        lines = [
+            line
+            for line in output.splitlines()
+            if line.startswith("PALIMPSEST_ADMISSION_RESULT=")
+        ]
+        self.assertEqual(len(lines), 1, output[-6000:])
+        summary = json.loads(lines[0].split("=", 1)[1])
+        self.assertEqual(summary["version"], expected)
+        self.assertTrue(summary["mcp_version"].startswith("1."), summary)
+        self.assertEqual(
+            summary["mcp_source"], str(Path(sysconfig.get_paths()["purelib"]).resolve())
+        )
+        self.assertEqual(summary["case_ids"], list(EXPECTED_SUCCESS_CASE_IDS))
+        self.assertEqual(summary["success_ids"], list(EXPECTED_SUCCESS_CASE_IDS))
+        self.assertTrue(summary["same_count_replacement_mutation_detected"], summary)
+        self.assertEqual(summary["tests_run"], EXPECTED_CASES)
+        self.assertEqual(
+            (
+                summary["failures"],
+                summary["errors"],
+                summary["skips"],
+                summary["expected_failures"],
+                summary["unexpected_successes"],
+            ),
+            (0, 0, 0, 0, 0),
+        )
+        print(
+            f"installed-wheel acceptance {expected}: {summary['tests_run']} exact IDs passed; "
+            f"0 failures/errors/skips/expected-failures; MCP {summary['mcp_version']} from "
+            f"{summary['mcp_source']}; same-count replacement mutant detected"
+        )
+        print("  successful case IDs: " + ", ".join(summary["success_ids"]))
+        return summary
+
+    def _prepare_and_test(self, root: Path, versions: tuple[str, ...]) -> list[dict]:
+        env = self._environment(root)
+        prefix, python, site = self._new_runtime(root, env)
+        host = None
+        summaries = []
+        for index, version in enumerate(versions):
+            wheel = self._stage_wheel(version, root)
+            self._install(python, wheel, root, env, upgrade=index > 0)
+            installed = self._verify_installed(python, site, version, root, env)
+            self.assertEqual(installed["version"], version)
+            self.assertEqual(Path(installed["prefix"]).resolve(), prefix.resolve())
+            if host is None:
+                host = self._archived_host(root, env)
+                before = self._prepare_host_from_wheel(
+                    python, root, env, host, already_prepared=True
+                )
+                self.assertFalse(before.get("already_prepared"), before)
+                self.assertEqual(before.get("base"), HOST_COMMIT)
+                applied = self._prepare_host_from_wheel(
+                    python, root, env, host, already_prepared=False
+                )
+                self.assertTrue(applied.get("applied"), applied)
+                self.assertEqual(applied.get("base"), HOST_COMMIT)
+                prepared = self._prepare_host_from_wheel(
+                    python, root, env, host, already_prepared=True
+                )
+                self.assertTrue(prepared.get("already_prepared"), prepared)
+            else:
+                prepared = self._prepare_host_from_wheel(
+                    python, root, env, host, already_prepared=True
+                )
+                self.assertTrue(prepared.get("already_prepared"), prepared)
+                self.assertEqual(prepared.get("base"), HOST_COMMIT)
+            summaries.append(self._run_acceptance(python, site, host, version, root))
+        self.assertIsNotNone(host)
+        return summaries
+
+    def test_clean_0220_installed_wheel_direct_turn_lifecycle(self):
+        with self._scratch("palimpsest-installed-hermes-clean-") as temporary:
+            root = Path(temporary).resolve()
+            summaries = self._prepare_and_test(root, ("0.22.0",))
+        self.assertEqual(len(summaries), 1)
+
+    def test_0210_to_0220_actual_offline_upgrade_then_fresh_process(self):
+        with self._scratch("palimpsest-installed-hermes-upgrade-") as temporary:
+            root = Path(temporary).resolve()
+            summaries = self._prepare_and_test(root, VERSIONS)
+        self.assertEqual([summary["version"] for summary in summaries], list(VERSIONS))
+
+
+if __name__ == "__main__":
+    unittest.main()

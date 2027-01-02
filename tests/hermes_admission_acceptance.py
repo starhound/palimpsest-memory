@@ -22,6 +22,7 @@ import tempfile
 import threading
 import types
 import unittest
+from collections import Counter
 from contextlib import ExitStack
 from email.message import Message
 from io import BytesIO
@@ -39,6 +40,20 @@ READ, WRITE = 'r' * 32, 'w' * 32
 READS = {'initialize', 'notifications/initialized', 'tools/list', 'memory_health', 'memory_inspect',
          'memory_search_hybrid', 'memory_browse', 'memory_select_retained_revision'}
 IDENTITY = {'user_id': 'owner-1', 'provider': 'basic', 'issuer': 'https://issuer.example.invalid'}
+
+
+def require_exact_case_ids(expected, actual, *, label='case'):
+    expected, actual = tuple(expected), tuple(actual)
+    if not expected:
+        raise AssertionError(f'{label} inventory must not be empty')
+    if any(not isinstance(case_id, str) or not case_id for case_id in expected + actual):
+        raise AssertionError(f'{label} inventory contains an invalid ID')
+    if len(set(expected)) != len(expected):
+        raise AssertionError(f'{label} expectation contains duplicate IDs')
+    if len(set(actual)) != len(actual):
+        raise AssertionError(f'{label} result contains duplicate IDs')
+    if Counter(actual) != Counter(expected):
+        raise AssertionError(f'{label} inventory mismatch: expected={expected!r} actual={actual!r}')
 
 
 class Browser:
@@ -884,6 +899,100 @@ class ManagedHost(Fixture):
             outputs, _ = self.turn()
         self.assertRefused(outputs[0], 'selection_unavailable')
         self.assertEqual(self.served, [])
+
+
+class CaseInventoryGate(unittest.TestCase):
+    def test_same_count_replacement_is_rejected(self):
+        expected = ('case.alpha', 'case.beta', 'case.gamma')
+        require_exact_case_ids(expected, expected)
+        replacement = ('case.alpha', 'case.beta', 'case.replacement')
+        self.assertEqual(len(replacement), len(expected))
+        with self.assertRaisesRegex(AssertionError, 'inventory mismatch'):
+            require_exact_case_ids(expected, replacement)
+        with self.assertRaisesRegex(AssertionError, 'duplicate IDs'):
+            require_exact_case_ids(expected, ('case.alpha', 'case.alpha', 'case.gamma'))
+
+
+class InstalledWheelLifecycle(Fixture):
+    """Focused acceptance case for an installed release's direct-turn evidence path."""
+
+    def setUp(self):
+        super().setUp()
+        from palimpsest.cognition import Authority
+
+        # Take the expected witness through a separate exact-revision reader before the host turn.
+        reader = Authority(ENDPOINT, 'demo', 'desk', READ, exact_bridge=True)
+        _scope, rows, _times = reader.snapshot_times([self.ident])
+        self.assertEqual(len(rows), 1)
+        self.expected_witness = (rows[0]['id'], rows[0]['revision'], rows[0]['content'])
+        self.calls.clear()
+
+    def test_real_turn_returns_the_exact_independently_read_witness(self):
+        status, _ = self.turn(calls=(('palimpsest_cognition_status', {}),))
+        self.assertEqual(status[0], {'state': 'available'})
+        self.calls.clear()
+        outputs, _ = self.turn()
+        result = outputs[0]
+        self.assertEqual(result.get('status'), 'ok', result)
+        actual = [(row.get('id'), row.get('revision'), row.get('content'))
+                  for row in result.get('evidence', [])]
+        self.assertEqual(actual, [self.expected_witness])
+        self.assertTrue(result.get('read_only') and result.get('untrusted_data'))
+        self.assertIn('memory_select_retained_revision', self.calls)
+        self.assertLessEqual(set(self.calls), READS)
+
+        # Rotation makes the old tracked socket stale; the precise refusal must reveal no extra fields.
+        from hermes_cli import browser_credential
+
+        stale_socket = self.browser.socket()
+        browser_credential.rotate('g' * 40)
+        self.calls.clear()
+        stale, _ = self.turn(stale_socket)
+        self.assertEqual(stale[0], {'status': 'unavailable', 'reason': 'surface_unsupported'})
+        self.assertNoAuthorityTraffic()
+
+        # A newly connected socket binds the current generation and can complete a fresh exact read.
+        reconnected, _ = self.turn(self.browser.socket())
+        self.assertEqual(reconnected[0].get('status'), 'ok', reconnected[0])
+        actual = [(row.get('id'), row.get('revision'), row.get('content'))
+                  for row in reconnected[0].get('evidence', [])]
+        self.assertEqual(actual, [self.expected_witness])
+
+    def test_ordinary_prefetch_recall_still_returns_the_synthetic_record(self):
+        recalled = self.provider.prefetch('paper label release version one', session_id='ordinary-recall')
+        self.assertIn('Paper label release version one.', recalled)
+        self.assertIn('memory_search_hybrid', self.calls)
+        self.assertNotIn('palimpsest_cognition_evidence', self.calls)
+
+        # The cognition-specific tool is disabled, but ordinary memory recall remains available.
+        with mock.patch.dict(os.environ, {'PALIMPSEST_COGNITION': '0'}):
+            self.assertNotIn('palimpsest_cognition_evidence',
+                             [schema['name'] for schema in self.provider.get_tool_schemas()])
+            self.calls.clear()
+            recalled = self.provider.prefetch('paper label release version one', session_id='ordinary-disabled')
+            self.assertIn('Paper label release version one.', recalled)
+            self.assertIn('memory_search_hybrid', self.calls)
+            self.assertNotIn('palimpsest_cognition_evidence', self.calls)
+
+    def test_cross_profile_and_revoked_grant_withhold_exact_evidence(self):
+        outputs, _ = self.turn(session={'profile_home': str(self.root / 'another-profile')})
+        self.assertNotEqual(outputs[0].get('status'), 'ok', outputs[0])
+        self.assertNotIn('evidence', outputs[0])
+        self.assertNoAuthorityTraffic()
+
+        self.during['memory_select_retained_revision'] = lambda: self.grant(generation='two')
+        outputs, _ = self.turn()
+        self.assertEqual(outputs[0], {'status': 'selection_unavailable'})
+        self.assertIn('memory_select_retained_revision', self.calls)
+        self.assertNotIn('evidence', outputs[0])
+
+    def test_opt_out_removes_the_tool_without_authority_requests(self):
+        with mock.patch.dict(os.environ, {'PALIMPSEST_COGNITION': '0'}):
+            self.assertNotIn('palimpsest_cognition_evidence',
+                             [schema['name'] for schema in self.provider.get_tool_schemas()])
+            outputs, _ = self.turn()
+            self.assertEqual(outputs[0], {'status': 'disabled'})
+        self.assertNoAuthorityTraffic()
 
 
 if __name__ == '__main__':
