@@ -112,35 +112,89 @@ def copy_private(src: Path, dest: Path) -> int:
 
 
 def export_index(cluster: Cluster, index: str, out: Path) -> dict:
-    mapping = cluster.call("GET", f"/{index}/_mapping")
-    settings = cluster.call("GET", f"/{index}/_settings")
-    def checked(response):
-        if response.get('timed_out', False) or response.get('_shards', {}).get('failed') != 0:
-            raise ValueError('incomplete index response')
-        return response
+    if not re.fullmatch(r"[A-Za-z0-9._-]+", index) or index in {".", "..", "_all"}:
+        raise ValueError("expected a concrete index")
 
-    # Read-only: never require an administrative refresh privilege. Fence writers
-    # and wait for the configured refresh interval before a cutover snapshot.
-    count = checked(cluster.call("GET", f"/{index}/_count"))["count"]
+    def identity(settings):
+        if not isinstance(settings, dict) or set(settings) != {index}:
+            raise ValueError("unexpected index settings")
+        try:
+            uuid = settings[index]["settings"]["index"]["uuid"]
+        except (KeyError, TypeError) as exc:
+            raise ValueError("invalid index settings") from exc
+        if not isinstance(uuid, str) or not uuid.strip() or uuid == "_na_":
+            raise ValueError("missing index identity")
+        return uuid
+
+    def checked(response, *, search=False):
+        if not isinstance(response, dict):
+            raise ValueError("invalid index response")
+        shards = response.get("_shards")
+        if not isinstance(shards, dict):
+            raise ValueError("missing shard accounting")
+        total = shards.get("total")
+        if (type(total) is not int or total <= 0
+                or type(shards.get("successful")) is not int or shards["successful"] != total
+                or type(shards.get("failed")) is not int or shards["failed"] != 0
+                or type(shards.get("skipped", 0)) is not int or shards.get("skipped", 0) != 0
+                or shards.get("failures") or "error" in response
+                or response.get("timed_out", search) is not False
+                or response.get("terminated_early", False) is not False):
+            raise ValueError("incomplete index response")
+
+    def count_documents():
+        response = cluster.call("GET", f"/{index}/_count")
+        checked(response)
+        count = response.get("count")
+        if type(count) is not int or count < 0:
+            raise ValueError("invalid document count")
+        return count
+
+    # Fence writers and wait for refresh before invoking this read-only export.
+    settings = cluster.call("GET", f"/{index}/_settings")
+    uuid = identity(settings)
+    mapping = cluster.call("GET", f"/{index}/_mapping")
+    if (not isinstance(mapping, dict) or set(mapping) != {index} or not isinstance(mapping[index], dict)
+            or not isinstance(mapping[index].get("mappings"), dict)):
+        raise ValueError("unexpected index mapping")
+    count = count_documents()
+    rows = []
+    ids = set()
+    page = cluster.call("POST", f"/{index}/_search?scroll=2m&allow_partial_search_results=false",
+                        {"size": 500, "track_total_hits": True, "sort": ["_doc"], "query": {"match_all": {}}})
+    while True:
+        checked(page, search=True)
+        if not isinstance(page.get("hits"), dict):
+            raise ValueError("missing scroll hits")
+        total = page["hits"].get("total")
+        if total != {"value": count, "relation": "eq"} or type(total["value"]) is not int:
+            raise ValueError("inexact index total")
+        hits = page["hits"].get("hits")
+        if not isinstance(hits, list) or len(rows) + len(hits) > count:
+            raise ValueError("invalid scroll page")
+        if not hits:
+            break
+        for hit in hits:
+            if not isinstance(hit, dict):
+                raise ValueError("invalid export hit")
+            ident = hit.get("_id")
+            if (not isinstance(ident, str) or not ident or ident in ids
+                    or hit.get("_index") != index or not isinstance(hit.get("_source"), dict)):
+                raise ValueError("invalid or duplicate export hit")
+            ids.add(ident)
+            rows.append({"_id": ident, "_source": hit["_source"]})
+        cursor = page.get("_scroll_id")
+        if not isinstance(cursor, str) or not cursor.strip():
+            raise ValueError("missing scroll cursor")
+        page = cluster.call("POST", "/_search/scroll", {"scroll": "2m", "scroll_id": cursor})
+    again = count_documents()
+    if len(rows) != count or again != count or identity(cluster.call("GET", f"/{index}/_settings")) != uuid:
+        raise ValueError("incomplete or replaced index")
     private_write(out / f"{index}.mapping.json", json.dumps(mapping, sort_keys=True).encode())
     private_write(out / f"{index}.settings.json", json.dumps(settings, sort_keys=True).encode())
-    rows = []
-    page = cluster.call("POST", f"/{index}/_search?scroll=2m", {"size": 500, "track_total_hits": True, "sort": ["_doc"], "query": {"match_all": {}}})
-    while True:
-        checked(page)
-        if page['hits']['total'] != {'value': count, 'relation': 'eq'}:
-            raise ValueError('inexact index total')
-        if not page['hits']['hits']:
-            break
-        if any(h.get('_index') != index or not isinstance(h.get('_source'), dict) for h in page['hits']['hits']):
-            raise ValueError('missing source or mismatched index')
-        rows += [{"_id": h["_id"], "_source": h["_source"]} for h in page["hits"]["hits"]]
-        page = cluster.call("POST", "/_search/scroll", {"scroll": "2m", "scroll_id": page["_scroll_id"]})
-    ids = [row["_id"] for row in rows]
     private_write(out / f"{index}.documents.ndjson", ("\n".join(json.dumps(r, sort_keys=True) for r in rows) + "\n").encode())
-    again = checked(cluster.call("GET", f"/{index}/_count"))["count"]
     return {"index": index, "documents_exported": len(rows), "count_before": count, "count_after": again,
-            "unique_ids": len(set(ids)),
+            "unique_ids": len(ids),
             # Same definition the rehearsal prints: sha256 of the sorted "mappings" object only.
             "mappings_sha256": hashlib.sha256(
                 json.dumps(mapping[index]["mappings"], sort_keys=True).encode()).hexdigest()}
