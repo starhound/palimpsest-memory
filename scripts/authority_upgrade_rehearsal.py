@@ -28,6 +28,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import secrets
 import subprocess
 import sys
@@ -101,23 +102,68 @@ def require_disposable() -> None:
         raise SystemExit("refusing: not the disposable rehearsal cluster")
 
 
+def _complete_response(response: dict, *, search: bool) -> None:
+    shards = response.get("_shards")
+    if (not isinstance(shards, dict) or type(shards.get("total")) is not int or shards["total"] <= 0
+            or type(shards.get("successful")) is not int or shards["successful"] != shards["total"]
+            or type(shards.get("failed")) is not int or shards["failed"] != 0
+            or type(shards.get("skipped", 0)) is not int or shards.get("skipped", 0) != 0
+            or shards.get("failures") or "error" in response
+            or response.get("timed_out", search) is not False
+            or response.get("terminated_early", False) is not False):
+        raise ValueError("incomplete rehearsal response")
+
+
 def restore(baseline: Path, name_override: str | None = None) -> dict:
     mapping = json.loads((baseline / "_mapping.json").read_text())
     settings = json.loads((baseline / "_settings.json").read_text())
-    hits = json.loads((baseline / "_search.json").read_text())["hits"]["hits"]
+    response = json.loads((baseline / "_search.json").read_text())
+    _complete_response(response, search=True)
+    hits = response["hits"]["hits"]
+    total = response["hits"].get("total")
+    if (not isinstance(hits, list) or total != {"value": len(hits), "relation": "eq"}
+            or type(total["value"]) is not int):
+        raise ValueError("inexact baseline total")
     (name,) = mapping
+    if set(settings) != {name}:
+        raise ValueError("baseline index mismatch")
+    ids = set()
+    for hit in hits:
+        if (not isinstance(hit, dict) or hit.get("_index") != name or not isinstance(hit.get("_source"), dict)
+                or not isinstance(hit.get("_id"), str) or not hit["_id"] or hit["_id"] in ids):
+            raise ValueError("invalid or duplicate baseline document")
+        ids.add(hit["_id"])
     live = settings[name]["settings"]["index"]
     keep = {k: live[k] for k in ("number_of_shards", "number_of_replicas", "knn", "knn.derived_source",
                                  "merge", "replication") if k in live}
-    target = name_override or name
-    os_req("PUT", "/" + target, json.dumps({"settings": {"index": keep},
-                                            "mappings": mapping[name]["mappings"]}).encode())
-    lines = []
-    for hit in hits:
-        lines += [json.dumps({"index": {"_index": target, "_id": hit["_id"]}}), json.dumps(hit["_source"])]
-    result = os_req("POST", "/_bulk?refresh=true", ("\n".join(lines) + "\n").encode(), "application/x-ndjson")
-    assert not result["errors"], "bulk restore failed"
-    return {"index": target, "documents": os_req("GET", f"/{target}/_count")["count"], "expected": len(hits)}
+    target = name if name_override is None else name_override
+    # Use a conservative concrete-name policy for disposable restore targets.
+    if (not isinstance(target, str) or not re.fullmatch(r"[a-z0-9.][a-z0-9._-]{0,254}", target)
+            or target == "." or ".." in target):
+        raise ValueError("invalid restore index")
+    created = os_req("PUT", "/" + target, json.dumps({"settings": {"index": keep},
+                                                    "mappings": mapping[name]["mappings"]}).encode())
+    if created.get("acknowledged") is not True:
+        raise ValueError("restore index creation not acknowledged")
+    for offset in range(0, len(hits), 500):
+        batch = hits[offset:offset + 500]
+        lines = []
+        for hit in batch:
+            lines += [json.dumps({"create": {"_index": target, "_id": hit["_id"]}}), json.dumps(hit["_source"])]
+        result = os_req("POST", "/_bulk?refresh=true", ("\n".join(lines) + "\n").encode(), "application/x-ndjson")
+        items = result.get("items")
+        if result.get("errors") is not False or not isinstance(items, list) or len(items) != len(batch):
+            raise ValueError("incomplete bulk restore")
+        for hit, item in zip(batch, items, strict=True):
+            row = item.get("create", {})
+            if (row.get("status") != 201 or row.get("_index") != target or row.get("_id") != hit["_id"]
+                    or "error" in row):
+                raise ValueError("unconfirmed restored document")
+    response = os_req("GET", f"/{target}/_count")
+    _complete_response(response, search=False)
+    if type(response.get("count")) is not int or response["count"] != len(hits):
+        raise ValueError("restored count mismatch")
+    return {"index": target, "documents": response["count"], "expected": len(hits)}
 
 
 def index_state(name: str) -> dict:
