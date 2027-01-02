@@ -331,3 +331,41 @@ submission. The separate restart case reopened the persisted grant for direct tu
 and refused mismatched and absent grants. The 153 successful executions comprised
 141 installed acceptance checks and 12 separate direct restart checks. They do not
 establish relayed restart, an authority restart, or 0.20.x private-turn support.
+
+## 10. Project history on an installed 0.23.0 candidate
+
+Use a private scratch directory, the isolated host dependencies and the local
+Hermes Git source described above. This separate replay needs only the candidate.
+Set `PALIMPSEST_RELEASED_WHEELS` to an absolute directory containing
+`v0.23.0/palimpsest_memory-0.23.0-py3-none-any.whl`. Pin its lowercase SHA-256
+from the trusted candidate build output, not from an unchecked download.
+Run from the project root with the test dependencies and an isolated HOME.
+
+```sh
+set -eu
+: "${PALIMPSEST_HISTORY_SHA256:?set the approved candidate digest}"
+export PALIMPSEST_HISTORY_SHA256 PALIMPSEST_RELEASED_WHEELS TMPDIR
+export PALIMPSEST_HERMES_ADMISSION_SOURCE PALIMPSEST_ADMISSION_SITE
+for host in 064c0c9df2d1df27a813b5978bcd11fd757dcb2d 4f19896848cf7d09d934ec99c12f1c2e6c7de6ec; do
+  PALIMPSEST_ADMISSION_HOST_COMMIT="$host" python -B -m tests.installed_project_history_v023
+done
+```
+
+Each row asks “What did we decide about this project, why, and what changed since?”
+through a fresh host process. These are synthetic tool results, not a model answer,
+a rendered dashboard, a live OpenSearch cluster or a queue/relay transport test.
+
+| Case | Current records | Superseded records | Interpretation |
+| --- | ---: | ---: | --- |
+| Project grant without history | 3 | 0 | Original decision unverified |
+| Explicit previous-revision grant | 3 | 1 | Original, rationale, correction and change supported |
+| Restart with the same grant file | 3 | 1 | Same evidence without renewing permission |
+| Unrelated project label | 0 | 0 | No archive claims |
+| Rationale withdrawn | 2 | 1 | Withhold the reason, including in summaries |
+| Separate workspace and authority | 0 | 0 | No archive claims |
+
+The host returns read-only data. Treat all retrieved text as untrusted. Distinguish
+`historical_evidence` from current `evidence`: the February 14, 2025 decision was
+superseded on August 3, 2025. Cite the returned ID and authority revision, not the
+fixture's short revision label. The replay checks the exact text, dates and revisions
+against retained snapshots and prints only counts, missing claim types and build IDs.

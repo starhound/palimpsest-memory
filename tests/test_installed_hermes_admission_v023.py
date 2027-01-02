@@ -98,7 +98,7 @@ LEGACY_RELAY_CASE_IDS = (
     "tests/hermes_relay_acceptance.py::test_a_relay_reference_needs_the_dashboard_mark",
 )
 
-_RUN_ACCEPTANCE = r"""
+_INSTALLED_BOOTSTRAP = r"""
 import importlib
 import importlib.metadata
 import importlib.util
@@ -185,6 +185,8 @@ def audit(stage):
 
 audit("before acceptance")
 module = importlib.import_module("tests.hermes_admission_acceptance")
+"""
+_RUN_ACCEPTANCE = _INSTALLED_BOOTSTRAP + r"""
 require_exact_case_ids = module.require_exact_case_ids
 loader = unittest.defaultTestLoader
 inventory_suite = loader.loadTestsFromTestCase(module.CaseInventoryGate)
@@ -438,6 +440,7 @@ class InstalledHermesAdmission(unittest.TestCase):
     """Clean 0.22.0 install plus an actual 0.21.0 to 0.22.0 offline upgrade."""
 
     maxDiff = None
+    wheel_pins = PINS
 
     def _run(
         self, args, *, cwd: Path, env: dict[str, str], timeout: int = 600
@@ -520,7 +523,7 @@ class InstalledHermesAdmission(unittest.TestCase):
         payload = source.read_bytes()
         digest = hashlib.sha256(payload).hexdigest()
         self.assertEqual(
-            digest, PINS[version], f"released wheel digest mismatch for {version}"
+            digest, self.wheel_pins[version], f"released wheel digest mismatch for {version}"
         )
 
         # Install only the exact hashed bytes, from an owner-private exclusive stage.
@@ -713,9 +716,7 @@ print(json.dumps(prepare_admission_host(Path(sys.argv[1]), check=sys.argv[2] == 
         )
         return host
 
-    def _run_acceptance(
-        self, python: Path, site: Path, host: Path, expected: str, root: Path, role: str
-    ) -> dict:
+    def _acceptance_environment(self, site: Path, host: Path, expected: str, root: Path):
         process_root = root / f"process-{expected}-{len(list(root.glob('process-*')))}"
         process_root.mkdir(mode=0o700)
         env = self._environment(process_root)
@@ -749,6 +750,12 @@ print(json.dumps(prepare_admission_host(Path(sys.argv[1]), check=sys.argv[2] == 
                 ),
             }
         )
+        return process_root, env
+
+    def _run_acceptance(
+        self, python: Path, site: Path, host: Path, expected: str, root: Path, role: str
+    ) -> dict:
+        process_root, env = self._acceptance_environment(site, host, expected, root)
         result = self._run(
             [python, "-I", "-B", "-c", _RUN_ACCEPTANCE],
             cwd=process_root,

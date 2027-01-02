@@ -84,7 +84,9 @@ for name in ('agent', 'hermes_cli', 'tui_gateway'):
     if not Path(module.__file__).resolve().is_relative_to(host):
         raise RuntimeError(f'fresh host child imported {name} outside the pinned Hermes host')
 
-module = importlib.import_module('tests.hermes_restart_acceptance')
+module = importlib.import_module('tests.hermes_project_history_acceptance'
+                                 if sys.argv[1] == 'HistoryProbe.test_history'
+                                 else 'tests.hermes_restart_acceptance')
 suite = unittest.defaultTestLoader.loadTestsFromName(sys.argv[1], module)
 result = unittest.TextTestRunner(stream=sys.stderr, verbosity=2).run(suite)
 raise SystemExit(0 if result.wasSuccessful() and result.testsRun == 1 else 1)
@@ -245,7 +247,7 @@ class FreshHostRestartAcceptance(unittest.TestCase):
 
     maxDiff = None
 
-    def _start_authority(self):
+    def _start_authority(self, workspace='desk', *, seed=True):
         import uvicorn
         from palimpsest.opensearch_authority import OpenSearchAuthority
         from starlette.middleware.base import BaseHTTPMiddleware
@@ -257,11 +259,12 @@ class FreshHostRestartAcceptance(unittest.TestCase):
         from tests.test_opensearch_authority import Embeddings, OpenSearchFixture
 
         backend = OpenSearchFixture()
-        store = OpenSearchAuthority(backend, Embeddings(), 'demo', 'desk')
+        store = OpenSearchAuthority(backend, Embeddings(), 'demo', workspace)
         store.initialize()
-        record_id = store.remember('Paper label release version one.', 'user')['id']
+        self.store = store
+        record_id = store.remember('Paper label release version one.', 'user')['id'] if seed else None
         self.authority_calls = []
-        app = create_authority_app(store, AuthorityCredentials(base.READ, base.WRITE, 'desk'),
+        app = create_authority_app(store, AuthorityCredentials(base.READ, base.WRITE, workspace),
                                    enable_exact_revision_metadata=True)
 
         async def watch(request, call_next):
