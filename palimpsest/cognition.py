@@ -1206,6 +1206,9 @@ class Native:
                                 None,
                             )
                             if matched is not None:
+                                # Unsupported actions must not consume the temporal lane cap.
+                                if action and not calendar_action_supported(row["content"], verbs, matched):
+                                    continue
                                 temporal_ranked.append((row["id"], matched))
                     if window:
                         temporal_ranked.sort(key=lambda item: item[1], reverse=window[0] in {"before", "as of"})
@@ -1307,11 +1310,6 @@ class Native:
                         fused.append(candidate)
                     if calendar_only:
                         fused = [row for row in fused if "temporal_evidence" in row]
-                        if action:
-                            fused = [
-                                row for row in fused
-                                if calendar_action_supported(row["content"], verbs, row["temporal_evidence"])
-                            ]
                     selected = fused[:limit]
                     if abstain and not calendar_only:
                         if dense_unavailable:

@@ -3,6 +3,8 @@
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
+from uuid import UUID
 
 from palimpsest.security import CredentialRegistry
 
@@ -101,6 +103,23 @@ class CalendarActionTests(unittest.TestCase):
                     self.store.forget(ident)
         confirmed = self.event("The watch started earlier than expected.")
         self.assertEqual([r["id"] for r in self.ask(query)["results"]], [confirmed])
+
+    def test_action_filter_precedes_the_temporal_lane_cap(self):
+        with patch("palimpsest.store.uuid") as generator:
+            generator.uuid4.side_effect = (UUID(int=i) for i in range(1, 10000))
+            ids = {
+                self.event(f"Shift {i} probably started at noon.") for i in range(64)
+            }
+            witness = self.event("The evening shift began at dusk.")
+        self.assertEqual(len(ids), 64)
+        self.assertGreater(witness, max(ids))
+        result = self.ask("What started on 2025-05-08?", 1)
+        self.assertEqual([r["id"] for r in result["results"]], [witness])
+        self.store.forget(witness)
+        self.assertEqual(
+            self.ask("What started on 2025-05-08?", 1),
+            {"status": "abstained", "results": []},
+        )
 
     def test_plain_calendar_lookup_still_uses_event_metadata(self):
         ident = self.event("The log describes a race that began on 2025-05-01.")
