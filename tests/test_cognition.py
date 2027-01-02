@@ -855,13 +855,39 @@ class Integration(unittest.TestCase):
                             )
                         self.check_index(self.ids[1:])
                         authority.forget(self.ids[1], 1)
-                        self.assertEqual(
-                            self.call("token.search", **request),
-                            {"status": "unavailable"},
-                        )
-                        self.check_index(
-                            self.ids[1:]
-                        )  # Generic MCP refusal is not proof of deletion.
+                        # An inspect refusal alone is not proof of deletion.
+                        client = self.source._client
+                        rpc = client.call
+                        probe = {"id": self.ids[1], "retention_only": True}
+                        proofs = []
+
+                        def retention(tool, arguments):
+                            if tool == "memory_inspect" and arguments == probe:
+                                if not proofs:
+                                    proofs.append(None)
+                                    raise c.AuthorityClientError("retention unavailable")
+                                proof = rpc(tool, arguments)
+                                proofs.append(proof)
+                                return proof
+                            return rpc(tool, arguments)
+
+                        with patch.object(client, "call", side_effect=retention):
+                            self.assertEqual(
+                                self.call("token.search", **request),
+                                {"status": "unavailable"},
+                            )
+                            self.assertEqual(proofs, [None])
+                            self.check_index(self.ids[1:])
+                            # The next call must obtain a real, scoped negative
+                            # before it can discard both derived token rows.
+                            self.assertEqual(
+                                self.call("token.search", **request), {"results": []}
+                            )
+                        self.assertGreater(len(proofs), 1)
+                        for proof in proofs[1:]:
+                            self.assertEqual(proof, {"id": self.ids[1], "retained": False})
+                            self.assertIs(proof["retained"], False)
+                        self.check_index([])
                     self.call("forget")
         self.assertEqual(
             calls,

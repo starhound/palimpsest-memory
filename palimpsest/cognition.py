@@ -942,18 +942,23 @@ class Native:
         token = self._token if principal is None else principal
         max_ids, _, _, _ = _validate_budget(budget, hook=hook)
         deadline = monotonic() + HOOK_DEADLINE_MS / 1000 if hook else None
-        try:
+
+        def authorize():
+            credentials = CredentialRegistry(store)
+            actor = credentials.authenticate(token, store.workspace)
+            credentials.authorize(actor, "read", store.workspace)
+            if deadline is not None and monotonic() >= deadline:
+                raise TimeoutError
+            return actor
+
+        def progress():
+            return int(monotonic() >= deadline)
+
+        def rank():
             with store.read_session():
-                credentials = CredentialRegistry(store)
-                actor = credentials.authenticate(token, store.workspace)
-                credentials.authorize(actor, "read", store.workspace)
-                if deadline is not None and monotonic() >= deadline:
-                    raise TimeoutError
+                actor = authorize()
                 with store.read_connection() as db:
                     if deadline is not None:
-                        def progress():
-                            return 1 if monotonic() >= deadline else 0
-
                         db.set_progress_handler(progress, 1000)
                     try:
                         candidate_limit = min(1000, max(64, max_ids * 4))
@@ -992,7 +997,7 @@ class Native:
                         consent_present = db.execute(
                             "SELECT 1 FROM sqlite_master WHERE name='capture_consent_events'"
                         ).fetchone() is not None
-                        return _select_candidates(
+                        selection = _select_candidates(
                             query,
                             budget,
                             _scope_info(self, scope),
@@ -1001,9 +1006,41 @@ class Native:
                             hook=hook,
                             candidate_saturated=len(candidates) >= candidate_limit,
                         )
+                        return selection, scope, records
                     finally:
                         if deadline is not None:
                             db.set_progress_handler(None, 0)
+
+        try:
+            initial_scope = None
+            for attempt in range(2):
+                selection, scope, records = rank()
+                if initial_scope is None:
+                    initial_scope = scope
+                if scope != initial_scope:
+                    raise _Unavailable
+                if deadline is not None and monotonic() >= deadline:
+                    raise TimeoutError
+                # A writer may have committed while ranking held its snapshot.
+                # Even omitted rows affect search ranks, truncation and the digest.
+                with store.read_session(), store.read_connection() as db:
+                    if deadline is not None:
+                        db.set_progress_handler(progress, 1000)
+                    try:
+                        fresh_scope, fresh = self._snapshot_rows(
+                            db, store, authorize(), [row["id"] for row in records], partial=True
+                        )
+                    finally:
+                        if deadline is not None:
+                            db.set_progress_handler(None, 0)
+                if deadline is not None and monotonic() >= deadline:
+                    raise TimeoutError
+                if fresh_scope != scope:
+                    raise _Unavailable
+                if fresh == records:
+                    return selection
+                if hook or attempt:
+                    raise _Unavailable
         except Exception:
             if hook:
                 return {"status": "unavailable"}

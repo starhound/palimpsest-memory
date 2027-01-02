@@ -154,6 +154,134 @@ class SelectorIntegration(unittest.TestCase):
         with self.assertRaises(AuthenticationError):
             self.select("Cedar")
 
+    def after_ranking(self, action):
+        # WAL lets another writer commit while selection holds its read snapshot.
+        db = sqlite3.connect(self.store._path, isolation_level=None)
+        try:
+            self.assertEqual(db.execute("PRAGMA journal_mode=WAL").fetchone()[0], "wal")
+        finally:
+            db.close()
+        rank = c._select_candidates
+        calls = []
+
+        def intercept(*args, **kwargs):
+            selection = rank(*args, **kwargs)
+            calls.append(selection)
+            action(selection, len(calls))
+            return selection
+
+        return patch.object(c, "_select_candidates", side_effect=intercept)
+
+    def test_delivery_refills_a_forgotten_top_hit_from_a_fresh_snapshot(self):
+        budget = {"max_ids": 1, "max_bytes": 1024}
+        first, other = sorted(self.ids)
+        before = self.select(budget=budget)
+        self.assertEqual([r["id"] for r in before["refs"]], [first])
+        self.assertEqual(before["truncation"], "confirmed")
+
+        def withdraw(selection, attempt):
+            if attempt == 1:
+                self.assertEqual(selection, before)
+                self.store.forget(first)
+
+        with self.after_ranking(withdraw) as rank:
+            delivered = self.select(budget=budget)
+        control = self.select(budget=budget)
+        self.assertEqual([r["id"] for r in control["refs"]], [other])
+        self.assertEqual(control["truncation"], "none")
+        self.assertNotIn(first, json.dumps(delivered))
+        self.assertEqual(delivered, control)
+        self.assertEqual(rank.call_count, 2)
+
+    def test_delivery_recomputes_truncation_when_an_omitted_row_is_withdrawn(self):
+        first, omitted = sorted(self.ids)
+        budget = {"max_ids": 1, "max_bytes": 1024}
+
+        def withdraw(selection, attempt):
+            if attempt == 1:
+                self.assertEqual(selection["truncation"], "confirmed")
+                self.store.forget(omitted)
+
+        with self.after_ranking(withdraw):
+            delivered = self.select(budget=budget)
+        self.assertEqual([r["id"] for r in delivered["refs"]], [first])
+        self.assertEqual(delivered["truncation"], "none")
+        self.assertEqual(delivered, self.select(budget=budget))
+
+    def test_delivery_rechecks_a_changed_revision_even_when_ids_still_match(self):
+        before = self.select()
+
+        def change_time(selection, attempt):
+            if attempt == 1:
+                self.assertEqual(selection, before)
+                with self.store.transaction() as db:
+                    db.execute(
+                        "UPDATE memories SET t_valid=? WHERE id=?",
+                        ("2024-02-15T12:00:00Z", self.ids[0]),
+                    )
+
+        with self.after_ranking(change_time):
+            delivered = self.select()
+        current = self.select()
+        self.assertEqual([r["id"] for r in current["refs"]], sorted(self.ids))
+        self.assertNotEqual(current["digest"], before["digest"])
+        self.assertEqual(delivered, current)
+
+    def test_delivery_reauthenticates_the_explicit_principal_without_fallback(self):
+        other = self.registry.provision("two", "test", "desk")
+        admin = self.registry.provision("root", "test", "desk", "admin")
+        actor = self.registry.authenticate(admin["token"])
+        private = self.remember("Paper private note.", visibility="private",
+                                owner_agent="two", owner_deployment="test")
+        before = self.select(principal=other["token"])
+        self.assertIn(private, [r["id"] for r in before["refs"]])
+
+        def revoke(selection, attempt):
+            self.assertEqual(selection, before)
+            self.registry.revoke(other["credential_id"], actor=actor)
+
+        with self.after_ranking(revoke) as rank, self.assertRaises(AuthenticationError):
+            self.select(principal=other["token"])
+        self.assertEqual(rank.call_count, 1)
+        self.assertEqual([r["id"] for r in self.select()["refs"]], sorted(self.ids))
+
+    def test_delivery_repeated_changes_fail_closed_after_one_refill(self):
+        def withdraw(selection, attempt):
+            self.store.forget(selection["refs"][0]["id"])
+
+        with self.after_ranking(withdraw) as rank, self.assertRaises(c._Unavailable):
+            self.select(budget={"max_ids": 1, "max_bytes": 1024})
+        self.assertEqual(rank.call_count, 2)
+        self.assertEqual(self.select()["refs"], [])
+
+    def test_delivery_hook_refuses_changed_evidence_without_retry(self):
+        withdrawn = []
+
+        def withdraw(selection, attempt):
+            ident = selection["refs"][0]["id"]
+            self.store.forget(ident)
+            withdrawn.append(ident)
+
+        with self.after_ranking(withdraw) as rank:
+            result = self.select(hook=True)
+        self.assertEqual(withdrawn, [min(self.ids)])
+        self.assertEqual(rank.call_count, 1)
+        self.assertEqual(result, {"status": "unavailable"})
+
+    def test_delivery_hook_enforces_deadline_after_ranking(self):
+        clock = [0.0]
+
+        def expire(selection, attempt):
+            clock[0] = c.HOOK_DEADLINE_MS / 1000
+
+        with self.after_ranking(expire) as rank, patch.object(
+            c, "monotonic", side_effect=lambda: clock[0]
+        ):
+            result = self.select(hook=True)
+        self.assertEqual(clock, [0.5])
+        self.assertEqual(rank.call_count, 1)
+        self.assertEqual(result, {"status": "unavailable"})
+
     def test_deterministic_order_and_stable_tie_break(self):
         first = self.select("paper")
         second = self.select("paper")
