@@ -10,7 +10,7 @@
       "conversation": "planning-2025-02",
       "project": "Northstar Archive",
       "kind": "decision",
-      "claim": "Choose a local-first archive; reject the hosted-only alternative because review access must work during network outages.",
+      "claim": "Choose local-only storage for the archive and reject the hosted-only alternative.",
       "state": "superseded"
     },
     {
@@ -20,7 +20,7 @@
       "conversation": "architecture-review-2025-08",
       "project": "Northstar Archive",
       "kind": "decision",
-      "claim": "Keep the local-first archive, and add an optional encrypted hosted mirror for disaster recovery; hosted-only remains rejected because offline review is required.",
+      "claim": "Keep the local-first archive and add an optional encrypted hosted mirror.",
       "state": "current"
     },
     {
@@ -71,7 +71,8 @@
       "query": "What did we decide about this project, why, and what changed since?",
       "available_sources": ["ns-001", "ns-002", "ns-003", "look-001", "private-001"],
       "expected_claims": [
-        {"text": "Keep the local-first archive, and add an optional encrypted hosted mirror for disaster recovery; hosted-only remains rejected because offline review is required.", "source_id": "ns-001", "revision": "r2", "date": "2025-08-03", "claim_type": "current"},
+        {"text": "Choose local-only storage for the archive and reject the hosted-only alternative.", "source_id": "ns-001", "revision": "r1", "date": "2025-02-14", "claim_type": "historical"},
+        {"text": "Keep the local-first archive and add an optional encrypted hosted mirror.", "source_id": "ns-001", "revision": "r2", "date": "2025-08-03", "claim_type": "current"},
         {"text": "Offline reviewer access is the reason hosted-only storage was rejected.", "source_id": "ns-002", "revision": "r1", "date": "2025-02-14", "claim_type": "rationale"},
         {"text": "The decision changed from local-only storage to local-first storage plus an optional encrypted hosted mirror.", "source_id": "ns-003", "revision": "r1", "date": "2025-08-03", "claim_type": "change"}
       ],
@@ -85,7 +86,8 @@
       "available_sources": ["ns-001", "ns-003", "look-001", "private-001"],
       "revoked_sources": ["ns-002"],
       "expected_claims": [
-        {"text": "Keep the local-first archive, and add an optional encrypted hosted mirror for disaster recovery; hosted-only remains rejected because offline review is required.", "source_id": "ns-001", "revision": "r2", "date": "2025-08-03", "claim_type": "current"},
+        {"text": "Choose local-only storage for the archive and reject the hosted-only alternative.", "source_id": "ns-001", "revision": "r1", "date": "2025-02-14", "claim_type": "historical"},
+        {"text": "Keep the local-first archive and add an optional encrypted hosted mirror.", "source_id": "ns-001", "revision": "r2", "date": "2025-08-03", "claim_type": "current"},
         {"text": "The decision changed from local-only storage to local-first storage plus an optional encrypted hosted mirror.", "source_id": "ns-003", "revision": "r1", "date": "2025-08-03", "claim_type": "change"}
       ],
       "withheld_claim_types": ["rationale"],

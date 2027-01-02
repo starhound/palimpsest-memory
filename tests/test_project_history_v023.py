@@ -16,7 +16,7 @@ EXPECTED_REQUESTS = {
     "revoked-rationale-request",
     "unrelated-scope-request",
 }
-EXPECTED_CLAIM_TYPES = {"current", "rationale", "change"}
+EXPECTED_CLAIM_TYPES = {"historical", "current", "rationale", "change"}
 
 
 def load_fixture() -> dict:
@@ -67,7 +67,7 @@ def validate_fixture(data: dict) -> None:
                 raise ValueError("expected claim must name exact dated revision witness")
             matches = [r for r in by_id.get(witness["source_id"], [])
                        if r["revision"] == witness["revision"] and r["date"] == witness["date"]]
-            if len(matches) != 1 or witness["text"] not in matches[0]["claim"]:
+            if len(matches) != 1 or witness["text"] != matches[0]["claim"]:
                 raise ValueError("expected claim lacks a unique exact dated witness")
             if matches[0]["project"] != request["scope"]:
                 raise ValueError("witness is outside requested project scope")
@@ -77,11 +77,11 @@ def validate_fixture(data: dict) -> None:
                 raise ValueError("revoked source cannot support an expected claim")
         expected_types = {w["claim_type"] for w in request.get("expected_claims", [])}
         if request["id"] == "intact-project-request" and expected_types != EXPECTED_CLAIM_TYPES:
-            raise ValueError("intact request needs current, rationale, and change claims")
+            raise ValueError("intact request needs historical, current, rationale, and change claims")
         if request["id"] == "revoked-rationale-request":
             if "rationale" not in request.get("withheld_claim_types", []):
                 raise ValueError("revoked rationale must be explicitly withheld")
-            if expected_types != {"current", "change"}:
+            if expected_types != {"historical", "current", "change"}:
                 raise ValueError("revoked request must retain supported claims only")
         if request["id"] == "unrelated-scope-request":
             if request["expected_claims"] or request["expected_status"] != "insufficient_evidence":
@@ -114,10 +114,28 @@ class ProjectHistoryV023Tests(unittest.TestCase):
         request = self.requests["revoked-rationale-request"]
         self.assertEqual(request["expected_status"], "incomplete")
         self.assertEqual(request["withheld_claim_types"], ["rationale"])
-        self.assertEqual({row["claim_type"] for row in request["expected_claims"]}, {"current", "change"})
+        self.assertEqual({row["claim_type"] for row in request["expected_claims"]}, {"historical", "current", "change"})
         self.assertIn("ns-002", request["revoked_sources"])
         self.assertIn("ns-002", request["forbidden_sources"])
         self.assertNotIn("ns-002", {row["source_id"] for row in request["expected_claims"]})
+
+    def test_revocation_removes_the_only_source_of_the_reason(self):
+        request = self.requests["revoked-rationale-request"]
+        self.assertEqual(request["query"], self.requests["intact-project-request"]["query"])
+        for row in self.data["history"]:
+            if row["source_id"] in request["available_sources"]:
+                self.assertNotRegex(row["claim"].lower(), r"offline|outage|reviewer access")
+        for witness in request["expected_claims"]:
+            self.assertNotRegex(witness["text"].lower(), r"offline|outage|reviewer access")
+
+    def test_original_and_current_decisions_have_separate_citations(self):
+        for case in ("intact-project-request", "revoked-rationale-request"):
+            claims = self.requests[case]["expected_claims"]
+            self.assertEqual(
+                [(w["claim_type"], w["revision"], w["date"]) for w in claims
+                 if w["source_id"] == "ns-001"],
+                [("historical", "r1", "2025-02-14"), ("current", "r2", "2025-08-03")],
+            )
 
     def test_unrelated_scope_returns_no_claims_or_source_witnesses(self):
         request = self.requests["unrelated-scope-request"]
