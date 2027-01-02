@@ -352,7 +352,11 @@ done
 ```
 
 Each row asks “What did we decide about this project, why, and what changed since?”
-through a fresh host process. These are synthetic tool results, not a model answer,
+through a fresh host process. The probe submits that text as the prompt, passes
+both tool results through the host's active-model text conversion and tool-message
+builder, and checks that the tool role, name and exact payload survive. It scores
+the resulting JSON and checks that the tool description distinguishes superseded
+citations from current facts. These are synthetic tool results, not a model answer,
 a rendered dashboard, a live OpenSearch cluster or a queue/relay transport test.
 
 | Case | Current records | Superseded records | Interpretation |

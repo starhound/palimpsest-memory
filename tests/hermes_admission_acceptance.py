@@ -230,7 +230,7 @@ class Fixture(unittest.TestCase):
 
     def turn(self, transport=None, *, calls=(('palimpsest_cognition_evidence', {'query': 'paper'}),),
              path='invoke', before=None, session=None, agent=None, text='what paper label',
-             turn_author=None, display_kind=None, reuse_agent=False):
+             turn_author=None, display_kind=None, reuse_agent=False, render_tool=None):
         """Run one real host prompt turn whose model makes *calls*; return their JSON outputs.
 
         ``reuse_agent`` runs the turn on the agent object of the previous turn (a session's agent outlives
@@ -252,6 +252,8 @@ class Fixture(unittest.TestCase):
                     from agent.tool_executor import _ToolCallRef, _resolve_sequential_dispatch
                     ref = _ToolCallRef(name, dict(arguments), 'task', 'call-1', [])
                     out = _resolve_sequential_dispatch(agent, ref, []).execute(dict(arguments))
+                if render_tool is not None:
+                    out = render_tool(agent, name, out)
                 outputs.append(json.loads(out))
             return {'final_response': 'done'}
 

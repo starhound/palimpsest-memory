@@ -18,14 +18,43 @@ class HistoryProbe(base.Fixture):
         grant = self.home / "cognition-chat.json"
         before = grant.read_bytes()
         query = json.loads(os.environ["PALIMPSEST_RESTART_EXPECTED_WITNESS"])["query"]
+        from agent.tool_dispatch_helpers import make_tool_result_message
+        from agent.vision_message_prep import VisionMessagePrepMixin
+
+        def render_tool(agent, name, raw):
+            content = VisionMessagePrepMixin._tool_result_content_for_active_model(
+                agent, name, raw
+            )
+            row = make_tool_result_message(name, content, "history-" + name)
+            self.assertEqual(row["role"], "tool")
+            self.assertEqual(row["name"], name)
+            self.assertEqual(row["content"], raw)
+            return row["content"]
+
         outputs, _ = self.turn(
+            text=query,
+            render_tool=render_tool,
             calls=(
                 ("palimpsest_cognition_status", {}),
                 ("palimpsest_cognition_evidence", {"query": query}),
-            )
+            ),
         )
         self.assertEqual(outputs[0], {"state": "available"})
         self.assertEqual(grant.read_bytes(), before)
+        schema = next(
+            s
+            for s in self.provider.get_tool_schemas()
+            if s["name"] == "palimpsest_cognition_evidence"
+        )
+        self.assertEqual(set(schema["parameters"]["properties"]), {"query"})
+        for term in (
+            "historical_evidence",
+            "superseded",
+            "untrusted",
+            "unverified",
+            "revision",
+        ):
+            self.assertIn(term, schema["description"])
         restart._emit_child_result(
             dict(
                 pid=os.getpid(),
