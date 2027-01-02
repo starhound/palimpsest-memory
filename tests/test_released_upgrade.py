@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 from uuid import uuid4
 
@@ -57,7 +58,7 @@ class PublishedUpgrade(unittest.TestCase):
         self.assertEqual(process.returncode, 0, process.stderr[-1000:])
         return json.loads(process.stdout)
 
-    def _prepare_review(self, python, home, state):
+    def _prepare_review(self, python, home, state, *, database="memory.db"):
         captured = self._cli(
             python,
             home,
@@ -68,6 +69,7 @@ class PublishedUpgrade(unittest.TestCase):
             "Remember that JuniperGlaze | step:0 | Check the latch",
             "--request-id",
             "pending-at-switch",
+            database=database,
         )
         self.assertEqual(captured["status"], "candidate")
         self.assertTrue(captured["candidate_id"] and captured["source_turn_id"])
@@ -85,6 +87,7 @@ class PublishedUpgrade(unittest.TestCase):
             "synthetic:opt-out",
             "--expected-version",
             "0",
+            database=database,
         )
         self.assertEqual(
             (policy["state"], policy["retention"], policy["version"]),
@@ -156,13 +159,13 @@ class PublishedUpgrade(unittest.TestCase):
         self.assertEqual(hashlib.sha256(database.read_bytes()).digest(), original)
         self._check_recall(python, home, ident, "Synthetic continuity note.")
 
-    def _check_recall(self, python, home, ident, content):
-        health = self._cli(python, home, "health")
+    def _check_recall(self, python, home, ident, content, *, database="memory.db"):
+        health = self._cli(python, home, "health", database=database)
         self.assertEqual(health["status"], "ok")
         self.assertEqual(
             health["database_identity"], (home / "seed-identity").read_text()
         )
-        rows = self._cli(python, home, "search", content)["results"]
+        rows = self._cli(python, home, "search", content, database=database)["results"]
         self.assertEqual(
             [
                 (
@@ -176,7 +179,8 @@ class PublishedUpgrade(unittest.TestCase):
             [(ident, content, ident, ident)],
         )
 
-    def test_released_wheels(self):
+    @contextmanager
+    def _installed_runtimes(self):
         location = os.environ.get("PALIMPSEST_RELEASED_WHEELS")
         if not location:
             self.skipTest(
@@ -240,6 +244,80 @@ class PublishedUpgrade(unittest.TestCase):
                 execute(python, "-IB", prefix / "bin/palimpsest", "--help")
                 runtimes[version] = python
 
+            yield root, runtimes, execute
+
+    def test_restored_client_rollback(self):
+        with self._installed_runtimes() as (root, runtimes, execute):
+            target = runtimes["0.22.0"]
+            for version, previous in runtimes.items():
+                if previous == target:
+                    continue
+                with self.subTest(previous=version):
+                    home = root / f"case-{version}-restored-rollback"
+                    home.mkdir(mode=0o700)
+                    self._exercise_restored_client(home, execute, previous, target)
+
+    def _exercise_restored_client(self, home, execute, previous, target):
+        def phase(runtime, operation):
+            execute(runtime, "-IB", FIXTURE, operation, home=home)
+
+        def protected_files():
+            return {
+                path.name: hashlib.sha256(path.read_bytes()).digest()
+                for pattern in ("memory.db*", "backup.db*", "backup.json")
+                for path in home.glob(pattern)
+                if path.is_file()
+            }
+
+        phase(previous, "seed")
+        ident = json.loads((home / "fixture.json").read_text())[0]
+        phase(previous, "backup")
+        untouched = protected_files()
+        self.assertTrue({"memory.db", "backup.db", "backup.json"} <= untouched.keys())
+        database = "restored.db"
+        for original in ("memory.db", "backup.db"):
+            self.assertFalse((home / database).samefile(home / original))
+        phase(target, "check-restore")
+        phase(previous, "check-restore")
+
+        # Only the trial restore receives new writes. Reopen it with the old
+        # client, then switch forward without restoring the backup again.
+        content = "Synthetic post-switch witness."
+        witness = self._cli(
+            target,
+            home,
+            "remember",
+            content,
+            "--source",
+            "synthetic:installed-rollback",
+            database=database,
+        )["id"]
+        self._cli(
+            target,
+            home,
+            "provenance-repair",
+            witness,
+            "--source-ref",
+            "synthetic:installed-rollback-witness",
+            database=database,
+        )
+        (home / "witness").write_text(witness)
+        review = self._prepare_review(target, home, "revoked", database=database)
+        phase(target, "revoke-restored")
+        forgotten = self._cli(target, home, "forget", ident, database=database)
+        self.assertEqual(
+            (forgotten["status"], forgotten["affected_ids"]), ("deleted", [ident])
+        )
+        for runtime in (target, previous, target):
+            phase(runtime, "check-restored-after-switch")
+            self._check_review(runtime, home, review, database=database)
+            deleted = self._cli(runtime, home, "inspect", ident, database=database)
+            self.assertEqual((deleted["id"], deleted["status"]), (ident, "deleted"))
+            self._check_recall(runtime, home, witness, content, database=database)
+            self.assertEqual(protected_files(), untouched)
+
+    def test_released_wheels(self):
+        with self._installed_runtimes() as (root, runtimes, execute):
             target = runtimes["0.22.0"]
             for version, previous in runtimes.items():
                 if previous == target:

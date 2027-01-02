@@ -15,7 +15,8 @@ def main(phase):
     root = Path.home()
     if phase not in {'seed', 'verify'} and (root != Path.cwd() or not root.name.startswith('case-')):
         raise ValueError('release phases require an isolated rehearsal home')
-    path = root / ('restored.db' if phase == 'check-restore' else 'memory.db')
+    on_restore = phase in {'check-restore', 'revoke-restored', 'check-restored-after-switch'}
+    path = root / ('restored.db' if on_restore else 'memory.db')
     if phase != 'seed' and not path.is_file():
         raise ValueError('missing rehearsal database')
     fixture = root / 'fixture.json'
@@ -60,7 +61,13 @@ def main(phase):
         store.provenance_repair(note['id'], source_ref='upgrade-witness')
         (root / 'witness').write_text(note['id'])
         return
-    if phase == 'check-after-switch':
+    if phase == 'revoke-restored':
+        _, token, _, credential_id, admin = json.loads(fixture.read_text())
+        registry = CredentialRegistry(store)
+        registry.authenticate(token)
+        registry.revoke(credential_id, actor=registry.authenticate(admin))
+        return
+    if phase in {'check-after-switch', 'check-restored-after-switch'}:
         ident, revoked, _, _, admin = json.loads(fixture.read_text())
         registry = CredentialRegistry(store)
         try:

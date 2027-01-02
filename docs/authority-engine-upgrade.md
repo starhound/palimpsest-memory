@@ -147,6 +147,16 @@ a new write, fresh processes running 0.22.0, the previous wheel, then 0.22.0
 again check the same database identity, revoked grant, tombstone and new
 citation. The backup database digest must not change.
 
+The separate `test_restored_client_rollback` case starts from each older
+wheel's backup and writes only to its isolated restore. The 0.22.0 CLI adds
+and cites a new record, leaves an item pending, revokes capture and forgets
+the original record. The installed runtime also revokes a reader. Fresh
+0.22.0, previous-version and 0.22.0 processes must each read the new citation,
+reject the revoked credential, see the tombstone and enforce the opt-out.
+The test compares the original database, its sidecars and the backup files
+with their pre-trial digests after each check. This exercises switching
+clients on the **same modified restore**, not serving a stale backup.
+
 **Rollback limits:** switching the runtime back on the current database kept
 the post-switch write in this test. Restoring the pre-switch backup instead
 would lose that write and undo later revocations and deletions. If an older
