@@ -171,6 +171,52 @@ class LiveOpenSearchCognitionTests(unittest.TestCase):
         self.store = OpenSearchAuthority(self.backend, Embeddings(), 'cognition-test', 'synthetic')
         self.store.initialize()
 
+    def _check_pending_topics_before_search(self):
+        from palimpsest.domains.opensearch.ingestion_topics import (
+            derive_ingestion_topics,
+            revalidate_ingestion_proposal,
+        )
+
+        row = self.store.remember('Project: Cedar Atlas. Antenna telemetry routing.', 'fixture')
+        old = derive_ingestion_topics(self.store, row, enabled=True)
+        self.assertEqual((old.project, old.revision, old.recallable), ('Cedar Atlas', 1, False))
+        self.assertTrue(revalidate_ingestion_proposal(self.store, old))
+        fixed = self.store.correct(row['id'], 'Project: Birch. Corrected antenna routing.', 'fixture', 1)
+        self.assertFalse(revalidate_ingestion_proposal(self.store, old))
+        new = derive_ingestion_topics(self.store, fixed, enabled=True)
+        self.assertEqual((new.project, new.revision), ('Birch', 2))
+        self.assertTrue(revalidate_ingestion_proposal(self.store, new))
+        self.store.forget(row['id'], 2)
+        self.assertFalse(revalidate_ingestion_proposal(self.store, new))
+
+    def _check_withdrawal_after_search(self, source):
+        # Withdraw the actual top hit after the authenticated response, before
+        # snapshot readback. Neither ranking order nor the replacement is mocked.
+        ids = {
+            self.store.remember(f'Synthetic deployment failed and needs {action}.', 'fixture')['id']
+            for action in ('correction', 'monitoring')
+        }
+        search = source._client.search_hybrid
+        seen = []
+
+        def withdraw_first(*args, **kwargs):
+            response = search(*args, **kwargs)
+            self.assertEqual(len(response['results']), 1)
+            ident = response['results'][0]['id']
+            self.assertIn(ident, ids)
+            seen.append(ident)
+            if len(seen) == 1:
+                self.assertEqual(self.store.forget(ident, 1)['status'], 'deleted')
+            return response
+
+        budget = {'max_ids': 1, 'max_bytes': 4096}
+        with patch.object(source._client, 'search_hybrid', side_effect=withdraw_first):
+            selected = source.select('deployment failed', budget)
+        self.assertEqual(len(seen), 2)
+        self.assertEqual(set(seen), ids)
+        self.assertEqual([item['id'] for item in selected['refs']], [seen[1]])
+        self.assertEqual(selected, source.select('deployment failed', budget))
+
     def test_live_exact_mcp_cognition_selection_scope_correction_and_outage(self):
         from starlette.testclient import TestClient
 
@@ -181,6 +227,7 @@ class LiveOpenSearchCognitionTests(unittest.TestCase):
         from palimpsest.authority_client import AuthorityClientError
         from palimpsest.cognition import Authority, revalidate_selection
 
+        self._check_pending_topics_before_search()
         row = self.store.remember('Synthetic deployment failed and needs correction.', 'fixture')
         read, write = 'read-' + uuid.uuid4().hex, 'write-' + uuid.uuid4().hex
         app = create_authority_app(self.store, AuthorityCredentials(read, write, self.store.workspace),
@@ -226,6 +273,7 @@ class LiveOpenSearchCognitionTests(unittest.TestCase):
                 self.assertEqual(len({item['id'] for item in concurrent}), 4)
                 self.store.set_retention(row['id'], '2000-01-01T00:00:00Z', expected_revision=2)
                 self.assertEqual(revalidate_selection(source, refreshed)['status'], 'selection_unavailable')
+                self._check_withdrawal_after_search(source)
 
 
 @unittest.skipUnless(_PORT, 'requires an explicit disposable loopback OpenSearch port')
