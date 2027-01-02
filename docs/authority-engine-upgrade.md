@@ -166,6 +166,32 @@ covers the trusted local CLI and its SQLite capture policy, not concurrent
 writer exclusion, protected review queues, Hermes opt-outs or rollback,
 authenticated HTTP or OpenSearch.
 
+### SQLite HTTP service restart and rollback
+
+With the same four verified wheels staged above, run the separate loopback test:
+
+```sh
+python -B -m unittest -v tests.test_released_http_upgrade_v023
+```
+
+For each of 0.20.0, 0.20.1 and 0.21.0, the test starts the installed
+`palimpsest-global` executable four times on one disposable SQLite file:
+
+| Serving version | Required HTTP result |
+| --- | --- |
+| Previous | Write a synthetic record and read back its exact ID and content. |
+| 0.22.0 | Read that record, write and read a second one, then forget the first. Verify the affected ID and its tombstone. |
+| Previous | Read the second write and the first record's tombstone. |
+| 0.22.0 | Confirm both results again after returning to the newer runtime. |
+
+At each start, health must reject both a missing credential and a wrong one
+with HTTP 401 before accepting the fixture credential. At each stop, the
+child must exit cleanly and release its port. The test reads the database
+identity after each stop and rejects a change. All three paths passed on
+Linux. This tests sequential service replacement, not a lock against a
+second writer. It does not restore a backup, test a remote deployment or
+exercise Hermes provider rollback.
+
 ## 8. Published OpenSearch wheel rehearsal (0.22.0)
 
 The three direct upgrades below needed no intermediate release or mapping
