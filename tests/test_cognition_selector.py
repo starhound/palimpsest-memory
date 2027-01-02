@@ -526,7 +526,7 @@ class SelectorIntegration(unittest.TestCase):
         # ceiling rather than issuing an unbounded authority search.
         from palimpsest.cognition import Authority
         authority = Authority("http://127.0.0.1:15301/mcp", "demo", "desk", "r" * 32)
-        hits = [{"id": f"remote-{i}"} for i in range(20)]
+        hits = [{"id": f"remote-{i}", "revision": 1} for i in range(20)]
         records = [
             {"id": hit["id"], "revision": f"revision-{i}",
              "content": f"paper result {i}"}
@@ -545,14 +545,40 @@ class SelectorIntegration(unittest.TestCase):
         from palimpsest.cognition import Authority, _Unavailable
 
         authority = Authority("http://127.0.0.1:15301/mcp", "demo", "desk", "r" * 32)
-        for page in ([{}], [{"id": ""}], [{"id": "a"}] * 2,
-                     [{"id": str(i)} for i in range(3)]):
+        for page in ([{}], [{"id": "", "revision": 1}], [{"id": "a", "revision": 1}] * 2,
+                     [{"id": str(i), "revision": 1} for i in range(3)], [{"id": "a"}],
+                     [{"id": "a", "revision": True}], [{"id": "a", "revision": 0}]):
             with (self.subTest(page=page), patch.object(authority, "_preflight"),
                   patch.object(authority._client, "search_hybrid", return_value={"results": page}),
                   patch.object(authority, "snapshot", return_value=(authority._scope, [])) as read):
                 with self.assertRaises(_Unavailable):
                     authority.select("paper", {"max_ids": 2, "max_bytes": 1000})
                 read.assert_not_called()
+
+    def test_opensearch_reranks_corrections_even_on_short_pages(self):
+        from palimpsest.cognition import Authority, _Unavailable
+
+        authority = Authority("http://127.0.0.1:15301/mcp", "demo", "desk", "r" * 32)
+        page = {"results": [{"id": "a", "revision": 1}]}
+        budget = {"max_ids": 2, "max_bytes": 1000}
+        for hook, sticky in ((False, False), (False, True), (True, True)):
+            replies = [page, page if sticky else {"results": []}]
+            with (self.subTest(hook=hook, sticky=sticky), patch.object(authority, "_preflight"),
+                  patch.object(authority._client, "search_hybrid", side_effect=replies) as search,
+                  patch.object(authority._client, "inspect", return_value={
+                      "id": "a", "namespace": "demo", "workspace": "desk", "revision": 2,
+                      "status": "active", "conflict_status": None, "category": "general",
+                      "source": "fixture", "content": "unrelated orchard",
+                  }), patch.object(authority._client, "select_retained_revision") as retained):
+                if hook:
+                    self.assertEqual(authority.select("paper", budget, hook=True), {"status": "unavailable"})
+                elif sticky:
+                    with self.assertRaises(_Unavailable):
+                        authority.select("paper", budget)
+                else:
+                    self.assertEqual(authority.select("paper", budget)["refs"], [])
+                self.assertEqual(search.call_count, 1 if hook else 2)
+                retained.assert_not_called()
 
     def test_opensearch_refills_saturated_page_after_stale_readback(self):
         from palimpsest.cognition import Authority
@@ -561,8 +587,8 @@ class SelectorIntegration(unittest.TestCase):
         visible_id = "authorized-fresh-result"
         visible = {"id": visible_id, "revision": "revision-visible",
                    "content": "paper alpha beta"}
-        hidden = [{"id": f"withdrawn-{i}"} for i in range(20)]
-        page = [{"id": visible_id}]
+        hidden = [{"id": f"withdrawn-{i}", "revision": 1} for i in range(20)]
+        page = [{"id": visible_id, "revision": 1}]
         search_responses = [
             {"results": hidden},
             {"results": page},
@@ -573,7 +599,7 @@ class SelectorIntegration(unittest.TestCase):
             calls.append((query, limit, prefetch))
             return search_responses.pop(0)
 
-        def snapshot(ids, *, partial=False):
+        def snapshot(ids, *, partial=False, _ranked=None):
             self.assertTrue(partial)
             return authority._scope, [visible] if ids == [visible_id] else []
 
@@ -597,7 +623,7 @@ class SelectorIntegration(unittest.TestCase):
         from palimpsest.cognition import Authority, _Unavailable
 
         authority = Authority("http://127.0.0.1:15301/mcp", "demo", "desk", "r" * 32)
-        hits = [{"id": f"withdrawn-{i}"} for i in range(20)]
+        hits = [{"id": f"withdrawn-{i}", "revision": 1} for i in range(20)]
         calls = []
         with (patch.object(authority, "_preflight"),
               patch.object(authority._client, "search_hybrid", side_effect=lambda *a, **k: calls.append(1) or {"results": hits}),
@@ -610,7 +636,7 @@ class SelectorIntegration(unittest.TestCase):
         from palimpsest.cognition import Authority
 
         authority = Authority("http://127.0.0.1:15301/mcp", "demo", "desk", "r" * 32)
-        hits = [{"id": f"withdrawn-{i}"} for i in range(20)]
+        hits = [{"id": f"withdrawn-{i}", "revision": 1} for i in range(20)]
         calls = []
         with (patch.object(authority, "_preflight"),
               patch.object(authority._client, "search_hybrid", side_effect=lambda *a, **k: calls.append(1) or {"results": hits}),

@@ -508,6 +508,10 @@ class _Unavailable(Exception):
     pass
 
 
+class _RankingChanged(_Unavailable):
+    """The current revision differs from the one used to rank a search hit."""
+
+
 class _Invalidated(_Unavailable):
     """An authenticated snapshot disproved an exact binding, not an outage."""
 
@@ -1422,10 +1426,10 @@ class Authority:
             elif self._identity != identity:
                 raise ExactMetadataUnavailable('authority identity changed')
 
-    def snapshot(self, ids, *, partial=False):
-        return self.snapshot_times(ids, partial=partial)[:2]
+    def snapshot(self, ids, *, partial=False, _ranked=None):
+        return self.snapshot_times(ids, partial=partial, _ranked=_ranked)[:2]
 
-    def snapshot_times(self, ids, *, partial=False):
+    def snapshot_times(self, ids, *, partial=False, _ranked=None):
         """Return active retained rows plus their exact revision-bound time fields."""
         client = self._client
         self._preflight()
@@ -1490,6 +1494,8 @@ class Authority:
                 if partial:
                     continue
                 raise _Unavailable
+            if _ranked is not None and revision != _ranked[ident]:
+                raise _RankingChanged
             selected = client.select_retained_revision(ident, revision=revision)
             digest = hashlib.sha256(row["content"].encode()).hexdigest()
             fields = ("id", "revision", "updated_at", "source", "status", "category")
@@ -1615,7 +1621,16 @@ class Authority:
                     or len(set(ids)) != len(ids)
                 ):
                     raise _Unavailable
-                scope, records = self.snapshot(ids, partial=True)
+                if any(type(row.get("revision")) is not int or row["revision"] < 1 for row in rows):
+                    raise _Unavailable
+                ranked = {row["id"]: row["revision"] for row in rows}
+                try:
+                    scope, records = self.snapshot(ids, partial=True, _ranked=ranked)
+                except _RankingChanged:
+                    # A corrected body never earned the old revision's position.
+                    if hook or attempt:
+                        raise _Unavailable from None
+                    continue
                 by_id = {row["id"]: row for row in records}
                 if len(ids) < search_limit or all(ident in by_id for ident in ids):
                     break
