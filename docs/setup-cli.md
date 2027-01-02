@@ -51,6 +51,34 @@ palimpsest-setup local --client codex --probe      # + real MCP initialize/healt
   `initialize` → `tools/list` → `memory_health`. That opens (and on an empty
   database initializes) the configured database, so it is opt-in.
 
+### Resume an interrupted Claude Code or OpenCode launcher migration
+
+If `local` stopped while replacing a managed JSON or JSONC entry, rerun the
+same command from the same environment. For example, if this was the original
+command, repeat it without changing the profile, launcher path or scope:
+
+```bash
+palimpsest-setup local --client claude --config /home/me/.claude.json \
+  --db /home/me/.local/share/palimpsest/memory.sqlite3 \
+  --namespace team/default --workspace project
+```
+
+The adjacent `<config>.palimpsest-install.json` receipt keeps the original
+entry in `owned` and the intended replacement in `pending`. If the original
+is still present, setup replaces only that entry. If the replacement is
+already present, setup finishes the receipt without rewriting the config.
+Unrelated edits are preserved. A successful retry clears `pending`. Check
+that the reported `command` has the expected launcher, database, namespace
+and workspace. For Claude Code, run `claude mcp get palimpsest` in the same
+profile to confirm registration. This does not verify a server handshake.
+
+If the managed entry was removed or differs from both recorded entries,
+stop and inspect the config and receipt together. Do not delete the receipt
+or change the requested scope to force a retry. `repair --rollback` changes
+the shared runtime, not the client entry or its receipt. This recovery path
+covers process interruption during migration, not power loss or simultaneous
+edits by multiple writers.
+
 ## `connect`: an authority that already exists
 
 ```bash
@@ -181,8 +209,8 @@ palimpsest-setup repair --state /home/me/.local/state/palimpsest/mcp-stdio --rol
 
 `--rollback` revalidates `<state>.previous` before activating it: the previous
 script must parse strictly, its target must pass the same static preflight,
-viability check and bounded handshake, and the active script's snapshot is
-compared again under the lock before a new, monotonically incremented
+viability check and bounded handshake, and both launcher snapshots are
+checked again under the lock before a new, monotonically incremented
 generation is written. An altered or now-broken previous target is
 refused with the active script byte-identical. Installing from a different
 virtual environment retargets the same file, so every client that references it
