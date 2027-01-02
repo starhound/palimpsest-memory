@@ -94,7 +94,7 @@ class AuthoritySelectorBudgetV023(unittest.TestCase):
                 if previous_operation == "memory_select_retained_revision":
                     data.update(state["final_health_override"])
             elif operation == "memory_search_hybrid":
-                data = {"results": [{"id": ident}]}
+                data = {"results": [{"id": ident, "revision": 1}]}
             elif operation == "memory_inspect":
                 data = {
                     "id": ident,
