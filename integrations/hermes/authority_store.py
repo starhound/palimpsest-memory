@@ -573,6 +573,17 @@ def _project_query(query, raw_grant):
     project = json.loads(raw_grant).get('project')
     if project is None:
         return query
+    # An unqualified decision overview asks for project records, not one
+    # record containing every part of the question. Preserve any additional
+    # subject, date or other constraint for ordinary support checks.
+    overview = (
+        r'what (?:did we decide|was decided) (?:about|for|on) '
+        rf'(?:this project|{re.escape(project)})'
+        r'(?:(?:,| and) why)?'
+        r'(?:,? and what (?:has )?changed(?: since(?: then)?)?)?[?]?'
+    )
+    if re.fullmatch(overview, query, flags=re.IGNORECASE):
+        return project
     return re.sub(r'\bthis project\b', lambda _: project, query, flags=re.IGNORECASE)
 
 

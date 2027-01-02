@@ -90,6 +90,25 @@ class ProjectBinding(unittest.TestCase):
         self.assertEqual(ask(query='this project'), {'status': 'selection_unavailable'})
         managed.assert_called_once()
 
+    def test_overview_uses_the_bound_project_without_erasing_specific_constraints(self):
+        raw = json.dumps(self.fields).encode()
+        for query in ('What did we decide about this project, why, and what changed since?',
+                      'What did we decide about this project?',
+                      'What was decided for Amber Library and why?',
+                      'What did we decide on this project and what has changed since then?'):
+            with self.subTest(query=query):
+                self.assertEqual(self.store._project_query(query, raw), 'Amber Library')
+                self.assertEqual(self.store._project_query(query, b'{}'), query)
+        for query in ('What did we decide about this project\u2019s payroll?',
+                      'What did we decide about this project in March?',
+                      'What did we decide about this project and who approved it?',
+                      'What did we decide about Amber Library West?',
+                      'Why did we choose local-only storage for this project?',
+                      'What did we decide about this project, why, and what changed since 2025?'):
+            with self.subTest(query=query):
+                self.assertEqual(self.store._project_query(query, raw),
+                                 query.replace('this project', 'Amber Library'))
+
     def test_ordinary_grant_never_guesses_project(self):
         cli._grant('grant-chat', self.home, self.identity)
         raw, _, _ = self.store._cognition_binding(self.home, self.admission)

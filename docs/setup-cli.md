@@ -313,7 +313,9 @@ server-admitted session key, up to 256 characters) and `project` (a printable
 search label up to 96 characters) to the `grant-chat` input. Verify the key
 independently; omit both fields if it is unavailable. This restricts the grant
 to that session. In evidence queries, “this project” then expands to the label.
-This is a search hint, not a project access boundary or proof of relevance.
+An unqualified decision overview such as “What did we decide about this project
+and why?” searches for the project label. More specific questions retain their
+constraints. This is a search hint, not a project access boundary or proof of relevance.
 It does not change the authority workspace or enable historical retrieval.
 
 Existing grants cannot be overwritten. `revoke-preview --confirm` or `revoke-chat
