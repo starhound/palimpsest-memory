@@ -315,6 +315,29 @@ class RollbackValidationTests(unittest.TestCase):
         with self.assertRaises(launcher.LauncherError):
             launcher.read_state(self.previous)
 
+    def test_rollback_cannot_overwrite_a_retarget_during_verification(self):
+        def retarget(argv, timeout):
+            self.assertEqual(argv, ['/a/bin/python'])
+            launcher.write_state(self.path, {'entry': '/c/bin/python'}, expected_generation=2)
+
+        with patch.object(launcher, 'verify_target', side_effect=retarget):
+            with self.assertRaisesRegex(launcher.LauncherError, 'changed during verification'):
+                launcher.rollback(self.path)
+        self.assertEqual(launcher.read_state(self.path)['generation'], 3)
+        self.assertIn('/c/bin/python', self.path.read_text())
+        self.assertIn('/b/bin/python', self.previous.read_text())
+
+    def test_rollback_refuses_a_replaced_previous_copy(self):
+        active = self.path.read_bytes()
+
+        def replace_previous(argv):
+            self.previous.write_bytes(active)
+
+        with self.assertRaisesRegex(ValueError, 'changed during verification'):
+            launcher.common.rollback_launcher(self.path, verify=replace_previous)
+        self.assertEqual(self.path.read_bytes(), active)
+        self.assertEqual(self.previous.read_bytes(), active)
+
     def test_rollback_writes_a_fresh_generation(self):
         before = self.path.read_bytes()
         result = launcher.common.rollback_launcher(self.path)

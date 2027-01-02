@@ -427,12 +427,23 @@ def rollback_launcher(state=None, verify=None):
     previous = state.with_name(state.name + '.previous')
     if not previous.is_file() or previous.is_symlink():
         raise ValueError('no previous launcher state to roll back to')
-    target = validate_shim(previous.read_bytes(), state=state)
+    if state.is_symlink():
+        raise ValueError('refuse symlink launcher state')
+    expect = snapshot_state(state)
+    prior = previous.read_bytes()
+    target = validate_shim(prior, state=state)
+
+    def unchanged():
+        if (state.is_symlink() or previous.is_symlink() or not previous.is_file()
+                or snapshot_state(state) != expect or snapshot_state(previous) != prior):
+            raise ValueError('launcher state changed during verification; inspect it and retry')
+
     argv = [target]
     if verify is not None:
         verify(argv)
-    expect = snapshot_state(state)
-    result = write_launcher(state, argv=argv, expect=expect)
+    # Cover no-op rollbacks too; repeat under the launcher lock before replacement.
+    unchanged()
+    result = write_launcher(state, argv=argv, expect=expect, client_guard=unchanged)
     return {'state': str(state), 'rolled_back': True, 'target': argv[0],
             'generation': state_generation(state.read_bytes()),
             'rewritten': result['rewritten']}
