@@ -103,9 +103,10 @@ def _native_rows(client, scope, limit):
     rows, seen = [], set()
     while len(seen) < limit:
         offset = len(seen)
-        page = client.call('memory_browse', {'limit': 25, 'offset': offset})
+        page_size = min(25, limit - offset)
+        page = client.call('memory_browse', {'limit': page_size, 'offset': offset})
         batch = page.get('results')
-        if not isinstance(batch, list) or len(batch) > 25 or 'next_offset' not in page:
+        if not isinstance(batch, list) or len(batch) > page_size or 'next_offset' not in page:
             raise ValueError('invalid page')
         cursor = page['next_offset']
         if cursor is not None and (not batch or type(cursor) is not int or cursor != offset + len(batch)):
@@ -116,7 +117,7 @@ def _native_rows(client, scope, limit):
                     or record['id'] in seen):
                 raise ValueError('invalid scoped result')
             seen.add(record['id'])
-            if (len(seen) > limit or record['category'] not in ('general', 'fact', 'preference')
+            if (record['category'] not in ('general', 'fact', 'preference')
                     or record['source'] == 'canary' or not 1 <= len(record['content']) <= 4096):
                 continue
             stamp = _time(record['updated_at'])
@@ -127,7 +128,7 @@ def _native_rows(client, scope, limit):
                              owner_agent=record['source'], owner_deployment=None,
                              memory_type='preference' if record['category']=='preference' else 'fact'))
         if cursor is None:
-            return rows, len(seen) > limit
+            return rows, False
     return rows, True
 
 
@@ -148,6 +149,10 @@ def review(store, limit=100, *, native=False):
     if native:
         now = datetime.now(timezone.utc).isoformat()
         rows, more = _native_rows(store, scope, limit)
+        # Browse breaks timestamp ties by internal document order, which can change
+        # on replay. Keep newest-first order but stabilize proposal membership and IDs.
+        rows.sort(key=lambda row: row['id'])
+        rows.sort(key=lambda row: _time(row['updated_at']), reverse=True)
     else:
         with store.read_session(), store._connection() as db:
             now = store._now(db)
