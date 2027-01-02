@@ -16,4 +16,16 @@ It reaches users through a marketplace entry pinned to an exact release commit (
 
 Unattended updates use Claude Code's own marketplace auto-update, which is **off by default for third-party marketplaces**. A user opts in from `/plugin` → Marketplaces, or an administrator sets `autoUpdate` on the marketplace's `extraKnownMarketplaces` entry. Palimpsest never edits Claude Code settings to turn it on. Claude Code applies an auto-update only after a session starts, and a running session needs `/reload-plugins`.
 
+After restarting Claude Code, run this read-only check from a trusted checkout of the selected release, in the same environment as the client:
+
+```bash
+set -o pipefail
+claude plugin list --json | python3 -B -m scripts.verify_claude_install
+claude plugin details palimpsest@palimpsest
+```
+
+The check requires one enabled user registration for this ID and compares the installed files byte for byte with the build, including the skill and icon. It prints the version and file digests on success. Confirm that the host lists one `palimpsest-memory` skill and no hooks or MCP servers. An update command can report success even when the skill is missing. A disabled installation fails this readiness check without being re-enabled.
+
+For a disposable folder marketplace, append `--local-marketplace NAME` to the Python command. This checks the folder Claude actually reads, never a cached fallback. Neither mode authenticates a release tag, proves the skill ran, or checks the separate server launcher. Run while the installation is not changing.
+
 Installs made another way (`palimpsest install claude` alone, a copied directory, `--plugin-dir`) are not updated by this path. The wheel is updated separately with `palimpsest update`; a plugin update does not change or roll back the engine, and an engine rollback does not touch the plugin.
