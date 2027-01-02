@@ -111,42 +111,61 @@ class Fixture(unittest.TestCase):
         from tests.test_opensearch_authority import Embeddings, OpenSearchFixture
 
         stack = self.enterContext(ExitStack())
-        self.root = Path(stack.enter_context(tempfile.TemporaryDirectory())).resolve()
-        self.home = self.root / 'home'
-        (self.home / 'plugins' / 'palimpsest').mkdir(parents=True)
-        for key in ('HERMES_HOME',):
-            stack.enter_context(mock.patch.dict(os.environ, {key: str(self.home)}))
-        os.environ.pop('PALIMPSEST_COGNITION', None)
-        token = self.home / 'reader'
-        token.write_text(READ)
-        token.chmod(0o600)
-        config = self.home / 'plugins' / 'palimpsest' / 'authority.json'
-        config.write_text(json.dumps(dict(endpoint=ENDPOINT, namespace='demo', workspace='desk',
-                                          read_token_file=str(token))))
-        config.chmod(0o600)
-        self.store = OpenSearchAuthority(OpenSearchFixture(), Embeddings(), 'demo', 'desk')
-        self.store.initialize()
-        self.ident = self.store.remember('Paper label release version one.', 'user')['id']
-        app = create_authority_app(self.store, AuthorityCredentials(READ, WRITE, 'desk'),
-                                   enable_exact_revision_metadata=True)
-        self.mcp = self.enterContext(TestClient(app, base_url=ENDPOINT, client=('127.0.0.1', 12345)))
         self.calls = []
         self.during = {}
+        external = os.environ.get('PALIMPSEST_RESTART_EXTERNAL') == '1'
+        if external:
+            self.root = Path(os.environ['PALIMPSEST_RESTART_ROOT']).resolve()
+            self.home = Path(os.environ['PALIMPSEST_RESTART_HOME']).resolve()
+            if not self.home.is_relative_to(self.root):
+                raise AssertionError('restart owner home must be inside the private fixture root')
+            self.ident = os.environ['PALIMPSEST_RESTART_RECORD_ID']
+            token = self.home / 'reader'
+            config = self.home / 'plugins' / 'palimpsest' / 'authority.json'
+            if not token.is_file() or not config.is_file():
+                raise AssertionError('fresh host process requires the pre-existing owner authority config')
+            if token.stat().st_mode & 0o077 or config.stat().st_mode & 0o077:
+                raise AssertionError('restart fixture credentials and config must be owner-private')
+            settings = json.loads(config.read_text())
+            if settings.get('endpoint') != os.environ['PALIMPSEST_RESTART_ENDPOINT']:
+                raise AssertionError('fresh host process did not reopen the pinned loopback authority')
+            stack.enter_context(mock.patch.dict(os.environ, {'HERMES_HOME': str(self.home)}))
+        else:
+            self.root = Path(stack.enter_context(tempfile.TemporaryDirectory())).resolve()
+            self.home = self.root / 'home'
+            (self.home / 'plugins' / 'palimpsest').mkdir(parents=True)
+            stack.enter_context(mock.patch.dict(os.environ, {'HERMES_HOME': str(self.home)}))
+            os.environ.pop('PALIMPSEST_COGNITION', None)
+            token = self.home / 'reader'
+            token.write_text(READ)
+            token.chmod(0o600)
+            config = self.home / 'plugins' / 'palimpsest' / 'authority.json'
+            config.write_text(json.dumps(dict(endpoint=ENDPOINT, namespace='demo', workspace='desk',
+                                              read_token_file=str(token))))
+            config.chmod(0o600)
+            self.store = OpenSearchAuthority(OpenSearchFixture(), Embeddings(), 'demo', 'desk')
+            self.store.initialize()
+            self.ident = self.store.remember('Paper label release version one.', 'user')['id']
+            app = create_authority_app(self.store, AuthorityCredentials(READ, WRITE, 'desk'),
+                                       enable_exact_revision_metadata=True)
+            self.mcp = self.enterContext(
+                TestClient(app, base_url=ENDPOINT, client=('127.0.0.1', 12345)))
 
-        def local(request, *, timeout):
-            payload = json.loads(request.data)
-            name = payload.get('params', {}).get('name', payload['method'])
-            self.calls.append(name)
-            reply = self.mcp.post(ENDPOINT, content=request.data, headers=dict(request.header_items()))
-            headers = Message()
-            headers['Content-Type'] = reply.headers['content-type']
-            if name in self.during:
-                self.during.pop(name)()
-            return addinfourl(BytesIO(reply.content), headers, ENDPOINT, reply.status_code)
+            def local(request, *, timeout):
+                payload = json.loads(request.data)
+                name = payload.get('params', {}).get('name', payload['method'])
+                self.calls.append(name)
+                reply = self.mcp.post(ENDPOINT, content=request.data, headers=dict(request.header_items()))
+                headers = Message()
+                headers['Content-Type'] = reply.headers['content-type']
+                if name in self.during:
+                    self.during.pop(name)()
+                return addinfourl(BytesIO(reply.content), headers, ENDPOINT, reply.status_code)
 
-        self.enterContext(mock.patch.object(OpenerDirector, 'open', side_effect=local))
+            self.enterContext(mock.patch.object(OpenerDirector, 'open', side_effect=local))
         self.grant_path = self.home / 'cognition-chat.json'
-        self.grant()
+        if not external:
+            self.grant()
         self.provider, self.manager = self.start_provider()
         for name, value in (('_emit', lambda *a, **k: None), ('_wire_callbacks', lambda sid: None),
                             ('_sync_agent_model_with_config', lambda sid, session: None),

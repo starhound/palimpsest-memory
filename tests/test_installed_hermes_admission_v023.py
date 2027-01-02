@@ -72,6 +72,10 @@ if RELAY_MODE == "1":
             "tests.hermes_dashboard_queue_acceptance.SessionRelayEvidence.test_owner_reconnect_and_revocation",
         )
 EXPECTED_CASES = len(EXPECTED_SUCCESS_CASE_IDS)
+EXPECTED_RESTART_CASE_IDS = (
+    "tests.hermes_restart_acceptance.FreshHostRestartAcceptance."
+    "test_owner_binding_survives_restart_and_stale_or_revoked_grants_are_not_recreated",
+)
 LEGACY_RELAY_CASE_IDS = (
     "tests/hermes_relay_acceptance.py::test_a_verified_relayed_login_is_admitted_with_its_own_provider_issuer_user_and_profile",
     "tests/hermes_relay_acceptance.py::test_late_revocation_ends_the_admission_at_once_and_a_new_turn_is_refused",
@@ -118,6 +122,7 @@ host_commit = os.environ["PALIMPSEST_ADMISSION_HOST_COMMIT"]
 expected_context_binding = os.environ["PALIMPSEST_ADMISSION_EXPECTED_CONTEXT_BINDING"] == "1"
 expected_relay_ids = tuple(json.loads(os.environ.get("PALIMPSEST_ADMISSION_EXPECTED_RELAY_CASE_IDS", "[]")))
 expected_ids = tuple(json.loads(os.environ["PALIMPSEST_ADMISSION_EXPECTED_CASE_IDS"]))
+expected_restart_ids = tuple(json.loads(os.environ["PALIMPSEST_ADMISSION_EXPECTED_RESTART_CASE_IDS"]))
 
 # Keep only stdlib paths from the isolated runtime and explicitly order the pinned host,
 # installed wheel, existing test-runner compatibility packages, then the designated host deps.
@@ -304,6 +309,14 @@ class InventoryResult(unittest.TextTestResult):
 
 
 result = unittest.TextTestRunner(stream=sys.stderr, verbosity=2, resultclass=InventoryResult).run(suite)
+restart_module = importlib.import_module("tests.hermes_restart_acceptance")
+restart_suite = loader.loadTestsFromTestCase(restart_module.FreshHostRestartAcceptance)
+restart_case_ids = [case.id() for case in flatten_cases(restart_suite)]
+require_exact_case_ids(expected_restart_ids, restart_case_ids, label="restart discovered")
+restart_result = unittest.TextTestRunner(
+    stream=sys.stderr, verbosity=2, resultclass=InventoryResult
+).run(restart_suite)
+restart_report = restart_module.RESTART_ACCEPTANCE_SUMMARY
 relay_summary = None
 relay_inventory_ok = True
 if relay_enabled and not context_bound_dispatch:
@@ -366,6 +379,18 @@ summary = {
     "mcp_source": str(compat_source),
     "case_ids": case_ids,
     "success_ids": success_ids,
+    "restart_case_ids": restart_case_ids,
+    "restart_success_ids": restart_result.success_ids,
+    "restart_failure_ids": restart_result.failure_ids,
+    "restart_error_ids": restart_result.error_ids,
+    "restart_skip_ids": restart_result.skip_ids,
+    "restart_tests_run": restart_result.testsRun,
+    "restart_failures": len(restart_result.failures),
+    "restart_errors": len(restart_result.errors),
+    "restart_skips": len(restart_result.skipped),
+    "restart_expected_failures": len(restart_result.expectedFailures),
+    "restart_unexpected_successes": len(restart_result.unexpectedSuccesses),
+    "restart_report": restart_report,
     "failure_ids": result.failure_ids,
     "error_ids": result.error_ids,
     "skip_ids": result.skip_ids,
@@ -391,6 +416,14 @@ strict_success = (
     and len(result.expectedFailures) == 0
     and len(result.unexpectedSuccesses) == 0
     and result.success_ids == list(expected_ids)
+    and restart_result.wasSuccessful()
+    and restart_result.testsRun == len(expected_restart_ids)
+    and restart_result.success_ids == list(expected_restart_ids)
+    and restart_result.failure_ids == []
+    and restart_result.error_ids == []
+    and restart_result.skip_ids == []
+    and len(restart_result.expectedFailures) == 0
+    and len(restart_result.unexpectedSuccesses) == 0
     and relay_inventory_ok
 )
 raise SystemExit(0 if strict_success else 1)
@@ -711,6 +744,9 @@ print(json.dumps(prepare_admission_host(Path(sys.argv[1]), check=sys.argv[2] == 
                 "PALIMPSEST_ADMISSION_EXPECTED_CASE_IDS": json.dumps(
                     EXPECTED_SUCCESS_CASE_IDS
                 ),
+                "PALIMPSEST_ADMISSION_EXPECTED_RESTART_CASE_IDS": json.dumps(
+                    EXPECTED_RESTART_CASE_IDS
+                ),
             }
         )
         result = self._run(
@@ -758,6 +794,47 @@ print(json.dumps(prepare_admission_host(Path(sys.argv[1]), check=sys.argv[2] == 
         self.assertTrue(summary["extra_field_mutation_detected"], summary)
         self.assertTrue(summary["authority_traffic_mutation_detected"], summary)
         self.assertEqual(summary["tests_run"], EXPECTED_CASES)
+        self.assertEqual(summary["restart_case_ids"], list(EXPECTED_RESTART_CASE_IDS), summary)
+        self.assertEqual(summary["restart_success_ids"], list(EXPECTED_RESTART_CASE_IDS), summary)
+        self.assertEqual(summary["restart_tests_run"], len(EXPECTED_RESTART_CASE_IDS), summary)
+        self.assertEqual(
+            (
+                summary["restart_failures"],
+                summary["restart_errors"],
+                summary["restart_skips"],
+                summary["restart_expected_failures"],
+                summary["restart_unexpected_successes"],
+            ),
+            (0, 0, 0, 0, 0),
+            summary,
+        )
+        self.assertEqual(summary["restart_failure_ids"], [], summary)
+        self.assertEqual(summary["restart_error_ids"], [], summary)
+        self.assertEqual(summary["restart_skip_ids"], [], summary)
+        restart_report = summary["restart_report"]
+        self.assertIsInstance(restart_report, dict, summary)
+        self.assertEqual(restart_report["host_commit"], HOST_COMMIT, summary)
+        self.assertEqual(restart_report["wheel_version"], expected, summary)
+        self.assertEqual(len(restart_report["fresh_host_processes"]), 4, summary)
+        for evidence in (
+            "same_persisted_witness",
+            "fresh_status",
+            "valid_phases_read_only",
+            "stale_grant_refused_without_recreation",
+            "revoked_grant_remains_absent",
+            "preexisting_witness_survived_refusals",
+        ):
+            self.assertIs(restart_report[evidence], True, summary)
+        self.assertEqual(
+            restart_report["authority"],
+            "real loopback MCP HTTP; in-memory OpenSearchFixture backend",
+            summary,
+        )
+        self.assertNotEqual(
+            restart_report["fresh_host_processes"][0],
+            restart_report["fresh_host_processes"][1],
+            summary,
+        )
         if RELAY_MODE == "1" and HOST_COMMIT != CONTEXT_BOUND_DISPATCH_COMMIT:
             relay_matrix = summary["relay_matrix"]
             self.assertIsInstance(relay_matrix, dict, summary)
@@ -798,6 +875,10 @@ print(json.dumps(prepare_admission_host(Path(sys.argv[1]), check=sys.argv[2] == 
                 "passed, 0 failures/errors/skips"
             )
         print("  successful case IDs: " + ", ".join(summary["success_ids"]))
+        print(
+            "  separate restart case IDs: " + ", ".join(summary["restart_success_ids"])
+            + f" ({summary['restart_tests_run']} passed; 0 failures/errors/skips)"
+        )
         return summary
 
     def _prepare_and_test(self, root: Path, versions: tuple[str, ...]) -> list[dict]:
