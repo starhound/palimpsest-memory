@@ -1,0 +1,81 @@
+{
+  "benchmark_id": "ingestion-topics-v023-public-development",
+  "kind": "synthetic_public_development",
+  "scoring_contract": "exact-case-id-v1",
+  "cases": [
+    {
+      "id": "cedar-telemetry-supported",
+      "content": "Project: Cedar Atlas. telemetry telemetry; antenna routing; uplink alignment.",
+      "expected": {
+        "decision": "supported",
+        "project": "Cedar Atlas",
+        "topics": ["telemetry", "antenna", "routing", "uplink", "alignment"],
+        "entities": ["Cedar Atlas"]
+      }
+    },
+    {
+      "id": "harbor-cross-project-comention",
+      "content": "Project: Harbor Relay. telemetry antenna alignment channel recovery. telemetry antenna channel recovery alignment. Mira Sol reviewed Kepler Grove.",
+      "expected": {
+        "decision": "supported",
+        "project": "Harbor Relay",
+        "topics": ["telemetry", "antenna", "alignment", "channel", "recovery"],
+        "entities": ["Harbor Relay", "Mira Sol", "Kepler Grove"]
+      },
+      "entity_project_owners": {
+        "Mira Sol": "Harbor Relay",
+        "Kepler Grove": "Cedar Atlas"
+      }
+    },
+    {
+      "id": "ambiguous-two-projects",
+      "content": "Project: Rose Cove. Project: Moon Reach. Tidal gauge telemetry failed.",
+      "expected": {
+        "decision": "abstain",
+        "project": null,
+        "topics": [],
+        "entities": ["Rose Cove", "Moon Reach"]
+      }
+    },
+    {
+      "id": "near-name-luna-lunarix",
+      "content": "Project: Luna Station. Lunarix telemetry tracks antenna timing and beacon recovery. telemetry antenna beacon recovery.",
+      "expected": {
+        "decision": "supported",
+        "project": "Luna Station",
+        "topics": ["telemetry", "antenna", "beacon", "recovery"],
+        "entities": ["Luna Station", "Lunarix"]
+      }
+    },
+    {
+      "id": "unsupported-short-control",
+      "content": "Signal stable.",
+      "expected": {
+        "decision": "abstain",
+        "project": null,
+        "topics": [],
+        "entities": []
+      }
+    },
+    {
+      "id": "projectless-topic-control",
+      "content": "telemetry telemetry antenna antenna routing routing recovery alignment.",
+      "expected": {
+        "decision": "supported",
+        "project": null,
+        "topics": ["telemetry", "antenna", "routing", "recovery", "alignment"],
+        "entities": []
+      }
+    },
+    {
+      "id": "unsupported-no-project-control",
+      "content": "No project is specified.",
+      "expected": {
+        "decision": "abstain",
+        "project": null,
+        "topics": [],
+        "entities": []
+      }
+    }
+  ]
+}

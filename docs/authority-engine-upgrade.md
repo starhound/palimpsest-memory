@@ -155,3 +155,50 @@ fenced and reconcile later changes before serving a recovery copy. This test
 covers the trusted local CLI and its SQLite capture policy, not concurrent
 writer exclusion, protected review queues, Hermes opt-outs or rollback,
 authenticated HTTP or OpenSearch.
+
+## 8. Published OpenSearch wheel rehearsal (0.22.0)
+
+The three direct upgrades below needed no intermediate release or mapping
+change on a disposable OpenSearch 3.9.0 node. Each row used a new index
+created from the starting wheel's mapping. The test ran one process at a
+time, with a synthetic two-dimensional embedder and zero replicas.
+
+| Starting wheel | Read with both wheels | Write and forget with 0.22.0 | Reopen with starting wheel | Return to 0.22.0 and read forget receipt |
+| --- | --- | --- | --- | --- |
+| 0.20.0 | Pass | Pass | Pass | Pass |
+| 0.20.1 | Pass | Pass | Pass | Pass |
+| 0.21.0 | Pass | Pass | Pass | Pass |
+
+Stage the four wheels as in section 7. Use a private test environment with
+pip and the project's MCP and HTTP test dependencies. Set the directory
+below to an unpacked, checksum-verified stock OpenSearch 3.9.0 distribution
+with the bundled JDK, not a running installation. Run as an unprivileged
+user on an isolated test host. The test uses plain HTTP on loopback. Other
+local users or processes must not be able to interfere with the fixture.
+
+```sh
+set -eu
+: "${PALIMPSEST_RELEASED_WHEELS:?stage the published wheels first}"
+: "${PALIMPSEST_UPGRADE_OS_HOME:?set the verified disposable distribution directory}"
+export PALIMPSEST_RELEASED_WHEELS PALIMPSEST_UPGRADE_OS_HOME
+python -B -m unittest -v tests.test_released_opensearch_upgrade
+```
+
+Require the live test to run without skips. The launcher starts its own
+single-node child with a fresh private data directory and checks the
+listener's process ID, version, name and cluster UUID. It refuses the old
+external port and UUID settings. The UUID checks are preflight checks,
+not atomic conditions on later requests. Cleanup therefore never deletes
+indices over HTTP. The launcher removes the private node directory only
+after it confirms the child has exited. If shutdown cannot be confirmed,
+keep the reported path isolated. Check the process and listener before
+removing that directory. Never clean up a replacement endpoint by index
+name.
+
+Each wheel's client authenticated to its own in-process MCP app. OpenSearch
+ran as a separate process. Both runtimes read the new record at revision 1
+and the deletion marker at revision 2. The final 0.22.0 process also read
+the original forget receipt. The test checks cluster and index UUIDs and the
+mapping digest across the switch. It does not prove that an older writer can
+safely mutate the newer data. It does not exercise a backup restore, service
+restart, mixed-version client and server, or the production writer fence.
