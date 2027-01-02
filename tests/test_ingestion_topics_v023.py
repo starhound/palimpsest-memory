@@ -184,6 +184,41 @@ class IngestionTopicProposalTests(unittest.TestCase):
             )
             self.assertFalse(revalidate_ingestion_proposal(self.store, proposal))
 
+    def test_conflicting_or_partial_project_labels_suppress_all_hints(self):
+        for labels in (
+            "Project: Cedar; Project: Maple.",
+            "Project: Cedar. Project: Maple / Pine.",
+            "Project: Cedar or Maple.",
+            "Project: Cedar and Maple.",
+            "Project: Cedar, Maple.",
+            "Project: Cedar. Project:",
+        ):
+            with self.subTest(labels=labels):
+                row = self.store.remember("Antenna routing failed. " + labels, "user")
+                proposal = derive_ingestion_topics(self.store, row, enabled=True)
+                self.assertEqual(proposal.status, "abstained")
+                self.assertEqual(proposal.abstention_reason, "ambiguous_project")
+                self.assertEqual(
+                    (proposal.project, proposal.topics, proposal.relationships),
+                    (None, (), ()),
+                )
+                self.assertFalse(revalidate_ingestion_proposal(self.store, proposal))
+
+    def test_numbered_and_compact_project_labels_remain_supported(self):
+        for label, name in (("Project: Relay 9", "Relay 9"), ("Project-Delta", "Delta")):
+            with self.subTest(label=label):
+                row = self.store.remember(label + ". Antenna routing failed.", "user")
+                proposal = derive_ingestion_topics(self.store, row, enabled=True)
+                self.assertEqual(proposal.project, name)
+                self.assertTrue(revalidate_ingestion_proposal(self.store, proposal))
+
+    def test_hyphenated_prose_does_not_count_as_an_extra_declaration(self):
+        row = self.store.remember(
+            "Project: Birch. Monitor project-specific telemetry routing.", "user"
+        )
+        proposal = derive_ingestion_topics(self.store, row, enabled=True)
+        self.assertEqual(proposal.project, "Birch")
+
     def test_revalidation_recomputes_proposal_not_only_record_id(self):
         accepted = self.store.remember(
             "Project: Lake Grove. Marine relay repaired.", "user"

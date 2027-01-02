@@ -21,9 +21,13 @@ from palimpsest.domains.storage.security import Principal
 from palimpsest.redaction import redact
 
 _TOKEN = re.compile(r"[A-Za-z][A-Za-z0-9_+#-]{2,}")
+# A malformed second declaration must not disappear from the ambiguity check.
+_PROJECT_MARKER = re.compile(
+    r"(?im)(?:^|(?<=[.;,!?]))[ \t]*project[ \t]*[:#-]|\bproject[ \t]*[:#]"
+)
 _PROJECT = re.compile(
     r"(?im)(?:^|(?<=\.))[ \t]*project[ \t]*[:#-][ \t]*"
-    r"(?P<name>[A-Z][A-Za-z0-9_-]*(?:[ \t]+[A-Z][A-Za-z0-9_-]*){0,2})"
+    r"(?P<name>[A-Z][A-Za-z0-9_-]*(?:[ \t]+[A-Z0-9][A-Za-z0-9_-]*){0,2})"
     r"(?=\s*(?:\.|$))"
 )
 _STOPWORDS = frozenset(
@@ -402,7 +406,17 @@ def _infer_proposal(record_id, initial):
     topics = _topics(content, project)
     relationships = _relationships(entities, content)
     reason = None
-    if len(labels) > 1 or (project and len(project) > 96):
+    if (
+        len(labels) > 1
+        or len(_PROJECT_MARKER.findall(content)) != len(labels)
+        or (
+            project
+            and (
+                len(project) > 96
+                or any(word.casefold() in {"and", "or"} for word in project.split())
+            )
+        )
+    ):
         reason = "ambiguous_project"
     elif not project and len(topics) < 3 and not relationships:
         reason = "insufficient_independent_lexical_evidence"
