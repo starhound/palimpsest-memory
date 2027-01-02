@@ -62,6 +62,7 @@ import ipaddress
 import json
 import logging
 import os
+import re
 import stat
 import subprocess
 import threading
@@ -485,6 +486,14 @@ def _cognition_binding(home, admission):
                         home=str(home), namespace=settings.namespace, workspace=settings.workspace,
                         endpoint=settings.endpoint)
         generation = grant.pop('generation') if type(grant) is dict else None
+        if type(grant) is dict and ('project' in grant or 'session_id' in grant):
+            project = grant.get('project')
+            session_id = getattr(admission, 'session_id', None)
+            if any(not isinstance(value, str) or not value.isprintable()
+                   or value.strip() != value or not 1 <= len(value) <= limit
+                   for value, limit in ((project, 96), (session_id, 256))):
+                raise PermissionError
+            expected.update(project=project, session_id=session_id)
         path = settings.read_token_file
         if (grant != expected or not isinstance(generation, str) or not generation.strip()
                 or path.resolve(strict=True) != path or path.parent != home):
@@ -559,6 +568,14 @@ def _managed_cognition_evidence(original, query, admitted):
         return {'status': 'selection_unavailable'}
 
 
+def _project_query(query, raw_grant):
+    """Expand an operator hint only after the session-bound grant was verified."""
+    project = json.loads(raw_grant).get('project')
+    if project is None:
+        return query
+    return re.sub(r'\bthis project\b', lambda _: project, query, flags=re.IGNORECASE)
+
+
 def cognition_evidence(home, admission, args):
     """Bounded, read-only exact-revision evidence for one admitted private turn.
 
@@ -583,6 +600,10 @@ def cognition_evidence(home, admission, args):
         original = _cognition_binding(home, admission)
     except PermissionError:
         return {'status': 'needs_configuration', 'reason': 'owner_grant_required'}
+
+    query = _project_query(query.strip(), original[0])
+    if len(query) > COGNITION_QUERY_LIMIT:
+        return {'status': 'invalid_request'}
 
     def admitted():
         try:

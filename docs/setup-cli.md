@@ -308,6 +308,14 @@ supply the exact identity object on stdin to `hermes palimpsest cognition grant-
 `user_id`, `issuer`). Include the empty string for an absent organization or issuer.
 Never use values suggested by a model. The server must independently verify the
 session and scope; grants alone cannot enable unsupported hosts or shared turns.
+For a single private chat, an operator may add both `session_id` (the exact
+server-admitted session key, up to 256 characters) and `project` (a printable
+search label up to 96 characters) to the `grant-chat` input. Verify the key
+independently; omit both fields if it is unavailable. This restricts the grant
+to that session. In evidence queries, “this project” then expands to the label.
+This is a search hint, not a project access boundary or proof of relevance.
+It does not change the authority workspace or enable historical retrieval.
+
 Existing grants cannot be overwritten. `revoke-preview --confirm` or `revoke-chat
 --confirm` retires one grant to a private file even when the authority is offline.
 Set `PALIMPSEST_COGNITION=0` in the host environment to turn off access without
