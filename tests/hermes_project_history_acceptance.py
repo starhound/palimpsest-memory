@@ -137,6 +137,7 @@ class Probe(restart.FreshHostRestartAcceptance):
         snapshots = oracle.retained_snapshots(store, scope, self.ids)
         record_id = self.ids["ns-001"]
         output = []
+        transcript = []
         for phase in [
             "default",
             "intact",
@@ -202,13 +203,13 @@ class Probe(restart.FreshHostRestartAcceptance):
                 int(phase in ("intact", "restart", "withdrawn")),
             )
             output.append(res["pid"])
-            print(
-                phase,
-                "current",
-                len(res["output"]["evidence"]),
-                "historical",
-                len(res["output"].get("historical_evidence", [])),
-                "missing",
-                expected_missing,
-            )
+            transcript.append({
+                "phase": phase,
+                "current": len(res["output"]["evidence"]),
+                "historical": len(res["output"].get("historical_evidence", [])),
+                "missing": expected_missing,
+                "citations": oracle.citation_transcript(request, snapshots, res["output"]),
+            })
         self.assertEqual(len(set(output)), 6)
+        # The host can redirect Python stdout. Emit one verified synthetic report.
+        os.write(1, (json.dumps(transcript, sort_keys=True) + "\n").encode())

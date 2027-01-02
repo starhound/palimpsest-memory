@@ -269,3 +269,15 @@ def score(request: Any, witnesses: Any, output: Any) -> dict[str, Any]:
         return {"passed": True, "missing": [], "violations": []}
     except Exception:
         return _safe_result(missing, "malformed_data")
+
+
+def citation_transcript(request, witnesses, output) -> list[str]:
+    """Publish fixture aliases only after validating the complete tool response."""
+    verdict = score(request, witnesses, output)
+    if not verdict["passed"] and verdict != _safe_result(["historical"]):
+        raise ValueError("unverified transcript")
+    fixture = next(row for row in _load_fixture()["requests"] if row == request)
+    return [
+        f"{claim['claim_type']}:{claim['source_id']}@{claim['revision']}:{claim['date']}"
+        for claim in fixture["expected_claims"] if claim["claim_type"] not in verdict["missing"]
+    ]

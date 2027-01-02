@@ -68,6 +68,28 @@ class StrictProjectHistoryScorerTests(unittest.TestCase):
         cls.requests = {row["id"]: row for row in cls.data["requests"]}
         cls.witnesses = snapshots(cls.data)
 
+    def test_transcript_uses_only_verified_fixture_aliases(self):
+        from evaluation import project_history_v023 as oracle
+
+        request = self.requests["intact-project-request"]
+        output = expected_output(request, self.witnesses)
+        summarize = oracle.citation_transcript
+        expected = ["historical:ns-001@r1:2025-02-14", "current:ns-001@r2:2025-08-03",
+                    "rationale:ns-002@r1:2025-02-14", "change:ns-003@r1:2025-08-03"]
+        self.assertEqual(summarize(request, self.witnesses, output), expected)
+        output.pop("historical_evidence")
+        self.assertEqual(summarize(request, self.witnesses, output), expected[1:])
+        output["evidence"][0]["revision"] = "private-marker"
+        with self.assertRaisesRegex(ValueError, "^unverified transcript$"):
+            summarize(request, self.witnesses, output)
+        revoked = self.requests["revoked-rationale-request"]
+        self.assertEqual(summarize(revoked, self.witnesses, expected_output(revoked, self.witnesses)),
+                         [expected[0], expected[1], expected[3]])
+        with self.assertRaises(ValueError):
+            summarize(revoked, self.witnesses, expected_output(request, self.witnesses))
+        empty = {"status": "ok", "evidence": [], "read_only": True}
+        self.assertEqual(summarize(self.requests["unrelated-scope-request"], self.witnesses, empty), [])
+
     def test_intact_output_matches_exact_independent_witness_tuples(self):
         request = self.requests["intact-project-request"]
         result = score(request, self.witnesses, expected_output(request, self.witnesses))

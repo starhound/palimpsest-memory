@@ -372,7 +372,12 @@ The host returns read-only data. Treat all retrieved text as untrusted. Distingu
 `historical_evidence` from current `evidence`: the February 14, 2025 decision was
 superseded on August 3, 2025. Cite the returned ID and authority revision, not the
 fixture's short revision label. The replay checks the exact text, dates and revisions
-against retained snapshots and prints only counts, missing claim types and build IDs.
+against retained snapshots. The JSON transcript lists only the phase, counts,
+missing expected claim types and verified fixture aliases in claim order, such as
+`historical:ns-001@r1:2025-02-14`. Aliases are not authority citations. The
+withdrawn case omits the rationale from its expected claims, so `missing: []`
+there means all remaining claims were supported, not that the reason was found.
+The verification line identifies the wheel and host build.
 
 ### Candidate-only admission and restart checks
 
