@@ -541,6 +541,84 @@ class SelectorIntegration(unittest.TestCase):
         self.assertEqual(search.call_args.kwargs["limit"], 20)
         self.assertEqual(selection["truncation"], "unknown")
 
+    def test_opensearch_malformed_page_cannot_report_empty_or_bypass_limit(self):
+        from palimpsest.cognition import Authority, _Unavailable
+
+        authority = Authority("http://127.0.0.1:15301/mcp", "demo", "desk", "r" * 32)
+        for page in ([{}], [{"id": ""}], [{"id": "a"}] * 2,
+                     [{"id": str(i)} for i in range(3)]):
+            with (self.subTest(page=page), patch.object(authority, "_preflight"),
+                  patch.object(authority._client, "search_hybrid", return_value={"results": page}),
+                  patch.object(authority, "snapshot", return_value=(authority._scope, [])) as read):
+                with self.assertRaises(_Unavailable):
+                    authority.select("paper", {"max_ids": 2, "max_bytes": 1000})
+                read.assert_not_called()
+
+    def test_opensearch_refills_saturated_page_after_stale_readback(self):
+        from palimpsest.cognition import Authority
+
+        authority = Authority("http://127.0.0.1:15301/mcp", "demo", "desk", "r" * 32)
+        visible_id = "authorized-fresh-result"
+        visible = {"id": visible_id, "revision": "revision-visible",
+                   "content": "paper alpha beta"}
+        hidden = [{"id": f"withdrawn-{i}"} for i in range(20)]
+        page = [{"id": visible_id}]
+        search_responses = [
+            {"results": hidden},
+            {"results": page},
+        ]
+        calls = []
+
+        def search(query, *, limit, prefetch):
+            calls.append((query, limit, prefetch))
+            return search_responses.pop(0)
+
+        def snapshot(ids, *, partial=False):
+            self.assertTrue(partial)
+            return authority._scope, [visible] if ids == [visible_id] else []
+
+        with (patch.object(authority, "_preflight"),
+              patch.object(authority._client, "search_hybrid", side_effect=search),
+              patch.object(authority, "snapshot", side_effect=snapshot)):
+            selected = authority.select("paper alpha beta", {"max_ids": 32, "max_bytes": 10000})
+
+        self.assertEqual(calls, [("paper alpha beta", 20, False)] * 2)
+        control = Authority("http://127.0.0.1:15301/mcp", "demo", "desk", "r" * 32)
+        with (patch.object(control, "_preflight"),
+              patch.object(control._client, "search_hybrid", return_value={"results": page}),
+              patch.object(control, "snapshot", return_value=(control._scope, [visible]))):
+            absent_control = control.select("paper alpha beta", {"max_ids": 32, "max_bytes": 10000})
+        self.assertEqual(selected, absent_control)
+        self.assertEqual([item["id"] for item in selected["refs"]], [visible_id])
+        self.assertEqual(selected["refs"][0]["reason"]["lexical_match_score"], 1.0)
+        self.assertEqual(selected["truncation"], "none")
+
+    def test_opensearch_sticky_saturated_stale_page_is_unavailable(self):
+        from palimpsest.cognition import Authority, _Unavailable
+
+        authority = Authority("http://127.0.0.1:15301/mcp", "demo", "desk", "r" * 32)
+        hits = [{"id": f"withdrawn-{i}"} for i in range(20)]
+        calls = []
+        with (patch.object(authority, "_preflight"),
+              patch.object(authority._client, "search_hybrid", side_effect=lambda *a, **k: calls.append(1) or {"results": hits}),
+              patch.object(authority, "snapshot", return_value=(authority._scope, []))):
+            with self.assertRaises(_Unavailable):
+                authority.select("paper", {"max_ids": 32, "max_bytes": 10000})
+        self.assertEqual(len(calls), 2)
+
+    def test_opensearch_hook_does_not_retry_saturated_stale_page(self):
+        from palimpsest.cognition import Authority
+
+        authority = Authority("http://127.0.0.1:15301/mcp", "demo", "desk", "r" * 32)
+        hits = [{"id": f"withdrawn-{i}"} for i in range(20)]
+        calls = []
+        with (patch.object(authority, "_preflight"),
+              patch.object(authority._client, "search_hybrid", side_effect=lambda *a, **k: calls.append(1) or {"results": hits}),
+              patch.object(authority, "snapshot", return_value=(authority._scope, []))):
+            result = authority.select("paper", {"max_ids": 32, "max_bytes": 10000}, hook=True)
+        self.assertEqual(result, {"status": "unavailable"})
+        self.assertEqual(len(calls), 1)
+
     def test_budget_caps_ids_bytes_and_chars(self):
         for index in range(4):
             self.remember(f"Paper extra record number {index} " + "x" * (index * 8) + ".")

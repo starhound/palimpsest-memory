@@ -1542,21 +1542,29 @@ class Authority:
         max_ids, _, _, _ = _validate_budget(budget, hook=hook)
         try:
             self._preflight()
-            response = client.search_hybrid(
-                query, limit=min(20, max_ids), prefetch=False
-            )
-            rows = response.get("results") if isinstance(response, dict) else None
-            if not isinstance(rows, list):
-                raise _Unavailable
-            ids = list(
-                dict.fromkeys(
-                    row["id"]
-                    for row in rows
-                    if isinstance(row, dict) and isinstance(row.get("id"), str)
+            search_limit = min(20, max_ids)
+            for attempt in range(2):
+                response = client.search_hybrid(
+                    query, limit=search_limit, prefetch=False
                 )
-            )
-            scope, records = self.snapshot(ids, partial=True)
-            by_id = {row["id"]: row for row in records}
+                rows = response.get("results") if isinstance(response, dict) else None
+                if not isinstance(rows, list) or len(rows) > search_limit:
+                    raise _Unavailable
+                ids = [row.get("id") for row in rows if isinstance(row, dict)]
+                if (
+                    len(ids) != len(rows)
+                    or any(not isinstance(ident, str) or not ident.strip() for ident in ids)
+                    or len(set(ids)) != len(ids)
+                ):
+                    raise _Unavailable
+                scope, records = self.snapshot(ids, partial=True)
+                by_id = {row["id"]: row for row in records}
+                if len(ids) < search_limit or all(ident in by_id for ident in ids):
+                    break
+                # A withdrawn hit on a full page may have displaced a live one.
+                # Retry once outside hooks; never expose a hidden-hit count.
+                if hook or attempt:
+                    raise _Unavailable
             candidates = []
             query_terms = set(query_support_tokens(query))
             for ident in ids:
