@@ -52,6 +52,10 @@ class HistoryProbe(base.Fixture):
             "superseded",
             "untrusted",
             "unverified",
+            "Include supported dates",
+            "Distinguish the original rationale",
+            "not shown here",
+            "never documented",
             "revision",
         ):
             self.assertIn(term, schema["description"])
