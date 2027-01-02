@@ -238,3 +238,85 @@ the original forget receipt. The test checks cluster and index UUIDs and the
 mapping digest across the switch. It does not prove that an older writer can
 safely mutate the newer data. It does not exercise a backup restore, service
 restart, mixed-version client and server, or the production writer fence.
+
+## 9. Published provider rollback and private chat compatibility
+
+Treat the service, CLI and Hermes provider as separate installations. A successful
+CLI upgrade does not identify the process serving HTTP or the code loaded in chat.
+Keep the following evidence in the private rehearsal record. Publish only versions,
+checksums, host revisions and aggregate results.
+
+| Component | What to check before and after a switch |
+| --- | --- |
+| Service | Match the listener to the service PID, launch command and runtime directory. Check the installed adapter origin, authenticated health and a known record. A new interpreter in the same directory cannot prove a running process reloaded. |
+| CLI | Resolve the launcher actually on PATH and its interpreter. Verify the distribution version and package origin in that interpreter, then read a known citation through the launcher. |
+| Hermes | Check the running profile and the loaded provider and store module origins. Compare their files with the selected wheel or managed bundle. Start a fresh host and exercise the provider, not a standalone CLI import. |
+
+If a local patch, shadow import, extra module or unsupported host prevents a match,
+stop the stock upgrade. Preserve the existing files and profile settings for review.
+Do not overwrite local edits or assume equal version strings mean identical code.
+
+### Wheel identities and rollback results
+
+These SHA-256 values identify the published `palimpsest_memory-VERSION-py3-none-any.whl`
+files staged in section 7. They are not digests of local builds or installed `RECORD` files.
+
+| Version | Wheel SHA-256 |
+| --- | --- |
+| 0.20.0 | `f45ffd131c16c81f387a7bd54f3c8d9f101ebb6eab12e0efd2449907f3507a61` |
+| 0.20.1 | `e896c1c267f233270e361f2b94742b881378a802b7eafacf8fd4f6d4d04babf5` |
+| 0.21.0 | `554c444b9460d7df83c22891debec292004443916a49604ac9807cc8b9097d28` |
+| 0.22.0 | `493a1b27c52cd3d1c3314c8516824cdf087a13def878aacf70da8a051b4227b9` |
+
+Each row below passed on both Hermes revisions listed in the command. The provider
+used ordinary `memory_inspect` and prefetch, not private-turn admission. Each baseline
+had its own virtual environment. One synthetic profile and one loopback MCP authority
+stayed in place across all three baselines **per host invocation**. The server used an
+in-memory OpenSearch fixture, not a vendor cluster.
+
+| Initial read | Upgrade and read | Roll back provider only | Return and read |
+| --- | --- | --- | --- |
+| 0.20.0 | 0.22.0 | 0.20.0 | 0.22.0 |
+| 0.20.1 | 0.22.0 | 0.20.1 | 0.22.0 |
+| 0.21.0 | 0.22.0 | 0.21.0 | 0.22.0 |
+
+All 24 fresh provider processes returned the expected record. Each switch checked
+provider files against the wheel, including removal of newer files on downgrade.
+Configuration and reader credential bytes stayed unchanged and owner-private. No
+intermediate provider release was needed for these reads. This does not test changes
+to a managed catalog installation or concurrent writes. For post-switch writes and
+deletion markers, see the separate SQLite service and OpenSearch rehearsals above.
+
+### Reproduce on isolated profiles
+
+Use the section 7 wheels, a local Hermes Git repository containing both commits, a
+private scratch directory and a separate dependency site for the host. The runner
+needs the MCP 1.x test dependencies (tested with 1.30.0); relay checks also require
+pytest and pytest-asyncio on the host dependency path. Do not point HOME or HERMES_HOME
+at a real profile. Run from the repository root. A missing fixture or skipped test
+is not a passing result.
+
+```sh
+set -eu
+: "${PALIMPSEST_RELEASED_WHEELS:?stage the four wheels first}"
+: "${PALIMPSEST_HERMES_ADMISSION_SOURCE:?set the local Hermes Git repository}"
+: "${PALIMPSEST_ADMISSION_SITE:?set the isolated host dependency directory}"
+: "${TMPDIR:?set a private scratch directory}"
+export PALIMPSEST_RELEASED_WHEELS PALIMPSEST_HERMES_ADMISSION_SOURCE
+export PALIMPSEST_ADMISSION_SITE TMPDIR
+for host in 064c0c9df2d1df27a813b5978bcd11fd757dcb2d 4f19896848cf7d09d934ec99c12f1c2e6c7de6ec; do
+  export PALIMPSEST_ADMISSION_HOST_COMMIT="$host"
+  PALIMPSEST_ADMISSION_RELAY=0 python -B -m unittest -v tests.test_released_provider_rollback_v023
+  for relay in 0 1; do
+    PALIMPSEST_ADMISSION_RELAY="$relay" python -B -m unittest -v tests.test_installed_hermes_admission_v023
+  done
+done
+```
+
+The private-turn suite at `174d7d8` tested 0.21.0, its upgrade to 0.22.0 and a clean
+0.22.0 install. Both hosts accepted direct owner turns. `064c0c9d` also exercised
+session relay and reconnect; `4f198968` exercised the dashboard ticket and queued
+submission. The separate restart case reopened the persisted grant for direct turns
+and refused mismatched and absent grants. The 153 successful executions comprised
+141 installed acceptance checks and 12 separate direct restart checks. They do not
+establish relayed restart, an authority restart, or 0.20.x private-turn support.
