@@ -22,6 +22,7 @@ import tempfile
 import threading
 import types
 import unittest
+from collections import Counter
 from contextlib import ExitStack
 from email.message import Message
 from io import BytesIO
@@ -39,6 +40,20 @@ READ, WRITE = 'r' * 32, 'w' * 32
 READS = {'initialize', 'notifications/initialized', 'tools/list', 'memory_health', 'memory_inspect',
          'memory_search_hybrid', 'memory_browse', 'memory_select_retained_revision'}
 IDENTITY = {'user_id': 'owner-1', 'provider': 'basic', 'issuer': 'https://issuer.example.invalid'}
+
+
+def require_exact_case_ids(expected, actual, *, label='case'):
+    expected, actual = tuple(expected), tuple(actual)
+    if not expected:
+        raise AssertionError(f'{label} inventory must not be empty')
+    if any(not isinstance(case_id, str) or not case_id for case_id in expected + actual):
+        raise AssertionError(f'{label} inventory contains an invalid ID')
+    if len(set(expected)) != len(expected):
+        raise AssertionError(f'{label} expectation contains duplicate IDs')
+    if len(set(actual)) != len(actual):
+        raise AssertionError(f'{label} result contains duplicate IDs')
+    if Counter(actual) != Counter(expected):
+        raise AssertionError(f'{label} inventory mismatch: expected={expected!r} actual={actual!r}')
 
 
 class Browser:
@@ -96,42 +111,61 @@ class Fixture(unittest.TestCase):
         from tests.test_opensearch_authority import Embeddings, OpenSearchFixture
 
         stack = self.enterContext(ExitStack())
-        self.root = Path(stack.enter_context(tempfile.TemporaryDirectory())).resolve()
-        self.home = self.root / 'home'
-        (self.home / 'plugins' / 'palimpsest').mkdir(parents=True)
-        for key in ('HERMES_HOME',):
-            stack.enter_context(mock.patch.dict(os.environ, {key: str(self.home)}))
-        os.environ.pop('PALIMPSEST_COGNITION', None)
-        token = self.home / 'reader'
-        token.write_text(READ)
-        token.chmod(0o600)
-        config = self.home / 'plugins' / 'palimpsest' / 'authority.json'
-        config.write_text(json.dumps(dict(endpoint=ENDPOINT, namespace='demo', workspace='desk',
-                                          read_token_file=str(token))))
-        config.chmod(0o600)
-        self.store = OpenSearchAuthority(OpenSearchFixture(), Embeddings(), 'demo', 'desk')
-        self.store.initialize()
-        self.ident = self.store.remember('Paper label release version one.', 'user')['id']
-        app = create_authority_app(self.store, AuthorityCredentials(READ, WRITE, 'desk'),
-                                   enable_exact_revision_metadata=True)
-        self.mcp = self.enterContext(TestClient(app, base_url=ENDPOINT, client=('127.0.0.1', 12345)))
         self.calls = []
         self.during = {}
+        external = os.environ.get('PALIMPSEST_RESTART_EXTERNAL') == '1'
+        if external:
+            self.root = Path(os.environ['PALIMPSEST_RESTART_ROOT']).resolve()
+            self.home = Path(os.environ['PALIMPSEST_RESTART_HOME']).resolve()
+            if not self.home.is_relative_to(self.root):
+                raise AssertionError('restart owner home must be inside the private fixture root')
+            self.ident = os.environ['PALIMPSEST_RESTART_RECORD_ID']
+            token = self.home / 'reader'
+            config = self.home / 'plugins' / 'palimpsest' / 'authority.json'
+            if not token.is_file() or not config.is_file():
+                raise AssertionError('fresh host process requires the pre-existing owner authority config')
+            if token.stat().st_mode & 0o077 or config.stat().st_mode & 0o077:
+                raise AssertionError('restart fixture credentials and config must be owner-private')
+            settings = json.loads(config.read_text())
+            if settings.get('endpoint') != os.environ['PALIMPSEST_RESTART_ENDPOINT']:
+                raise AssertionError('fresh host process did not reopen the pinned loopback authority')
+            stack.enter_context(mock.patch.dict(os.environ, {'HERMES_HOME': str(self.home)}))
+        else:
+            self.root = Path(stack.enter_context(tempfile.TemporaryDirectory())).resolve()
+            self.home = self.root / 'home'
+            (self.home / 'plugins' / 'palimpsest').mkdir(parents=True)
+            stack.enter_context(mock.patch.dict(os.environ, {'HERMES_HOME': str(self.home)}))
+            os.environ.pop('PALIMPSEST_COGNITION', None)
+            token = self.home / 'reader'
+            token.write_text(READ)
+            token.chmod(0o600)
+            config = self.home / 'plugins' / 'palimpsest' / 'authority.json'
+            config.write_text(json.dumps(dict(endpoint=ENDPOINT, namespace='demo', workspace='desk',
+                                              read_token_file=str(token))))
+            config.chmod(0o600)
+            self.store = OpenSearchAuthority(OpenSearchFixture(), Embeddings(), 'demo', 'desk')
+            self.store.initialize()
+            self.ident = self.store.remember('Paper label release version one.', 'user')['id']
+            app = create_authority_app(self.store, AuthorityCredentials(READ, WRITE, 'desk'),
+                                       enable_exact_revision_metadata=True)
+            self.mcp = self.enterContext(
+                TestClient(app, base_url=ENDPOINT, client=('127.0.0.1', 12345)))
 
-        def local(request, *, timeout):
-            payload = json.loads(request.data)
-            name = payload.get('params', {}).get('name', payload['method'])
-            self.calls.append(name)
-            reply = self.mcp.post(ENDPOINT, content=request.data, headers=dict(request.header_items()))
-            headers = Message()
-            headers['Content-Type'] = reply.headers['content-type']
-            if name in self.during:
-                self.during.pop(name)()
-            return addinfourl(BytesIO(reply.content), headers, ENDPOINT, reply.status_code)
+            def local(request, *, timeout):
+                payload = json.loads(request.data)
+                name = payload.get('params', {}).get('name', payload['method'])
+                self.calls.append(name)
+                reply = self.mcp.post(ENDPOINT, content=request.data, headers=dict(request.header_items()))
+                headers = Message()
+                headers['Content-Type'] = reply.headers['content-type']
+                if name in self.during:
+                    self.during.pop(name)()
+                return addinfourl(BytesIO(reply.content), headers, ENDPOINT, reply.status_code)
 
-        self.enterContext(mock.patch.object(OpenerDirector, 'open', side_effect=local))
+            self.enterContext(mock.patch.object(OpenerDirector, 'open', side_effect=local))
         self.grant_path = self.home / 'cognition-chat.json'
-        self.grant()
+        if not external:
+            self.grant()
         self.provider, self.manager = self.start_provider()
         for name, value in (('_emit', lambda *a, **k: None), ('_wire_callbacks', lambda sid: None),
                             ('_sync_agent_model_with_config', lambda sid, session: None),
@@ -196,7 +230,7 @@ class Fixture(unittest.TestCase):
 
     def turn(self, transport=None, *, calls=(('palimpsest_cognition_evidence', {'query': 'paper'}),),
              path='invoke', before=None, session=None, agent=None, text='what paper label',
-             turn_author=None, display_kind=None, reuse_agent=False):
+             turn_author=None, display_kind=None, reuse_agent=False, render_tool=None):
         """Run one real host prompt turn whose model makes *calls*; return their JSON outputs.
 
         ``reuse_agent`` runs the turn on the agent object of the previous turn (a session's agent outlives
@@ -218,6 +252,8 @@ class Fixture(unittest.TestCase):
                     from agent.tool_executor import _ToolCallRef, _resolve_sequential_dispatch
                     ref = _ToolCallRef(name, dict(arguments), 'task', 'call-1', [])
                     out = _resolve_sequential_dispatch(agent, ref, []).execute(dict(arguments))
+                if render_tool is not None:
+                    out = render_tool(agent, name, out)
                 outputs.append(json.loads(out))
             return {'final_response': 'done'}
 
@@ -243,6 +279,10 @@ class Fixture(unittest.TestCase):
 
     def assertNoAuthorityTraffic(self):
         self.assertEqual(self.calls, [])
+
+    def assertMinimalSurfaceRefusal(self, result):
+        self.assertEqual(result, {'status': 'unavailable', 'reason': 'surface_unsupported'})
+        self.assertNoAuthorityTraffic()
 
     def assertRefused(self, result, status, reason=None):
         self.assertEqual(result.get('status'), status, result)
@@ -346,6 +386,12 @@ class UnsupportedSurfaces(Fixture):
         self.assertNoAuthorityTraffic()
 
     def test_shared_room_group_author_synthetic_and_subagent_turns(self):
+        # Keep an admitted owner control in this same process and against this same authority.
+        owner, _ = self.turn()
+        self.assertEqual(owner[0].get('status'), 'ok', owner)
+        self.assertEqual([row['id'] for row in owner[0].get('evidence', [])], [self.ident])
+        self.assertTrue(owner[0].get('read_only') and owner[0].get('untrusted_data'))
+
         for extra in ({'session': {'_hosted_room_task': {'room_id': 'r'}}},
                       {'session': {'source': 'bot_room'}},
                       {'turn_author': {'id': 'someone', 'name': 'Other', 'is_bot': False}},
@@ -354,7 +400,7 @@ class UnsupportedSurfaces(Fixture):
             with self.subTest(extra=list(extra)):
                 self.calls.clear()
                 outputs, _ = self.turn(**extra)
-                self.refused(outputs)
+                self.assertMinimalSurfaceRefusal(outputs[0])
 
     def test_non_webapp_transports_and_identities(self):
         from tui_gateway.transport import FanoutTransport
@@ -529,8 +575,8 @@ class LateToolThreads(Fixture):
                 self.assertIs(type(admission), contract.PrivateTurnAdmission)  # the later turn really was admitted
                 own, stale = seen
                 self.assertEqual(own['status'], 'ok', own)  # the later turn is not collateral damage
-                self.assertRefused(stale, 'unavailable', 'surface_unsupported')
-                self.assertNoAuthorityTraffic()
+                self.assertEqual([row['id'] for row in own.get('evidence', [])], [self.ident], own)
+                self.assertMinimalSurfaceRefusal(stale)
 
     def test_a_late_worker_never_regains_a_turn_even_when_the_later_turn_is_still_running_its_own_tools(self):
         late = []
@@ -884,6 +930,110 @@ class ManagedHost(Fixture):
             outputs, _ = self.turn()
         self.assertRefused(outputs[0], 'selection_unavailable')
         self.assertEqual(self.served, [])
+
+
+class CaseInventoryGate(unittest.TestCase):
+    def test_same_count_replacement_is_rejected(self):
+        expected = ('case.alpha', 'case.beta', 'case.gamma')
+        require_exact_case_ids(expected, expected)
+        replacement = ('case.alpha', 'case.beta', 'case.replacement')
+        self.assertEqual(len(replacement), len(expected))
+        with self.assertRaisesRegex(AssertionError, 'inventory mismatch'):
+            require_exact_case_ids(expected, replacement)
+        with self.assertRaisesRegex(AssertionError, 'duplicate IDs'):
+            require_exact_case_ids(expected, ('case.alpha', 'case.alpha', 'case.gamma'))
+
+
+class ExactTurnFixture(Fixture):
+    """Check status and evidence from the same turn against a separate exact reader."""
+
+    owner_calls = (('palimpsest_cognition_status', {}),
+                   ('palimpsest_cognition_evidence', {'query': 'paper'}))
+
+    def setUp(self):
+        super().setUp()
+        from palimpsest.cognition import Authority
+
+        # Take the expected witness through a separate exact-revision reader before the host turn.
+        reader = Authority(ENDPOINT, 'demo', 'desk', READ, exact_bridge=True)
+        _scope, rows, _times = reader.snapshot_times([self.ident])
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]['id'], self.ident)
+        self.assertRegex(rows[0]['revision'], r'^[a-f0-9]{64}$')
+        self.expected_witness = {key: rows[0][key] for key in ('id', 'revision', 'content')}
+        self.calls.clear()
+
+    def assertOwnerTurn(self, outputs):
+        self.assertEqual(outputs, [{'state': 'available'}, {
+            'status': 'ok', 'evidence': [self.expected_witness],
+            'read_only': True, 'untrusted_data': True,
+            'bounds': {'max_refs': 8, 'max_bytes': 4096},
+        }])
+        self.assertIn('memory_select_retained_revision', self.calls)
+        self.assertLessEqual(set(self.calls), READS)
+
+    def assertUnsupportedTurn(self, outputs):
+        self.assertEqual(len(outputs), 2)
+        self.assertEqual(outputs[0], {'state': 'unavailable', 'reason': 'surface_unsupported'})
+        self.assertMinimalSurfaceRefusal(outputs[1])
+
+
+class InstalledWheelLifecycle(ExactTurnFixture):
+    """Focused acceptance case for an installed release's direct-turn evidence path."""
+
+    def test_real_turn_returns_the_exact_independently_read_witness(self):
+        outputs, _ = self.turn(calls=self.owner_calls)
+        self.assertOwnerTurn(outputs)
+
+        # Rotation makes the old tracked socket stale; the precise refusal must reveal no extra fields.
+        from hermes_cli import browser_credential
+
+        stale_socket = self.browser.socket()
+        browser_credential.rotate('g' * 40)
+        self.calls.clear()
+        stale, _ = self.turn(stale_socket, calls=self.owner_calls)
+        self.assertUnsupportedTurn(stale)
+
+        # A new socket must make its own exact read, not reuse the earlier answer.
+        self.calls.clear()
+        reconnected, _ = self.turn(self.browser.socket(), calls=self.owner_calls)
+        self.assertOwnerTurn(reconnected)
+
+    def test_ordinary_prefetch_recall_still_returns_the_synthetic_record(self):
+        recalled = self.provider.prefetch('paper label release version one', session_id='ordinary-recall')
+        self.assertIn('Paper label release version one.', recalled)
+        self.assertIn('memory_search_hybrid', self.calls)
+        self.assertNotIn('palimpsest_cognition_evidence', self.calls)
+
+        # The cognition-specific tool is disabled, but ordinary memory recall remains available.
+        with mock.patch.dict(os.environ, {'PALIMPSEST_COGNITION': '0'}):
+            self.assertNotIn('palimpsest_cognition_evidence',
+                             [schema['name'] for schema in self.provider.get_tool_schemas()])
+            self.calls.clear()
+            recalled = self.provider.prefetch('paper label release version one', session_id='ordinary-disabled')
+            self.assertIn('Paper label release version one.', recalled)
+            self.assertIn('memory_search_hybrid', self.calls)
+            self.assertNotIn('palimpsest_cognition_evidence', self.calls)
+
+    def test_cross_profile_and_revoked_grant_withhold_exact_evidence(self):
+        outputs, _ = self.turn(session={'profile_home': str(self.root / 'another-profile')})
+        self.assertNotEqual(outputs[0].get('status'), 'ok', outputs[0])
+        self.assertNotIn('evidence', outputs[0])
+        self.assertNoAuthorityTraffic()
+
+        self.during['memory_select_retained_revision'] = lambda: self.grant(generation='two')
+        outputs, _ = self.turn()
+        self.assertEqual(outputs[0], {'status': 'selection_unavailable'})
+        self.assertIn('memory_select_retained_revision', self.calls)
+        self.assertNotIn('evidence', outputs[0])
+
+    def test_opt_out_removes_the_tool_without_authority_requests(self):
+        with mock.patch.dict(os.environ, {'PALIMPSEST_COGNITION': '0'}):
+            self.assertNotIn('palimpsest_cognition_evidence',
+                             [schema['name'] for schema in self.provider.get_tool_schemas()])
+            outputs, _ = self.turn()
+            self.assertEqual(outputs[0], {'status': 'disabled'})
+        self.assertNoAuthorityTraffic()
 
 
 if __name__ == '__main__':

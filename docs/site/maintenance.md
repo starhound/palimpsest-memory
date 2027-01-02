@@ -1,6 +1,6 @@
 # Read-only maintenance review
 
-For OpenSearch, supply a dedicated read credential through `PALIMPSEST_REVIEW_READ_TOKEN` and run `python -m palimpsest.maintenance --endpoint "$MCP_URL" --namespace "$NS" --workspace "$WS" --limit 100`. The limit counts inspected records. Pages are not a transactional snapshot. Only current general/fact/preference records are compared within source and category, with age based on last update. No candidate promotion without SQLite consent receipts. No writes. Treat identifiers and fingerprints as private.
+For OpenSearch, supply a dedicated read credential through `PALIMPSEST_REVIEW_READ_TOKEN` and run `python -m palimpsest.maintenance --endpoint "$MCP_URL" --namespace "$NS" --workspace "$WS" --limit 100`. The limit counts inspected records. Pages are not a transactional snapshot. The reviewer compares general, fact and preference records marked `active` within the same source and category. Active status does not establish that a claim applies at the time of review. Age measures time since the last update. The report preserves `updated_at` and sets `valid_from` to `null`: the browse response does not establish when the claim took effect. Competing values can trigger contradiction review, but update order alone never suggests that one supersedes another. No candidate promotion without SQLite consent receipts. No writes. Treat identifiers and fingerprints as private.
 
 ## Local SQLite maintenance review
 

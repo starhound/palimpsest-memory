@@ -19,7 +19,7 @@ A single-owner OpenSearch dashboard can perform a read-only preview only when it
 | Surface | Authorized result | Required permission |
 | --- | --- | --- |
 | Dashboard or Desktop preview | Up to eight exact references, not a reusable access handle | Owner preview grant (`cognition-owner.json`) and verified login |
-| Private chat evidence | At most eight current records and 4 KiB per call, read-only | Verified turn, matching scope and separate `cognition-chat.json` grant |
+| Private chat evidence | At most eight records and 4 KiB total, read-only; current only unless a session-bound project grant explicitly allows one superseded predecessor | Verified turn, matching scope and separate `cognition-chat.json` grant |
 
 Stock Hermes lacks this turn admission contract. On supported pinned hosts, the base patch covers the in-process path. Relayed Dashboard or Desktop turns require the matching relay patch and a live verified lease. Queued local turns and standalone login support are revision-specific. Group chats and unverified owners are excluded. Never infer identity from prompt text.
 

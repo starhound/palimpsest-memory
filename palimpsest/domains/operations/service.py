@@ -506,6 +506,26 @@ class Service:
         with (principal_scope(principal) if callable(principal_scope) else nullcontext()):
             return self._dispatch_scoped(operation, args, principal)
 
+    def dispatch_with_ingestion_topics(self, operation, args, principal=None):
+        """Opt-in SQLite write with a separate, ephemeral, non-recallable proposal.
+
+        Use the same authenticated principal as dispatch. Do not persist or
+        return the proposal on ordinary transports. Revalidate before use.
+        """
+        if operation != 'remember':
+            raise ContractError('ingestion topics require remember', code='unsupported_response_metadata')
+        result = self.dispatch(operation, args, principal=principal)
+        try:
+            from palimpsest.domains.cognition.ingestion_topics import (
+                derive_ingestion_topics,
+            )
+
+            proposal = derive_ingestion_topics(self.store, result, enabled=True, principal=principal)
+        except Exception:
+            # A failed optional derivation must not fail or retry the committed write.
+            proposal = None
+        return result, proposal
+
     def dispatch_with_search_scope(self, operation, args, principal=None):
         """Run one authorized hybrid search and return its non-PII scope receipt."""
         if operation != 'search_hybrid':

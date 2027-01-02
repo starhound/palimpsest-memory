@@ -49,7 +49,16 @@ def _grant(op, home, data):
         path.rename(home / ('.revoked-' + generation))
         return {'status': 'revoked'}
     optional = 'issuer' if chat else 'org_id'
-    if (set(data) != {'provider', 'user_id', optional}
+    fields = {'provider', 'user_id', optional}
+    if chat and ('project' in data or 'session_id' in data):
+        fields.update(('project', 'session_id'))
+        if data.get('history') == 'previous':
+            fields.add('history')
+        if any(not isinstance(data.get(key), str) or not data[key].isprintable()
+               or not 1 <= len(data[key]) <= limit
+               for key, limit in (('project', 96), ('session_id', 256))):
+            raise ValueError
+    if (set(data) != fields
             or any(not isinstance(v, str) or len(v) > 256 or v.strip() != v for v in data.values())
             or not data['provider'] or not data['user_id']):
         raise ValueError

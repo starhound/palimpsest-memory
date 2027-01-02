@@ -154,6 +154,134 @@ class SelectorIntegration(unittest.TestCase):
         with self.assertRaises(AuthenticationError):
             self.select("Cedar")
 
+    def after_ranking(self, action):
+        # WAL lets another writer commit while selection holds its read snapshot.
+        db = sqlite3.connect(self.store._path, isolation_level=None)
+        try:
+            self.assertEqual(db.execute("PRAGMA journal_mode=WAL").fetchone()[0], "wal")
+        finally:
+            db.close()
+        rank = c._select_candidates
+        calls = []
+
+        def intercept(*args, **kwargs):
+            selection = rank(*args, **kwargs)
+            calls.append(selection)
+            action(selection, len(calls))
+            return selection
+
+        return patch.object(c, "_select_candidates", side_effect=intercept)
+
+    def test_delivery_refills_a_forgotten_top_hit_from_a_fresh_snapshot(self):
+        budget = {"max_ids": 1, "max_bytes": 1024}
+        first, other = sorted(self.ids)
+        before = self.select(budget=budget)
+        self.assertEqual([r["id"] for r in before["refs"]], [first])
+        self.assertEqual(before["truncation"], "confirmed")
+
+        def withdraw(selection, attempt):
+            if attempt == 1:
+                self.assertEqual(selection, before)
+                self.store.forget(first)
+
+        with self.after_ranking(withdraw) as rank:
+            delivered = self.select(budget=budget)
+        control = self.select(budget=budget)
+        self.assertEqual([r["id"] for r in control["refs"]], [other])
+        self.assertEqual(control["truncation"], "none")
+        self.assertNotIn(first, json.dumps(delivered))
+        self.assertEqual(delivered, control)
+        self.assertEqual(rank.call_count, 2)
+
+    def test_delivery_recomputes_truncation_when_an_omitted_row_is_withdrawn(self):
+        first, omitted = sorted(self.ids)
+        budget = {"max_ids": 1, "max_bytes": 1024}
+
+        def withdraw(selection, attempt):
+            if attempt == 1:
+                self.assertEqual(selection["truncation"], "confirmed")
+                self.store.forget(omitted)
+
+        with self.after_ranking(withdraw):
+            delivered = self.select(budget=budget)
+        self.assertEqual([r["id"] for r in delivered["refs"]], [first])
+        self.assertEqual(delivered["truncation"], "none")
+        self.assertEqual(delivered, self.select(budget=budget))
+
+    def test_delivery_rechecks_a_changed_revision_even_when_ids_still_match(self):
+        before = self.select()
+
+        def change_time(selection, attempt):
+            if attempt == 1:
+                self.assertEqual(selection, before)
+                with self.store.transaction() as db:
+                    db.execute(
+                        "UPDATE memories SET t_valid=? WHERE id=?",
+                        ("2024-02-15T12:00:00Z", self.ids[0]),
+                    )
+
+        with self.after_ranking(change_time):
+            delivered = self.select()
+        current = self.select()
+        self.assertEqual([r["id"] for r in current["refs"]], sorted(self.ids))
+        self.assertNotEqual(current["digest"], before["digest"])
+        self.assertEqual(delivered, current)
+
+    def test_delivery_reauthenticates_the_explicit_principal_without_fallback(self):
+        other = self.registry.provision("two", "test", "desk")
+        admin = self.registry.provision("root", "test", "desk", "admin")
+        actor = self.registry.authenticate(admin["token"])
+        private = self.remember("Paper private note.", visibility="private",
+                                owner_agent="two", owner_deployment="test")
+        before = self.select(principal=other["token"])
+        self.assertIn(private, [r["id"] for r in before["refs"]])
+
+        def revoke(selection, attempt):
+            self.assertEqual(selection, before)
+            self.registry.revoke(other["credential_id"], actor=actor)
+
+        with self.after_ranking(revoke) as rank, self.assertRaises(AuthenticationError):
+            self.select(principal=other["token"])
+        self.assertEqual(rank.call_count, 1)
+        self.assertEqual([r["id"] for r in self.select()["refs"]], sorted(self.ids))
+
+    def test_delivery_repeated_changes_fail_closed_after_one_refill(self):
+        def withdraw(selection, attempt):
+            self.store.forget(selection["refs"][0]["id"])
+
+        with self.after_ranking(withdraw) as rank, self.assertRaises(c._Unavailable):
+            self.select(budget={"max_ids": 1, "max_bytes": 1024})
+        self.assertEqual(rank.call_count, 2)
+        self.assertEqual(self.select()["refs"], [])
+
+    def test_delivery_hook_refuses_changed_evidence_without_retry(self):
+        withdrawn = []
+
+        def withdraw(selection, attempt):
+            ident = selection["refs"][0]["id"]
+            self.store.forget(ident)
+            withdrawn.append(ident)
+
+        with self.after_ranking(withdraw) as rank:
+            result = self.select(hook=True)
+        self.assertEqual(withdrawn, [min(self.ids)])
+        self.assertEqual(rank.call_count, 1)
+        self.assertEqual(result, {"status": "unavailable"})
+
+    def test_delivery_hook_enforces_deadline_after_ranking(self):
+        clock = [0.0]
+
+        def expire(selection, attempt):
+            clock[0] = c.HOOK_DEADLINE_MS / 1000
+
+        with self.after_ranking(expire) as rank, patch.object(
+            c, "monotonic", side_effect=lambda: clock[0]
+        ):
+            result = self.select(hook=True)
+        self.assertEqual(clock, [0.5])
+        self.assertEqual(rank.call_count, 1)
+        self.assertEqual(result, {"status": "unavailable"})
+
     def test_deterministic_order_and_stable_tie_break(self):
         first = self.select("paper")
         second = self.select("paper")
@@ -398,7 +526,7 @@ class SelectorIntegration(unittest.TestCase):
         # ceiling rather than issuing an unbounded authority search.
         from palimpsest.cognition import Authority
         authority = Authority("http://127.0.0.1:15301/mcp", "demo", "desk", "r" * 32)
-        hits = [{"id": f"remote-{i}"} for i in range(20)]
+        hits = [{"id": f"remote-{i}", "revision": 1} for i in range(20)]
         records = [
             {"id": hit["id"], "revision": f"revision-{i}",
              "content": f"paper result {i}"}
@@ -412,6 +540,110 @@ class SelectorIntegration(unittest.TestCase):
             selection = authority.select("paper", {"max_ids": 32, "max_bytes": 10000})
         self.assertEqual(search.call_args.kwargs["limit"], 20)
         self.assertEqual(selection["truncation"], "unknown")
+
+    def test_opensearch_malformed_page_cannot_report_empty_or_bypass_limit(self):
+        from palimpsest.cognition import Authority, _Unavailable
+
+        authority = Authority("http://127.0.0.1:15301/mcp", "demo", "desk", "r" * 32)
+        for page in ([{}], [{"id": "", "revision": 1}], [{"id": "a", "revision": 1}] * 2,
+                     [{"id": str(i), "revision": 1} for i in range(3)], [{"id": "a"}],
+                     [{"id": "a", "revision": True}], [{"id": "a", "revision": 0}]):
+            with (self.subTest(page=page), patch.object(authority, "_preflight"),
+                  patch.object(authority._client, "search_hybrid", return_value={"results": page}),
+                  patch.object(authority, "snapshot", return_value=(authority._scope, [])) as read):
+                with self.assertRaises(_Unavailable):
+                    authority.select("paper", {"max_ids": 2, "max_bytes": 1000})
+                read.assert_not_called()
+
+    def test_opensearch_reranks_corrections_even_on_short_pages(self):
+        from palimpsest.cognition import Authority, _Unavailable
+
+        authority = Authority("http://127.0.0.1:15301/mcp", "demo", "desk", "r" * 32)
+        page = {"results": [{"id": "a", "revision": 1}]}
+        budget = {"max_ids": 2, "max_bytes": 1000}
+        for hook, sticky in ((False, False), (False, True), (True, True)):
+            replies = [page, page if sticky else {"results": []}]
+            with (self.subTest(hook=hook, sticky=sticky), patch.object(authority, "_preflight"),
+                  patch.object(authority._client, "search_hybrid", side_effect=replies) as search,
+                  patch.object(authority._client, "inspect", return_value={
+                      "id": "a", "namespace": "demo", "workspace": "desk", "revision": 2,
+                      "status": "active", "conflict_status": None, "category": "general",
+                      "source": "fixture", "content": "unrelated orchard",
+                  }), patch.object(authority._client, "select_retained_revision") as retained):
+                if hook:
+                    self.assertEqual(authority.select("paper", budget, hook=True), {"status": "unavailable"})
+                elif sticky:
+                    with self.assertRaises(_Unavailable):
+                        authority.select("paper", budget)
+                else:
+                    self.assertEqual(authority.select("paper", budget)["refs"], [])
+                self.assertEqual(search.call_count, 1 if hook else 2)
+                retained.assert_not_called()
+
+    def test_opensearch_refills_saturated_page_after_stale_readback(self):
+        from palimpsest.cognition import Authority
+
+        authority = Authority("http://127.0.0.1:15301/mcp", "demo", "desk", "r" * 32)
+        visible_id = "authorized-fresh-result"
+        visible = {"id": visible_id, "revision": "revision-visible",
+                   "content": "paper alpha beta"}
+        hidden = [{"id": f"withdrawn-{i}", "revision": 1} for i in range(20)]
+        page = [{"id": visible_id, "revision": 1}]
+        search_responses = [
+            {"results": hidden},
+            {"results": page},
+        ]
+        calls = []
+
+        def search(query, *, limit, prefetch):
+            calls.append((query, limit, prefetch))
+            return search_responses.pop(0)
+
+        def snapshot(ids, *, partial=False, _ranked=None):
+            self.assertTrue(partial)
+            return authority._scope, [visible] if ids == [visible_id] else []
+
+        with (patch.object(authority, "_preflight"),
+              patch.object(authority._client, "search_hybrid", side_effect=search),
+              patch.object(authority, "snapshot", side_effect=snapshot)):
+            selected = authority.select("paper alpha beta", {"max_ids": 32, "max_bytes": 10000})
+
+        self.assertEqual(calls, [("paper alpha beta", 20, False)] * 2)
+        control = Authority("http://127.0.0.1:15301/mcp", "demo", "desk", "r" * 32)
+        with (patch.object(control, "_preflight"),
+              patch.object(control._client, "search_hybrid", return_value={"results": page}),
+              patch.object(control, "snapshot", return_value=(control._scope, [visible]))):
+            absent_control = control.select("paper alpha beta", {"max_ids": 32, "max_bytes": 10000})
+        self.assertEqual(selected, absent_control)
+        self.assertEqual([item["id"] for item in selected["refs"]], [visible_id])
+        self.assertEqual(selected["refs"][0]["reason"]["lexical_match_score"], 1.0)
+        self.assertEqual(selected["truncation"], "none")
+
+    def test_opensearch_sticky_saturated_stale_page_is_unavailable(self):
+        from palimpsest.cognition import Authority, _Unavailable
+
+        authority = Authority("http://127.0.0.1:15301/mcp", "demo", "desk", "r" * 32)
+        hits = [{"id": f"withdrawn-{i}", "revision": 1} for i in range(20)]
+        calls = []
+        with (patch.object(authority, "_preflight"),
+              patch.object(authority._client, "search_hybrid", side_effect=lambda *a, **k: calls.append(1) or {"results": hits}),
+              patch.object(authority, "snapshot", return_value=(authority._scope, []))):
+            with self.assertRaises(_Unavailable):
+                authority.select("paper", {"max_ids": 32, "max_bytes": 10000})
+        self.assertEqual(len(calls), 2)
+
+    def test_opensearch_hook_does_not_retry_saturated_stale_page(self):
+        from palimpsest.cognition import Authority
+
+        authority = Authority("http://127.0.0.1:15301/mcp", "demo", "desk", "r" * 32)
+        hits = [{"id": f"withdrawn-{i}", "revision": 1} for i in range(20)]
+        calls = []
+        with (patch.object(authority, "_preflight"),
+              patch.object(authority._client, "search_hybrid", side_effect=lambda *a, **k: calls.append(1) or {"results": hits}),
+              patch.object(authority, "snapshot", return_value=(authority._scope, []))):
+            result = authority.select("paper", {"max_ids": 32, "max_bytes": 10000}, hook=True)
+        self.assertEqual(result, {"status": "unavailable"})
+        self.assertEqual(len(calls), 1)
 
     def test_budget_caps_ids_bytes_and_chars(self):
         for index in range(4):

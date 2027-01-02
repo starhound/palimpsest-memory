@@ -28,6 +28,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import secrets
 import subprocess
 import sys
@@ -101,23 +102,91 @@ def require_disposable() -> None:
         raise SystemExit("refusing: not the disposable rehearsal cluster")
 
 
+def _complete_response(response: dict, *, search: bool) -> None:
+    shards = response.get("_shards")
+    if (not isinstance(shards, dict) or type(shards.get("total")) is not int or shards["total"] <= 0
+            or type(shards.get("successful")) is not int or shards["successful"] != shards["total"]
+            or type(shards.get("failed")) is not int or shards["failed"] != 0
+            or type(shards.get("skipped", 0)) is not int or shards.get("skipped", 0) != 0
+            or shards.get("failures") or "error" in response
+            or response.get("timed_out", search) is not False
+            or response.get("terminated_early", False) is not False):
+        raise ValueError("incomplete rehearsal response")
+
+
 def restore(baseline: Path, name_override: str | None = None) -> dict:
     mapping = json.loads((baseline / "_mapping.json").read_text())
     settings = json.loads((baseline / "_settings.json").read_text())
-    hits = json.loads((baseline / "_search.json").read_text())["hits"]["hits"]
+    response = json.loads((baseline / "_search.json").read_text())
+    _complete_response(response, search=True)
+    hits = response["hits"]["hits"]
+    total = response["hits"].get("total")
+    if (not isinstance(hits, list) or total != {"value": len(hits), "relation": "eq"}
+            or type(total["value"]) is not int):
+        raise ValueError("inexact baseline total")
     (name,) = mapping
+    if set(settings) != {name}:
+        raise ValueError("baseline index mismatch")
+    ids = set()
+    for hit in hits:
+        if (not isinstance(hit, dict) or hit.get("_index") != name or not isinstance(hit.get("_source"), dict)
+                or not isinstance(hit.get("_id"), str) or not hit["_id"] or hit["_id"] in ids):
+            raise ValueError("invalid or duplicate baseline document")
+        ids.add(hit["_id"])
     live = settings[name]["settings"]["index"]
     keep = {k: live[k] for k in ("number_of_shards", "number_of_replicas", "knn", "knn.derived_source",
                                  "merge", "replication") if k in live}
-    target = name_override or name
-    os_req("PUT", "/" + target, json.dumps({"settings": {"index": keep},
-                                            "mappings": mapping[name]["mappings"]}).encode())
-    lines = []
-    for hit in hits:
-        lines += [json.dumps({"index": {"_index": target, "_id": hit["_id"]}}), json.dumps(hit["_source"])]
-    result = os_req("POST", "/_bulk?refresh=true", ("\n".join(lines) + "\n").encode(), "application/x-ndjson")
-    assert not result["errors"], "bulk restore failed"
-    return {"index": target, "documents": os_req("GET", f"/{target}/_count")["count"], "expected": len(hits)}
+    target = name if name_override is None else name_override
+    # Use a conservative concrete-name policy for disposable restore targets.
+    if (not isinstance(target, str) or not re.fullmatch(r"[a-z0-9.][a-z0-9._-]{0,254}", target)
+            or target == "." or ".." in target):
+        raise ValueError("invalid restore index")
+    created = os_req("PUT", "/" + target, json.dumps({"settings": {"index": keep},
+                                                    "mappings": mapping[name]["mappings"]}).encode())
+    if created.get("acknowledged") is not True:
+        raise ValueError("restore index creation not acknowledged")
+    for offset in range(0, len(hits), 500):
+        batch = hits[offset:offset + 500]
+        lines = []
+        for hit in batch:
+            lines += [json.dumps({"create": {"_index": target, "_id": hit["_id"]}}), json.dumps(hit["_source"])]
+        result = os_req("POST", "/_bulk?refresh=true", ("\n".join(lines) + "\n").encode(), "application/x-ndjson")
+        items = result.get("items")
+        if result.get("errors") is not False or not isinstance(items, list) or len(items) != len(batch):
+            raise ValueError("incomplete bulk restore")
+        for hit, item in zip(batch, items, strict=True):
+            row = item.get("create", {})
+            if (row.get("status") != 201 or row.get("_index") != target or row.get("_id") != hit["_id"]
+                    or "error" in row):
+                raise ValueError("unconfirmed restored document")
+    response = os_req("GET", f"/{target}/_count")
+    _complete_response(response, search=False)
+    if type(response.get("count")) is not int or response["count"] != len(hits):
+        raise ValueError("restored count mismatch")
+    _verify_sources(target, hits)
+    return {"index": target, "documents": response["count"], "expected": len(hits)}
+
+
+def _verify_sources(index: str, hits: list[dict]) -> dict:
+    """Verify every original ID, even when later phases add unrelated documents."""
+    digest = hashlib.sha256()
+    for offset in range(0, len(hits), 500):
+        batch = hits[offset:offset + 500]
+        body = json.dumps({"ids": [hit["_id"] for hit in batch]}).encode()
+        result = os_req("POST", f"/{index}/_mget", body)
+        docs = result.get("docs")
+        if "error" in result or not isinstance(docs, list) or len(docs) != len(batch):
+            raise ValueError("incomplete restore readback")
+        for expected, actual in zip(batch, docs, strict=True):
+            if (not isinstance(actual, dict) or "error" in actual or actual.get("found") is not True
+                    or actual.get("_index") != index or actual.get("_id") != expected["_id"]
+                    or not isinstance(actual.get("_source"), dict)):
+                raise ValueError("restore identity mismatch")
+            source = json.dumps(actual["_source"], sort_keys=True, allow_nan=False)
+            if source != json.dumps(expected["_source"], sort_keys=True, allow_nan=False):
+                raise ValueError("restore source mismatch")
+            digest.update(json.dumps([actual["_id"], actual["_source"]], sort_keys=True).encode() + b"\n")
+    return {"documents": len(hits), "sha256": digest.hexdigest()}
 
 
 def index_state(name: str) -> dict:
@@ -144,11 +213,8 @@ def single_node_replicas() -> None:
 
 def source_digest(index: str, baseline: Path) -> dict:
     """Digest of the originally restored documents (by id) as they exist now."""
-    ids = [h["_id"] for h in json.loads((baseline / "_search.json").read_text())["hits"]["hits"]]
-    body = json.dumps({"size": len(ids), "sort": ["_id"], "query": {"ids": {"values": ids}}}).encode()
-    hits = os_req("POST", f"/{index}/_search", body)["hits"]["hits"]
-    blob = json.dumps([[h["_id"], h["_source"]] for h in hits], sort_keys=True).encode()
-    return {"documents": len(hits), "sha256": hashlib.sha256(blob).hexdigest()}
+    hits = json.loads((baseline / "_search.json").read_text())["hits"]["hits"]
+    return _verify_sources(index, hits)
 
 
 def server_env(scope: dict, tokens: dict, index: str | None = None) -> dict:
@@ -226,6 +292,8 @@ def client_ops(runtime: Path, scope: dict, tokens: dict, marker: str, extra: lis
             "--port", str(scope["port"]), "--namespace", scope["namespace"], "--workspace", scope["workspace"],
             "--marker", marker, *extra]
     done = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=300, check=False)
+    if done.returncode != 0:
+        return {"fatal": "client process failed", "rc": done.returncode}
     try:
         return json.loads(done.stdout.strip().splitlines()[-1])
     except (IndexError, ValueError):
@@ -383,6 +451,61 @@ def _must_fail(fn):
     raise AssertionError("expected refusal")
 
 
+_CLIENT_STEPS = {
+    "health_read", "health_write", "cognition_identity", "browse", "search_hybrid", "remember", "inspect",
+    "search_finds_new", "candidate_propose_and_list", "forget", "inspect_after_forget_refused",
+    "search_hides_forgotten", "retention_only_retained", "retention_only_forgotten",
+}
+
+
+def _client_passed(results: dict, *, legacy: bool) -> bool:
+    if not isinstance(results, dict) or set(results) != _CLIENT_STEPS:
+        return False
+    details = {}
+    for key, row in results.items():
+        refusal = legacy and key.startswith("retention_only_")
+        if not isinstance(row, dict) or row.get("ok") is not (not refusal):
+            return False
+        detail = row.get("detail")
+        if refusal:
+            if not isinstance(detail, str) or not detail.startswith("AuthorityClientError:"):
+                return False
+        elif key == "cognition_identity":
+            if detail is not True:
+                return False
+        elif not isinstance(detail, dict):
+            return False
+        details[key] = detail
+    candidate = details["candidate_propose_and_list"]
+    if (candidate.get("captured") is not True or type(candidate.get("listed")) is not int
+            or candidate["listed"] < 1 or details["search_finds_new"].get("found") is not True
+            or details["search_hides_forgotten"].get("hidden") is not True):
+        return False
+    if legacy:
+        return True
+    retained, forgotten = details["retention_only_retained"], details["retention_only_forgotten"]
+    return (set(retained) == set(forgotten) == {"id", "retained"}
+            and isinstance(retained["id"], str) and bool(retained["id"])
+            and retained["id"] == forgotten["id"] and retained["retained"] is True
+            and forgotten["retained"] is False)
+
+
+def phase_passed(label: str, phase: dict) -> bool:
+    """Grade each serving scope separately; these are not cutover approvals."""
+    if (phase.get("restored_documents_unchanged") is not True
+            or phase.get("structure_unchanged_vs_after_old_init") is not True):
+        return False
+    for key in SCOPES:
+        if not _client_passed(phase.get(key), legacy=label != "new"):
+            return False
+        if label == "new":
+            smoke = phase.get(key + "_smoke")
+            if (not isinstance(smoke, dict) or type(smoke.get("rc")) is not int or smoke["rc"] != 0
+                    or not _client_passed(phase.get(key + "_old_client"), legacy=False)):
+                return False
+    return True
+
+
 def rehearsal(args) -> int:
     require_disposable()
     adopt_baseline_scope(Path(args.baseline))
@@ -406,10 +529,8 @@ def rehearsal(args) -> int:
         return out
 
     # Phase 0: default authority index = restored snapshot; run the OLD runtime's init for the rest.
-    try:
-        phases["restore"] = {"default": os_req("GET", f"/{SCOPES['default']['index']}/_count")["count"]}
-    except urllib.error.HTTPError:
-        phases["restore"] = restore(Path(args.baseline))
+    # Creation must succeed: never adopt state left by an interrupted run.
+    phases["restore"] = restore(Path(args.baseline))
     before_init = index_state(SCOPES["default"]["index"])
     phases["old_init"] = {s: run_init(old, SCOPES[s], tokens) for s in SCOPES}
     after_init = snap()
@@ -446,7 +567,8 @@ def rehearsal(args) -> int:
         phase["restored_documents_unchanged"] = (
             source_digest(SCOPES["default"]["index"], Path(args.baseline)) == baseline_digest)
         phase["structure_unchanged_vs_after_old_init"] = all(
-            (phase["state_after"][n] or {}).get("mapping_sha256") == (baseline_state[n] or {}).get("mapping_sha256")
+            phase["state_after"][n] is not None and baseline_state[n] is not None
+            and phase["state_after"][n]["mapping_sha256"] == baseline_state[n]["mapping_sha256"]
             and (phase["state_after"][n] or {}).get("settings") == (baseline_state[n] or {}).get("settings")
             for n in baseline_state)
         phases[label] = phase
@@ -469,18 +591,12 @@ def rehearsal(args) -> int:
     with Server("old-after-new-init", old, SCOPES["default"], tokens, work, flags, index=copy,
                 candidates=SCOPES["default"]["candidates"] + "-copy"):
         phases["old_serves_copy_after_new_init"] = client_ops(old, SCOPES["default"], tokens, marker("I"), [])
-    report["verdict"] = {
-        # The old engine must REFUSE retention_only (that is the gap the new build closes).
-        step: all(v["ok"] == (not (label.startswith("old") and k.startswith("retention_only")))
-                  for k, v in res.items() if isinstance(v, dict) and "ok" in v)
-        for label in ("old1", "new", "old2")
-        for step, res in [(label, {k: v for scope in SCOPES for k, v in phases[label][scope].items()})]
-    }
+    report["verdict"] = {label: phase_passed(label, phases[label]) for label in ("old1", "new", "old2")}
     out = work / "rehearsal-report.json"
     out.write_text(json.dumps(report, indent=1, sort_keys=True))
     out.chmod(0o600)
     print(json.dumps(report, indent=1, sort_keys=True))
-    return 0
+    return 0 if all(report["verdict"].values()) else 1
 
 
 def main() -> int:

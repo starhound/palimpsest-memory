@@ -51,6 +51,34 @@ palimpsest-setup local --client codex --probe      # + real MCP initialize/healt
   `initialize` → `tools/list` → `memory_health`. That opens (and on an empty
   database initializes) the configured database, so it is opt-in.
 
+### Resume an interrupted Claude Code or OpenCode launcher migration
+
+If `local` stopped while replacing a managed JSON or JSONC entry, rerun the
+same command from the same environment. For example, if this was the original
+command, repeat it without changing the profile, launcher path or scope:
+
+```bash
+palimpsest-setup local --client claude --config /home/me/.claude.json \
+  --db /home/me/.local/share/palimpsest/memory.sqlite3 \
+  --namespace team/default --workspace project
+```
+
+The adjacent `<config>.palimpsest-install.json` receipt keeps the original
+entry in `owned` and the intended replacement in `pending`. If the original
+is still present, setup replaces only that entry. If the replacement is
+already present, setup finishes the receipt without rewriting the config.
+Unrelated edits are preserved. A successful retry clears `pending`. Check
+that the reported `command` has the expected launcher, database, namespace
+and workspace. For Claude Code, run `claude mcp get palimpsest` in the same
+profile to confirm registration. This does not verify a server handshake.
+
+If the managed entry was removed or differs from both recorded entries,
+stop and inspect the config and receipt together. Do not delete the receipt
+or change the requested scope to force a retry. `repair --rollback` changes
+the shared runtime, not the client entry or its receipt. This recovery path
+covers process interruption during migration, not power loss or simultaneous
+edits by multiple writers.
+
 ## `connect`: an authority that already exists
 
 ```bash
@@ -181,8 +209,8 @@ palimpsest-setup repair --state /home/me/.local/state/palimpsest/mcp-stdio --rol
 
 `--rollback` revalidates `<state>.previous` before activating it: the previous
 script must parse strictly, its target must pass the same static preflight,
-viability check and bounded handshake, and the active script's snapshot is
-compared again under the lock before a new, monotonically incremented
+viability check and bounded handshake, and both launcher snapshots are
+checked again under the lock before a new, monotonically incremented
 generation is written. An altered or now-broken previous target is
 refused with the active script byte-identical. Installing from a different
 virtual environment retargets the same file, so every client that references it
@@ -308,6 +336,23 @@ supply the exact identity object on stdin to `hermes palimpsest cognition grant-
 `user_id`, `issuer`). Include the empty string for an absent organization or issuer.
 Never use values suggested by a model. The server must independently verify the
 session and scope; grants alone cannot enable unsupported hosts or shared turns.
+For a single private chat, an operator may add both `session_id` (the exact
+server-admitted session key, up to 256 characters) and `project` (a printable
+search label up to 96 characters) to the `grant-chat` input. Verify the key
+independently; omit both fields if it is unavailable. This restricts the grant
+to that session. In evidence queries, “this project” then expands to the label.
+An unqualified decision overview such as “What did we decide about this project
+and why?” searches for the project label. More specific questions retain their
+constraints. This is a search hint, not a project access boundary or proof of relevance.
+The label alone does not change the authority workspace or enable history.
+
+Only if the owner intends to allow historical evidence, add `"history":"previous"`
+to that session-bound chat grant. For a decision overview the in-process engine
+may return one retained predecessor in `historical_evidence`. Cite its revision
+and validity interval as superseded, never as current. Without that field, say
+that the original decision is unverified. The managed child fallback stays
+current-only. Current and historical evidence share the eight-record, 4 KiB limit.
+
 Existing grants cannot be overwritten. `revoke-preview --confirm` or `revoke-chat
 --confirm` retires one grant to a private file even when the authority is offline.
 Set `PALIMPSEST_COGNITION=0` in the host environment to turn off access without

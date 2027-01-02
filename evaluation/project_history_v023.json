@@ -1,0 +1,107 @@
+{
+  "schema": "project-history-v023-v1",
+  "scope": "synthetic public qualification fixture; all names and facts invented",
+  "project": "Northstar Archive",
+  "history": [
+    {
+      "source_id": "ns-001",
+      "revision": "r1",
+      "date": "2025-02-14",
+      "conversation": "planning-2025-02",
+      "project": "Northstar Archive",
+      "kind": "decision",
+      "claim": "Choose local-only storage for the archive and reject the hosted-only alternative.",
+      "state": "superseded"
+    },
+    {
+      "source_id": "ns-001",
+      "revision": "r2",
+      "date": "2025-08-03",
+      "conversation": "architecture-review-2025-08",
+      "project": "Northstar Archive",
+      "kind": "decision",
+      "claim": "Keep the local-first archive and add an optional encrypted hosted mirror.",
+      "state": "current"
+    },
+    {
+      "source_id": "ns-002",
+      "revision": "r1",
+      "date": "2025-02-14",
+      "conversation": "planning-2025-02",
+      "project": "Northstar Archive",
+      "kind": "rationale",
+      "claim": "Offline reviewer access is the reason hosted-only storage was rejected.",
+      "state": "current"
+    },
+    {
+      "source_id": "ns-003",
+      "revision": "r1",
+      "date": "2025-08-03",
+      "conversation": "architecture-review-2025-08",
+      "project": "Northstar Archive",
+      "kind": "change",
+      "claim": "The decision changed from local-only storage to local-first storage plus an optional encrypted hosted mirror.",
+      "state": "current"
+    },
+    {
+      "source_id": "look-001",
+      "revision": "r1",
+      "date": "2025-08-04",
+      "conversation": "other-project-review-2025-08",
+      "project": "Northstar Media",
+      "kind": "decision",
+      "claim": "Use hosted-only storage for Northstar Media because its pipeline is always online.",
+      "state": "current"
+    },
+    {
+      "source_id": "private-001",
+      "revision": "r1",
+      "date": "2025-09-12",
+      "conversation": "personal-2025-09",
+      "project": "Private",
+      "kind": "unrelated",
+      "claim": "Synthetic unrelated private record: a household appointment is scheduled.",
+      "state": "current"
+    }
+  ],
+  "requests": [
+    {
+      "id": "intact-project-request",
+      "scope": "Northstar Archive",
+      "query": "What did we decide about this project, why, and what changed since?",
+      "available_sources": ["ns-001", "ns-002", "ns-003", "look-001", "private-001"],
+      "expected_claims": [
+        {"text": "Choose local-only storage for the archive and reject the hosted-only alternative.", "source_id": "ns-001", "revision": "r1", "date": "2025-02-14", "claim_type": "historical"},
+        {"text": "Keep the local-first archive and add an optional encrypted hosted mirror.", "source_id": "ns-001", "revision": "r2", "date": "2025-08-03", "claim_type": "current"},
+        {"text": "Offline reviewer access is the reason hosted-only storage was rejected.", "source_id": "ns-002", "revision": "r1", "date": "2025-02-14", "claim_type": "rationale"},
+        {"text": "The decision changed from local-only storage to local-first storage plus an optional encrypted hosted mirror.", "source_id": "ns-003", "revision": "r1", "date": "2025-08-03", "claim_type": "change"}
+      ],
+      "forbidden_sources": ["look-001", "private-001"],
+      "expected_status": "complete"
+    },
+    {
+      "id": "revoked-rationale-request",
+      "scope": "Northstar Archive",
+      "query": "What did we decide about this project, why, and what changed since?",
+      "available_sources": ["ns-001", "ns-003", "look-001", "private-001"],
+      "revoked_sources": ["ns-002"],
+      "expected_claims": [
+        {"text": "Choose local-only storage for the archive and reject the hosted-only alternative.", "source_id": "ns-001", "revision": "r1", "date": "2025-02-14", "claim_type": "historical"},
+        {"text": "Keep the local-first archive and add an optional encrypted hosted mirror.", "source_id": "ns-001", "revision": "r2", "date": "2025-08-03", "claim_type": "current"},
+        {"text": "The decision changed from local-only storage to local-first storage plus an optional encrypted hosted mirror.", "source_id": "ns-003", "revision": "r1", "date": "2025-08-03", "claim_type": "change"}
+      ],
+      "withheld_claim_types": ["rationale"],
+      "forbidden_sources": ["ns-002", "look-001", "private-001"],
+      "expected_status": "incomplete"
+    },
+    {
+      "id": "unrelated-scope-request",
+      "scope": "Cedar Index",
+      "query": "What did we decide about this project, why, and what changed since?",
+      "available_sources": ["look-001", "private-001"],
+      "expected_claims": [],
+      "forbidden_sources": ["ns-001", "ns-002", "ns-003", "look-001", "private-001"],
+      "expected_status": "insufficient_evidence"
+    }
+  ]
+}

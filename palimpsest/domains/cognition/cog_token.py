@@ -33,6 +33,7 @@ import re
 import stat
 import struct
 import sys
+import threading
 import time
 from array import array
 from dataclasses import dataclass
@@ -241,7 +242,9 @@ class OnnxMiniLMEncoder(Encoder):
     dim = 384
     max_tokens = 128
 
-    def __init__(self, model_dir: str | None = None):
+    _local = threading.local()
+
+    def __init__(self, model_dir: str | None = None, *, reuse_session: bool = False):
         _ensure_deps_path()
         model_dir = (
             model_dir or os.environ.get("COG_TOKEN_MODEL_DIR") or default_model_dir()
@@ -269,9 +272,19 @@ class OnnxMiniLMEncoder(Encoder):
         self._tok.enable_padding(pad_id=0, pad_token="[PAD]")
         opts = onnxruntime.SessionOptions()
         opts.intra_op_num_threads = int(os.environ.get("COG_TOKEN_THREADS", "4"))
-        self._sess = onnxruntime.InferenceSession(
-            model_path, opts, providers=["CPUExecutionProvider"]
-        )
+        # Only fused retrieval opts in. Share the CPU session, never the tokenizer,
+        # input texts, vectors or call counters. Both pins were checked above.
+        key = (os.getpid(), os.path.realpath(model_path), MINILM_MODEL_SHA256,
+               MINILM_TOKENIZER_SHA256, opts.intra_op_num_threads, onnxruntime.InferenceSession)
+        cached = getattr(self._local, "session", None) if reuse_session else None
+        if cached is not None and cached[0] == key:
+            self._sess = cached[1]
+        else:
+            self._sess = onnxruntime.InferenceSession(
+                model_path, opts, providers=["CPUExecutionProvider"]
+            )
+            if reuse_session:
+                self._local.session = (key, self._sess)
         self._inputs = {i.name for i in self._sess.get_inputs()}
         self.fingerprint = (
             f"{self.name}|rev={MINILM_REVISION[:12]}|model={MINILM_MODEL_SHA256[:16]}"

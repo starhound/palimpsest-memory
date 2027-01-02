@@ -224,7 +224,7 @@ def _dated_action(query, content):
 def _storage_location(query, content):
     """Bind the holder before the verb, then the stored object and its location."""
     request = re.fullmatch(
-        r"where (does|did) (.+?) (?:keep|store) (?:the )?([\w-]+(?: [\w-]+){0,5})",
+        r"where (does|did) (.+?) (?:keep|store) (?:(?:the|its|their) )?([\w-]+(?: [\w-]+){0,5})",
         " ".join(query.casefold().split()).rstrip("?.!"),
     )
     if not request:
@@ -238,6 +238,8 @@ def _storage_location(query, content):
         obj = r"seed (?:packets|envelopes)"
     verbs = r"(?:keeps?|stores?)" if request[1] == "does" else r"(?:kept|stored)"
     action = re.compile(rf"\b{verbs} (?:the |its |their )?{obj} ")
+    if "?" in content:
+        return False
     for part in re.split(r"[.!?;\n]|\b(?:but|whereas|and|while)\b", content.casefold()):
         part = " ".join(part.split())
         if re.search(r"\b(?:no|not|never|unknown|if|unless|might|may|could|would|formerly|previously)\b|n['’]t\b", part):
@@ -245,16 +247,20 @@ def _storage_location(query, content):
         match = action.search(part)
         if not match:
             continue
-        before = part[:match.start()].split()
-        # A named holder can be expressed as “Hill library” or “library at Hill”.
-        if before[-len(holder):] != holder and not any(
-            before[-len(holder)-1:] == holder[i:] + [prep] + holder[:i]
+        before = part[:match.start()].removeprefix("the ").split()
+        # Match the whole holder: a longer name can designate a different site.
+        if before != holder and not any(
+            before == [*holder[i:], prep, *holder[:i]]
             for i in range(1, len(holder)) for prep in ("at", "in", "on")
         ):
             continue
         place = _PLACE_VALUE.match(part, match.end())
-        if place and not _TIME_VALUE.match(part, place.start(1)) and place[1] not in {"unknown", "transit", "storage"}:
-            return True
+        if place:
+            location = part[place.start(1):].removeprefix("its ").removeprefix("their ")
+            if not _TIME_VALUE.match(location) and not re.match(
+                r"(?:its|their|a|an|the|location|unknown|undisclosed|transit|storage|good condition)\b", location
+            ):
+                return True
     return False
 
 
@@ -380,10 +386,89 @@ def _measured_quantity(query, content):
     return False
 
 
-def _topic_only_hits(query, candidates, encoder, vectors):
+_STATE_CHANGES = {
+    "break": "broke", "crack": "cracked", "freeze": "froze", "melt": "melted",
+    "overheat": "overheated", "shatter": "shattered", "sink": "sank",
+    "spoil": "spoiled", "go bad": "spoiled", "thaw": "thawed",
+}
+_NOUN_PHRASE = r"[\w-]+(?: [\w-]+){0,5}"
+_UNCERTAIN_CAUSE = re.compile(
+    r"\b(?:not|never|no|unknown|unconfirmed|uncertain|if|unless|may|might|could|would|"
+    r"allegedly|reportedly|claimed|claims|denied|said|thought|suspected|possibly|"
+    r"whether|doubts?|doubted|says?|suggested|speculated|believed|rumored|perhaps|"
+    r"nearly|almost|or|previously|formerly|without)\b|n['\u2019]t\b|\?", re.I,
+)
+
+
+def _state_change_rejections(query, candidates, encoder, check_time):
+    """Require an affirmative cause, effect and patient in a single assertion."""
+    match = re.fullmatch(
+        rf"what caused (?:the )?({_NOUN_PHRASE}) to (\w+(?: \w+)?)[?.]?", " ".join(query.split()), re.I
+    )
+    if not match or not (effect := _STATE_CHANGES.get(match[2].casefold())):
+        return None
+    requested = match[1]
+    # Match only within a clause; never join a cause or effect from elsewhere.
+    subject = r"(?:the |a |an )?[\w-]+(?: [\w-]+){0,2}"
+    active = re.compile(rf"{subject} {effect} (?:the |a |an )?({_NOUN_PHRASE})", re.I)
+    causal = re.compile(
+        rf"(?:the |a |an )?({_NOUN_PHRASE}) {effect} (?:because(?: of)?|due to|owing to) {_NOUN_PHRASE}", re.I
+    )
+    explicit = re.compile(
+        rf"{subject} caused (?:the |a |an )?({_NOUN_PHRASE}) to {re.escape(match[2])}", re.I
+    )
+    supported, comparisons = set(), {}
+    for row in candidates:
+        clauses = re.split(
+            r"(?<=[.!?;])\s+|\b(?:but|whereas)\b|\band\s+(?=it\b)",
+            " ".join(row["content"].split()),
+        )
+        for clause in clauses:
+            clause = clause.strip()
+            if clause.endswith((".", "!", ";")):
+                clause = clause[:-1].rstrip()
+            if not clause or _UNCERTAIN_CAUSE.search(clause):
+                continue
+            hit = causal.fullmatch(clause) or explicit.fullmatch(clause) or active.fullmatch(clause)
+            if not hit:
+                continue
+            observed = hit[1]
+            if requested.casefold() == observed.casefold():
+                supported.add(row["id"])
+                break
+            if (len(requested.split()) == len(observed.split()) == 2
+                    # A changed modifier on the same head can distinguish two
+                    # objects even when the model treats them as nearly identical.
+                    and requested.split()[1] != observed.split()[1]
+                    and all(word.isalpha() and word.islower() for word in (requested + " " + observed).split())):
+                comparisons[row["id"]] = observed
+    if comparisons and not supported:
+        # A similar sentence is not enough. Require both modifier and head
+        # to align separately. Never substitute names or identifiers.
+        phrases = [requested, *comparisons.values()]
+        texts = list(dict.fromkeys(s for phrase in phrases for s in (phrase, *phrase.split())))
+        check_time()
+        encoded = encoder.encode(texts)
+        check_time()
+        vectors = dict(zip(texts, map(_pooled_embedding, encoded), strict=True))
+        if any(v is None for v in vectors.values()):
+            raise _Unavailable
+        for ident, phrase in comparisons.items():
+            pairs = zip((requested, *requested.split()), (phrase, *phrase.split()), strict=True)
+            if all(float(vectors[left] @ vectors[right]) >= 0.60 for left, right in pairs):
+                supported.add(ident)
+        if len({comparisons[i] for i in supported}) > 1:
+            supported.clear()  # competing paraphrases cannot identify a unique object
+    return {row["id"] for row in candidates} - supported
+
+
+def _topic_only_hits(query, candidates, encoder, vectors, check_time):
     """Compound witnesses have already passed clause-local checks."""
     if len(_question_parts(query)) > 1:
         return set()
+    state_change = _state_change_rejections(query, candidates, encoder, check_time)
+    if state_change is not None:
+        return state_change
     terms = tuple(dict.fromkeys(query_support_tokens(query)))
     rejected = set()
     topics = {}
@@ -392,7 +477,10 @@ def _topic_only_hits(query, candidates, encoder, vectors):
         if not _compatible(query, set(terms), evidence, row["content"]):
             rejected.add(row["id"])
             continue
-        if _dated_action(query, row["content"]) is True:
+        # An explicit predicate, object and location in the same clause is
+        # stronger than a small similarity advantage for the subject alone.
+        if (_dated_action(query, row["content"]) is True
+                or _storage_location(query, row["content"]) is True):
             continue
         measured = _measured_quantity(query, row["content"])
         if measured is not None:
@@ -418,6 +506,10 @@ def _topic_only_hits(query, candidates, encoder, vectors):
 
 class _Unavailable(Exception):
     pass
+
+
+class _RankingChanged(_Unavailable):
+    """The current revision differs from the one used to rank a search hit."""
 
 
 class _Invalidated(_Unavailable):
@@ -854,18 +946,23 @@ class Native:
         token = self._token if principal is None else principal
         max_ids, _, _, _ = _validate_budget(budget, hook=hook)
         deadline = monotonic() + HOOK_DEADLINE_MS / 1000 if hook else None
-        try:
+
+        def authorize():
+            credentials = CredentialRegistry(store)
+            actor = credentials.authenticate(token, store.workspace)
+            credentials.authorize(actor, "read", store.workspace)
+            if deadline is not None and monotonic() >= deadline:
+                raise TimeoutError
+            return actor
+
+        def progress():
+            return int(monotonic() >= deadline)
+
+        def rank():
             with store.read_session():
-                credentials = CredentialRegistry(store)
-                actor = credentials.authenticate(token, store.workspace)
-                credentials.authorize(actor, "read", store.workspace)
-                if deadline is not None and monotonic() >= deadline:
-                    raise TimeoutError
+                actor = authorize()
                 with store.read_connection() as db:
                     if deadline is not None:
-                        def progress():
-                            return 1 if monotonic() >= deadline else 0
-
                         db.set_progress_handler(progress, 1000)
                     try:
                         candidate_limit = min(1000, max(64, max_ids * 4))
@@ -904,7 +1001,7 @@ class Native:
                         consent_present = db.execute(
                             "SELECT 1 FROM sqlite_master WHERE name='capture_consent_events'"
                         ).fetchone() is not None
-                        return _select_candidates(
+                        selection = _select_candidates(
                             query,
                             budget,
                             _scope_info(self, scope),
@@ -913,9 +1010,41 @@ class Native:
                             hook=hook,
                             candidate_saturated=len(candidates) >= candidate_limit,
                         )
+                        return selection, scope, records
                     finally:
                         if deadline is not None:
                             db.set_progress_handler(None, 0)
+
+        try:
+            initial_scope = None
+            for attempt in range(2):
+                selection, scope, records = rank()
+                if initial_scope is None:
+                    initial_scope = scope
+                if scope != initial_scope:
+                    raise _Unavailable
+                if deadline is not None and monotonic() >= deadline:
+                    raise TimeoutError
+                # A writer may have committed while ranking held its snapshot.
+                # Even omitted rows affect search ranks, truncation and the digest.
+                with store.read_session(), store.read_connection() as db:
+                    if deadline is not None:
+                        db.set_progress_handler(progress, 1000)
+                    try:
+                        fresh_scope, fresh = self._snapshot_rows(
+                            db, store, authorize(), [row["id"] for row in records], partial=True
+                        )
+                    finally:
+                        if deadline is not None:
+                            db.set_progress_handler(None, 0)
+                if deadline is not None and monotonic() >= deadline:
+                    raise TimeoutError
+                if fresh_scope != scope:
+                    raise _Unavailable
+                if fresh == records:
+                    return selection
+                if hook or attempt:
+                    raise _Unavailable
         except Exception:
             if hook:
                 return {"status": "unavailable"}
@@ -935,6 +1064,9 @@ class Native:
             raise ValueError("invalid retrieval lanes")
         if len(query) > 4096:
             raise ValueError("query exceeds fusion budget")
+        from .fused_structured import normalize_dates
+
+        dated_query = normalize_dates(" ".join(query.split())) if abstain else query
         # An unqualified calendar lookup asks for event metadata, not textual
         # similarity. Subject-specific questions still require semantic support.
         calendar_only = abstain and "temporal" in active and bool(re.fullmatch(
@@ -943,7 +1075,7 @@ class Native:
         ))
         action = re.fullmatch(
             r"what (started|began|ended|finished) on [0-9]{4}-[0-9]{2}-[0-9]{2}[?.]?",
-            " ".join(query.casefold().split()),
+            dated_query.casefold(),
         ) if abstain and "temporal" in active else None
         if action:
             calendar_only = True
@@ -1029,7 +1161,7 @@ class Native:
                                 self._fused_dense_encoder = None
                                 self._fused_dense_encoder_key = encoder_key
                             if self._fused_dense_encoder is None:
-                                self._fused_dense_encoder = OnnxMiniLMEncoder(str(model_dir))
+                                self._fused_dense_encoder = OnnxMiniLMEncoder(str(model_dir), reuse_session=True)
                             dense_encoder = self._fused_dense_encoder
                             dense_query = _canonical_causal_query(query, eligible) if abstain else query
                             texts = [dense_query, *(row["content"] for row in eligible)]
@@ -1050,14 +1182,17 @@ class Native:
                     from .fused_structured import (
                         event_window, within_window,
                         join_two_record_evidence,
-                        normalize_dates,
+                        calendar_action_supported,
                         structured_candidates,
                     )
-                    from .fused_relations import measurement_pair, retrieve_two_hop, selected_container_pair
-                    requested_dates = set(
-                        re.findall(r"\b\d{4}-\d{2}-\d{2}\b", normalize_dates(query) if abstain else query)
+                    from .fused_relations import (
+                        cause_remedy_evidence, cause_remedy_request, measurement_pair, retrieve_two_hop,
+                        selected_container_pair, storage_evidence, three_hop_evidence,
                     )
-                    window = event_window(normalize_dates(query)) if abstain and requested_dates else None
+                    requested_dates = set(
+                        re.findall(r"\b\d{4}-\d{2}-\d{2}\b", dated_query)
+                    )
+                    window = event_window(dated_query) if abstain and requested_dates else None
                     temporal_ranked = []
                     if requested_dates and "temporal" in active:
                         for row in eligible:
@@ -1075,6 +1210,9 @@ class Native:
                                 None,
                             )
                             if matched is not None:
+                                # Unsupported actions must not consume the temporal lane cap.
+                                if action and not calendar_action_supported(row["content"], verbs, matched):
+                                    continue
                                 temporal_ranked.append((row["id"], matched))
                     if window:
                         temporal_ranked.sort(key=lambda item: item[1], reverse=window[0] in {"before", "as of"})
@@ -1176,13 +1314,6 @@ class Native:
                         fused.append(candidate)
                     if calendar_only:
                         fused = [row for row in fused if "temporal_evidence" in row]
-                        if action:
-                            fused = [
-                                row for row in fused
-                                if not verbs.isdisjoint(query_support_tokens(row["content"]))
-                                and not re.search(r"\b(?:not|never|no|if|unless)\b|n['\u2019]t\b|\?",
-                                                  row["content"], re.IGNORECASE)
-                            ]
                     selected = fused[:limit]
                     if abstain and not calendar_only:
                         if dense_unavailable:
@@ -1196,24 +1327,45 @@ class Native:
                         check_time()
                         # Compose only from actual fused rows. Preserve lane and
                         # scoring metadata so the existing snapshot revalidation applies.
+                        triple = three_hop_evidence(query, fused, active, check_time=check_time)
+                        check_time()
+                        if triple is not None:
+                            return scope, triple if len(triple) == 3 and limit >= 3 else []
+                        storage = storage_evidence(query, fused, active, check_time=check_time)
+                        check_time()
+                        if storage is not None:
+                            if len(storage) != 1:
+                                return scope, storage if len(storage) <= limit else []
+                            # A direct assertion must still pass ordinary dense admission.
+                            fused = storage
                         for resolve in (measurement_pair, selected_container_pair):
                             pair = resolve(query, fused[:128])
                             if pair is not None:
                                 return scope, pair if limit >= 2 else []
-                        chain = retrieve_two_hop(query, fused[:128], max_rows=128)
-                        if len(chain) == 2 and limit >= 2:
-                            return scope, chain[:limit]
-                        chain = join_two_record_evidence(query, fused, max_candidates=16)
-                        if len(chain) == 2 and limit >= 2:
-                            return scope, chain[:limit]
+                        request = cause_remedy_request(query)
+                        if request is None:
+                            chain = retrieve_two_hop(query, fused[:128], max_rows=128)
+                            if len(chain) == 2 and limit >= 2:
+                                return scope, chain[:limit]
+                            chain = join_two_record_evidence(query, fused, max_candidates=16)
+                            if len(chain) == 2 and limit >= 2:
+                                return scope, chain[:limit]
                         try:
                             # Reserve a bounded refill window before applying the caller's limit.
                             selected = list(_dense_witnesses(dense_query, fused[:16], dense_encoder, dense_vectors))
-                            rejected = _topic_only_hits(dense_query, selected, dense_encoder, dense_vectors)
+                            rejected = _topic_only_hits(
+                                dense_query, selected, dense_encoder, dense_vectors, check_time
+                            )
                         except Exception as exc:
                             raise _Unavailable from exc
                         check_time()
                         selected = [row for row in selected if row["id"] not in rejected]
+                        if request is not None:
+                            dependent = cause_remedy_evidence(
+                                request, selected, contradiction_candidates=fused[:128]
+                            )
+                            check_time()
+                            return scope, dependent if len(dependent) <= limit else []
                         selected = _rank_location_evidence(query, selected)[:limit]
                     return scope, selected
                 finally:
@@ -1274,10 +1426,10 @@ class Authority:
             elif self._identity != identity:
                 raise ExactMetadataUnavailable('authority identity changed')
 
-    def snapshot(self, ids, *, partial=False):
-        return self.snapshot_times(ids, partial=partial)[:2]
+    def snapshot(self, ids, *, partial=False, _ranked=None):
+        return self.snapshot_times(ids, partial=partial, _ranked=_ranked)[:2]
 
-    def snapshot_times(self, ids, *, partial=False):
+    def snapshot_times(self, ids, *, partial=False, _ranked=None):
         """Return active retained rows plus their exact revision-bound time fields."""
         client = self._client
         self._preflight()
@@ -1342,6 +1494,8 @@ class Authority:
                 if partial:
                     continue
                 raise _Unavailable
+            if _ranked is not None and revision != _ranked[ident]:
+                raise _RankingChanged
             selected = client.select_retained_revision(ident, revision=revision)
             digest = hashlib.sha256(row["content"].encode()).hexdigest()
             fields = ("id", "revision", "updated_at", "source", "status", "category")
@@ -1385,6 +1539,69 @@ class Authority:
             times = {ident: value for ident, value in times.items() if ident in current_ids}
         return self._scope, rows, times
 
+    def project_predecessor(self, tip, project):
+        """Read one retained historical citation for a separately authorized overview.
+
+        Never called by ordinary selection. The project label is a relevance
+        check, not an access grant. Do not cross gaps in the revision chain.
+        """
+        if not self._exact_bridge:
+            raise _Unavailable
+        if not isinstance(project, str) or not project.strip() or len(project) > 96:
+            return None
+        label = re.compile(rf"(?<!\w){re.escape(project)}(?!\w)", re.IGNORECASE)
+        ident = tip["id"]
+        scope, current, times = self.snapshot_times([ident])
+        if current != [tip]:
+            raise _Unavailable
+        if not label.search(tip["content"]):
+            return None
+        record = self._client.inspect(ident)
+        number = record.get("revision")
+        if (type(number) is not int or number < 1 or record.get("id") != ident
+                or (record.get("namespace"), record.get("workspace")) != scope[:2]
+                or record.get("content") != tip["content"] or record.get("status") != "active"
+                or record.get("conflict_status", "missing") not in (None, "resolved_winner")):
+            raise _Unavailable
+        if number == 1:
+            return None
+        history = record.get("history")
+        if not isinstance(history, list):
+            raise _Unavailable
+        matches = [row for row in history if isinstance(row, dict) and row.get("revision") == number - 1]
+        if not matches:
+            return None
+        prior = matches[0]
+        if len(matches) != 1 or type(prior["revision"]) is not int:
+            raise _Unavailable
+        content = prior.get("content")
+        if (prior.get("redacted") or not isinstance(content, str) or not label.search(content)
+                or prior.get("category") != record.get("category")
+                or not isinstance(prior.get("source"), str) or prior["source"] in ("", "canary")):
+            return None
+        selected = self._client.select_retained_revision(ident, revision=number - 1)
+        start = instant_value(selected.get("t_valid"))
+        end = instant_value(selected.get("t_invalid"))
+        if (selected.get("id") != ident or selected.get("status") != "superseded"
+                or type(selected.get("revision")) is not int
+                or any(k not in prior or selected.get(k) != prior[k]
+                       for k in ("revision", "updated_at", "source", "category"))
+                or selected.get("content_sha256") != hashlib.sha256(content.encode()).hexdigest()
+                or start is None or end is None or start >= end
+                or end != instant_value(times[ident]["occurred_at"])):
+            raise _Unavailable
+        if self.snapshot_times([ident]) != (scope, current, times):
+            raise _Unavailable
+        if self._client.select_retained_revision(ident, revision=number - 1) != selected:
+            raise _Unavailable
+        # A new correction can leave the old metadata intact but move the tip.
+        # Recheck the tip and visible history together after the last prior read.
+        if self._client.inspect(ident) != record:
+            raise _Unavailable
+        self._preflight()
+        return dict(id=ident, revision=_digest(scope, selected), content=content,
+                    status="superseded", t_valid=selected["t_valid"], t_invalid=selected["t_invalid"])
+
     def select(self, query, budget, principal=None, *, hook=False):
         """Read-only ordered selection over the authority read credential."""
         if principal is not None:
@@ -1393,21 +1610,38 @@ class Authority:
         max_ids, _, _, _ = _validate_budget(budget, hook=hook)
         try:
             self._preflight()
-            response = client.search_hybrid(
-                query, limit=min(20, max_ids), prefetch=False
-            )
-            rows = response.get("results") if isinstance(response, dict) else None
-            if not isinstance(rows, list):
-                raise _Unavailable
-            ids = list(
-                dict.fromkeys(
-                    row["id"]
-                    for row in rows
-                    if isinstance(row, dict) and isinstance(row.get("id"), str)
+            search_limit = min(20, max_ids)
+            for attempt in range(2):
+                response = client.search_hybrid(
+                    query, limit=search_limit, prefetch=False
                 )
-            )
-            scope, records = self.snapshot(ids, partial=True)
-            by_id = {row["id"]: row for row in records}
+                rows = response.get("results") if isinstance(response, dict) else None
+                if not isinstance(rows, list) or len(rows) > search_limit:
+                    raise _Unavailable
+                ids = [row.get("id") for row in rows if isinstance(row, dict)]
+                if (
+                    len(ids) != len(rows)
+                    or any(not isinstance(ident, str) or not ident.strip() for ident in ids)
+                    or len(set(ids)) != len(ids)
+                ):
+                    raise _Unavailable
+                if any(type(row.get("revision")) is not int or row["revision"] < 1 for row in rows):
+                    raise _Unavailable
+                ranked = {row["id"]: row["revision"] for row in rows}
+                try:
+                    scope, records = self.snapshot(ids, partial=True, _ranked=ranked)
+                except _RankingChanged:
+                    # A corrected body never earned the old revision's position.
+                    if hook or attempt:
+                        raise _Unavailable from None
+                    continue
+                by_id = {row["id"]: row for row in records}
+                if len(ids) < search_limit or all(ident in by_id for ident in ids):
+                    break
+                # A withdrawn hit on a full page may have displaced a live one.
+                # Retry once outside hooks; never expose a hidden-hit count.
+                if hook or attempt:
+                    raise _Unavailable
             candidates = []
             query_terms = set(query_support_tokens(query))
             for ident in ids:

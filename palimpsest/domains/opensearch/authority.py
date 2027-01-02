@@ -330,26 +330,26 @@ class OpenSearchAuthority:
                 history_properties['vector'] = _canonical_field_mapping(history_properties['vector'])
             history_field['properties'] = history_properties
             fields['temporal_history'] = history_field
-        upgradeable = ('history', 'temporal_history', 'valid_from', 'valid_to', 'expires_at',
-                       'retention_request_id', 'retention_receipt', 'correction_events', 'revision_retention',
-                       'revision_expiry', 'revision_retention_request')
-        expected_nested = expected['properties']['temporal_history']['properties']
-        actual_nested = fields.get('temporal_history', {}).get('properties', {})
-        nested_missing = ({key for key in ('redacted', 'content_sha256')
-                           if key not in actual_nested}
-                          if isinstance(actual_nested, dict) else set())
-        if nested_missing:
-            expected['properties']['temporal_history'] = {
-                **expected['properties']['temporal_history'],
-                'properties': {key: value for key, value in expected_nested.items()
-                               if key not in nested_missing}}
-        legacy = bool(nested_missing)
-        for mask in range(1, 1 if self._operational or self._historical_lexical
-                          or self._conflict_resolution else 1 << len(upgradeable)):
-            removed = {key for index, key in enumerate(upgradeable) if mask & (1 << index)}
-            if fields == {key: value for key, value in expected['properties'].items() if key not in removed}:
+        # Only the fields actually absent can describe this older index. Compare the
+        # remaining schema in full, including when a nested upgrade is also needed.
+        expected_fields = expected['properties']
+        legacy = False
+        if not (self._operational or self._historical_lexical or self._conflict_resolution):
+            upgradeable = ('history', 'temporal_history', 'valid_from', 'valid_to', 'expires_at',
+                           'retention_request_id', 'retention_receipt', 'correction_events',
+                           'revision_retention', 'revision_expiry', 'revision_retention_request')
+            missing = expected_fields.keys() - fields.keys()
+            if missing and missing.issubset(upgradeable):
+                for name in missing:
+                    del expected_fields[name]
                 legacy = True
-                break
+        if 'temporal_history' in fields:
+            actual_nested = _verification_object(fields['temporal_history']).get('properties', {})
+            expected_nested = expected_fields['temporal_history']['properties']
+            for name in ('redacted', 'content_sha256'):
+                if name not in actual_nested:
+                    del expected_nested[name]
+                    legacy = True
         observed_meta = mapping.get('_meta')
         legacy_meta = {key: value for key, value in expected['_meta'].items()
                        if key != 'revision_retention'}
@@ -367,7 +367,7 @@ class OpenSearchAuthority:
             allowed_meta = (*allowed_meta, prior_conflict_meta)
         if (observed_meta not in allowed_meta
                 or mapping.get('dynamic') != 'strict'
-                or not (fields == expected['properties'] or legacy or conflict_legacy)):
+                or not (fields == expected_fields or conflict_legacy)):
             raise ValueError('OpenSearch authority index schema, model or scope does not match')
         legacy = legacy or conflict_legacy
         derived_source = _verification_object(settings.get('knn.derived_source', {}))

@@ -6,6 +6,9 @@ import re
 from datetime import date
 
 from .retrieval import query_support_tokens
+from .temporal import STAMP, aware_timestamp
+
+_ACTION_STAMP = re.compile(rf"\b{STAMP.pattern}\b")
 
 _ISO = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
 _MONTHS = [
@@ -43,6 +46,37 @@ _WINDOW = re.compile(
     r"(?:\s+and\s+(?P<end>\d{4}-\d{2}-\d{2}))?\b",
     re.I,
 )
+
+
+def _utc_action_day(match):
+    return aware_timestamp(match[0], "event").date().isoformat()
+
+
+def calendar_action_supported(content, verbs, day):
+    """A timestamp is not enough when the assertion contradicts or qualifies it."""
+    if verbs.isdisjoint(query_support_tokens(content)):
+        return False
+    text = normalize_dates(" ".join(content.split()))
+    try:
+        text = _ACTION_STAMP.sub(_utc_action_day, text)
+    except ValueError:
+        return False
+    if re.search(
+        r"\b\d{4}-\d{2}-\d{2}T|"
+        r"\b(?:not|never|no|if|unless|yesterday|tomorrow|previously)\b|n['\u2019]t\b|\?"
+        r"|\b(?:almost|nearly|probably|possibly|perhaps|maybe|apparently|seemingly|"
+        r"supposedly|allegedly|reportedly|presumably|likely|uncertain|unconfirmed|"
+        r"unverified|unclear|rumou?red|suspected|believed|assumed|speculated)\b"
+        r"|\b(?:expected|supposed|scheduled|predicted|estimated|said|thought|seems?|appears?) "
+        r"(?:to|that)\b"
+        r"|\b(?:might|may|could|would|should|must)(?:['\u2019]ve| (?:\w+ ){0,3}have)\b"
+        r"|\b(?:before|after|by|until|since|around|between)\s+\d{4}-\d{2}-\d{2}\b",
+        text,
+        re.I,
+    ):
+        return False
+    # An unparseable named date cannot silently become a metadata-only match.
+    return not _NAMED.search(text) and all(d == day for d in _ISO.findall(text))
 
 
 def event_window(text):
@@ -281,9 +315,103 @@ def _maintenance_candidates(query, fused):
     return results
 
 
+_EVENT_CHANGES = {
+    "cancellation": ("cancelled", "canceled", "called off"),
+    "postponement": ("postponed", "put off"),
+}
+_EVENT_FORMS = {verb: change for change, forms in _EVENT_CHANGES.items() for verb in forms}
+# Bound both slots together: a crossing can be a water journey, but a rail
+# crossing names a different thing from a rail journey.
+_JOURNEY_ALIASES = (
+    ({"rail", "train"}, {"trip", "journey"}),
+    ({"coach", "bus"}, {"trip", "journey"}),
+    ({"air", "plane", "airplane"}, {"trip", "journey"}),
+    ({"boat", "ferry"}, {"trip", "journey", "crossing", "voyage"}),
+    ({"bike", "bicycle"}, {"trip", "ride"}),
+    ({"cab", "taxi"}, {"trip", "ride"}),
+)
+
+
+def _same_journey(requested, observed):
+    # Restrict substitutions to common nouns; never discard a proper name,
+    # project qualifier, number, route or time to force a match.
+    if not (requested.islower() and observed.islower()):
+        return False
+    left, right = requested.split(), observed.split()
+    if len(left) != 2 or len(right) != 2:
+        return False
+    return any(
+        {left[0], right[0]} <= modes and {left[1], right[1]} <= heads
+        for modes, heads in _JOURNEY_ALIASES
+    )
+
+
+def _event_cause_candidates(query, fused):
+    """Bind the event, its change of status and its explanation to one claim."""
+    noun = r"[a-z-]+(?: [a-z-]+){0,5}"
+    request = re.fullmatch(
+        rf"why (was|were) (?:the )?({noun}) ({'|'.join(_EVENT_FORMS)})\??",
+        " ".join(query.split()), re.I,
+    )
+    if not request:
+        return None
+    subject = request[2]
+    change = _EVENT_FORMS[request[3].casefold()]
+    verbs = "|".join(_EVENT_CHANGES[change])
+    passive = re.compile(
+        rf"(?:the )?({noun}) {request[1]} (?:{verbs}) "
+        r"(?:due to|because(?: of)?|owing to|on account of) (.+)", re.I,
+    )
+    active = re.compile(
+        rf"({noun}) (?:caused|forced|prompted|led to) (?:the )?{change} of (?:the )?({noun})", re.I,
+    )
+    causative = re.compile(
+        rf"({noun}) caused (?:the )?({noun}) to be (?:{verbs})", re.I,
+    )
+    uncertain = re.compile(
+        r"\b(?:no|never|if|unless|or|unknown|undisclosed|unspecified|unconfirmed|tbd|"
+        r"almost|nearly|unclear|uncertain|undetermined|unexplained|mystery|unverified|"
+        r"perhaps|possibly|might|could|would|allegedly|reportedly|said|denied|claimed|"
+        r"suggests?|suspected|believes?|thinks?|thought|says?|rumored)\b|n['\u2019]t\b|\?",
+        re.I,
+    )
+    exact, alternatives = {}, {}
+    for row in fused:
+        if row.get("eligible") is False or "dense" not in row.get("candidate_sources", ()):
+            continue
+        for clause in re.split(r"[.!;\n]", row["content"]):
+            clause = " ".join(clause.split())
+            if not clause or len(clause) > 512 or uncertain.search(clause):
+                continue
+            if match := passive.fullmatch(clause):
+                event, reason = match.groups()
+            elif match := active.fullmatch(clause) or causative.fullmatch(clause):
+                reason, event = match.groups()
+            else:
+                continue
+            # A denial of the cause is different from a negative reason
+            # (e.g. "the speaker decided not to attend").
+            if re.search(rf"\b(?:not(?! to\b)|may|(?:was|were) (?:{verbs}))\b", reason, re.I):
+                continue
+            if not set(query_support_tokens(reason)) - {"of", "reason", "reasons", "cause", "causes"}:
+                continue
+            key = (event.casefold(), reason.casefold())
+            if event.casefold() == subject.casefold():
+                exact.setdefault(key, row)
+            elif _same_journey(subject, event):
+                alternatives.setdefault(key, row)
+    # Prefer literal subjects; never rank competing explanations by similarity.
+    supported = exact or alternatives
+    return list(supported.values()) if len(supported) == 1 else []
+
+
 def structured_candidates(query, fused, active):
     """None delegates to semantic admission; [] is an unsupported lookup."""
     text = normalize_dates(query)
+    if "dense" in active:
+        event = _event_cause_candidates(query, fused)
+        if event is not None:
+            return event
     maintenance = _maintenance_candidates(query, fused) if "dense" in active else None
     if maintenance is not None:
         return maintenance

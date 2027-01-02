@@ -18,6 +18,36 @@ Measured environment at run start: 3,659,694,080 bytes available RAM and 12,607,
 
 The runner emits linear planning estimates from measured 100k throughput and selector-only Python peak: 1M ≈80.5 seconds indexing and ≈1.10 MB traced selector peak; 10M ≈805.3 seconds and ≈10.97 MB. These are rough extrapolations only: they exclude DB/index growth and SQLite/native/process memory, and are not capacity qualifications. **1M and exploratory 10M were skipped.** They can only be selected with `--allow-large --include-large`; the runner requires at least 16 GiB available RAM and 50 GiB free disk before starting any >100k tier. Assess actual storage and RSS before proceeding. Current environment did not meet this gate.
 
-## Remote baseline and limitations
+## OpenSearch bridge timing fields
 
-Remote baseline: **skipped**. No locally available disposable OpenSearch distribution or container image was found; this run did not download software or contact an endpoint. The remote and native results therefore are not comparable yet. No retrieval-selection change is proposed from these measurements. Native measurements establish only behavior and timing for the selected synthetic controls and serial workload, not general recall quality, concurrent capacity, or production sizing. Run a separately provisioned loopback OpenSearch baseline with the same seed, fixture digest, controls, and workload before making native-vs-remote selection claims.
+Run the [disposable-node procedure](opensearch-parity-64-79.md#reproduction-and-verification)
+with the same seed, fixture digest, concurrency and controls. The opt-in
+`scripts/benchmark_cognition_opensearch.py` runner preserves the aggregate
+`latency_ms` distribution for `Authority.select`. `matched_control_latency_ms`
+reports sample count and p50/p95/p99 for each control; with five repeats both
+upper percentiles are the maximum, not a stable estimate of tail latency.
+
+`authority_rpc` counts and times actual in-process MCP bridge calls around
+`TestClient.post`, excluding setup snapshots. It reports each tool and stage:
+`candidate_discovery` is `memory_search_hybrid`, `candidate_validation` covers
+`memory_inspect` and `memory_select_retained_revision`, and `preflight` covers
+`memory_health` and `tools/list`. The top-level counts include both phases.
+Use `phases.selection` when attributing selector time. `phases.post_selection`
+is the separate current-revision check on nonempty selections **outside** that
+timer. No call is inferred from the number of records returned.
+
+Each phase also reports `backend` durations and call counts observed directly
+around the primary OpenSearch client's `_request`: search, source read (document
+or multi-get), identity (index, mapping or cluster), and other. They include
+client serialization, loopback transport, server work and decoding, not just
+server execution time. These calls are **nested** inside the RPCs, including
+source reads within discovery. Do not add the two totals. Selector time includes
+trace overhead. Instrumentation is confined to the serial benchmark; it stores
+no raw document IDs, query bodies or request paths.
+
+## Original native-only run and limitations
+
+The initial run above skipped the remote baseline. Later, separately provisioned
+[OpenSearch measurements](opensearch-parity-64-79.md#matched-opensearch-measurements)
+used the same synthetic selection controls. These workloads do not establish
+end-to-end fused recall quality, concurrent capacity or production sizing.
