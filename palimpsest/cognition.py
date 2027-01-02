@@ -1534,6 +1534,65 @@ class Authority:
             times = {ident: value for ident, value in times.items() if ident in current_ids}
         return self._scope, rows, times
 
+    def project_predecessor(self, tip, project):
+        """Read one retained historical citation for a separately authorized overview.
+
+        Never called by ordinary selection. The project label is a relevance
+        check, not an access grant. Do not cross gaps in the revision chain.
+        """
+        if not self._exact_bridge:
+            raise _Unavailable
+        if not isinstance(project, str) or not project.strip() or len(project) > 96:
+            return None
+        label = re.compile(rf"(?<!\w){re.escape(project)}(?!\w)", re.IGNORECASE)
+        ident = tip["id"]
+        scope, current, times = self.snapshot_times([ident])
+        if current != [tip]:
+            raise _Unavailable
+        if not label.search(tip["content"]):
+            return None
+        record = self._client.inspect(ident)
+        number = record.get("revision")
+        if (type(number) is not int or number < 1 or record.get("id") != ident
+                or (record.get("namespace"), record.get("workspace")) != scope[:2]
+                or record.get("content") != tip["content"] or record.get("status") != "active"
+                or record.get("conflict_status", "missing") not in (None, "resolved_winner")):
+            raise _Unavailable
+        if number == 1:
+            return None
+        history = record.get("history")
+        if not isinstance(history, list):
+            raise _Unavailable
+        matches = [row for row in history if isinstance(row, dict) and row.get("revision") == number - 1]
+        if not matches:
+            return None
+        prior = matches[0]
+        if len(matches) != 1 or type(prior["revision"]) is not int:
+            raise _Unavailable
+        content = prior.get("content")
+        if (prior.get("redacted") or not isinstance(content, str) or not label.search(content)
+                or prior.get("category") != record.get("category")
+                or not isinstance(prior.get("source"), str) or prior["source"] in ("", "canary")):
+            return None
+        selected = self._client.select_retained_revision(ident, revision=number - 1)
+        start = instant_value(selected.get("t_valid"))
+        end = instant_value(selected.get("t_invalid"))
+        if (selected.get("id") != ident or selected.get("status") != "superseded"
+                or type(selected.get("revision")) is not int
+                or any(k not in prior or selected.get(k) != prior[k]
+                       for k in ("revision", "updated_at", "source", "category"))
+                or selected.get("content_sha256") != hashlib.sha256(content.encode()).hexdigest()
+                or start is None or end is None or start >= end
+                or end != instant_value(times[ident]["occurred_at"])):
+            raise _Unavailable
+        if self.snapshot_times([ident]) != (scope, current, times):
+            raise _Unavailable
+        if self._client.select_retained_revision(ident, revision=number - 1) != selected:
+            raise _Unavailable
+        self._preflight()
+        return dict(id=ident, revision=_digest(scope, selected), content=content,
+                    status="superseded", t_valid=selected["t_valid"], t_invalid=selected["t_invalid"])
+
     def select(self, query, budget, principal=None, *, hook=False):
         """Read-only ordered selection over the authority read credential."""
         if principal is not None:
