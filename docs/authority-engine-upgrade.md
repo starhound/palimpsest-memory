@@ -38,6 +38,12 @@ The sequence for the restored default scope and a synthetic profile scope:
 6. after every serve phase the mapping digest, the settings and a digest of every originally restored document are unchanged;
 7. the new engine's `--initialize-authority` runs on a copy of the restored index, then the old engine serves that copy.
 
+The three serving verdicts check both scopes independently. The new-server phase also requires the
+compatibility client and the read-only smoke probe in each scope. A failed serving verdict produces a
+nonzero exit after the report is written. These verdicts do not certify maintenance, the separate copy
+experiment or production readiness. Inspect those results separately. The legacy phases expect the
+specific baseline contract above, not an arbitrary pair of versions.
+
 Result on the build from commit `aaa2a06` (OpenSearch 3.9.0, one node, 100 restored documents): every step above
 passed; the old engine refused `retention_only`, the new engine returned `retained: true` then `false`; maintenance
 against the old authority reported `recheck: unavailable` and left the set intact, against the new authority it

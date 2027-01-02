@@ -292,6 +292,8 @@ def client_ops(runtime: Path, scope: dict, tokens: dict, marker: str, extra: lis
             "--port", str(scope["port"]), "--namespace", scope["namespace"], "--workspace", scope["workspace"],
             "--marker", marker, *extra]
     done = subprocess.run(argv, env=env, capture_output=True, text=True, timeout=300, check=False)
+    if done.returncode != 0:
+        return {"fatal": "client process failed", "rc": done.returncode}
     try:
         return json.loads(done.stdout.strip().splitlines()[-1])
     except (IndexError, ValueError):
@@ -449,6 +451,61 @@ def _must_fail(fn):
     raise AssertionError("expected refusal")
 
 
+_CLIENT_STEPS = {
+    "health_read", "health_write", "cognition_identity", "browse", "search_hybrid", "remember", "inspect",
+    "search_finds_new", "candidate_propose_and_list", "forget", "inspect_after_forget_refused",
+    "search_hides_forgotten", "retention_only_retained", "retention_only_forgotten",
+}
+
+
+def _client_passed(results: dict, *, legacy: bool) -> bool:
+    if not isinstance(results, dict) or set(results) != _CLIENT_STEPS:
+        return False
+    details = {}
+    for key, row in results.items():
+        refusal = legacy and key.startswith("retention_only_")
+        if not isinstance(row, dict) or row.get("ok") is not (not refusal):
+            return False
+        detail = row.get("detail")
+        if refusal:
+            if not isinstance(detail, str) or not detail.startswith("AuthorityClientError:"):
+                return False
+        elif key == "cognition_identity":
+            if detail is not True:
+                return False
+        elif not isinstance(detail, dict):
+            return False
+        details[key] = detail
+    candidate = details["candidate_propose_and_list"]
+    if (candidate.get("captured") is not True or type(candidate.get("listed")) is not int
+            or candidate["listed"] < 1 or details["search_finds_new"].get("found") is not True
+            or details["search_hides_forgotten"].get("hidden") is not True):
+        return False
+    if legacy:
+        return True
+    retained, forgotten = details["retention_only_retained"], details["retention_only_forgotten"]
+    return (set(retained) == set(forgotten) == {"id", "retained"}
+            and isinstance(retained["id"], str) and bool(retained["id"])
+            and retained["id"] == forgotten["id"] and retained["retained"] is True
+            and forgotten["retained"] is False)
+
+
+def phase_passed(label: str, phase: dict) -> bool:
+    """Grade each serving scope separately; these are not cutover approvals."""
+    if (phase.get("restored_documents_unchanged") is not True
+            or phase.get("structure_unchanged_vs_after_old_init") is not True):
+        return False
+    for key in SCOPES:
+        if not _client_passed(phase.get(key), legacy=label != "new"):
+            return False
+        if label == "new":
+            smoke = phase.get(key + "_smoke")
+            if (not isinstance(smoke, dict) or type(smoke.get("rc")) is not int or smoke["rc"] != 0
+                    or not _client_passed(phase.get(key + "_old_client"), legacy=False)):
+                return False
+    return True
+
+
 def rehearsal(args) -> int:
     require_disposable()
     adopt_baseline_scope(Path(args.baseline))
@@ -510,7 +567,8 @@ def rehearsal(args) -> int:
         phase["restored_documents_unchanged"] = (
             source_digest(SCOPES["default"]["index"], Path(args.baseline)) == baseline_digest)
         phase["structure_unchanged_vs_after_old_init"] = all(
-            (phase["state_after"][n] or {}).get("mapping_sha256") == (baseline_state[n] or {}).get("mapping_sha256")
+            phase["state_after"][n] is not None and baseline_state[n] is not None
+            and phase["state_after"][n]["mapping_sha256"] == baseline_state[n]["mapping_sha256"]
             and (phase["state_after"][n] or {}).get("settings") == (baseline_state[n] or {}).get("settings")
             for n in baseline_state)
         phases[label] = phase
@@ -533,18 +591,12 @@ def rehearsal(args) -> int:
     with Server("old-after-new-init", old, SCOPES["default"], tokens, work, flags, index=copy,
                 candidates=SCOPES["default"]["candidates"] + "-copy"):
         phases["old_serves_copy_after_new_init"] = client_ops(old, SCOPES["default"], tokens, marker("I"), [])
-    report["verdict"] = {
-        # The old engine must REFUSE retention_only (that is the gap the new build closes).
-        step: all(v["ok"] == (not (label.startswith("old") and k.startswith("retention_only")))
-                  for k, v in res.items() if isinstance(v, dict) and "ok" in v)
-        for label in ("old1", "new", "old2")
-        for step, res in [(label, {k: v for scope in SCOPES for k, v in phases[label][scope].items()})]
-    }
+    report["verdict"] = {label: phase_passed(label, phases[label]) for label in ("old1", "new", "old2")}
     out = work / "rehearsal-report.json"
     out.write_text(json.dumps(report, indent=1, sort_keys=True))
     out.chmod(0o600)
     print(json.dumps(report, indent=1, sort_keys=True))
-    return 0
+    return 0 if all(report["verdict"].values()) else 1
 
 
 def main() -> int:
