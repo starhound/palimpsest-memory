@@ -715,7 +715,7 @@ def install_json(client, parent, path, make_entry, command_from_entry, db=None,
         # predate the stable absolute form, so repair instead of refusing.
         if receipt.exists():
             _repair_entry(client, parent, path, make_entry, command_from_entry, probe=probe,
-                          timeout=timeout, state=state)
+                          timeout=timeout, state=state, requested_entry=entry)
             return path
         raise ValueError('existing Palimpsest entry differs or is not managed')
     if receipt.exists():
@@ -780,7 +780,7 @@ def repair_json(client, parent, path, make_entry, command_from_entry, probe=True
 
 
 def _repair_entry(client, parent, path, make_entry, command_from_entry, *, probe, timeout,
-                  state=None):
+                  state=None, requested_entry=None):
     verify = _client_guard(path)
     record, argv, text = _owned_entry(client, parent, path, command_from_entry, resume=True)
     state = Path(state or launcher_state())
@@ -790,6 +790,9 @@ def _repair_entry(client, parent, path, make_entry, command_from_entry, *, probe
     _, tail = split
     wanted = command_from_entry(make_entry([*launcher_command(state), *tail]))
     new_entry = make_entry(wanted)
+    if requested_entry is not None and requested_entry != new_entry:
+        raise ValueError('requested database or scope differs from managed command; '
+                         'retry with the original arguments')
     if 'pending' in record and (record['pending'] != new_entry or wanted == argv):
         raise ValueError('pending repair target changed; retry with the original launcher')
     report = {'path': str(path), 'client': client, 'launcher_state': str(state),
