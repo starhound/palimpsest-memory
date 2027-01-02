@@ -12,6 +12,7 @@ from palimpsest.service import Service
 from contracts.operations import ContractError
 from palimpsest.domains.cognition.ingestion_topics import (
     derive_ingestion_topics,
+    rebuild_ingestion_topic_proposals,
     revalidate_ingestion_proposal,
 )
 from palimpsest.store import Store
@@ -204,8 +205,32 @@ class IngestionTopicProposalTests(unittest.TestCase):
                 )
                 self.assertFalse(revalidate_ingestion_proposal(self.store, proposal))
 
+    def test_inline_second_label_blocks_derivation_and_rebuild(self):
+        for second in ("Project-Maple", "project-maple", "Project-wide", "project - maple", "Project \u2013 Maple", "Project \u2014 Maple"):
+            with self.subTest(second=second):
+                row = self.store.remember(f"Project: Cedar. Compare {second}. Antenna routing.", "user")
+                proposal = derive_ingestion_topics(self.store, row, enabled=True)
+                self.assertEqual(proposal.abstention_reason, "ambiguous_project")
+                self.assertEqual(rebuild_ingestion_topic_proposals(self.store, [row["id"]], enabled=True), ())
+
+    def test_sentence_initial_adjective_is_not_a_project_name(self):
+        for prefix, expected in (("", None), ("Project: Birch. ", "Birch")):
+            row = self.store.remember(prefix + "Project-specific antenna routing. Beacon alignment.", "user")
+            proposal = derive_ingestion_topics(self.store, row, enabled=True)
+            self.assertEqual(proposal.project, expected)
+            self.assertEqual(proposal.status, "pending")
+
+    def test_adjective_prose_does_not_depend_on_capitalization(self):
+        for index, adjective in enumerate(("Project-Specific", "PROJECT-RELATED", "Project-wide", "Project-Wide")):
+            with self.subTest(adjective=adjective):
+                row = self.store.remember(
+                    f"Project: Birch. {adjective} antenna routing. Beacon alignment {index}.", "user"
+                )
+                proposal = derive_ingestion_topics(self.store, row, enabled=True)
+                self.assertEqual(proposal.project, "Birch")
+
     def test_numbered_and_compact_project_labels_remain_supported(self):
-        for label, name in (("Project: Relay 9", "Relay 9"), ("Project-Delta", "Delta")):
+        for label, name in (("Project: Relay 9", "Relay 9"), ("Project-Delta", "Delta"), ("Project-Wide", "Wide"), ("Project-wide", "wide")):
             with self.subTest(label=label):
                 row = self.store.remember(label + ". Antenna routing failed.", "user")
                 proposal = derive_ingestion_topics(self.store, row, enabled=True)

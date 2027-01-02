@@ -173,6 +173,11 @@ class OpenSearchIngestionTopicTests(unittest.TestCase):
                 self.assertEqual(self.authority.inspect(row["id"])["status"], "active")
                 self.assertIsNone(self.derive(row))
 
+    def test_inline_second_label_withheld_even_on_rebuild(self):
+        row = self.authority.remember("Project: Birch. Compare Project-Aspen. Antenna routing.", "fixture")
+        self.assertIsNone(self.derive(row))
+        self.assertEqual(self.rebuild([row["id"]]), ())
+
     def test_ambiguous_and_sensitive_sources_are_withheld(self):
         for text in (
             "Project: North. Project: South. Antenna routing failed.",

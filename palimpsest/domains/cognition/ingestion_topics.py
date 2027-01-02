@@ -21,12 +21,13 @@ from palimpsest.domains.storage.security import Principal
 from palimpsest.redaction import redact
 
 _TOKEN = re.compile(r"[A-Za-z][A-Za-z0-9_+#-]{2,}")
-# A malformed second declaration must not disappear from the ambiguity check.
-_PROJECT_MARKER = re.compile(
-    r"(?im)(?:^|(?<=[.;,!?]))[ \t]*project[ \t]*[:#-]|\bproject[ \t]*[:#]"
-)
+# Count declarations even where their position prevents a full label match.
+# Casing does not distinguish a name from prose. Treat a common compound
+# followed by a word as an adjective; a standalone "Project-Wide." is a label.
+_PROJECT_PREFIX = r"project(?!-(?:specific|wide|based|related|level)[ 	]+\w)[ 	]*"
+_PROJECT_MARKER = re.compile(rf"(?i)\b{_PROJECT_PREFIX}[:#\u2013\u2014-]")
 _PROJECT = re.compile(
-    r"(?im)(?:^|(?<=\.))[ \t]*project[ \t]*[:#-][ \t]*"
+    rf"(?im)(?:^|(?<=\.))[ \t]*{_PROJECT_PREFIX}[:#-][ \t]*"
     r"(?P<name>[A-Z][A-Za-z0-9_-]*(?:[ \t]+[A-Z0-9][A-Za-z0-9_-]*){0,2})"
     r"(?=\s*(?:\.|$))"
 )
