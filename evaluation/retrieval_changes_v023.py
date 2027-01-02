@@ -15,6 +15,7 @@ from palimpsest.security import CredentialRegistry
 
 from evaluation import independent_offline_v022 as provenance
 from evaluation import retrieval_acceptance_v022 as scorer
+from evaluation import retrieval_development_v023 as development
 from palimpsest import cognition
 from palimpsest.domains.cognition import cog_token
 from palimpsest.store import Store
@@ -526,6 +527,8 @@ def bindings() -> dict:
         raise ValueError("public changing-state fixture digest changed")
     return {
         "fixture_sha256": fixture_digest,
+        "development_runner_sha256": provenance.file_digest(development.__file__),
+        "requested_threads": development.requested_threads(),
         "runner_sha256": provenance.file_digest(__file__),
         "scorer_sha256": provenance.file_digest(scorer.__file__),
         "binding_helper_sha256": provenance.file_digest(provenance.__file__),

@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import os
 from collections import Counter
 from datetime import datetime
 from pathlib import Path
@@ -278,8 +279,18 @@ def measure(source, keys, case, arm):
     return observations
 
 
+def requested_threads():
+    """Record configuration, not a claim about observed worker concurrency."""
+    blas = os.environ.get("OPENBLAS_NUM_THREADS")
+    return {
+        "onnx_intra_op": int(os.environ.get("COG_TOKEN_THREADS", "4")),
+        "openblas": None if blas is None else int(blas),
+    }
+
+
 def bindings():
     return {
+        "requested_threads": requested_threads(),
         "fixture_sha256": FIXTURE_SHA256,
         "runner_sha256": provenance.file_digest(__file__),
         "scorer_sha256": provenance.file_digest(scorer.__file__),

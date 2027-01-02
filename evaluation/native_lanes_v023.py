@@ -513,6 +513,7 @@ def bindings():
         "fixture_sha256": development.FIXTURE_SHA256,
         "runner_sha256": provenance.file_digest(__file__),
         "development_runner_sha256": provenance.file_digest(development.__file__),
+        "requested_threads": development.requested_threads(),
         "binding_helper_sha256": provenance.file_digest(provenance.__file__),
         "engine_and_seed_sha256": provenance.candidate_digest(),
     }
