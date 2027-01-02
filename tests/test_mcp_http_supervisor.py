@@ -86,6 +86,7 @@ class McpHttpSupervisorTests(unittest.TestCase):
             encoding="utf-8",
         )
         from palimpsest.service import Service
+
         from palimpsest.store import Store
 
         service = Service(Store(db), require_principal=True)
@@ -93,6 +94,17 @@ class McpHttpSupervisorTests(unittest.TestCase):
             "supervisor-writer", "synthetic", "global", "read-write",
             token="synthetic-supervisor-token",
         )
+        hooks = {
+            "PYTHONPATH": os.pathsep.join((str(hook_dir), str(ROOT))),
+            "SYNTHETIC_MODE": mode,
+            "SYNTHETIC_ENTERED": str(marker),
+            "SYNTHETIC_RELEASE": str(root / "release-operation"),
+            "SYNTHETIC_SERVER_PID": str(pidfile),
+        }
+        process, port = self._launch(db, drain_timeout_ms, shutdown_timeout_ms, hooks)
+        return process, port, db, marker, pidfile
+
+    def _launch(self, db, drain_timeout_ms, shutdown_timeout_ms, hooks=None):
         with socket.socket() as reserved:
             reserved.bind(("127.0.0.1", 0))
             port = reserved.getsockname()[1]
@@ -101,13 +113,8 @@ class McpHttpSupervisorTests(unittest.TestCase):
             if not any(part in key.upper() for part in ("TOKEN", "SECRET", "PASSWORD", "API_KEY"))
             and not key.startswith(("PALIMPSEST_", "OPENAI_", "ANTHROPIC_", "GITHUB_", "GLAB_"))
         }
-        release = root / "release-operation"
+        env.update(hooks or {"PYTHONPATH": str(ROOT)})
         env.update({
-            "PYTHONPATH": os.pathsep.join((str(hook_dir), str(ROOT))),
-            "SYNTHETIC_MODE": mode,
-            "SYNTHETIC_ENTERED": str(marker),
-            "SYNTHETIC_RELEASE": str(release),
-            "SYNTHETIC_SERVER_PID": str(pidfile),
             "PALIMPSEST_MCP_EXECUTION_WORKERS": "2",
             "PALIMPSEST_MCP_EXECUTION_READS": "1",
             "PALIMPSEST_MCP_EXECUTION_WRITES": "1",
@@ -143,7 +150,7 @@ class McpHttpSupervisorTests(unittest.TestCase):
                 time.sleep(0.02)
         else:
             self.fail("supervised MCP readiness timed out")
-        return process, port, db, marker, pidfile
+        return process, port
 
     @staticmethod
     def _cleanup(process):
@@ -241,6 +248,44 @@ class McpHttpSupervisorTests(unittest.TestCase):
                     ).fetchone()[0],
                     1,
                 )
+
+            self._verify_replay_after_restart(db, document)
+
+    def _verify_replay_after_restart(self, db, document):
+        def snapshot():
+            with closing(sqlite3.connect(db.resolve().as_uri() + "?mode=ro", uri=True)) as connection:
+                return (connection.execute("SELECT id, content FROM memories").fetchall(),
+                        connection.execute("SELECT * FROM requests").fetchall())
+
+        before = snapshot()
+        self.assertEqual(tuple(map(len, before)), (1, 1))
+        # Reopen the same database without the fault hook or reprovisioning the writer.
+        process, port = self._launch(db, 1000, 4000)
+        self.assertEqual(snapshot(), before)
+
+        def call(payload):
+            status, body = self._post(port, payload)
+            self.assertEqual(status, 200)
+            data = next((line[6:] for line in body.splitlines() if line.startswith(b"data: ")), body)
+            reply = json.loads(data)
+            self.assertEqual(reply["id"], payload["id"])
+            return reply["result"]
+
+        params = document["params"]
+        changed = dict(params["arguments"], content="Conflicting shutdown fixture")
+        conflict = call(dict(document, id=3, params=dict(params, arguments=changed)))
+        self.assertIs(conflict["isError"], True)
+        self.assertEqual(snapshot(), before)
+        result = call(dict(document, id=4))
+        self.assertFalse(result.get("isError"))
+        record = result.get("structuredContent") or json.loads(result["content"][0]["text"])
+        self.assertEqual((record["id"], record["content"]), before[0][0])
+        self.assertEqual(snapshot(), before)
+        process.terminate()
+        _, stderr = process.communicate(timeout=6)
+        self.assertEqual(process.returncode, 0)
+        self.assertNotIn(b"forced server process-group termination", stderr)
+        self.assertEqual(snapshot(), before)
 
     def test_total_shutdown_deadline_reaps_a_permanently_hung_read(self):
         self._assert_supervisor_kills_hung_worker("read")
