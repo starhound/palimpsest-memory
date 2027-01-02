@@ -19,6 +19,7 @@ from uuid import uuid4
 
 from palimpsest.native_search_backends import NativeOpenSearchVectorStore
 from palimpsest.opensearch_authority import PREFIX, OpenSearchAuthority
+
 from tests.test_opensearch_authority import Embeddings, OpenSearchFixture
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -340,4 +341,41 @@ class OpenSearchSupervisedDrainTests(unittest.TestCase):
         ledger = json.loads((self.root / 'commits.jsonl').read_text())
         row = authority.inspect(ledger['_id'])
         self.assertEqual((row['content'], row['revision']), (self._write_args('admitted')['content'], 1))
+        # The ledger is an independent oracle, never an input to the retry.
+        ident = ledger['_id']
+
+        def snapshot():
+            self.assertEqual(backend._request('GET', '/', root=True)['cluster_uuid'], identity['cluster_uuid'])
+            doc = backend._request('GET', '/_doc/' + ident)
+            self.assertIs(doc['found'], True)
+            self.assertEqual((doc['_index'], doc['_id']), (index, ident))
+            return doc['_seq_no'], doc['_primary_term'], doc['_source']
+
+        before = snapshot()
+        self._start('reconcile', drain_ms=1500, shutdown_ms=5000, live=(index, identity['cluster_uuid']))
+        # An unexpected second create must fail the test, not hang the client.
+        (self.root / 'release').touch()
+        conflict = dict(self._write_args('admitted'), content='Synthetic conflicting payload')
+        status, response = self._post('memory_remember', conflict)
+        self.assertEqual(status, 200)
+        self.assertIs(response['result']['isError'], True)
+        self.assertEqual(snapshot(), before)
+
+        status, response = self._remember()
+        self.assertEqual(status, 200)
+        recovered = self._tool_data(response)
+        self.assertEqual((recovered['id'], recovered['revision'], recovered['content']),
+                         (ident, 1, row['content']))
+        self.assertEqual(snapshot(), before)
+        status, response = self._post('memory_inspect', {'id': ident}, token=READ)
+        self.assertEqual(status, 200)
+        inspected = self._tool_data(response)
+        self.assertEqual((inspected['id'], inspected['revision'], inspected['content']),
+                         (ident, 1, row['content']))
+        self.process.terminate()
+        self.process.communicate(timeout=8)
+        self.assertEqual(self.process.returncode, 0)
+        for marker in ('unexpected-sqlite', 'create-attempts', 'commits.jsonl'):
+            self.assertFalse((self.root / marker).exists(), marker)
+        self.assertEqual(snapshot(), before)
         self.assertEqual(backend._request('GET', '/_count')['count'], 1)
