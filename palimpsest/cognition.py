@@ -1157,7 +1157,7 @@ class Native:
                                 self._fused_dense_encoder = None
                                 self._fused_dense_encoder_key = encoder_key
                             if self._fused_dense_encoder is None:
-                                self._fused_dense_encoder = OnnxMiniLMEncoder(str(model_dir))
+                                self._fused_dense_encoder = OnnxMiniLMEncoder(str(model_dir), reuse_session=True)
                             dense_encoder = self._fused_dense_encoder
                             dense_query = _canonical_causal_query(query, eligible) if abstain else query
                             texts = [dense_query, *(row["content"] for row in eligible)]

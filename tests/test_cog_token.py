@@ -768,6 +768,32 @@ class RealModel(unittest.TestCase):
         self.assertTrue(r["ok"], r)
         return r
 
+    def test_fused_session_reuse_rechecks_pins_and_isolates_settings(self):
+        def fresh():
+            return ct.OnnxMiniLMEncoder(reuse_session=True)
+
+        with mock.patch.dict(os.environ, COG_TOKEN_THREADS="2"):
+            first = fresh()
+            first.encode(["private synthetic fixture"])
+            second = fresh()
+            self.assertIs(first._sess, second._sess)
+            self.assertIsNot(first._tok, second._tok)
+            self.assertEqual(second.calls, 0)
+            self.assertIsNot(first._sess, ct.OnnxMiniLMEncoder()._sess)
+            from concurrent.futures import ThreadPoolExecutor
+
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                self.assertIsNot(first._sess, pool.submit(fresh).result()._sess)
+            with mock.patch.object(ct, "_sha256_file", side_effect=[ct.MINILM_MODEL_SHA256, "invalid"]):
+                with self.assertRaisesRegex(ct.EncoderUnavailable, "tokenizer.json sha256"):
+                    fresh()
+            with mock.patch.object(ct, "_sha256_file", return_value="invalid"):
+                with self.assertRaisesRegex(ct.EncoderUnavailable, "model.onnx sha256"):
+                    fresh()
+            with mock.patch.dict(os.environ, COG_TOKEN_THREADS="1"):
+                self.assertIsNot(first._sess, fresh()._sess)
+            self.assertIsNot(first._sess, fresh()._sess)  # one slot, not an unbounded pool
+
     def test_pinned_identity_and_dims(self):
         self.assertEqual(self.enc.dim, 384)
         self.assertIn(ct.MINILM_MODEL_SHA256[:16], self.enc.fingerprint)

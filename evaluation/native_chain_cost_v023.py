@@ -394,7 +394,8 @@ def run(runtime_root: Path | str | None = None) -> dict:
         "query_count": len(cases),
         "routes": list(ROUTES),
         "timing_definition": {
-            "cold": "first public call on a fresh seeded Native/SQLite fixture; lazy model initialization is included",
+            "cold": ("first call on a fresh seeded Native/SQLite fixture in the same process; "
+                     "includes lazy initialization when needed, but later fixtures may reuse the ONNX session"),
             "warm": "immediate second call on the same Native/SQLite fixture",
             "limitations": "single local run, no OS-cache flush, no percentile or SLA inference",
         },
