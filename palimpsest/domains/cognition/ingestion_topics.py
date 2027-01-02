@@ -13,6 +13,7 @@ import sqlite3
 from collections import Counter
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
+from itertools import islice
 from typing import Any
 
 from palimpsest.domains.retrieval.temporal import instant_value
@@ -297,79 +298,103 @@ def _relationships(entities: Any, content: str) -> tuple[RelationshipHint, ...]:
     return tuple(hints)
 
 
-def _snapshot(store, record_id, principal, accepted):
-    """Use a fresh snapshot, never a caller's older read or uncommitted write."""
+def _read_source(store, db, record_id, principal, accepted):
+    # Use the Store's current ACL and source-revision checks. Unlike inspect,
+    # do not collect an unbounded history or arbitrary caller entity list.
+    row = store._get(db, record_id, principal=principal)
+    owner = row["owner_agent"], row["owner_deployment"]
+    if principal is None:
+        if owner != (None, None) or row["visibility"] not in {
+            "global",
+            "workspace",
+        }:
+            return None
+    elif owner != (principal.agent, principal.deployment):
+        return None
+    if accepted is not None:
+        binding = (
+            "namespace",
+            "workspace",
+            "content",
+            "source",
+            "visibility",
+            "owner_agent",
+            "owner_deployment",
+            "status",
+            "category",
+            "memory_type",
+            "parent_id",
+            "t_valid",
+        )
+        if any(k not in accepted or accepted[k] != row[k] for k in binding):
+            return None
+    content = row["content"]
     if (
-        not isinstance(record_id, str)
-        or not record_id
-        or getattr(store, "_protected_review", False)
+        not content
+        or len(content) > 8192
+        or len(row["source"]) > 256
+        or redact(content)[1]
+        or redact(row["source"])[1]
+    ):
+        return None
+    revision = _revision(store, db, row, principal)
+    if revision is None:
+        return None
+    entities = [
+        r[0]
+        for r in db.execute(
+            "SELECT entity_name FROM memory_entities WHERE memory_id=? ORDER BY entity_name LIMIT 33",
+            (record_id,),
+        )
+    ]
+    if len(entities) > 32 or any(len(e) > 128 for e in entities):
+        return None
+
+    return row, revision, entities
+
+
+def _snapshots(store, record_ids, principal, accepted=None):
+    """Read the batch at one fresh SQLite snapshot and one eligibility time."""
+    if (
+        getattr(store, "_protected_review", False)
+        or getattr(store, "_schema_bootstrap", False)
         or getattr(store._transaction_state, "connection", None) is not None
         or getattr(store._session_state(), "db", None) is not None
     ):
-        return None
+        return {}
     with store.read_session(), store.read_connection() as db:
         if not _permitted(db, store, principal):
-            return None
-        # Use the Store's current ACL and source-revision checks. Unlike inspect,
-        # do not collect an unbounded history or arbitrary caller entity list.
-        row = store._get(db, record_id, principal=principal)
-        owner = row["owner_agent"], row["owner_deployment"]
-        if principal is None:
-            if owner != (None, None) or row["visibility"] not in {
-                "global",
-                "workspace",
-            }:
-                return None
-        elif owner != (principal.agent, principal.deployment):
-            return None
-        if accepted is not None:
-            binding = (
-                "namespace",
-                "workspace",
-                "content",
-                "source",
-                "visibility",
-                "owner_agent",
-                "owner_deployment",
-                "status",
-                "category",
-                "memory_type",
-                "parent_id",
-                "t_valid",
-            )
-            if any(k not in accepted or accepted[k] != row[k] for k in binding):
-                return None
-        if not _is_currently_eligible(store, row, as_of=_now()):
-            return None
-        content = row["content"]
-        if (
-            not content
-            or len(content) > 8192
-            or len(row["source"]) > 256
-            or redact(content)[1]
-            or redact(row["source"])[1]
-        ):
-            return None
-        revision = _revision(store, db, row, principal)
-        if revision is None:
-            return None
-        entities = [
-            r[0]
-            for r in db.execute(
-                "SELECT entity_name FROM memory_entities WHERE memory_id=? ORDER BY entity_name LIMIT 33",
-                (record_id,),
-            )
-        ]
-        if len(entities) > 32 or any(len(e) > 128 for e in entities):
-            return None
-
-        return row, revision, entities
+            return {}
+        sources = {}
+        for record_id in record_ids:
+            try:
+                source = _read_source(store, db, record_id, principal, accepted)
+            except (PermissionError, ValueError):
+                # Missing or inaccessible handles do not disqualify other IDs.
+                continue
+            if source is not None:
+                sources[record_id] = source
+        cutoff = _now()
+        return {
+            key: source
+            for key, source in sources.items()
+            if _is_currently_eligible(store, source[0], as_of=cutoff)
+        }
 
 
 def _current_proposal(store, record_id, principal, accepted=None):
-    initial = _snapshot(store, record_id, principal, accepted)
+    if not isinstance(record_id, str) or not record_id:
+        return None
+    initial = _snapshots(store, (record_id,), principal, accepted).get(record_id)
     if initial is None:
         return None
+    proposal = _infer_proposal(record_id, initial)
+    if _snapshots(store, (record_id,), principal, accepted).get(record_id) != initial:
+        return None
+    return proposal
+
+
+def _infer_proposal(record_id, initial):
     row, revision, entities = initial
     content = row["content"]
     labels = list(_PROJECT.finditer(content))
@@ -383,10 +408,6 @@ def _current_proposal(store, record_id, principal, accepted=None):
         reason = "insufficient_independent_lexical_evidence"
     if reason:
         project, topics, relationships = None, (), ()
-    # Inference happens outside the read transaction. Re-read after it: a
-    # correction, withdrawal, grant change or expiry must withhold the hints.
-    if _snapshot(store, record_id, principal, accepted) != initial:
-        return None
     return IngestionTopicProposal(
         record_id=record_id,
         revision=revision,
@@ -435,6 +456,68 @@ def derive_ingestion_topics(
         sqlite3.Error,
     ):
         return None
+
+
+_MAX_REBUILD_IDS = 32
+_MAX_REBUILD_ID_BYTES = 256
+
+
+def rebuild_ingestion_topic_proposals(
+    store: Any,
+    source_ids: Any,
+    *,
+    enabled: bool = False,
+    principal=None,
+) -> tuple[IngestionTopicProposal, ...]:
+    """Recompute pending proposals from a bounded, explicit set of source IDs.
+
+    IDs are only candidate handles: every proposal is rebuilt from an authorized
+    fresh Store snapshot. This helper never searches, persists, or promotes hints.
+    """
+    if type(source_ids) not in (list, tuple, set, frozenset):
+        raise ValueError("source_ids must be a bounded list, tuple, or set")
+    # Bound the actual snapshot, even if a caller mutates a list concurrently.
+    ids = tuple(islice(source_ids, _MAX_REBUILD_IDS + 1))
+    if not ids or len(ids) > _MAX_REBUILD_IDS:
+        raise ValueError("source_ids must contain between 1 and 32 IDs")
+    if any(type(record_id) is not str for record_id in ids):
+        raise ValueError("source IDs must be strings")
+    try:
+        valid_ids = all(
+            len(record_id) <= _MAX_REBUILD_ID_BYTES
+            and record_id.strip()
+            and len(record_id.encode("utf-8")) <= _MAX_REBUILD_ID_BYTES
+            for record_id in ids
+        )
+    except UnicodeEncodeError:
+        valid_ids = False
+    if not valid_ids or len(set(ids)) != len(ids):
+        raise ValueError("source IDs must be unique, non-empty, and at most 256 bytes")
+    if enabled is not True:
+        return ()
+
+    try:
+        initial = _snapshots(store, ids, principal)
+        proposals = [_infer_proposal(key, source) for key, source in initial.items()]
+        # Finish *all* inference before opening the final read. Recomputing each
+        # proposal separately here could expose an earlier result after the
+        # reader was revoked while processing a later member of the batch.
+        pending = [p for p in proposals if p.status == "pending"]
+        if not pending:
+            return ()
+        current = _snapshots(store, [p.record_id for p in pending], principal)
+        return tuple(
+            p for p in pending if current.get(p.record_id) == initial[p.record_id]
+        )
+    except (
+        AttributeError,
+        KeyError,
+        PermissionError,
+        TypeError,
+        ValueError,
+        sqlite3.Error,
+    ):
+        return ()
 
 
 def revalidate_ingestion_proposal(
