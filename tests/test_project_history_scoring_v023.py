@@ -20,7 +20,7 @@ def snapshots(data):
             "source_id": row["source_id"],
             "revision": row["revision"],
             "date": row["date"],
-            "id": f"snapshot:{row['source_id']}:{row['revision']}",
+            "id": f"snapshot:{row['source_id']}",
             "content": f"{row['project']} {row['date']}: {row['claim']}",
             "authority_revision": f"authority-{row['revision']}",
         }
@@ -31,6 +31,8 @@ def snapshots(data):
 def expected_output(request, witnesses):
     evidence = []
     for claim in request["expected_claims"]:
+        if claim["claim_type"] == "historical":
+            continue
         witness = next(row for row in witnesses if (
             row["source_id"], row["revision"], row["date"]
         ) == (claim["source_id"], claim["revision"], claim["date"]))
@@ -39,8 +41,24 @@ def expected_output(request, witnesses):
             "revision": witness["authority_revision"],
             "content": witness["content"],
         })
-    return {"status": "ok", "evidence": evidence, "read_only": True,
-            "untrusted_data": True, "bounds": {"max_refs": 8, "max_bytes": 4096}}
+    historical = []
+    for claim in request["expected_claims"]:
+        if claim["claim_type"] != "historical":
+            continue
+        witness = next(row for row in witnesses if (
+            row["source_id"], row["revision"], row["date"]
+        ) == (claim["source_id"], claim["revision"], claim["date"]))
+        historical.append({"id": witness["id"], "revision": witness["authority_revision"],
+                           "content": witness["content"], "status": "superseded",
+                           "t_valid": claim["date"] + "T00:00:00Z",
+                           "t_invalid": next(c["date"] for c in request["expected_claims"]
+                                             if c["source_id"] == claim["source_id"]
+                                             and c["claim_type"] == "current") + "T00:00:00Z"})
+    result = {"status": "ok", "evidence": evidence, "read_only": True,
+              "untrusted_data": True, "bounds": {"max_refs": 8, "max_bytes": 4096}}
+    if historical:
+        result["historical_evidence"] = historical
+    return result
 
 
 class StrictProjectHistoryScorerTests(unittest.TestCase):
@@ -61,6 +79,54 @@ class StrictProjectHistoryScorerTests(unittest.TestCase):
         self.assertTrue(result["passed"])
         self.assertEqual(result["missing"], [])
         self.assertEqual(result["violations"], [])
+
+    def test_historical_evidence_required_in_dedicated_field(self):
+        request = self.requests["intact-project-request"]
+        output = expected_output(request, self.witnesses)
+        self.assertTrue(score(request, self.witnesses, output)["passed"])
+        output.pop("historical_evidence")
+        result = score(request, self.witnesses, output)
+        self.assertFalse(result["passed"])
+        self.assertIn("historical", result["missing"])
+
+    def test_ordinary_evidence_cannot_substitute_for_historical_field(self):
+        request = self.requests["intact-project-request"]
+        output = expected_output(request, self.witnesses)
+        old = next(w for w in self.witnesses if w["source_id"] == "ns-001" and w["revision"] == "r1")
+        output["evidence"].append({"id": old["id"], "revision": old["authority_revision"],
+                                   "content": old["content"]})
+        result = score(request, self.witnesses, output)
+        self.assertFalse(result["passed"])
+        self.assertIn("extra_evidence", result["violations"])
+
+    def test_history_shares_the_wire_budget_and_untrusted_marker(self):
+        from unittest.mock import patch
+
+        request = self.requests["intact-project-request"]
+        output = expected_output(request, self.witnesses)
+        rows = output["evidence"] + output["historical_evidence"]
+        size = sum(len(row["content"].encode()) for row in rows)
+        for key, limit in (("max_refs", len(rows) - 1), ("max_bytes", size - 1)):
+            with self.subTest(key=key), patch.dict("evaluation.project_history_v023._BOUNDS", {key: limit}):
+                output = expected_output(request, self.witnesses)
+                output["bounds"][key] = limit
+                self.assertFalse(score(request, self.witnesses, output)["passed"])
+        output = expected_output(request, self.witnesses)
+        output["untrusted_data"] = False
+        self.assertFalse(score(request, self.witnesses, output)["passed"])
+
+    def test_historical_bounds_and_shape_are_strict(self):
+        request = self.requests["intact-project-request"]
+        for mutate in (
+            lambda h: h.update(t_valid="2025-02-14"),
+            lambda h: h.update(t_invalid="2025-08-03T00:00:01Z"),
+            lambda h: h.update(status="active"),
+            lambda h: h.update(revision="r1"),
+            lambda h: h.update(extra=True),
+        ):
+            output = expected_output(request, self.witnesses)
+            mutate(output["historical_evidence"][0])
+            self.assertFalse(score(request, self.witnesses, output)["passed"])
 
     def test_empty_expected_claims_accepts_only_exact_empty_wire_shape(self):
         request = self.requests["unrelated-scope-request"]

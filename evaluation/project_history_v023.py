@@ -14,6 +14,7 @@ from typing import Any
 _FIXTURE = Path(__file__).with_suffix(".json")
 _WITNESS_FIELDS = {"source_id", "revision", "date", "id", "content", "authority_revision"}
 _EVIDENCE_FIELDS = {"id", "revision", "content"}
+_HISTORICAL_FIELDS = {"id", "revision", "content", "status", "t_valid", "t_invalid"}
 _NONEMPTY_OUTPUT_FIELDS = {"status", "evidence", "read_only", "untrusted_data", "bounds"}
 _EMPTY_OUTPUT_FIELDS = {"status", "evidence", "read_only"}
 _BOUNDS = {"max_refs": 8, "max_bytes": 4096}
@@ -137,6 +138,7 @@ def score(request: Any, witnesses: Any, output: Any) -> dict[str, Any]:
         forbidden_sources = set(fixture_request.get("forbidden_sources", []))
         expected: list[tuple[str, str, str]] = []
         expected_claim_tuples: list[tuple[str, str, str, str]] = []
+        historical_claims: list[dict[str, str]] = []
         for claim in claims:
             if not isinstance(claim, dict) or not {
                 "text", "source_id", "revision", "date", "claim_type"
@@ -156,11 +158,18 @@ def score(request: Any, witnesses: Any, output: Any) -> dict[str, Any]:
                 continue
             if claim["text"] != historical["claim"]:
                 continue
+            if claim["claim_type"] == "historical":
+                historical_claims.append({
+                    "authority_revision": witness["authority_revision"],
+                    "source_id": claim["source_id"], "revision": claim["revision"],
+                    "date": claim["date"], "text": claim["text"], "id": witness["id"],
+                })
+                continue
             expected.append((witness["id"], witness["authority_revision"], witness["content"]))
             expected_claim_tuples.append((witness["id"], witness["authority_revision"],
                                           witness["content"], claim["claim_type"]))
 
-        if len(expected) != len(claims):
+        if len(expected) + len(historical_claims) != len(claims):
             return _safe_result(missing, "claim_witness_mismatch")
 
         if not isinstance(output, dict):
@@ -169,7 +178,12 @@ def score(request: Any, witnesses: Any, output: Any) -> dict[str, Any]:
             return _safe_result(missing, "invalid_output")
         empty = not output["evidence"]
         required_fields = _EMPTY_OUTPUT_FIELDS if empty else _NONEMPTY_OUTPUT_FIELDS
-        if set(output) != required_fields or output.get("status") != "ok":
+        has_historical = "historical_evidence" in output
+        if set(output) != required_fields and not (
+            not empty and set(output) == required_fields | {"historical_evidence"}
+        ):
+            return _safe_result(missing, "wire_shape")
+        if output.get("status") != "ok":
             return _safe_result(missing, "wire_shape")
         if output.get("read_only") is not True:
             return _safe_result(missing, "wire_shape")
@@ -196,8 +210,62 @@ def score(request: Any, witnesses: Any, output: Any) -> dict[str, Any]:
                 if remaining[key]:
                     missing.append(claim_type)
                     remaining[key] -= 1
+            missing_types = set(missing)
+            if historical_claims and not has_historical:
+                missing_types.update(c["claim_type"] for c in claims
+                                     if c.get("claim_type") == "historical")
+            missing = [c["claim_type"] for c in claims
+                       if c.get("claim_type") in missing_types]
             return _safe_result(missing, "evidence_mismatch",
                                 *(('extra_evidence',) if has_extra else ()))
+
+        if has_historical:
+            hist = output["historical_evidence"]
+            if (not isinstance(hist, list) or len(hist) != 1
+                    or not isinstance(hist[0], dict) or set(hist[0]) != _HISTORICAL_FIELDS
+                    or not all(isinstance(hist[0].get(k), str) for k in _HISTORICAL_FIELDS)):
+                return _safe_result(missing, "malformed_historical_evidence")
+        elif historical_claims:
+            return {"passed": False, "missing": [c["claim_type"] for c in claims
+                    if c.get("claim_type") == "historical"], "violations": []}
+
+        if historical_claims:
+            if not has_historical or len(historical_claims) != 1:
+                return _safe_result(missing, "malformed_historical_evidence")
+            hc = historical_claims[0]
+            item = output["historical_evidence"][0]
+            rows = history_by_key.get((hc["source_id"], hc["revision"], hc["date"]), [])
+            successor_claims = [c for c in claims if c.get("source_id") == hc["source_id"]
+                                and c.get("claim_type") == "current"]
+            if len(rows) != 1 or len(successor_claims) != 1:
+                return _safe_result(missing, "malformed_historical_evidence")
+            old_row = rows[0]
+            current_claim = successor_claims[0]
+            current_rows = history_by_key.get((current_claim["source_id"],
+                                                current_claim["revision"],
+                                                current_claim["date"]), [])
+            current_witnesses = witness_by_key.get((current_claim["source_id"],
+                                                    current_claim["revision"],
+                                                    current_claim["date"]), [])
+            if len(current_rows) != 1 or len(current_witnesses) != 1:
+                return _safe_result(missing, "malformed_historical_evidence")
+            current_witness = current_witnesses[0]
+            start = old_row["date"] + "T00:00:00Z"
+            end = current_rows[0]["date"] + "T00:00:00Z"
+            canonical = f"{old_row['project']} {old_row['date']}: {old_row['claim']}"
+            if (item["id"] != hc["id"] or item["revision"] != hc["authority_revision"]
+                    or item["content"] != canonical or item["status"] != "superseded"
+                    or item["t_valid"] != start or item["t_invalid"] != end
+                    or item["id"] != current_witness["id"]
+                    or item["revision"] == current_witness["authority_revision"]):
+                return _safe_result(missing, "malformed_historical_evidence")
+        elif has_historical:
+            return _safe_result(missing, "malformed_historical_evidence")
+
+        delivered = output["evidence"] + output.get("historical_evidence", [])
+        if (len(delivered) > _BOUNDS["max_refs"]
+                or sum(len(row["content"].encode("utf-8")) for row in delivered) > _BOUNDS["max_bytes"]):
+            return _safe_result(missing, "evidence_over_budget")
         return {"passed": True, "missing": [], "violations": []}
     except Exception:
         return _safe_result(missing, "malformed_data")
