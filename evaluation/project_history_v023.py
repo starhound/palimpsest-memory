@@ -5,6 +5,7 @@ independent snapshot list. It performs no network, host, or agent access.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 from collections import Counter
 from pathlib import Path
@@ -24,6 +25,47 @@ def _load_fixture() -> dict[str, Any]:
     if not isinstance(data, dict) or data.get("schema") != "project-history-v023-v1":
         raise ValueError("fixture")
     return data
+
+
+def retained_snapshots(store, scope, ids):
+    """Build the synthetic oracle after all corrections, before the withdrawal.
+
+    For fixture evaluation only. A retained audit snapshot is not authorization
+    to deliver historical text on the current-only chat evidence surface.
+    """
+    from palimpsest.opensearch_revision import (
+        inspect_retained,
+        select_retained_revision,
+    )
+
+    rows = _load_fixture()['history']
+    if (not isinstance(scope, (tuple, list)) or len(scope) != 3
+            or tuple(scope[:2]) != (store.namespace, store.workspace)
+            or not isinstance(scope[2], str) or not scope[2].strip()
+            or not isinstance(ids, dict) or set(ids) != {row['source_id'] for row in rows}
+            or any(not isinstance(value, str) or not value.strip() for value in ids.values())
+            or len(set(ids.values())) != len(ids)):
+        raise ValueError('invalid synthetic authority binding')
+    snapshots = []
+    for row in rows:
+        ident = ids[row['source_id']]
+        revision = int(row['revision'][1:])
+        record = inspect_retained(store, ident)
+        matches = [item for item in [*record['history'], record] if item['revision'] == revision]
+        selected = select_retained_revision(store, ident, revision)
+        expected = f"{row['project']} {row['date']}: {row['claim']}"
+        if (len(matches) != 1 or matches[0].get('content') != expected
+                or selected['status'] != ('active' if row['state'] == 'current' else 'superseded')
+                or selected['id'] != ident or selected['revision'] != revision
+                or not (selected['t_valid'] or '').startswith(row['date'] + 'T')
+                or selected['content_sha256'] != hashlib.sha256(expected.encode()).hexdigest()):
+            raise ValueError('synthetic revision mismatch')
+        # Reproduce the wire digest independently rather than copying the tool response.
+        stamp = json.dumps((scope, selected), sort_keys=True, allow_nan=False).encode()
+        snapshots.append(dict(source_id=row['source_id'], revision=row['revision'], date=row['date'],
+                              id=ident, content=matches[0]['content'],
+                              authority_revision=hashlib.sha256(stamp).hexdigest()))
+    return snapshots
 
 
 def _safe_result(missing: list[str], *codes: str) -> dict[str, Any]:
