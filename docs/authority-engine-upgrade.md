@@ -390,6 +390,11 @@ for host in 064c0c9df2d1df27a813b5978bcd11fd757dcb2d 4f19896848cf7d09d934ec99c12
 done
 ```
 
+Each candidate run also requires nine direct-turn grant and revocation checks.
+They cover invalid grants, credential rotation, changes to the owner or socket
+while reading evidence, and calls after the turn ends. Enabling relay does not
+turn these direct checks into transport tests.
+
 Each run requires four distinct direct host processes: two authorized reads of
 the same exact revision, a stale grant and a revoked grant. With relay enabled,
 a fifth process must report `session-relay` on `064c0c9d` or `dashboard-queue`

@@ -71,7 +71,17 @@ if RELAY_MODE == "1":
         EXPECTED_SUCCESS_CASE_IDS += (
             "tests.hermes_dashboard_queue_acceptance.SessionRelayEvidence.test_owner_reconnect_and_revocation",
         )
-EXPECTED_CASES = len(EXPECTED_SUCCESS_CASE_IDS)
+CANDIDATE_GRANT_IDS = (
+    "tests.hermes_admission_acceptance.Grants.test_missing_wrong_actor_wrong_scope_and_unsafe_grants_are_refused",
+    "tests.hermes_admission_acceptance.Grants.test_the_dashboard_grant_does_not_enable_chat",
+    "tests.hermes_admission_acceptance.Revocation.test_admission_does_not_outlive_its_turn",
+    "tests.hermes_admission_acceptance.Revocation.test_browser_credential_rotation_before_the_call",
+    "tests.hermes_admission_acceptance.Revocation.test_browser_credential_rotation_during_the_authority_read",
+    "tests.hermes_admission_acceptance.Revocation.test_grant_regeneration_and_removal_during_the_read",
+    "tests.hermes_admission_acceptance.Revocation.test_identity_change_on_the_socket_during_the_read",
+    "tests.hermes_admission_acceptance.Revocation.test_read_credential_rotation_during_the_read",
+    "tests.hermes_admission_acceptance.Revocation.test_socket_closed_or_session_replaced_during_the_read",
+)
 EXPECTED_RESTART_CASE_IDS = (
     "tests.hermes_restart_acceptance.FreshHostRestartAcceptance."
     "test_owner_binding_survives_restart_and_stale_or_revoked_grants_are_not_recreated",
@@ -271,6 +281,9 @@ if relay_enabled:
     dashboard = importlib.import_module("tests.hermes_dashboard_queue_acceptance")
     relay_test = dashboard.DashboardQueueAcceptance if context_bound_dispatch else dashboard.SessionRelayEvidence
     suite.addTests(loader.loadTestsFromTestCase(relay_test))
+if expected_version == "0.23.0":
+    suite.addTests(loader.loadTestsFromTestCase(module.Grants))
+    suite.addTests(loader.loadTestsFromTestCase(module.Revocation))
 
 
 def flatten_cases(test_suite):
@@ -430,6 +443,12 @@ strict_success = (
 )
 raise SystemExit(0 if strict_success else 1)
 """
+
+
+def expected_admission_ids(version: str) -> tuple[str, ...]:
+    if version == "0.23.0":
+        return EXPECTED_SUCCESS_CASE_IDS + CANDIDATE_GRANT_IDS
+    return EXPECTED_SUCCESS_CASE_IDS
 
 
 def check_restart_transport(report, host_commit, relay):
@@ -760,7 +779,7 @@ print(json.dumps(prepare_admission_host(Path(sys.argv[1]), check=sys.argv[2] == 
                 ),
                 "PALIMPSEST_ADMISSION_EXPECTED_VERSION": expected,
                 "PALIMPSEST_ADMISSION_EXPECTED_CASE_IDS": json.dumps(
-                    EXPECTED_SUCCESS_CASE_IDS
+                    expected_admission_ids(expected)
                 ),
                 "PALIMPSEST_ADMISSION_EXPECTED_RESTART_CASE_IDS": json.dumps(
                     EXPECTED_RESTART_CASE_IDS
@@ -809,15 +828,16 @@ print(json.dumps(prepare_admission_host(Path(sys.argv[1]), check=sys.argv[2] == 
         self.assertEqual(
             summary["mcp_source"], str(Path(sysconfig.get_paths()["purelib"]).resolve())
         )
-        self.assertEqual(summary["case_ids"], list(EXPECTED_SUCCESS_CASE_IDS))
-        self.assertEqual(summary["success_ids"], list(EXPECTED_SUCCESS_CASE_IDS))
+        required_ids = list(expected_admission_ids(expected))
+        self.assertEqual(summary["case_ids"], required_ids)
+        self.assertEqual(summary["success_ids"], required_ids)
         self.assertEqual(summary["failure_ids"], [])
         self.assertEqual(summary["error_ids"], [])
         self.assertEqual(summary["skip_ids"], [])
         self.assertTrue(summary["same_count_replacement_mutation_detected"], summary)
         self.assertTrue(summary["extra_field_mutation_detected"], summary)
         self.assertTrue(summary["authority_traffic_mutation_detected"], summary)
-        self.assertEqual(summary["tests_run"], EXPECTED_CASES)
+        self.assertEqual(summary["tests_run"], len(required_ids))
         self.assertEqual(summary["restart_case_ids"], list(EXPECTED_RESTART_CASE_IDS), summary)
         self.assertEqual(summary["restart_success_ids"], list(EXPECTED_RESTART_CASE_IDS), summary)
         self.assertEqual(summary["restart_tests_run"], len(EXPECTED_RESTART_CASE_IDS), summary)
