@@ -1,4 +1,9 @@
-"""Offline installed-wheel qualification for the pinned Hermes direct-turn lifecycle.
+"""Offline installed-wheel checks for pinned Hermes turns.
+
+Set PALIMPSEST_ADMISSION_RELAY=1 to include the shipped relay and dashboard patches and
+exercise a synthetic signed-in ticket through both relay and queued submission. This mode
+also needs pytest and pytest-asyncio in the designated host dependency site. The default
+retains the base-only direct-turn check.
 
 The opt-in run archives only the tracked supported Hermes tree, prepares that disposable host with the
 released wheel's shipped patch, and executes a focused acceptance suite in fresh child interpreters. It
@@ -40,6 +45,11 @@ EXPECTED_SUCCESS_CASE_IDS = (
     "tests.hermes_admission_acceptance.LateToolThreads.test_a_worker_resolving_after_its_turn_ended_during_a_later_turn_is_refused",
     "tests.hermes_admission_acceptance.UnsupportedSurfaces.test_shared_room_group_author_synthetic_and_subagent_turns",
 )
+RELAY_MODE = os.environ.get("PALIMPSEST_ADMISSION_RELAY", "0")
+if RELAY_MODE == "1":
+    EXPECTED_SUCCESS_CASE_IDS += (
+        "tests.hermes_dashboard_queue_acceptance.DashboardQueueAcceptance.test_ticket_to_queued_evidence_and_logout",
+    )
 EXPECTED_CASES = len(EXPECTED_SUCCESS_CASE_IDS)
 
 _RUN_ACCEPTANCE = r"""
@@ -60,6 +70,7 @@ compat_source = Path(os.environ["PALIMPSEST_ADMISSION_COMPAT_SOURCE"]).resolve()
 host_site = Path(os.environ["PALIMPSEST_ADMISSION_SITE"]).resolve()
 expected_mcp = os.environ["PALIMPSEST_ADMISSION_COMPAT_MCP_VERSION"]
 tests_root = Path(os.environ["PALIMPSEST_ADMISSION_TEST_ROOT"]).resolve() / "tests"
+relay_enabled = os.environ["PALIMPSEST_ADMISSION_RELAY"] == "1"
 expected_version = os.environ["PALIMPSEST_ADMISSION_EXPECTED_VERSION"]
 expected_ids = tuple(json.loads(os.environ["PALIMPSEST_ADMISSION_EXPECTED_CASE_IDS"]))
 
@@ -110,6 +121,9 @@ def audit(stage):
             inside(module, wheel_site)
         elif name == "agent" or name.startswith("agent.") or name == "hermes_cli" \
                 or name.startswith("hermes_cli.") or name == "tui_gateway" or name.startswith("tui_gateway."):
+            inside(module, host)
+        elif relay_enabled and (name == "gateway" or name.startswith("gateway.")
+                                or name == "plugins.dashboard_auth.basic"):
             inside(module, host)
         elif name == "tests" or name.startswith("tests."):
             inside(module, tests_root)
@@ -182,6 +196,9 @@ suite = unittest.TestSuite((
     late_suite,
     shared_suite,
 ))
+if relay_enabled:
+    dashboard = importlib.import_module("tests.hermes_dashboard_queue_acceptance")
+    suite.addTests(loader.loadTestsFromTestCase(dashboard.DashboardQueueAcceptance))
 
 
 def flatten_cases(test_suite):
@@ -464,13 +481,18 @@ import json
 from pathlib import Path
 import sys
 from integrations.hermes.admission import prepare_admission_host
-print(json.dumps(prepare_admission_host(Path(sys.argv[1]), check=sys.argv[2] == "check", relay=False)))
+print(json.dumps(prepare_admission_host(Path(sys.argv[1]), check=sys.argv[2] == "check",
+                                        relay=sys.argv[3] == "1")))
 """
         operation = "check" if already_prepared else "apply"
         result = self._run(
-            [python, "-I", "-B", "-c", script, host, operation], cwd=root, env=env
+            [python, "-I", "-B", "-c", script, host, operation, RELAY_MODE],
+            cwd=root,
+            env=env,
         )
-        return json.loads(result.stdout.strip())
+        receipt = json.loads(result.stdout.strip())
+        self.assertIs(receipt.get("relay", False), RELAY_MODE == "1")
+        return receipt
 
     def _archived_host(self, root: Path, env: dict[str, str]) -> Path:
         source = Path(HERMES_SOURCE).resolve()
@@ -553,6 +575,7 @@ print(json.dumps(prepare_admission_host(Path(sys.argv[1]), check=sys.argv[2] == 
                 "PALIMPSEST_ADMISSION_COMPAT_MCP_VERSION": compat_mcp,
                 "PALIMPSEST_ADMISSION_SITE": str(Path(HOST_SITE).resolve()),
                 "PALIMPSEST_ADMISSION_TEST_ROOT": str(ROOT),
+                "PALIMPSEST_ADMISSION_RELAY": RELAY_MODE,
                 "PALIMPSEST_ADMISSION_EXPECTED_VERSION": expected,
                 "PALIMPSEST_ADMISSION_EXPECTED_CASE_IDS": json.dumps(
                     EXPECTED_SUCCESS_CASE_IDS
@@ -607,6 +630,7 @@ print(json.dumps(prepare_admission_host(Path(sys.argv[1]), check=sys.argv[2] == 
         return summary
 
     def _prepare_and_test(self, root: Path, versions: tuple[str, ...]) -> list[dict]:
+        self.assertIn(RELAY_MODE, ("0", "1"))
         env = self._environment(root)
         prefix, python, site = self._new_runtime(root, env)
         host = None

@@ -923,8 +923,11 @@ class CaseInventoryGate(unittest.TestCase):
             require_exact_case_ids(expected, ('case.alpha', 'case.alpha', 'case.gamma'))
 
 
-class InstalledWheelLifecycle(Fixture):
-    """Focused acceptance case for an installed release's direct-turn evidence path."""
+class ExactTurnFixture(Fixture):
+    """Check status and evidence from the same turn against a separate exact reader."""
+
+    owner_calls = (('palimpsest_cognition_status', {}),
+                   ('palimpsest_cognition_evidence', {'query': 'paper'}))
 
     def setUp(self):
         super().setUp()
@@ -934,22 +937,32 @@ class InstalledWheelLifecycle(Fixture):
         reader = Authority(ENDPOINT, 'demo', 'desk', READ, exact_bridge=True)
         _scope, rows, _times = reader.snapshot_times([self.ident])
         self.assertEqual(len(rows), 1)
-        self.expected_witness = (rows[0]['id'], rows[0]['revision'], rows[0]['content'])
+        self.assertEqual(rows[0]['id'], self.ident)
+        self.assertRegex(rows[0]['revision'], r'^[a-f0-9]{64}$')
+        self.expected_witness = {key: rows[0][key] for key in ('id', 'revision', 'content')}
         self.calls.clear()
 
-    def test_real_turn_returns_the_exact_independently_read_witness(self):
-        status, _ = self.turn(calls=(('palimpsest_cognition_status', {}),))
-        self.assertEqual(status[0], {'state': 'available'})
-        self.calls.clear()
-        outputs, _ = self.turn()
-        result = outputs[0]
-        self.assertEqual(result.get('status'), 'ok', result)
-        actual = [(row.get('id'), row.get('revision'), row.get('content'))
-                  for row in result.get('evidence', [])]
-        self.assertEqual(actual, [self.expected_witness])
-        self.assertTrue(result.get('read_only') and result.get('untrusted_data'))
+    def assertOwnerTurn(self, outputs):
+        self.assertEqual(outputs, [{'state': 'available'}, {
+            'status': 'ok', 'evidence': [self.expected_witness],
+            'read_only': True, 'untrusted_data': True,
+            'bounds': {'max_refs': 8, 'max_bytes': 4096},
+        }])
         self.assertIn('memory_select_retained_revision', self.calls)
         self.assertLessEqual(set(self.calls), READS)
+
+    def assertUnsupportedTurn(self, outputs):
+        self.assertEqual(len(outputs), 2)
+        self.assertEqual(outputs[0], {'state': 'unavailable', 'reason': 'surface_unsupported'})
+        self.assertMinimalSurfaceRefusal(outputs[1])
+
+
+class InstalledWheelLifecycle(ExactTurnFixture):
+    """Focused acceptance case for an installed release's direct-turn evidence path."""
+
+    def test_real_turn_returns_the_exact_independently_read_witness(self):
+        outputs, _ = self.turn(calls=self.owner_calls)
+        self.assertOwnerTurn(outputs)
 
         # Rotation makes the old tracked socket stale; the precise refusal must reveal no extra fields.
         from hermes_cli import browser_credential
@@ -957,16 +970,13 @@ class InstalledWheelLifecycle(Fixture):
         stale_socket = self.browser.socket()
         browser_credential.rotate('g' * 40)
         self.calls.clear()
-        stale, _ = self.turn(stale_socket)
-        self.assertEqual(stale[0], {'status': 'unavailable', 'reason': 'surface_unsupported'})
-        self.assertNoAuthorityTraffic()
+        stale, _ = self.turn(stale_socket, calls=self.owner_calls)
+        self.assertUnsupportedTurn(stale)
 
-        # A newly connected socket binds the current generation and can complete a fresh exact read.
-        reconnected, _ = self.turn(self.browser.socket())
-        self.assertEqual(reconnected[0].get('status'), 'ok', reconnected[0])
-        actual = [(row.get('id'), row.get('revision'), row.get('content'))
-                  for row in reconnected[0].get('evidence', [])]
-        self.assertEqual(actual, [self.expected_witness])
+        # A new socket must make its own exact read, not reuse the earlier answer.
+        self.calls.clear()
+        reconnected, _ = self.turn(self.browser.socket(), calls=self.owner_calls)
+        self.assertOwnerTurn(reconnected)
 
     def test_ordinary_prefetch_recall_still_returns_the_synthetic_record(self):
         recalled = self.provider.prefetch('paper label release version one', session_id='ordinary-recall')

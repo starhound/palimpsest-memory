@@ -7,7 +7,7 @@ from tests import hermes_admission_acceptance as base
 from tests import hermes_relay_acceptance as relay
 
 
-class DashboardQueueAcceptance(base.Fixture):
+class DashboardQueueAcceptance(base.ExactTurnFixture):
     def test_ticket_to_queued_evidence_and_logout(self):
         asyncio.run(self.chat())
 
@@ -76,33 +76,66 @@ class DashboardQueueAcceptance(base.Fixture):
                 with pytest.MonkeyPatch.context() as absent:
                     absent.delenv("HERMES_PRIVATE_DASHBOARD_GRANT")
                     assert proof(req, req.state.session) is None
-                ticket = (await routes.api_auth_ws_ticket(req))["ticket"]
-                ws = relay._Client()
-                ws.query_params = {"ticket": ticket}
-                ws.headers = {}
-                ws.scope = {}
-                assert (
-                    web_server_chat._consume_ws_ticket(
-                        ws, lambda *_: None, GATEWAY_SOCKET, auth_required=True
-                    )[0]
-                    is None
-                )
-                task = asyncio.create_task(
-                    mod.SessionRelay(rig.home).relay(ws, ws._hermes_auth_identity, None)
-                )
-                for _ in range(100):
-                    if rig.sockets:
-                        break
-                    await asyncio.sleep(0.02)
-                if task.done():
-                    task.result()
-                c = N(client=ws, task=task, gateway=rig.sockets[-1])
-                await asyncio.sleep(0.15)
-                try:
-                    calls = (
-                        ("palimpsest_cognition_status", {}),
-                        ("palimpsest_cognition_evidence", {"query": "paper"}),
+
+                async def connect():
+                    ticket = (await routes.api_auth_ws_ticket(req))["ticket"]
+                    ws = relay._Client()
+                    ws.query_params = {"ticket": ticket}
+                    ws.headers = {}
+                    ws.scope = {}
+                    self.assertIsNone(
+                        web_server_chat._consume_ws_ticket(
+                            ws, lambda *_: None, GATEWAY_SOCKET, auth_required=True
+                        )[0]
                     )
+                    before = len(rig.sockets)
+                    task = asyncio.create_task(
+                        mod.SessionRelay(rig.home).relay(
+                            ws, ws._hermes_auth_identity, None
+                        )
+                    )
+                    try:
+                        for _ in range(200):
+                            if task.done():
+                                task.result()
+                                self.fail(
+                                    "relay exited before a fresh ticket was redeemed"
+                                )
+                            if len(rig.sockets) > before:
+                                break
+                            await asyncio.sleep(0.01)
+                        self.assertEqual(len(rig.sockets), before + 1)
+                        return N(client=ws, task=task, gateway=rig.sockets[-1])
+                    except BaseException:
+                        task.cancel()
+                        await asyncio.gather(task, return_exceptions=True)
+                        raise
+
+                async def relayed_turn(connection, *, refused=False):
+                    self.calls.clear()
+                    outputs, _ = await asyncio.to_thread(
+                        self.turn,
+                        connection.gateway.transport,
+                        calls=self.owner_calls,
+                        session={"profile_home": str(self.home)},
+                    )
+                    if refused:
+                        self.assertUnsupportedTurn(outputs)
+                    else:
+                        self.assertOwnerTurn(outputs)
+
+                async def require_revoked(connection):
+                    lease = connection.gateway.identity["relay_login_ref"]
+                    for _ in range(200):
+                        if rig.registry.verified(lease) is None:
+                            return
+                        await asyncio.sleep(0.01)
+                    self.fail("old relay lease remained current")
+
+                c = await connect()
+                try:
+                    calls = self.owner_calls
+                    await relayed_turn(c)
                     from gateway.session_controls import AuthorityConnection
                     from gateway.session_local import create_local_session
                     from gateway.run_turn_runner import TurnRunner
@@ -198,13 +231,38 @@ class DashboardQueueAcceptance(base.Fixture):
                         return "ok"
 
                     rig.runner._handle_message = handle
-                    for path in ("invoke", "sequential", "revoked"):
+                    for path in ("invoke", "sequential", "reconnected", "revoked"):
+                        if path == "reconnected":
+                            await conn.close()
+                            previous = c
+                            await relay._end(previous)
+                            await require_revoked(previous)
+                            c = await connect()
+                            self.assertNotEqual(
+                                c.gateway.identity["relay_login_ref"],
+                                previous.gateway.identity["relay_login_ref"],
+                            )
+                            await relayed_turn(previous, refused=True)
+                            await relayed_turn(c)
+                            t = c.gateway.transport
+                            t._ws.send_text = send
+                            conn = AuthorityConnection(
+                                rig.authority, t, t.auth_identity, operator=True
+                            )
+                            await conn.dispatch(
+                                {
+                                    "id": 2,
+                                    "method": "session.resume",
+                                    "params": {"session_id": ref.session_id},
+                                }
+                            )
                         if path == "revoked":
-                            self.calls.clear()
                             auth.revoke_access_session(
                                 access_token=session.access_token
                             )
-                            await asyncio.sleep(0.2)
+                            await require_revoked(c)
+                            await relayed_turn(c, refused=True)
+                        self.calls.clear()
                         await conn.submit(
                             ref,
                             dict(
@@ -220,18 +278,12 @@ class DashboardQueueAcceptance(base.Fixture):
                             await asyncio.wait_for(task, 15)
                         if errors:
                             raise errors[0]
+                        self.assertEqual(len(results), 1)
                         outputs = results.pop()
                         if path == "revoked":
-                            self.assertNotEqual(outputs[0].get("state"), "available")
-                            self.assertNotIn("evidence", outputs[1])
-                            self.assertNoAuthorityTraffic()
-                            break
-                        self.assertEqual(outputs[0]["state"], "available", outputs[0])
-                        self.assertEqual(outputs[1]["status"], "ok", outputs[1])
-                        self.assertEqual(
-                            [e["id"] for e in outputs[1]["evidence"]], [self.ident]
-                        )
-                        self.assertTrue(outputs[1]["read_only"])
+                            self.assertUnsupportedTurn(outputs)
+                        else:
+                            self.assertOwnerTurn(outputs)
                     await conn.close()
                 finally:
                     await relay._end(c)
