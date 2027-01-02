@@ -633,6 +633,151 @@ def cause_remedy_evidence(request, selected, contradiction_candidates=None):
     return [cause_row] if cause_row["id"] == fix_row["id"] else [cause_row, fix_row]
 
 
+_STORAGE_REQUEST = re.compile(
+    rf"where (is|are) (?:the )?({_CHAIN_LABEL}) for (?:the )?({_CHAIN_LABEL}) (stored|kept)"
+)
+_NEGATED_ACTION = re.compile(r"\b(?:does not|doesn['’]t) ([\w-]+)\b")
+_NEGATED_STATE = re.compile(r"\b(is|are|was|were) not\b|\b(is|are|was|were)n['’]t\b")
+
+
+def _present_action(match):
+    action = match[1]
+    return action[:-1] + "ies" if action.endswith("y") else action + "s"
+
+
+_EXCLUSIVE_STORAGE = re.compile(
+    r"\b(is|are) (?:only (stored|kept)|(stored|kept) only) (?=(?:at|in|inside|near|beside|on) )"
+)
+_COMPOUND = re.compile(r",? (?:and|but) ")
+_AUXILIARY = r"(?:is|are|was|were|does)(?:n['’]t)?"
+_CONTINUED_PREDICATE = re.compile(rf"(?:{_AUXILIARY}|never|no longer) ")
+_SUBJECT_BOUNDARY = re.compile(rf"\b(?:{_AUXILIARY}|works?|operates?|never|no longer)\b")
+
+
+def _denied_links(text):
+    """Extract vetoes only: splitting a compound cannot create a positive witness."""
+    if not _NEGATIVE.search(text):
+        return
+    parts = _COMPOUND.split(text, maxsplit=4)
+    subject = None
+    for clause in parts:
+        # Only a veto can inherit the immediately preceding subject. A new
+        # explicit subject replaces it; never infer a positive link this way.
+        predicate = clause.removeprefix("it ")
+        if subject and _CONTINUED_PREDICATE.match(predicate):
+            clause = f"{subject} {predicate}"
+        else:
+            verb = _SUBJECT_BOUNDARY.search(clause) or _RELATION.search(clause)
+            subject = clause[:verb.start()].strip() if verb else None
+        if not _NEGATIVE.search(clause) or _CHAIN_DENIAL.search(clause) or _UNCONFIRMED_LINK.search(clause):
+            continue
+        normalized = _NEGATED_ACTION.sub(_present_action, clause)
+        normalized = _NEGATED_STATE.sub(lambda m: m[1] or m[2], normalized)
+        normalized = re.sub(r"\b(?:never|no longer) ", "", normalized)
+        if not _NEGATIVE.search(normalized):
+            yield normalized
+
+
+def _chain_assertions(fused, active, check_time, *, storage=False):
+    """Keep denials for conflict checks only, never as affirmative witnesses."""
+    if not isinstance(fused, (list, tuple)) or len(fused) > 128:
+        return None
+    seen = {}
+    rows = []
+    for row in fused:
+        if check_time:
+            check_time()
+        if not isinstance(row, dict) or row.get("eligible") is False:
+            continue
+        ident, content = row.get("id"), row.get("content")
+        if not isinstance(ident, str) or not ident or not row.get("revision"):
+            continue
+        if not isinstance(content, str) or len(content) > 4096:
+            continue
+        if not any(lane in active and row.get("lane_status", {}).get(lane) in {"available", "scored"}
+                   for lane in row.get("candidate_sources", ())):
+            continue
+        text = " ".join(content.casefold().split()).removesuffix(".")
+        if ident in seen:
+            if seen[ident] != row:
+                return None
+            continue
+        seen[ident] = row
+        if _NEGATIVE.search(text):
+            rows.extend((link, row, True) for link in _denied_links(text))
+            continue
+        if storage:
+            # Keep the original row for dense admission and exact readback.
+            # Ignore only a location qualifier, not an arbitrary restriction.
+            text = _EXCLUSIVE_STORAGE.sub(lambda m: f"{m[1]} {m[2] or m[3]} ", text)
+        if not _CHAIN_DENIAL.search(text) and not _UNCONFIRMED_LINK.search(text):
+            rows.append((text, row, False))
+    return rows
+
+
+def storage_evidence(query, fused, active, *, check_time):
+    """Resolve a scoped requirement before using a shared item's location.
+
+    None delegates unrelated requests. A one-row direct answer still needs
+    normal dense admission. Never fall back to a loose join on an item name.
+    """
+    question = " ".join(query.casefold().split()).rstrip("?.")
+    request = _STORAGE_REQUEST.fullmatch(question)
+    if not request:
+        return None
+    verb, kind, owner, action = request.groups()
+    rows = _chain_assertions(fused, active, check_time, storage=True)
+    if not rows:
+        return []
+    needs = re.compile(
+        rf"(?:the )?{re.escape(owner)} (?:requires?|needs?|uses?) (?:the |an? )?({_CHAIN_LABEL})"
+    )
+    choices, denied_items = [], set()
+    for text, row, denied in rows:
+        check_time()
+        need = needs.fullmatch(text)
+        if not need or f" {kind} " not in f" {need[1]} ":
+            continue
+        if denied:
+            denied_items.add(need[1])
+        else:
+            choices.append((need[1], row))
+    if len(choices) > 1:
+        return []
+    item, source = choices[0] if choices else (None, None)
+    if item in denied_items or item == kind:
+        return []
+    scope = rf"for (?:the )?{re.escape(owner)}"
+    direct = rf"(?:the )?{re.escape(kind)} {scope}"
+    subject = direct if item is None else rf"(?:{direct}|(?:the )?{re.escape(item)})"
+    # Keep the project separate from the place name: a loose noun phrase
+    # would absorb e.g. "at the other site" as another cabinet modifier.
+    word = r"(?!(?:for|at|on|in|of|by|under|inside|near|beside|from|with|to|according|until|unless|when|after|before|since)\b)[\w-]+"
+    location = re.compile(
+        rf"(?:{scope}, )?({subject}) {verb} {action} "
+        rf"(at|in|inside|near|beside|on) (?:the |an? )?({word}(?: {word}){{0,7}})(?: {scope})?"
+    )
+    destinations, denials = [], set()
+    for text, row, denied in rows:
+        check_time()
+        found = location.fullmatch(text)
+        if not found:
+            continue
+        key = ("in" if found[2] == "inside" else found[2], found[3])
+        if denied:
+            denials.add(key)
+        else:
+            destinations.append((found[1], row, key))
+    if len(destinations) != 1:
+        return []
+    subject_text, destination, key = destinations[0]
+    if key in denials:
+        return []
+    if re.fullmatch(direct, subject_text):
+        return [destination]
+    return [source, destination] if source and source["id"] != destination["id"] else []
+
+
 def three_hop_evidence(query, fused, active, *, check_time=None):
     """Follow three directed assertions in the eligible pool, without new reads.
 
@@ -646,30 +791,11 @@ def three_hop_evidence(query, fused, active, *, check_time=None):
     nested = _nested_request(question) if not schedule else None
     if not schedule and not nested:
         return None
-    if not isinstance(fused, (list, tuple)) or len(fused) > 128:
+    rows = _chain_assertions(fused, active, check_time)
+    if not rows:
         return []
     anchor = schedule[2] if schedule else nested[0][0]
     seen = {anchor}
-    rows = {}
-    for row in fused:
-        if check_time:
-            check_time()
-        if not isinstance(row, dict) or row.get("eligible") is False:
-            continue
-        ident, content = row.get("id"), row.get("content")
-        if not isinstance(ident, str) or not ident or not row.get("revision"):
-            continue
-        if not isinstance(content, str) or len(content) > 4096 or _NEGATIVE.search(content):
-            continue
-        if not any(lane in active and row.get("lane_status", {}).get(lane) in {"available", "scored"}
-                   for lane in row.get("candidate_sources", ())):
-            continue
-        text = " ".join(content.casefold().split()).removesuffix(".")
-        if _CHAIN_DENIAL.search(text):
-            continue
-        if ident in rows and rows[ident] != (text, row):
-            return []
-        rows[ident] = (text, row)
 
     if schedule:
         # A direct assertion has no missing joins. Preserve normal one-row
@@ -677,23 +803,27 @@ def three_hop_evidence(query, fused, active, *, check_time=None):
         direct = re.compile(
             rf"(?:the )?{re.escape(schedule[1])} for (?:the )?{re.escape(anchor)} {schedule[3]}s at {_CLOCK}"
         )
-        if any(direct.fullmatch(text) for text, _ in rows.values()):
+        if any(direct.fullmatch(text) and not denied for text, _, denied in rows):
             return None
 
     chain = []
     for step in range(3):
         witness = None
-        for text, row in rows.values():
+        denied_links = set()
+        for text, row, denied in rows:
             if check_time:
                 check_time()
             link = (_schedule_link(text, step, anchor, schedule) if schedule
                     else _nested_link(text, step, anchor, *nested))
             if link is None:
                 continue
+            if denied:
+                denied_links.add(link)
+                continue
             if witness is not None or link in seen or row in chain:
                 return []
             witness = (link, row)
-        if witness is None:
+        if witness is None or witness[0] in denied_links:
             return []
         anchor, fact = witness
         seen.add(anchor)

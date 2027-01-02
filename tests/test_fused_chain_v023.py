@@ -105,6 +105,39 @@ class ThreeHopEvidenceTests(unittest.TestCase):
             self.resolve(self.query, [first, middle, duplicate_middle, last]), []
         )
 
+    def test_matching_denials_of_any_edge_withhold_the_entire_chain(self):
+        rows = self.supported_chain()
+        for denied in (
+            "Atlas program does not manage Service Orion.",
+            "Service Orion doesn't require data file Nimbus.",
+            "Service Orion no longer requires data file Nimbus.",
+            "Platform team never stores data file Nimbus.",
+            "Service Orion does not require data file Nimbus and operates remotely.",
+            "Service Orion works remotely but does not require data file Nimbus.",
+            "Service Orion works remotely but it does not require data file Nimbus.",
+            "Platform team operates remotely but it never stores data file Nimbus.",
+        ):
+            with self.subTest(denied=denied):
+                denial = row("denial", denied)
+                self.assertEqual(self.resolve(self.query, [denial, *rows]), [])
+                self.assertEqual(self.resolve(self.query, [*rows, denial]), [])
+                denial["eligible"] = False
+                self.assertEqual(self.resolve(self.query, [*rows, denial]), rows)
+        for other in (
+            "Beacon program does not manage Service Orion.",
+            "Service Orion does not require data file Cedar.",
+            "Platform team never stores data file Cedar.",
+        ):
+            self.assertEqual(
+                self.resolve(self.query, [*rows, row("other", other)]), rows
+            )
+
+    def test_rumors_are_not_directed_assertions(self):
+        rows = self.supported_chain()
+        for prefix in ("Rumored", "Hypothetical", "Unproven"):
+            bad = row("report", f"{prefix} Platform team stores data file Nimbus.")
+            self.assertEqual(self.resolve(self.query, [*rows[:2], bad]), [])
+
     def test_negative_relation_and_ineligible_witness_do_not_complete_chain(self):
         first, middle, last = self.supported_chain()
         negative = row(

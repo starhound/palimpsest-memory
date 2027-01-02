@@ -1143,7 +1143,7 @@ class Native:
                     )
                     from .fused_relations import (
                         cause_remedy_evidence, cause_remedy_request, measurement_pair, retrieve_two_hop,
-                        selected_container_pair, three_hop_evidence,
+                        selected_container_pair, storage_evidence, three_hop_evidence,
                     )
                     requested_dates = set(
                         re.findall(r"\b\d{4}-\d{2}-\d{2}\b", normalize_dates(query) if abstain else query)
@@ -1291,6 +1291,13 @@ class Native:
                         check_time()
                         if triple is not None:
                             return scope, triple if len(triple) == 3 and limit >= 3 else []
+                        storage = storage_evidence(query, fused, active, check_time=check_time)
+                        check_time()
+                        if storage is not None:
+                            if len(storage) != 1:
+                                return scope, storage if len(storage) <= limit else []
+                            # A direct assertion must still pass ordinary dense admission.
+                            fused = storage
                         for resolve in (measurement_pair, selected_container_pair):
                             pair = resolve(query, fused[:128])
                             if pair is not None:

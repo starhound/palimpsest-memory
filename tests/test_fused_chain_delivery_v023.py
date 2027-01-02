@@ -89,6 +89,225 @@ class NativeChainDeliveryTests(unittest.TestCase):
         )
         self.assertEqual(self.lookup(limit=2), {"status": "abstained", "results": []})
 
+    def test_shared_item_needs_the_right_project_and_follows_its_correction(self):
+        query = "Where is the solvent for the Elm printing press stored?"
+        requirement, location = self.remember_chain(
+            (
+                "The Elm printing press requires solvent SV758.",
+                "For the Elm printing press, solvent SV758 is stored in the amber cabinet.",
+            )
+        )
+        self.remember("The Fir printing press requires solvent SV758.")
+        foreign = self.remember(
+            "For the Fir printing press, solvent SV758 is stored in the silver cabinet."
+        )
+        self.assert_exact_delivery(self.lookup(query=query), [requirement, location])
+        empty = {"status": "abstained", "results": []}
+        self.assertEqual(self.lookup(query=query, limit=1), empty)
+        replacement = self.writer.correct(
+            location["id"],
+            "For the Elm printing press, solvent SV758 is stored in the yellow drawer.",
+            "user",
+        )
+        _, current, _ = self.source.snapshot_times([replacement["id"]])
+        self.assertNotEqual(replacement["id"], location["id"])
+        self.assertEqual(len(current), 1)
+        self.assert_exact_delivery(self.lookup(query=query), [requirement, current[0]])
+        self.writer.forget(replacement["id"])
+        self.assertEqual(self.lookup(query=query), empty)
+        self.assertEqual(self.store.inspect(foreign["id"])["status"], "active")
+
+    def test_two_hop_delivery_rechecks_a_superseded_project_requirement(self):
+        query = "Where is the filter for the Coastal sampler stored?"
+        first, second, other = self.remember_chain(
+            (
+                "The Coastal sampler requires filter VX90.",
+                "Filter VX90 is stored in the grey crate.",
+                "Filter VX93 is stored in the red locker.",
+            )
+        )
+        self.assert_exact_delivery(self.lookup(query=query), [first, second])
+        read = self.source.snapshot_times
+        replacement = []
+        observed = []
+
+        def correct_before_read(ids, *, partial=False):
+            observed.append(list(ids))
+            if len(observed) == 1:
+                changed = self.writer.correct(
+                    first["id"], "The Coastal sampler requires filter VX93.", "user"
+                )
+                replacement.extend(read([changed["id"]])[1])
+            return read(ids, partial=partial)
+
+        with patch.object(
+            self.source, "snapshot_times", side_effect=correct_before_read
+        ):
+            result = self.lookup(query=query)
+        self.assertEqual(len(replacement), 1)
+        self.assertEqual(
+            observed,
+            [
+                [first["id"], second["id"]],
+                [replacement[0]["id"], other["id"]],
+            ],
+        )
+        self.assert_exact_delivery(result, [replacement[0], other])
+        self.assertEqual(self.lookup(query=query), result)
+
+    def test_storage_join_does_not_turn_hints_or_denials_into_locations(self):
+        query = "Where is the solvent for the Elm printing press stored?"
+        start = "The Elm printing press requires solvent SV758."
+        end = "Solvent SV758 is stored in the amber cabinet."
+        empty = {"status": "abstained", "results": []}
+        for rows in (
+            [
+                start,
+                "For the Fir printing press, solvent SV758 is stored in the amber cabinet.",
+            ],
+            [
+                start,
+                "Solvent SV758 is stored in the amber cabinet for the Fir printing press.",
+            ],
+            [start, "The supplier of solvent SV758 is stored in the amber cabinet."],
+            [start, "The team thinks solvent SV758 is stored in the amber cabinet."],
+            [start, "Solvent SV758 is stored in the amber cabinet if approved."],
+            ["The East Elm printing press requires solvent SV758.", end],
+            ["The team thinks the Elm printing press requires solvent SV758.", end],
+            [start, end, "The Elm printing press requires solvent SV332."],
+            [start, end, "The Elm printing press does not require solvent SV758."],
+            [start, end, "Solvent SV758 is not stored in the amber cabinet."],
+            [start, end, "Solvent SV758 is not stored in an amber cabinet."],
+            [start, end, "Solvent SV758 is not stored inside the amber cabinet."],
+            [
+                start,
+                "Solvent SV758 is stored in the amber cabinet at the Fir printing press.",
+            ],
+            [
+                start,
+                "Solvent SV758 is stored in the amber cabinet of the Fir printing press.",
+            ],
+            [
+                start,
+                "Solvent SV758 is stored in the amber cabinet according to the forecast.",
+            ],
+        ):
+            with self.subTest(rows=rows):
+                saved = self.remember_chain(rows)
+                try:
+                    self.assertEqual(self.lookup(query=query), empty)
+                finally:
+                    for row in saved:
+                        self.writer.forget(row["id"])
+        rows = self.remember_chain([start, end])
+        self.remember("Solvent SV758 is not stored in the green locker.")
+        self.remember(
+            "For the Fir printing press, solvent SV758 is not stored in the amber cabinet."
+        )
+        self.assert_exact_delivery(self.lookup(query=query), rows)
+
+    def test_direct_storage_answer_remains_available_without_a_chain(self):
+        query = "Where is the solvent for the Elm printing press stored?"
+        rows = self.remember_chain(
+            ["The solvent for the Elm printing press is stored in a red drawer."]
+        )
+        self.assert_exact_delivery(self.lookup(query=query, limit=1), rows)
+
+    def test_exclusive_storage_is_a_direct_answer_not_a_condition(self):
+        query = "Where is the solvent for the Elm printing press stored?"
+        for text in (
+            "The solvent for the Elm printing press is stored only in a red drawer.",
+            "The solvent for the Elm printing press is only stored in a red drawer.",
+        ):
+            with self.subTest(text=text):
+                (saved,) = self.remember_chain([text])
+                try:
+                    self.assert_exact_delivery(
+                        self.lookup(query=query, limit=1), [saved]
+                    )
+                finally:
+                    self.writer.forget(saved["id"])
+        for text in (
+            "The solvent for the Elm printing press is stored only if approved in a red drawer.",
+            "The solvent for the Elm printing press is not only stored in a red drawer.",
+            "The solvent for the Elm printing press is stored only in a red drawer if approved.",
+        ):
+            with self.subTest(text=text):
+                saved = self.remember(text)
+                try:
+                    self.assertEqual(
+                        self.lookup(query=query), {"status": "abstained", "results": []}
+                    )
+                finally:
+                    self.writer.forget(saved["id"])
+
+    def test_compound_denial_vetoes_only_the_matching_storage_chain(self):
+        query = "Where is the solvent for the Elm printing press stored?"
+        start, end = self.remember_chain(
+            (
+                "The Elm printing press requires solvent SV758.",
+                "Solvent SV758 is stored in the amber cabinet.",
+            )
+        )
+        for denial in (
+            "Solvent SV758 is not stored in the amber cabinet and is labeled SV758.",
+            "Solvent SV758 is labeled SV758 but is not stored in the amber cabinet.",
+            "Solvent SV758 is stored in the amber cabinet, but it is not stored in the amber cabinet.",
+            "Solvent SV758 is labeled SV758, and it isn't stored in the amber cabinet.",
+            "Solvent SV758 is labeled SV758 and it is no longer stored in the amber cabinet.",
+            "The Elm printing press operates remotely but it does not require solvent SV758.",
+            "The seal is intact and solvent SV758 is not stored in the amber cabinet.",
+            "The Elm printing press does not require solvent SV758 and is idle.",
+        ):
+            with self.subTest(denial=denial):
+                saved = self.remember(denial)
+                try:
+                    self.assertEqual(
+                        self.lookup(query=query), {"status": "abstained", "results": []}
+                    )
+                finally:
+                    self.writer.forget(saved["id"])
+        self.remember(
+            "Solvent SV758 is not stored in the blue locker and is labeled SV758."
+        )
+        self.remember(
+            "Solvent SV993 is not stored in the amber cabinet and is labeled SV993."
+        )
+        self.remember(
+            "Solvent SV758 is not stored in the amber cabinet and is labeled SV758.",
+            visibility="private",
+            owner_agent="other",
+            owner_deployment="test",
+        )
+        self.remember(
+            "Solvent SV993 is labeled SV993 but it is not stored in the amber cabinet."
+        )
+        self.remember(
+            "Solvent SV758 is labeled SV758 but it is not stored in the blue locker."
+        )
+        self.remember(
+            "Solvent SV758 is labeled SV758, but solvent SV993 is fluid and it is not stored in the amber cabinet."
+        )
+        self.remember(
+            "Solvent SV758 is labeled SV758 but it is not stored in the amber cabinet.",
+            visibility="private",
+            owner_agent="other",
+            owner_deployment="test",
+        )
+        self.assert_exact_delivery(self.lookup(query=query), [start, end])
+
+    def test_current_denial_blocks_a_chain_but_invisible_denial_does_not(self):
+        rows = self.remember_chain()
+        before = self.lookup()
+        self.assert_exact_delivery(before, rows)
+        text = "Service Orion does not require data file Nimbus."
+        self.remember(
+            text, visibility="private", owner_agent="other", owner_deployment="test"
+        )
+        self.assertEqual(self.lookup(), before)
+        self.remember(text)
+        self.assertEqual(self.lookup(), {"status": "abstained", "results": []})
+
     def test_absent_and_private_start_both_withhold_chain(self):
         self.assert_missing_matches_private(0)
 
