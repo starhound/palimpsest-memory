@@ -718,6 +718,10 @@ def install_json(client, parent, path, make_entry, command_from_entry, db=None,
                           timeout=timeout, state=state)
             return path
         raise ValueError('existing Palimpsest entry differs or is not managed')
+    if receipt.exists():
+        prior = json.loads(receipt.read_text())
+        if not isinstance(prior, dict) or 'pending' in prior:
+            raise ValueError('managed entry missing or pending repair; inspect configuration')
     new = edit_json(old, parent, entry); objects(new); owned = entry
     write_launcher(state, probe=probe, timeout=timeout, client_guard=verify)
     verify()
@@ -726,7 +730,7 @@ def install_json(client, parent, path, make_entry, command_from_entry, db=None,
     atomic(path, new); return path
 
 
-def _owned_entry(client, parent, path, command_from_entry):
+def _owned_entry(client, parent, path, command_from_entry, *, resume=False):
     """Return the receipt-owned argv and config text, refusing anything else."""
     path = Path(path); receipt = _receipt(path)
     if not receipt.exists(): raise ValueError('no managed installation receipt')
@@ -740,6 +744,10 @@ def _owned_entry(client, parent, path, command_from_entry):
     data, _ = objects(text)
     servers = data.get(parent)
     entry = servers.get('palimpsest') if isinstance(servers, dict) else None
+    if resume and 'pending' in record and entry == record['pending']:
+        # Derive the authorized replacement from the original command below,
+        # never from the pending command itself.
+        entry = record.get('owned')
     if not isinstance(entry, dict) or entry != record.get('owned'):
         raise ValueError('managed entry was changed; refusing to repair or remove')
     argv = command_from_entry(entry)
@@ -774,13 +782,16 @@ def repair_json(client, parent, path, make_entry, command_from_entry, probe=True
 def _repair_entry(client, parent, path, make_entry, command_from_entry, *, probe, timeout,
                   state=None):
     verify = _client_guard(path)
-    record, argv, text = _owned_entry(client, parent, path, command_from_entry)
+    record, argv, text = _owned_entry(client, parent, path, command_from_entry, resume=True)
     state = Path(state or launcher_state())
     split = split_launcher(argv, state)
     if split is None:
         raise ValueError('unrecognized managed launcher; uninstall and install again')
     _, tail = split
     wanted = command_from_entry(make_entry([*launcher_command(state), *tail]))
+    new_entry = make_entry(wanted)
+    if 'pending' in record and (record['pending'] != new_entry or wanted == argv):
+        raise ValueError('pending repair target changed; retry with the original launcher')
     report = {'path': str(path), 'client': client, 'launcher_state': str(state),
               'command': wanted, 'previous_command': argv, 'repaired': wanted != argv}
     # The launcher is retargeted (or created) before any client config is
@@ -789,13 +800,29 @@ def _repair_entry(client, parent, path, make_entry, command_from_entry, *, probe
     verify()
     if not report['repaired']:
         return report
-    new_entry = make_entry(wanted)
     receipt = _receipt(path)
     updated = {'version': record.get('version', 1), 'client': client, 'owned': new_entry,
                'created_map': record.get('created_map', parent in objects(text)[0])}
     _backup(path)
+    pending = dict(record, pending=new_entry)
+    if 'pending' not in record:
+        atomic(receipt, json.dumps(pending) + '\n')
+
+    def check_pending():
+        if receipt.is_symlink() or json.loads(receipt.read_text()) != pending:
+            raise ValueError('client receipt changed during repair')
+
+    if objects(text)[0][parent]['palimpsest'] != new_entry:
+        # Do not overwrite an edit that arrived while the intent was persisted.
+        if path.is_symlink() or path.read_text() != text:
+            raise ValueError('client configuration changed during repair')
+        check_pending()
+        atomic(path, edit_json(text, parent, new_entry))
+    check_pending()
+    servers = None if path.is_symlink() else objects(path.read_text())[0].get(parent)
+    if not isinstance(servers, dict) or servers.get('palimpsest') != new_entry:
+        raise ValueError('client configuration changed during repair')
     atomic(receipt, json.dumps(updated) + '\n')
-    atomic(path, edit_json(text, parent, new_entry))
     return report
 
 
