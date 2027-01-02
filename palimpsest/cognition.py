@@ -1594,6 +1594,10 @@ class Authority:
             raise _Unavailable
         if self._client.select_retained_revision(ident, revision=number - 1) != selected:
             raise _Unavailable
+        # A new correction can leave the old metadata intact but move the tip.
+        # Recheck the tip and visible history together after the last prior read.
+        if self._client.inspect(ident) != record:
+            raise _Unavailable
         self._preflight()
         return dict(id=ident, revision=_digest(scope, selected), content=content,
                     status="superseded", t_valid=selected["t_valid"], t_invalid=selected["t_invalid"])

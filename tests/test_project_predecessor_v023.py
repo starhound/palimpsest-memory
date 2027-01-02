@@ -61,6 +61,24 @@ class ProjectPredecessor(unittest.TestCase):
             with self.subTest(change=change), self.assertRaises(_Unavailable):
                 self.lookup()
 
+    def test_correction_before_second_history_read_invalidates_adjacency(self):
+        reads = []
+
+        def race(ident, *, revision):
+            if revision == 1:
+                reads.append(ident)
+                if len(reads) == 2:
+                    self.store.correct(ident, 'Amber Library now archived.', 'user', 2,
+                                       t_valid='2025-07-01T00:00:00Z')
+            return self.metadata(ident, revision=revision)
+
+        self.select.side_effect = race
+        with self.assertRaises(_Unavailable):
+            self.lookup()
+        self.assertEqual(reads, [self.ident, self.ident])
+        self.tip, = self.reader.snapshot([self.ident])[1]
+        self.assertEqual(self.lookup()['content'], self.after)
+
     def test_correction_while_reading_predecessor_invalidates_delivery(self):
         def race(ident, *, revision):
             record = self.metadata(ident, revision=revision)
