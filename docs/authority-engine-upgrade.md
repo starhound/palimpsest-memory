@@ -187,10 +187,21 @@ For each of 0.20.0, 0.20.1 and 0.21.0, the test starts the installed
 At each start, health must reject both a missing credential and a wrong one
 with HTTP 401 before accepting the fixture credential. At each stop, the
 child must exit cleanly and release its port. The test reads the database
-identity after each stop and rejects a change. All three paths passed on
-Linux. This tests sequential service replacement, not a lock against a
-second writer. It does not restore a backup, test a remote deployment or
-exercise Hermes provider rollback.
+identity after each stop and rejects a change. All three paths passed on Linux.
+
+The published executables alone did not exclude a second process in the
+contention probe. The rehearsal therefore starts each service through
+`scripts/rehearse_sqlite_http.py` in the same private fixture directory. The
+launcher takes an exclusive, nonblocking directory lock and passes its descriptor
+to the released process across `exec`. Only the first launch may create the
+fixture. On subsequent starts it checks the database ID read-only before `exec`.
+A competing launcher must exit 75 while the server runs. After shutdown, a
+wrong ID must exit 65 and the correct ID must allow the next server to start.
+
+This proves cooperation between these launchers only. A direct executable or
+another writer can bypass the lock. Do not use the rehearsal launcher for live
+cutover. It does not restore a backup, test a remote deployment or exercise
+Hermes provider rollback.
 
 ## 8. Published OpenSearch wheel rehearsal (0.22.0)
 

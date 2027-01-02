@@ -104,24 +104,20 @@ class ReleasedHTTPUpgradeV023(unittest.TestCase):
         )
         return report
 
-    def _start(
-        self, runtime, expected, home, database, namespace, workspace, port, token
-    ):
-        self._assert_port_free(port)
-        command = [
+    def _command(self, runtime, database, port, identity):
+        return [
             str(runtime),
             "-IB",
-            str(runtime.with_name("palimpsest-global")),
-            "--db",
+            str(
+                Path(__file__).resolve().parents[1] / "scripts/rehearse_sqlite_http.py"
+            ),
             str(database),
-            "--host",
-            "127.0.0.1",
-            "--port",
             str(port),
-            "--shutdown-timeout",
-            "3",
+            identity,
         ]
-        env = {
+
+    def _environment(self, home, namespace, workspace, token):
+        return {
             "HOME": str(home),
             "TMPDIR": str(home),
             "PATH": os.environ.get("PATH", "/usr/bin:/bin"),
@@ -130,6 +126,22 @@ class ReleasedHTTPUpgradeV023(unittest.TestCase):
             "PALIMPSEST_NAMESPACE": namespace,
             "PALIMPSEST_WORKSPACE": workspace,
         }
+
+    def _start(
+        self,
+        runtime,
+        expected,
+        home,
+        database,
+        namespace,
+        workspace,
+        port,
+        token,
+        identity,
+    ):
+        self._assert_port_free(port)
+        command = self._command(runtime, database, port, identity)
+        env = self._environment(home, namespace, workspace, token)
         log = (home / f"service-{expected}-{secrets.token_hex(4)}.log").open("w+b")
         process = subprocess.Popen(
             command,
@@ -145,9 +157,7 @@ class ReleasedHTTPUpgradeV023(unittest.TestCase):
                 process.poll(), f"released {expected} child exited during exec"
             )
             self.assertEqual(process.args[0], str(runtime))
-            self.assertEqual(
-                process.args[2], str(runtime.with_name("palimpsest-global"))
-            )
+            self.assertEqual(process.args, command)
             opener = self._opener()
             deadline = time.monotonic() + 15
             last_error = None
@@ -177,6 +187,15 @@ class ReleasedHTTPUpgradeV023(unittest.TestCase):
             with self._request(opener, port, "/v1/health", token) as response:
                 self.assertEqual(response.status, 200)
                 self.assertEqual(json.loads(response.read()).get("status"), "ok")
+            running = Path(f"/proc/{process.pid}/cmdline").read_bytes().split(b"\0")
+            self.assertEqual(
+                running[:3],
+                [
+                    os.fsencode(runtime),
+                    b"-IB",
+                    os.fsencode(runtime.with_name("palimpsest-global")),
+                ],
+            )
             return process, opener, log
         except BaseException:
             if process.poll() is None:
@@ -222,8 +241,24 @@ class ReleasedHTTPUpgradeV023(unittest.TestCase):
 
         identities = []
 
+        def refused(version, identity, status, reason):
+            other_port = self._free_port()
+            result = subprocess.run(
+                self._command(runtimes[version], database, other_port, identity),
+                cwd=case,
+                env=self._environment(case, namespace, workspace, token),
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                timeout=10,
+            )
+            self.assertEqual(result.returncode, status)
+            self.assertEqual(result.stderr.strip(), reason)
+            self._assert_port_free(other_port)
+
         @contextmanager
         def serving(version):
+            if identities:
+                refused(version, "wrong-identity", 65, b"database identity mismatch")
             process, opener, log = self._start(
                 runtimes[version],
                 version,
@@ -233,8 +268,15 @@ class ReleasedHTTPUpgradeV023(unittest.TestCase):
                 workspace,
                 port,
                 token,
+                identities[0] if identities else "--new",
             )
             try:
+                refused(
+                    version,
+                    identities[0] if identities else "--new",
+                    75,
+                    b"writer busy",
+                )
 
                 def dispatch(operation, args=None):
                     return self._dispatch(opener, port, token, operation, args)
