@@ -37,6 +37,8 @@ EXPECTED_SUCCESS_CASE_IDS = (
     "tests.hermes_admission_acceptance.InstalledWheelLifecycle.test_opt_out_removes_the_tool_without_authority_requests",
     "tests.hermes_admission_acceptance.InstalledWheelLifecycle.test_ordinary_prefetch_recall_still_returns_the_synthetic_record",
     "tests.hermes_admission_acceptance.InstalledWheelLifecycle.test_real_turn_returns_the_exact_independently_read_witness",
+    "tests.hermes_admission_acceptance.LateToolThreads.test_a_worker_resolving_after_its_turn_ended_during_a_later_turn_is_refused",
+    "tests.hermes_admission_acceptance.UnsupportedSurfaces.test_shared_room_group_author_synthetic_and_subagent_turns",
 )
 EXPECTED_CASES = len(EXPECTED_SUCCESS_CASE_IDS)
 
@@ -145,7 +147,41 @@ mutation_detected = (
 if not mutation_detected:
     raise RuntimeError("same-count replacement mutation was not detected")
 
-suite = unittest.TestSuite((inventory_suite, loader.loadTestsFromTestCase(module.InstalledWheelLifecycle)))
+# Verify the exact denial contract rejects both an added response field and forbidden RPC traffic.
+refusal_probe = module.Fixture("assertNoAuthorityTraffic")
+minimal_denial = {"status": "unavailable", "reason": "surface_unsupported"}
+
+def refusal_mutant_is_detected(result, calls):
+    refusal_probe.calls = calls
+    try:
+        refusal_probe.assertMinimalSurfaceRefusal(result)
+    except AssertionError:
+        return True
+    return False
+
+extra_field_mutation_detected = refusal_mutant_is_detected(
+    {**minimal_denial, "debug": "leak"}, [])
+authority_traffic_mutation_detected = refusal_mutant_is_detected(
+    minimal_denial, ["memory_search_hybrid"])
+if not extra_field_mutation_detected or not authority_traffic_mutation_detected:
+    raise RuntimeError("minimal refusal negative control was not detected")
+
+# The pinned host must support context-bound dispatch. A missing capability
+# is a setup failure, not a reason to bypass the suite's skip guard.
+if not module._binds_by_dispatch_context():
+    raise RuntimeError("pinned host lacks context-bound dispatch")
+late_suite = loader.loadTestsFromName(
+    "LateToolThreads.test_a_worker_resolving_after_its_turn_ended_during_a_later_turn_is_refused",
+    module,
+)
+shared_suite = loader.loadTestsFromName(
+    "UnsupportedSurfaces.test_shared_room_group_author_synthetic_and_subagent_turns", module)
+suite = unittest.TestSuite((
+    inventory_suite,
+    loader.loadTestsFromTestCase(module.InstalledWheelLifecycle),
+    late_suite,
+    shared_suite,
+))
 
 
 def flatten_cases(test_suite):
@@ -164,10 +200,25 @@ class InventoryResult(unittest.TextTestResult):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.success_ids = []
+        self.failure_ids = []
+        self.error_ids = []
+        self.skip_ids = []
 
     def addSuccess(self, test):
         self.success_ids.append(test.id())
         super().addSuccess(test)
+
+    def addFailure(self, test, err):
+        self.failure_ids.append(test.id())
+        super().addFailure(test, err)
+
+    def addError(self, test, err):
+        self.error_ids.append(test.id())
+        super().addError(test, err)
+
+    def addSkip(self, test, reason):
+        self.skip_ids.append(test.id())
+        super().addSkip(test, reason)
 
 
 result = unittest.TextTestRunner(stream=sys.stderr, verbosity=2, resultclass=InventoryResult).run(suite)
@@ -180,7 +231,12 @@ summary = {
     "mcp_source": str(compat_source),
     "case_ids": case_ids,
     "success_ids": success_ids,
+    "failure_ids": result.failure_ids,
+    "error_ids": result.error_ids,
+    "skip_ids": result.skip_ids,
     "same_count_replacement_mutation_detected": mutation_detected,
+    "extra_field_mutation_detected": extra_field_mutation_detected,
+    "authority_traffic_mutation_detected": authority_traffic_mutation_detected,
     "tests_run": result.testsRun,
     "failures": len(result.failures),
     "errors": len(result.errors),
@@ -197,6 +253,7 @@ strict_success = (
     and len(result.skipped) == 0
     and len(result.expectedFailures) == 0
     and len(result.unexpectedSuccesses) == 0
+    and result.success_ids == list(expected_ids)
 )
 raise SystemExit(0 if strict_success else 1)
 """
@@ -481,7 +538,7 @@ print(json.dumps(prepare_admission_host(Path(sys.argv[1]), check=sys.argv[2] == 
         return host
 
     def _run_acceptance(
-        self, python: Path, site: Path, host: Path, expected: str, root: Path
+        self, python: Path, site: Path, host: Path, expected: str, root: Path, role: str
     ) -> dict:
         process_root = root / f"process-{expected}-{len(list(root.glob('process-*')))}"
         process_root.mkdir(mode=0o700)
@@ -523,7 +580,12 @@ print(json.dumps(prepare_admission_host(Path(sys.argv[1]), check=sys.argv[2] == 
         )
         self.assertEqual(summary["case_ids"], list(EXPECTED_SUCCESS_CASE_IDS))
         self.assertEqual(summary["success_ids"], list(EXPECTED_SUCCESS_CASE_IDS))
+        self.assertEqual(summary["failure_ids"], [])
+        self.assertEqual(summary["error_ids"], [])
+        self.assertEqual(summary["skip_ids"], [])
         self.assertTrue(summary["same_count_replacement_mutation_detected"], summary)
+        self.assertTrue(summary["extra_field_mutation_detected"], summary)
+        self.assertTrue(summary["authority_traffic_mutation_detected"], summary)
         self.assertEqual(summary["tests_run"], EXPECTED_CASES)
         self.assertEqual(
             (
@@ -536,9 +598,10 @@ print(json.dumps(prepare_admission_host(Path(sys.argv[1]), check=sys.argv[2] == 
             (0, 0, 0, 0, 0),
         )
         print(
-            f"installed-wheel acceptance {expected}: {summary['tests_run']} exact IDs passed; "
-            f"0 failures/errors/skips/expected-failures; MCP {summary['mcp_version']} from "
-            f"{summary['mcp_source']}; same-count replacement mutant detected"
+            f"installed-wheel acceptance {expected} ({role}): GREEN; "
+            f"{summary['tests_run']} exact IDs passed, 0 failures/errors/skips; MCP "
+            f"{summary['mcp_version']} from {summary['mcp_source']}; inventory, denial-field, "
+            "and no-authority-traffic mutants detected"
         )
         print("  successful case IDs: " + ", ".join(summary["success_ids"]))
         return summary
@@ -576,7 +639,13 @@ print(json.dumps(prepare_admission_host(Path(sys.argv[1]), check=sys.argv[2] == 
                 )
                 self.assertTrue(prepared.get("already_prepared"), prepared)
                 self.assertEqual(prepared.get("base"), HOST_COMMIT)
-            summaries.append(self._run_acceptance(python, site, host, version, root))
+            if len(versions) == 1:
+                role = "clean install"
+            else:
+                role = "after upgrade" if index else "pre-upgrade baseline"
+            summaries.append(
+                self._run_acceptance(python, site, host, version, root, role)
+            )
         self.assertIsNotNone(host)
         return summaries
 

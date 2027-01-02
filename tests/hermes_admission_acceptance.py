@@ -259,6 +259,10 @@ class Fixture(unittest.TestCase):
     def assertNoAuthorityTraffic(self):
         self.assertEqual(self.calls, [])
 
+    def assertMinimalSurfaceRefusal(self, result):
+        self.assertEqual(result, {'status': 'unavailable', 'reason': 'surface_unsupported'})
+        self.assertNoAuthorityTraffic()
+
     def assertRefused(self, result, status, reason=None):
         self.assertEqual(result.get('status'), status, result)
         if reason:
@@ -361,6 +365,12 @@ class UnsupportedSurfaces(Fixture):
         self.assertNoAuthorityTraffic()
 
     def test_shared_room_group_author_synthetic_and_subagent_turns(self):
+        # Keep an admitted owner control in this same process and against this same authority.
+        owner, _ = self.turn()
+        self.assertEqual(owner[0].get('status'), 'ok', owner)
+        self.assertEqual([row['id'] for row in owner[0].get('evidence', [])], [self.ident])
+        self.assertTrue(owner[0].get('read_only') and owner[0].get('untrusted_data'))
+
         for extra in ({'session': {'_hosted_room_task': {'room_id': 'r'}}},
                       {'session': {'source': 'bot_room'}},
                       {'turn_author': {'id': 'someone', 'name': 'Other', 'is_bot': False}},
@@ -369,7 +379,7 @@ class UnsupportedSurfaces(Fixture):
             with self.subTest(extra=list(extra)):
                 self.calls.clear()
                 outputs, _ = self.turn(**extra)
-                self.refused(outputs)
+                self.assertMinimalSurfaceRefusal(outputs[0])
 
     def test_non_webapp_transports_and_identities(self):
         from tui_gateway.transport import FanoutTransport
@@ -544,8 +554,8 @@ class LateToolThreads(Fixture):
                 self.assertIs(type(admission), contract.PrivateTurnAdmission)  # the later turn really was admitted
                 own, stale = seen
                 self.assertEqual(own['status'], 'ok', own)  # the later turn is not collateral damage
-                self.assertRefused(stale, 'unavailable', 'surface_unsupported')
-                self.assertNoAuthorityTraffic()
+                self.assertEqual([row['id'] for row in own.get('evidence', [])], [self.ident], own)
+                self.assertMinimalSurfaceRefusal(stale)
 
     def test_a_late_worker_never_regains_a_turn_even_when_the_later_turn_is_still_running_its_own_tools(self):
         late = []
