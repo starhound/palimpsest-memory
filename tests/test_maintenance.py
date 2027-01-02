@@ -53,6 +53,8 @@ class MaintenanceTests(unittest.TestCase):
         report = self.plan()
         by_kind = {p['kind']: p for p in report['proposals']}
         self.assertEqual(by_kind['supersession']['ids'], [old['id'], new['id']])
+        self.assertEqual(report['evidence'][old['id']]['valid_from'], old['t_valid'])
+        self.assertEqual(report['evidence'][new['id']]['valid_from'], new['t_valid'])
         self.assertIn('contradiction', by_kind)
         self.assertIn('near_duplicate', by_kind)
         self.assertIn('stale_decay', by_kind)

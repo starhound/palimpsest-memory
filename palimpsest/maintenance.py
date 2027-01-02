@@ -84,7 +84,8 @@ def _pairs(members, propose):
         kb, tb, pb, sb = features[b['id']]
         if sa != sb and ((ka and ka == kb) or pa == pb):
             propose('contradiction', [a, b], 'verify_competing_values', 0.8 if pa == pb else 0.6)
-            if a['source'] == b['source'] and _time(a['t_valid']) != _time(b['t_valid']):
+            if (a['source'] == b['source'] and a['t_valid'] is not None and b['t_valid'] is not None
+                    and _time(a['t_valid']) != _time(b['t_valid'])):
                 ordered = sorted([a, b], key=lambda r: _time(r['t_valid']))
                 propose('supersession', ordered, 'verify_newer_replaces_older', 0.5)
         elif len(ta & tb) >= 4 and not (ta ^ tb) & {'not', 'never', 'no', 'without'}:
@@ -121,7 +122,8 @@ def _native_rows(client, scope, limit):
             stamp = _time(record['updated_at'])
             if stamp.tzinfo is None:
                 raise ValueError('timestamp missing offset')
-            rows.append(dict(record, stale_status=None, t_valid=stamp.isoformat(), visibility='workspace',
+            # Browse exposes modification time, not the effective date of the claim.
+            rows.append(dict(record, stale_status=None, t_valid=None, visibility='workspace',
                              owner_agent=record['source'], owner_deployment=None,
                              memory_type='preference' if record['category']=='preference' else 'fact'))
         if cursor is None:
@@ -154,13 +156,17 @@ def review(store, limit=100, *, native=False):
     groups = defaultdict(list)
     comparisons = defaultdict(list)
     for row in rows[:limit]:
-        anchor = row['stale_checked_at'] if row['stale_status'] == 'revalidated' else row['t_valid']
+        anchor = row['updated_at'] if native else row['t_valid']
+        if row['stale_status'] == 'revalidated':
+            anchor = row['stale_checked_at']
         days = max(0, (_time(now) - _time(anchor)).days)
         weight = round(2 ** (-days / 180), 6)
         evidence[row['id']] = dict(id=row['id'], fingerprint=_digest(row),
                                    freshness_weight=weight, age_days=days,
                                    valid_from=row['t_valid'], source_hash=_digest(row['source']),
                                    provenance_status=row.get('provenance_status'))
+        if native:
+            evidence[row['id']]['updated_at'] = row['updated_at']
         if days >= 180 and row['memory_type'] == 'fact':
             propose('stale_decay', [row], 'revalidate_before_relying', 1 - weight)
         if row['stale_status'] in ('superseded', 'unverifiable'):
