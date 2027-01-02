@@ -1060,6 +1060,9 @@ class Native:
             raise ValueError("invalid retrieval lanes")
         if len(query) > 4096:
             raise ValueError("query exceeds fusion budget")
+        from .fused_structured import normalize_dates
+
+        dated_query = normalize_dates(" ".join(query.split())) if abstain else query
         # An unqualified calendar lookup asks for event metadata, not textual
         # similarity. Subject-specific questions still require semantic support.
         calendar_only = abstain and "temporal" in active and bool(re.fullmatch(
@@ -1068,7 +1071,7 @@ class Native:
         ))
         action = re.fullmatch(
             r"what (started|began|ended|finished) on [0-9]{4}-[0-9]{2}-[0-9]{2}[?.]?",
-            " ".join(query.casefold().split()),
+            dated_query.casefold(),
         ) if abstain and "temporal" in active else None
         if action:
             calendar_only = True
@@ -1175,7 +1178,7 @@ class Native:
                     from .fused_structured import (
                         event_window, within_window,
                         join_two_record_evidence,
-                        normalize_dates,
+                        calendar_action_supported,
                         structured_candidates,
                     )
                     from .fused_relations import (
@@ -1183,9 +1186,9 @@ class Native:
                         selected_container_pair, storage_evidence, three_hop_evidence,
                     )
                     requested_dates = set(
-                        re.findall(r"\b\d{4}-\d{2}-\d{2}\b", normalize_dates(query) if abstain else query)
+                        re.findall(r"\b\d{4}-\d{2}-\d{2}\b", dated_query)
                     )
-                    window = event_window(normalize_dates(query)) if abstain and requested_dates else None
+                    window = event_window(dated_query) if abstain and requested_dates else None
                     temporal_ranked = []
                     if requested_dates and "temporal" in active:
                         for row in eligible:
@@ -1307,9 +1310,7 @@ class Native:
                         if action:
                             fused = [
                                 row for row in fused
-                                if not verbs.isdisjoint(query_support_tokens(row["content"]))
-                                and not re.search(r"\b(?:not|never|no|if|unless)\b|n['\u2019]t\b|\?",
-                                                  row["content"], re.IGNORECASE)
+                                if calendar_action_supported(row["content"], verbs, row["temporal_evidence"])
                             ]
                     selected = fused[:limit]
                     if abstain and not calendar_only:

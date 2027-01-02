@@ -6,6 +6,9 @@ import re
 from datetime import date
 
 from .retrieval import query_support_tokens
+from .temporal import STAMP, aware_timestamp
+
+_ACTION_STAMP = re.compile(rf"\b{STAMP.pattern}\b")
 
 _ISO = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
 _MONTHS = [
@@ -43,6 +46,37 @@ _WINDOW = re.compile(
     r"(?:\s+and\s+(?P<end>\d{4}-\d{2}-\d{2}))?\b",
     re.I,
 )
+
+
+def _utc_action_day(match):
+    return aware_timestamp(match[0], "event").date().isoformat()
+
+
+def calendar_action_supported(content, verbs, day):
+    """A timestamp is not enough when the assertion contradicts or qualifies it."""
+    if verbs.isdisjoint(query_support_tokens(content)):
+        return False
+    text = normalize_dates(" ".join(content.split()))
+    try:
+        text = _ACTION_STAMP.sub(_utc_action_day, text)
+    except ValueError:
+        return False
+    if re.search(
+        r"\b\d{4}-\d{2}-\d{2}T|"
+        r"\b(?:not|never|no|if|unless|yesterday|tomorrow|previously)\b|n['\u2019]t\b|\?"
+        r"|\b(?:almost|nearly|probably|possibly|perhaps|maybe|apparently|seemingly|"
+        r"supposedly|allegedly|reportedly|presumably|likely|uncertain|unconfirmed|"
+        r"unverified|unclear|rumou?red|suspected|believed|assumed|speculated)\b"
+        r"|\b(?:expected|supposed|scheduled|predicted|estimated|said|thought|seems?|appears?) "
+        r"(?:to|that)\b"
+        r"|\b(?:might|may|could|would|should|must)(?:['\u2019]ve| (?:\w+ ){0,3}have)\b"
+        r"|\b(?:before|after|by|until|since|around|between)\s+\d{4}-\d{2}-\d{2}\b",
+        text,
+        re.I,
+    ):
+        return False
+    # An unparseable named date cannot silently become a metadata-only match.
+    return not _NAMED.search(text) and all(d == day for d in _ISO.findall(text))
 
 
 def event_window(text):
