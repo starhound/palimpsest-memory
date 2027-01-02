@@ -207,6 +207,62 @@ bridge_sha256 cad0a8aeca25a3e58e91e8a68766c3404cb4c4ab3102d2c122535a0915893d28
 fixture_sha256 58888cec545c736123c8af4822731bb6d267cdb5c151d48adc79ecc72b158dc8
 ```
 
+## Changing project states: Native fusion only
+
+The published 0.22.0 wheel and the engine built from `b0b55c7` both returned
+all 39 expected evidence sets on this separate public fixture. **No quality
+gain on these cases.** The original default/fused gate still fails. This
+exercise does not measure default selection, OpenSearch, answer generation
+or a blind holdout. It does not change the original fixture or its scores.
+
+Each of three projects has two dated states and a similarly named Annex.
+The dates are metadata, not text in the records. Reversing insertion order
+kept each as-of answer unchanged. Swapping the two timestamps changed all
+three as-of answers. The change questions required both records, not just
+one hit. Each run also checked 11 answerable cases in total and two negative
+controls (missing information and private evidence). Neither wheel returned
+stale or unauthorized evidence or a result on a negative.
+
+| Installed engine | Setup ms | Forward p95 ms | Reverse insertion p95 ms | Swapped dates p95 ms |
+| --- | ---: | ---: | ---: | ---: |
+| Published 0.22.0 | 289.42 | 32.89 | 33.41 | 33.59 |
+| Local `b0b55c7` | 293.25 | 33.87 | 30.17 | 31.43 |
+
+Each timing covers one pass over 13 cases at limit five, including a fresh
+revision and content read when results exist. These are not cold/warm
+pairs. Setup includes the first encoder call. Small timing differences here
+are not evidence of a speedup.
+
+Run from the repository root with the pinned model in the Native default
+location. If `COG_TOKEN_MODEL_DIR` is set, it must resolve to that same
+directory. A mismatched path can cause Native to reload the encoder inside
+the timed call. Missing model files or an unavailable response invalidate
+the run. A completed, failed development gate exits 2.
+
+```sh
+python -B -m unittest tests.test_retrieval_changes_v023
+python -B -m evaluation.retrieval_changes_v023 > paired-state-report.json
+```
+
+For the installed comparison, each interpreter used an isolated wheel and
+the same evaluator, scorer, protocol and seed helper. The harness linked
+its `palimpsest` directory to that installation for source hashing. All
+286 installed Python files matched each wheel and all 222 engine modules
+matched their Git blobs. The local build still has 0.22.0 metadata. Use
+the engine and wheel digests, not the version string, to tell them apart.
+
+```text
+runner_sha256 f8d71a227597fb341370d354140104a814c3c2ea5840be7c21462fc0b7f281a7
+fixture_sha256 08b01ecdf15607c80a2dc83eb7bcfcfb46cf0d9f4fdfc1d1d3b87deeb63b2480
+scorer_sha256 dcf01c88cb4413880deb5bab98cdcba7784f85d086f7d48c79434bdad10430c0
+published_commit 41c8dac609e5595e7a925866b5ef1394d04ae9f4
+published_wheel_sha256 493a1b27c52cd3d1c3314c8516824cdf087a13def878aacf70da8a051b4227b9
+published_engine_and_seed_sha256 e54f6568ee98a70756eae66193bf37b26c1d21f659e7088ba944765f76107300
+candidate_commit b0b55c7736131621d1447f2d0648fc3ff216ee37
+candidate_wheel_sha256 b234eb9a173daa2f2dfffc51d4499a36bd2239d403b4586b4bc597483e195113
+candidate_engine_and_seed_sha256 87021538804dbe684883992bbe8df96d5f98e8a1eafab3030824292c280115cb
+```
+
 ## Independent operator handoff
 
 Do not send this fixture for blind scoring. After passing development gates,

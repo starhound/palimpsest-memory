@@ -114,10 +114,32 @@ python -B -m unittest tests.test_released_upgrade -v
 A skipped test is not evidence. The test checks the installed version, import
 origin and CLI startup independently in each environment. Each database has a
 single synthetic owner and each subprocess exits before the next one starts.
-The original runtime seeds the database and a bound working set, saves the
-database identity, then makes a verified backup. A wrong-identity restore must
-fail without publishing a database. Both runtimes read the separate restore
-using the original grant and exact revision before testing the original path.
+The original runtime seeds a record and a bound working set. Its installed
+`palimpsest-cli` leaves a second, synthetic item pending review. For each
+starting version, the test uses two separate databases. Both policies keep
+existing history and set retention to `no_capture`. With consent active,
+approval and fresh capture must fail with `retention_no_capture`. With
+consent revoked, both must fail with `consent_revoked`. This distinguishes
+retention enforcement from revocation across all six scenarios.
+
+An authenticated operator sets `degraded_read_only` before backup. Both CLI
+versions reject an unauthenticated mode read, refuse to forget the source
+record and still return its exact citation. The source database digest must
+not change during the refused write.
+
+A wrong-identity restore must fail without publishing a database. Both
+runtimes read the separate restore with the original grant and exact
+revision. Both installed CLIs authenticate and read the restore's desired
+mode as `normal`, revision `0`, before the controlled deletion. The 0.22.0
+CLI can forget the same record on that disposable copy,
+and the old CLI confirms the deletion. The database backup does not carry
+the source path's service-mode fence. Keep restores isolated and establish
+their own write policy before use. Never promote this modified trial copy.
+
+The 0.22.0 CLI checks the source fence before it restores normal write
+access. Before and after the switch, on the restore and during rollback,
+the CLI checks the original consent receipt and pending item, refuses its
+approval and a new capture, and finds no pending content in ordinary recall.
 
 The 0.22.0 process checks citations and the saved binding, revokes one reader,
 checks a second reader independently, and forgets the original record. After
@@ -130,5 +152,6 @@ the post-switch write in this test. Restoring the pre-switch backup instead
 would lose that write and undo later revocations and deletions. If an older
 runtime cannot safely read the current schema or enforce policy, keep writers
 fenced and reconcile later changes before serving a recovery copy. This test
-is not a production writer fence. It does not qualify protected review queues,
-client opt-outs, Hermes provider rollback, authenticated HTTP or OpenSearch.
+covers the trusted local CLI and its SQLite capture policy, not concurrent
+writer exclusion, protected review queues, Hermes opt-outs or rollback,
+authenticated HTTP or OpenSearch.

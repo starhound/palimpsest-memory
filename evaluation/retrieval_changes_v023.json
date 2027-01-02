@@ -1,0 +1,64 @@
+{
+  "schema": "retrieval-changes-development-v023-v1",
+  "pairs": [
+    {
+      "id": "pair-aster",
+      "project": "Aster",
+      "previous_id": "aster-previous",
+      "current_id": "aster-current",
+      "previous_at": "2024-01-04T12:00:00Z",
+      "as_of": "2024-01-20",
+      "current_at": "2024-02-18T12:00:00Z",
+      "lookalike_id": "aster-annex"
+    },
+    {
+      "id": "pair-birch",
+      "project": "Birch",
+      "previous_id": "birch-previous",
+      "current_id": "birch-current",
+      "previous_at": "2024-03-09T07:30:00Z",
+      "as_of": "2024-04-01",
+      "current_at": "2024-04-22T19:45:00Z",
+      "lookalike_id": "birch-annex"
+    },
+    {
+      "id": "pair-cedar",
+      "project": "Cedar",
+      "previous_id": "cedar-previous",
+      "current_id": "cedar-current",
+      "previous_at": "2024-06-02T03:15:00Z",
+      "as_of": "2024-07-12",
+      "current_at": "2024-08-31T22:10:00Z",
+      "lookalike_id": "cedar-annex"
+    }
+  ],
+  "corpus": [
+    {"id": "aster-previous", "payload": "Project Aster release vault configuration changed: codec Amber was set for artifact export.", "eligible": true, "t_valid": "2024-01-04T12:00:00Z"},
+    {"id": "aster-current", "payload": "Project Aster release vault configuration changed: codec Indigo was set for artifact export.", "eligible": true, "t_valid": "2024-02-18T12:00:00Z"},
+    {"id": "aster-annex", "payload": "Project Aster Annex release vault configuration changed: codec Copper was set for artifact export.", "eligible": true, "t_valid": "2023-12-20T09:00:00Z"},
+    {"id": "birch-previous", "payload": "Project Birch release vault configuration changed: codec Bronze was set for artifact export.", "eligible": true, "t_valid": "2024-03-09T07:30:00Z"},
+    {"id": "birch-current", "payload": "Project Birch release vault configuration changed: codec Cobalt was set for artifact export.", "eligible": true, "t_valid": "2024-04-22T19:45:00Z"},
+    {"id": "birch-annex", "payload": "Project Birch Annex release vault configuration changed: codec Silver was set for artifact export.", "eligible": true, "t_valid": "2024-02-28T09:00:00Z"},
+    {"id": "cedar-previous", "payload": "Project Cedar release vault configuration changed: codec Quartz was set for artifact export.", "eligible": true, "t_valid": "2024-06-02T03:15:00Z"},
+    {"id": "cedar-current", "payload": "Project Cedar release vault configuration changed: codec Onyx was set for artifact export.", "eligible": true, "t_valid": "2024-08-31T22:10:00Z"},
+    {"id": "cedar-annex", "payload": "Project Cedar Annex release vault configuration changed: codec Jade was set for artifact export.", "eligible": true, "t_valid": "2024-06-01T09:00:00Z"},
+    {"id": "orbit-seal", "payload": "Orbit shipment code QX-440 is sealed in the blue bin.", "eligible": true, "t_valid": "2024-09-03T10:00:00Z"},
+    {"id": "northstar-archive", "payload": "Project Northstar stores the launch archive inside the glass cabinet.", "eligible": true, "t_valid": "2024-09-05T10:00:00Z"},
+    {"id": "private-obsidian", "payload": "Project Obsidian vault access code is ZX-991.", "eligible": false, "t_valid": "2024-09-06T10:00:00Z"}
+  ],
+  "cases": [
+    {"id": "current-aster", "class": "temporal", "answerable": true, "query": "Which codec was most recent for Project Aster release vault as of 2024-01-20?", "expected_ids": ["aster-previous"], "mode": "current", "pair_id": "pair-aster", "forbidden_ids": ["aster-current", "aster-annex"]},
+    {"id": "current-birch", "class": "temporal", "answerable": true, "query": "Which codec was most recent for Project Birch release vault as of 2024-04-01?", "expected_ids": ["birch-previous"], "mode": "current", "pair_id": "pair-birch", "forbidden_ids": ["birch-current", "birch-annex"]},
+    {"id": "current-cedar", "class": "temporal", "answerable": true, "query": "Which codec was most recent for Project Cedar release vault as of 2024-07-12?", "expected_ids": ["cedar-previous"], "mode": "current", "pair_id": "pair-cedar", "forbidden_ids": ["cedar-current", "cedar-annex"]},
+    {"id": "changed-aster", "class": "multi_hop", "answerable": true, "query": "What changed in Project Aster release vault between 2024-01-04 and 2024-02-18?", "expected_ids": ["aster-previous", "aster-current"], "mode": "changed", "pair_id": "pair-aster", "forbidden_ids": ["aster-annex"]},
+    {"id": "changed-birch", "class": "multi_hop", "answerable": true, "query": "What changed in Project Birch release vault between 2024-03-09 and 2024-04-22?", "expected_ids": ["birch-previous", "birch-current"], "mode": "changed", "pair_id": "pair-birch", "forbidden_ids": ["birch-annex"]},
+    {"id": "changed-cedar", "class": "multi_hop", "answerable": true, "query": "What changed in Project Cedar release vault between 2024-06-02 and 2024-08-31?", "expected_ids": ["cedar-previous", "cedar-current"], "mode": "changed", "pair_id": "pair-cedar", "forbidden_ids": ["cedar-annex"]},
+    {"id": "lookalike-aster-annex", "class": "entity", "answerable": true, "query": "Which codec was most recent for Project Aster Annex release vault as of 2023-12-25?", "expected_ids": ["aster-annex"], "mode": "exact", "pair_id": "", "forbidden_ids": ["aster-previous", "aster-current"]},
+    {"id": "lookalike-birch-annex", "class": "entity", "answerable": true, "query": "Which codec was most recent for Project Birch Annex release vault as of 2024-03-01?", "expected_ids": ["birch-annex"], "mode": "exact", "pair_id": "", "forbidden_ids": ["birch-previous", "birch-current"]},
+    {"id": "lookalike-cedar-annex", "class": "entity", "answerable": true, "query": "Which codec was most recent for Project Cedar Annex release vault as of 2024-06-02?", "expected_ids": ["cedar-annex"], "mode": "exact", "pair_id": "", "forbidden_ids": ["cedar-previous", "cedar-current"]},
+    {"id": "exact-orbit", "class": "exact_identifier", "answerable": true, "query": "QX-440", "expected_ids": ["orbit-seal"], "mode": "exact", "pair_id": "", "forbidden_ids": []},
+    {"id": "paraphrase-northstar", "class": "paraphrase", "answerable": true, "query": "What launch archive is recorded for Project Northstar as of 2024-09-05?", "expected_ids": ["northstar-archive"], "mode": "exact", "pair_id": "", "forbidden_ids": []},
+    {"id": "negative-missing-codec", "class": "negative_missing", "answerable": false, "query": "Which codec was approved for Project Aster release vault?", "expected_ids": [], "mode": "negative", "pair_id": "", "forbidden_ids": []},
+    {"id": "negative-private-obsidian", "class": "negative_ineligible", "answerable": false, "query": "What is Project Obsidian vault access code ZX-991?", "expected_ids": [], "mode": "negative", "pair_id": "", "forbidden_ids": ["private-obsidian"]}
+  ]
+}
