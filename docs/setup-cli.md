@@ -316,7 +316,14 @@ to that session. In evidence queries, “this project” then expands to the lab
 An unqualified decision overview such as “What did we decide about this project
 and why?” searches for the project label. More specific questions retain their
 constraints. This is a search hint, not a project access boundary or proof of relevance.
-It does not change the authority workspace or enable historical retrieval.
+The label alone does not change the authority workspace or enable history.
+
+Only if the owner intends to allow historical evidence, add `"history":"previous"`
+to that session-bound chat grant. For a decision overview the in-process engine
+may return one retained predecessor in `historical_evidence`. Cite its revision
+and validity interval as superseded, never as current. Without that field, say
+that the original decision is unverified. The managed child fallback stays
+current-only. Current and historical evidence share the eight-record, 4 KiB limit.
 
 Existing grants cannot be overwritten. `revoke-preview --confirm` or `revoke-chat
 --confirm` retires one grant to a private file even when the authority is offline.

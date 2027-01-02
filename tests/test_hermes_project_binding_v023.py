@@ -109,6 +109,42 @@ class ProjectBinding(unittest.TestCase):
                 self.assertEqual(self.store._project_query(query, raw),
                                  query.replace('this project', 'Amber Library'))
 
+    def test_history_requires_separate_session_permission_and_overview(self):
+        query = 'What did we decide about this project and why?'
+        grant = dict(self.identity, **self.fields)
+        for bad in (dict(self.identity, history='previous'), dict(grant, history='all'),
+                    dict(grant, history=True)):
+            with self.assertRaises(ValueError):
+                cli._grant('grant-chat', self.home, bad)
+        self.assertIsNone(self.store._history_project(query, json.dumps(grant)))
+        cli._grant('grant-chat', self.home, dict(grant, history='previous'))
+        raw, _, _ = self.store._cognition_binding(self.home, self.admission)
+        self.assertEqual(self.store._history_project(query, raw), 'Amber Library')
+        for other in ('Amber Library', 'this project', 'What did we decide about this project in May?'):
+            self.assertIsNone(self.store._history_project(other, raw))
+        self.admission.session_id = 'different'
+        with self.assertRaises(PermissionError):
+            self.store._cognition_binding(self.home, self.admission)
+
+    def test_history_is_separate_bounded_and_rechecked(self):
+        from unittest.mock import Mock
+
+        source = Mock()
+        current = [{'id': 'a', 'revision': 'now', 'content': 'Amber Library'}]
+        previous = dict(id='a', revision='then', content='Amber Library before', status='superseded',
+                        t_valid='2025-01-01T00:00:00Z', t_invalid='2025-05-01T00:00:00Z')
+        source.project_predecessor.return_value = previous
+        source.snapshot.return_value = (None, current)
+        lookup = self.store._overview_history
+        self.assertEqual(lookup(source, current, 'Amber Library', 100, lambda: True), [previous])
+        self.assertEqual(lookup(source, current, 'Amber Library', 4095, lambda: True), [])
+        self.assertEqual(lookup(source, current * 8, 'Amber Library', 0, lambda: True), [])
+        with self.assertRaises(PermissionError):
+            lookup(source, current, 'Amber Library', 100, lambda: False)
+        source.snapshot.return_value = (None, [])
+        with self.assertRaises(PermissionError):
+            lookup(source, current, 'Amber Library', 100, lambda: True)
+
     def test_ordinary_grant_never_guesses_project(self):
         cli._grant('grant-chat', self.home, self.identity)
         raw, _, _ = self.store._cognition_binding(self.home, self.admission)

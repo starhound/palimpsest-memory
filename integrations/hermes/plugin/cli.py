@@ -52,6 +52,8 @@ def _grant(op, home, data):
     fields = {'provider', 'user_id', optional}
     if chat and ('project' in data or 'session_id' in data):
         fields.update(('project', 'session_id'))
+        if data.get('history') == 'previous':
+            fields.add('history')
         if any(not isinstance(data.get(key), str) or not data[key].isprintable()
                or not 1 <= len(data[key]) <= limit
                for key, limit in (('project', 96), ('session_id', 256))):

@@ -494,6 +494,8 @@ def _cognition_binding(home, admission):
                    for value, limit in ((project, 96), (session_id, 256))):
                 raise PermissionError
             expected.update(project=project, session_id=session_id)
+            if grant.get('history') == 'previous':
+                expected['history'] = 'previous'
         path = settings.read_token_file
         if (grant != expected or not isinstance(generation, str) or not generation.strip()
                 or path.resolve(strict=True) != path or path.parent != home):
@@ -573,6 +575,12 @@ def _project_query(query, raw_grant):
     project = json.loads(raw_grant).get('project')
     if project is None:
         return query
+    if _is_project_overview(query, project):
+        return project
+    return re.sub(r'\bthis project\b', lambda _: project, query, flags=re.IGNORECASE)
+
+
+def _is_project_overview(query, project):
     # An unqualified decision overview asks for project records, not one
     # record containing every part of the question. Preserve any additional
     # subject, date or other constraint for ordinary support checks.
@@ -582,9 +590,32 @@ def _project_query(query, raw_grant):
         r'(?:(?:,| and) why)?'
         r'(?:,? and what (?:has )?changed(?: since(?: then)?)?)?[?]?'
     )
-    if re.fullmatch(overview, query, flags=re.IGNORECASE):
-        return project
-    return re.sub(r'\bthis project\b', lambda _: project, query, flags=re.IGNORECASE)
+    return re.fullmatch(overview, query, flags=re.IGNORECASE) is not None
+
+
+def _history_project(query, raw_grant):
+    grant = json.loads(raw_grant)
+    if grant.get('history') == 'previous' and _is_project_overview(query, grant['project']):
+        return grant['project']
+    return None
+
+
+def _overview_history(source, evidence, project, used, admitted):
+    """At most one predecessor; never substitute history for current evidence."""
+    if len(evidence) >= COGNITION_MAX_REFS or used >= COGNITION_MAX_BYTES:
+        return []
+    for tip in evidence:
+        if not admitted():
+            raise PermissionError
+        prior = source.project_predecessor(tip, project)
+        if prior is None or used + len(prior['content'].encode('utf-8')) > COGNITION_MAX_BYTES:
+            continue
+        if not admitted() or source.snapshot([item['id'] for item in evidence])[1] != evidence:
+            raise PermissionError
+        if not admitted() or source.project_predecessor(tip, project) != prior:
+            raise PermissionError
+        return [prior]
+    return []
 
 
 def cognition_evidence(home, admission, args):
@@ -612,6 +643,7 @@ def cognition_evidence(home, admission, args):
     except PermissionError:
         return {'status': 'needs_configuration', 'reason': 'owner_grant_required'}
 
+    history_project = _history_project(query.strip(), original[0])
     query = _project_query(query.strip(), original[0])
     if len(query) > COGNITION_QUERY_LIMIT:
         return {'status': 'invalid_request'}
@@ -623,7 +655,7 @@ def cognition_evidence(home, admission, args):
             return False
 
     try:
-        from palimpsest.cognition import Authority
+        from palimpsest.cognition import Authority, _Unavailable
         from palimpsest.cognition_bridge import Bridge
     except ImportError:
         return _managed_cognition_evidence(original, query.strip(), admitted)
@@ -659,11 +691,15 @@ def cognition_evidence(home, admission, args):
             if used > COGNITION_MAX_BYTES:
                 return {'status': 'selection_unavailable'}
             evidence.append({'id': item['id'], 'revision': item['revision'], 'content': content})
+        history = []
+        if history_project:
+            history = _overview_history(source, evidence, history_project, used, admitted)
         if not admitted():
             return {'status': 'selection_unavailable'}
         return {'status': 'ok', 'evidence': evidence, 'read_only': True, 'untrusted_data': True,
+                **({'historical_evidence': history} if history else {}),
                 'bounds': {'max_refs': COGNITION_MAX_REFS, 'max_bytes': COGNITION_MAX_BYTES}}
-    except (OSError, ValueError, RuntimeError, TypeError, LookupError, AuthorityConfigError):
+    except (OSError, ValueError, RuntimeError, TypeError, LookupError, AuthorityConfigError, _Unavailable):
         return {'status': 'selection_unavailable'}
 
 
