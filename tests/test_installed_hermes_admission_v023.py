@@ -1,10 +1,11 @@
 """Offline installed-wheel checks for pinned Hermes turns.
 
-Set PALIMPSEST_ADMISSION_RELAY=1 to include the shipped relay and dashboard patches and
-exercise a synthetic signed-in ticket through both relay and queued submission. This mode
-also needs pytest and pytest-asyncio in the designated host dependency site. The default
-retains the base-only direct-turn check.
+Set PALIMPSEST_ADMISSION_RELAY=1 to include the host pin's shipped relayed-login path: the 064c pin runs
+its signed-in session relay matrix and exact evidence check, while the 4f198 pin runs the dashboard ticket/queued-submission check.
+This mode also needs pytest and pytest-asyncio in the designated host dependency site. The default retains
+the base-only direct-turn check.
 
+PALIMPSEST_ADMISSION_HOST_COMMIT may opt into the exact 064c0c9d or 4f198968 commit; unset means 4f198968.
 The opt-in run archives only the tracked supported Hermes tree, prepares that disposable host with the
 released wheel's shipped patch, and executes a focused acceptance suite in fresh child interpreters. It
 never uses the Palimpsest checkout as an import source or contacts a live authority. MCP SDK 1.x is an
@@ -33,8 +34,18 @@ HERMES_SOURCE = os.environ.get("PALIMPSEST_HERMES_ADMISSION_SOURCE")
 HOST_SITE = os.environ.get("PALIMPSEST_ADMISSION_SITE")
 WHEELS = os.environ.get("PALIMPSEST_RELEASED_WHEELS")
 SCRATCH = os.environ.get("TMPDIR")
-HOST_COMMIT = "4f19896848cf7d09d934ec99c12f1c2e6c7de6ec"
-HOST_TREE = "7855a0fa8d9dd1c9bf3c375fcc4838068df1daf3"
+DEFAULT_HOST_COMMIT = "4f19896848cf7d09d934ec99c12f1c2e6c7de6ec"
+HOST_TREES = {
+    "064c0c9df2d1df27a813b5978bcd11fd757dcb2d": "cafe8345752c572fa74e948fd2df5e61d61eed22",
+    DEFAULT_HOST_COMMIT: "7855a0fa8d9dd1c9bf3c375fcc4838068df1daf3",
+}
+HOST_COMMIT = os.environ.get("PALIMPSEST_ADMISSION_HOST_COMMIT", DEFAULT_HOST_COMMIT)
+if HOST_COMMIT not in HOST_TREES:
+    raise RuntimeError(
+        "PALIMPSEST_ADMISSION_HOST_COMMIT must be one of the two exact supported pins"
+    )
+HOST_TREE = HOST_TREES[HOST_COMMIT]
+CONTEXT_BOUND_DISPATCH_COMMIT = DEFAULT_HOST_COMMIT
 VERSIONS = ("0.21.0", "0.22.0")
 EXPECTED_SUCCESS_CASE_IDS = (
     "tests.hermes_admission_acceptance.CaseInventoryGate.test_same_count_replacement_is_rejected",
@@ -42,15 +53,46 @@ EXPECTED_SUCCESS_CASE_IDS = (
     "tests.hermes_admission_acceptance.InstalledWheelLifecycle.test_opt_out_removes_the_tool_without_authority_requests",
     "tests.hermes_admission_acceptance.InstalledWheelLifecycle.test_ordinary_prefetch_recall_still_returns_the_synthetic_record",
     "tests.hermes_admission_acceptance.InstalledWheelLifecycle.test_real_turn_returns_the_exact_independently_read_witness",
-    "tests.hermes_admission_acceptance.LateToolThreads.test_a_worker_resolving_after_its_turn_ended_during_a_later_turn_is_refused",
+)
+if HOST_COMMIT == CONTEXT_BOUND_DISPATCH_COMMIT:
+    EXPECTED_SUCCESS_CASE_IDS += (
+        "tests.hermes_admission_acceptance.LateToolThreads.test_a_worker_resolving_after_its_turn_ended_during_a_later_turn_is_refused",
+    )
+EXPECTED_SUCCESS_CASE_IDS += (
     "tests.hermes_admission_acceptance.UnsupportedSurfaces.test_shared_room_group_author_synthetic_and_subagent_turns",
 )
 RELAY_MODE = os.environ.get("PALIMPSEST_ADMISSION_RELAY", "0")
 if RELAY_MODE == "1":
-    EXPECTED_SUCCESS_CASE_IDS += (
-        "tests.hermes_dashboard_queue_acceptance.DashboardQueueAcceptance.test_ticket_to_queued_evidence_and_logout",
-    )
+    if HOST_COMMIT == CONTEXT_BOUND_DISPATCH_COMMIT:
+        EXPECTED_SUCCESS_CASE_IDS += (
+            "tests.hermes_dashboard_queue_acceptance.DashboardQueueAcceptance.test_ticket_to_queued_evidence_and_logout",
+        )
+    else:
+        EXPECTED_SUCCESS_CASE_IDS += (
+            "tests.hermes_dashboard_queue_acceptance.SessionRelayEvidence.test_owner_reconnect_and_revocation",
+        )
 EXPECTED_CASES = len(EXPECTED_SUCCESS_CASE_IDS)
+LEGACY_RELAY_CASE_IDS = (
+    "tests/hermes_relay_acceptance.py::test_a_verified_relayed_login_is_admitted_with_its_own_provider_issuer_user_and_profile",
+    "tests/hermes_relay_acceptance.py::test_late_revocation_ends_the_admission_at_once_and_a_new_turn_is_refused",
+    "tests/hermes_relay_acceptance.py::test_a_dashboard_that_stops_renewing_loses_the_admission_after_the_lease",
+    "tests/hermes_relay_acceptance.py::test_the_lease_outlives_a_slow_renewal_but_not_a_missing_one",
+    "tests/hermes_relay_acceptance.py::test_disconnect_and_reconnect_never_revive_an_earlier_admission",
+    "tests/hermes_relay_acceptance.py::test_egress_after_the_socket_closes_is_refused",
+    "tests/hermes_relay_acceptance.py::test_a_session_that_was_replaced_or_closed_ends_the_admission",
+    "tests/hermes_relay_acceptance.py::test_groups_and_other_profiles_are_refused[override0-not_a_webapp_login]",
+    "tests/hermes_relay_acceptance.py::test_groups_and_other_profiles_are_refused[override1-relayed_profile_mismatch]",
+    "tests/hermes_relay_acceptance.py::test_groups_and_other_profiles_are_refused[override2-None]",
+    "tests/hermes_relay_acceptance.py::test_a_login_that_is_not_the_owner_is_relayed_as_before_but_never_admitted",
+    "tests/hermes_relay_acceptance.py::test_native_and_internal_sockets_carry_no_login[identity0]",
+    "tests/hermes_relay_acceptance.py::test_native_and_internal_sockets_carry_no_login[identity1]",
+    "tests/hermes_relay_acceptance.py::test_a_socket_the_browser_credential_did_not_admit_carries_no_login",
+    "tests/hermes_relay_acceptance.py::test_a_credential_that_was_replaced_before_the_dial_carries_no_login",
+    "tests/hermes_relay_acceptance.py::test_forged_or_stale_references_on_a_native_identity_are_never_a_login",
+    "tests/hermes_relay_acceptance.py::test_a_gateway_that_does_not_know_the_verbs_still_serves_the_chat_unverified",
+    "tests/hermes_relay_acceptance.py::test_the_control_verbs_refuse_everything_but_the_exact_owner_envelope",
+    "tests/hermes_relay_acceptance.py::test_a_relay_reference_needs_the_dashboard_mark",
+)
 
 _RUN_ACCEPTANCE = r"""
 import importlib
@@ -72,6 +114,9 @@ expected_mcp = os.environ["PALIMPSEST_ADMISSION_COMPAT_MCP_VERSION"]
 tests_root = Path(os.environ["PALIMPSEST_ADMISSION_TEST_ROOT"]).resolve() / "tests"
 relay_enabled = os.environ["PALIMPSEST_ADMISSION_RELAY"] == "1"
 expected_version = os.environ["PALIMPSEST_ADMISSION_EXPECTED_VERSION"]
+host_commit = os.environ["PALIMPSEST_ADMISSION_HOST_COMMIT"]
+expected_context_binding = os.environ["PALIMPSEST_ADMISSION_EXPECTED_CONTEXT_BINDING"] == "1"
+expected_relay_ids = tuple(json.loads(os.environ.get("PALIMPSEST_ADMISSION_EXPECTED_RELAY_CASE_IDS", "[]")))
 expected_ids = tuple(json.loads(os.environ["PALIMPSEST_ADMISSION_EXPECTED_CASE_IDS"]))
 
 # Keep only stdlib paths from the isolated runtime and explicitly order the pinned host,
@@ -104,6 +149,8 @@ def inside(module, root):
 
 
 def audit(stage):
+    if any(Path(p).resolve() == tests_root.parent for p in sys.path if p):
+        raise RuntimeError(f"checkout root added to import path at {stage}")
     if importlib.metadata.version("palimpsest-memory") != expected_version:
         raise RuntimeError(f"unexpected installed distribution version at {stage}")
     if importlib.metadata.version("mcp") != expected_mcp or not expected_mcp.startswith("1."):
@@ -180,13 +227,30 @@ authority_traffic_mutation_detected = refusal_mutant_is_detected(
 if not extra_field_mutation_detected or not authority_traffic_mutation_detected:
     raise RuntimeError("minimal refusal negative control was not detected")
 
-# The pinned host must support context-bound dispatch. A missing capability
-# is a setup failure, not a reason to bypass the suite's skip guard.
-if not module._binds_by_dispatch_context():
-    raise RuntimeError("pinned host lacks context-bound dispatch")
-late_suite = loader.loadTestsFromName(
-    "LateToolThreads.test_a_worker_resolving_after_its_turn_ended_during_a_later_turn_is_refused",
-    module,
+revision = admission.REVISIONS[host_commit]
+base_paths = admission._patch_names(revision.base_patch)
+relay_patches = admission.relay_sequence(revision) if relay_enabled else []
+patch_paths = {
+    "direct_turn": sorted(admission.ADMISSION_PATHS & base_paths),
+    "queued_local_submission": sorted(admission.QUEUED_ADMISSION_PATHS & base_paths),
+    "relayed_login": sorted(admission._patch_names(relay_patches[0])) if relay_patches else [],
+    "dashboard_ticket_queue": sorted(admission._patch_names(relay_patches[1])) if len(relay_patches) == 2 else [],
+}
+
+# Context-bound executor propagation is present only on the newer pin. Detect the actual pinned module,
+# verify the known capability, and leave the LateToolThreads skip guard untouched.
+context_bound_dispatch = module._binds_by_dispatch_context()
+if context_bound_dispatch != expected_context_binding:
+    raise RuntimeError(
+        f"pinned host context-binding mismatch: expected={expected_context_binding} "
+        f"observed={context_bound_dispatch}"
+    )
+late_suite = (
+    loader.loadTestsFromName(
+        "LateToolThreads.test_a_worker_resolving_after_its_turn_ended_during_a_later_turn_is_refused",
+        module,
+    )
+    if context_bound_dispatch else unittest.TestSuite()
 )
 shared_suite = loader.loadTestsFromName(
     "UnsupportedSurfaces.test_shared_room_group_author_synthetic_and_subagent_turns", module)
@@ -198,7 +262,8 @@ suite = unittest.TestSuite((
 ))
 if relay_enabled:
     dashboard = importlib.import_module("tests.hermes_dashboard_queue_acceptance")
-    suite.addTests(loader.loadTestsFromTestCase(dashboard.DashboardQueueAcceptance))
+    relay_test = dashboard.DashboardQueueAcceptance if context_bound_dispatch else dashboard.SessionRelayEvidence
+    suite.addTests(loader.loadTestsFromTestCase(relay_test))
 
 
 def flatten_cases(test_suite):
@@ -239,10 +304,63 @@ class InventoryResult(unittest.TextTestResult):
 
 
 result = unittest.TextTestRunner(stream=sys.stderr, verbosity=2, resultclass=InventoryResult).run(suite)
+relay_summary = None
+relay_inventory_ok = True
+if relay_enabled and not context_bound_dispatch:
+    import pytest
+
+    class RelayInventory:
+        def __init__(self):
+            self.case_ids = []
+            self.success_ids = []
+            self.failure_ids = []
+            self.error_ids = []
+            self.skip_ids = []
+
+        def pytest_collection_finish(self, session):
+            self.case_ids = [item.nodeid for item in session.items]
+
+        def pytest_runtest_logreport(self, report):
+            nodeid = report.nodeid
+            if report.when == "call" and report.passed:
+                self.success_ids.append(nodeid)
+            elif report.skipped:
+                self.skip_ids.append(nodeid)
+            elif report.failed:
+                target = self.failure_ids if report.when == "call" else self.error_ids
+                if nodeid not in target:
+                    target.append(nodeid)
+
+    relay_inventory = RelayInventory()
+    relay_exit = pytest.main(
+        ["-q", "-p", "no:cacheprovider", "--import-mode=importlib", "--rootdir", str(tests_root.parent),
+         str(tests_root / "hermes_relay_acceptance.py")],
+        plugins=[relay_inventory],
+    )
+    relay_summary = {
+        "case_ids": relay_inventory.case_ids,
+        "success_ids": relay_inventory.success_ids,
+        "failure_ids": relay_inventory.failure_ids,
+        "error_ids": relay_inventory.error_ids,
+        "skip_ids": relay_inventory.skip_ids,
+        "return_code": int(relay_exit),
+    }
+    relay_inventory_ok = (
+        relay_summary["case_ids"] == list(expected_relay_ids)
+        and relay_summary["success_ids"] == list(expected_relay_ids)
+        and relay_summary["failure_ids"] == []
+        and relay_summary["error_ids"] == []
+        and relay_summary["skip_ids"] == []
+        and relay_summary["return_code"] == 0
+    )
+
 audit("after acceptance")
 success_ids = result.success_ids
 require_exact_case_ids(expected_ids, success_ids, label="addSuccess")
 summary = {
+    "host_commit": host_commit,
+    "dispatch_context_binding": context_bound_dispatch,
+    "patch_paths": patch_paths,
     "version": expected_version,
     "mcp_version": expected_mcp,
     "mcp_source": str(compat_source),
@@ -251,6 +369,8 @@ summary = {
     "failure_ids": result.failure_ids,
     "error_ids": result.error_ids,
     "skip_ids": result.skip_ids,
+    "relay_matrix": relay_summary,
+    "relay_matrix_exact_and_green": relay_inventory_ok,
     "same_count_replacement_mutation_detected": mutation_detected,
     "extra_field_mutation_detected": extra_field_mutation_detected,
     "authority_traffic_mutation_detected": authority_traffic_mutation_detected,
@@ -271,6 +391,7 @@ strict_success = (
     and len(result.expectedFailures) == 0
     and len(result.unexpectedSuccesses) == 0
     and result.success_ids == list(expected_ids)
+    and relay_inventory_ok
 )
 raise SystemExit(0 if strict_success else 1)
 """
@@ -576,6 +697,16 @@ print(json.dumps(prepare_admission_host(Path(sys.argv[1]), check=sys.argv[2] == 
                 "PALIMPSEST_ADMISSION_SITE": str(Path(HOST_SITE).resolve()),
                 "PALIMPSEST_ADMISSION_TEST_ROOT": str(ROOT),
                 "PALIMPSEST_ADMISSION_RELAY": RELAY_MODE,
+                "PALIMPSEST_ADMISSION_HOST_COMMIT": HOST_COMMIT,
+                "PALIMPSEST_ADMISSION_EXPECTED_CONTEXT_BINDING": str(
+                    int(HOST_COMMIT == CONTEXT_BOUND_DISPATCH_COMMIT)
+                ),
+                "PALIMPSEST_ADMISSION_EXPECTED_RELAY_CASE_IDS": json.dumps(
+                    LEGACY_RELAY_CASE_IDS
+                    if RELAY_MODE == "1"
+                    and HOST_COMMIT != CONTEXT_BOUND_DISPATCH_COMMIT
+                    else ()
+                ),
                 "PALIMPSEST_ADMISSION_EXPECTED_VERSION": expected,
                 "PALIMPSEST_ADMISSION_EXPECTED_CASE_IDS": json.dumps(
                     EXPECTED_SUCCESS_CASE_IDS
@@ -596,6 +727,23 @@ print(json.dumps(prepare_admission_host(Path(sys.argv[1]), check=sys.argv[2] == 
         ]
         self.assertEqual(len(lines), 1, output[-6000:])
         summary = json.loads(lines[0].split("=", 1)[1])
+        self.assertEqual(summary["host_commit"], HOST_COMMIT)
+        self.assertEqual(
+            summary["dispatch_context_binding"],
+            HOST_COMMIT == CONTEXT_BOUND_DISPATCH_COMMIT,
+        )
+        patch_paths = summary["patch_paths"]
+        current_pin = HOST_COMMIT == CONTEXT_BOUND_DISPATCH_COMMIT
+        relay = RELAY_MODE == "1"
+        self.assertEqual(
+            {name: len(paths) for name, paths in patch_paths.items()},
+            {
+                "direct_turn": 5,
+                "queued_local_submission": 5 if current_pin else 0,
+                "relayed_login": 7 if relay else 0,
+                "dashboard_ticket_queue": 7 if current_pin and relay else 0,
+            },
+        )
         self.assertEqual(summary["version"], expected)
         self.assertTrue(summary["mcp_version"].startswith("1."), summary)
         self.assertEqual(
@@ -610,6 +758,22 @@ print(json.dumps(prepare_admission_host(Path(sys.argv[1]), check=sys.argv[2] == 
         self.assertTrue(summary["extra_field_mutation_detected"], summary)
         self.assertTrue(summary["authority_traffic_mutation_detected"], summary)
         self.assertEqual(summary["tests_run"], EXPECTED_CASES)
+        if RELAY_MODE == "1" and HOST_COMMIT != CONTEXT_BOUND_DISPATCH_COMMIT:
+            relay_matrix = summary["relay_matrix"]
+            self.assertIsInstance(relay_matrix, dict, summary)
+            self.assertEqual(
+                relay_matrix["case_ids"], list(LEGACY_RELAY_CASE_IDS), summary
+            )
+            self.assertEqual(
+                relay_matrix["success_ids"], list(LEGACY_RELAY_CASE_IDS), summary
+            )
+            self.assertEqual(relay_matrix["failure_ids"], [], summary)
+            self.assertEqual(relay_matrix["error_ids"], [], summary)
+            self.assertEqual(relay_matrix["skip_ids"], [], summary)
+            self.assertEqual(relay_matrix["return_code"], 0, summary)
+            self.assertTrue(summary["relay_matrix_exact_and_green"], summary)
+        else:
+            self.assertIsNone(summary["relay_matrix"], summary)
         self.assertEqual(
             (
                 summary["failures"],
@@ -621,11 +785,18 @@ print(json.dumps(prepare_admission_host(Path(sys.argv[1]), check=sys.argv[2] == 
             (0, 0, 0, 0, 0),
         )
         print(
-            f"installed-wheel acceptance {expected} ({role}): GREEN; "
-            f"{summary['tests_run']} exact IDs passed, 0 failures/errors/skips; MCP "
-            f"{summary['mcp_version']} from {summary['mcp_source']}; inventory, denial-field, "
-            "and no-authority-traffic mutants detected"
+            f"installed-wheel acceptance {expected} on {HOST_COMMIT[:12]} ({role}, relay={RELAY_MODE}): "
+            f"GREEN; {summary['tests_run']} exact unittest IDs passed, 0 failures/errors/skips; "
+            f"context-bound dispatch={summary['dispatch_context_binding']}; patch paths direct/queued/relay/dashboard="
+            f"{len(patch_paths['direct_turn'])}/{len(patch_paths['queued_local_submission'])}/"
+            f"{len(patch_paths['relayed_login'])}/{len(patch_paths['dashboard_ticket_queue'])}; MCP "
+            f"{summary['mcp_version']} from {summary['mcp_source']}"
         )
+        if summary["relay_matrix"] is not None:
+            print(
+                f"  relay matrix: {len(summary['relay_matrix']['success_ids'])} exact pytest IDs "
+                "passed, 0 failures/errors/skips"
+            )
         print("  successful case IDs: " + ", ".join(summary["success_ids"]))
         return summary
 

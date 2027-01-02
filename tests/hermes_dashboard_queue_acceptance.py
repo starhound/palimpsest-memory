@@ -1,10 +1,62 @@
 """Synthetic owner, real Basic session, ticket, gateway FIFO and provider dispatch."""
 
 import asyncio
-import pytest
+
 import hermes_bootstrap  # noqa: F401
+import pytest
+
 from tests import hermes_admission_acceptance as base
 from tests import hermes_relay_acceptance as relay
+
+
+class SessionRelayEvidence(base.ExactTurnFixture):
+    """Dispatch real owner turns on the older pin's session relay, without a FIFO."""
+
+    def test_owner_reconnect_and_revocation(self):
+        asyncio.run(self.chat())
+
+    async def chat(self):
+        async def dispatch(connection, *, allowed, path="invoke"):
+            self.calls.clear()
+            outputs, _ = await asyncio.to_thread(
+                self.turn,
+                connection.gateway.transport,
+                calls=self.owner_calls,
+                session={"profile_home": str(self.home)},
+                path=path,
+            )
+            if allowed:
+                self.assertOwnerTurn(outputs)
+            else:
+                self.assertUnsupportedTurn(outputs)
+
+        with pytest.MonkeyPatch.context() as patch:
+            gen = relay.rig.__wrapped__(patch)
+            rig = await anext(gen)
+            try:
+                self.assertEqual(rig.home, self.home)
+                first = await relay._connect(rig)
+                try:
+                    first_ref = first.gateway.identity["relay_login_ref"]
+                    await dispatch(first, allowed=True)
+                finally:
+                    await relay._end(first)
+                second = await relay._connect(rig)
+                try:
+                    self.assertNotEqual(
+                        first_ref, second.gateway.identity["relay_login_ref"]
+                    )
+                    self.assertIsNone(rig.registry.verified(first_ref))
+                    await dispatch(first, allowed=False)
+                    await dispatch(second, allowed=True, path="sequential")
+                    await asyncio.to_thread(
+                        rig.browser_credential.rotate, "browser-credential-two"
+                    )
+                    await dispatch(second, allowed=False, path="sequential")
+                finally:
+                    await relay._end(second)
+            finally:
+                await gen.aclose()
 
 
 class DashboardQueueAcceptance(base.ExactTurnFixture):
@@ -17,20 +69,23 @@ class DashboardQueueAcceptance(base.ExactTurnFixture):
             rig = await anext(gen)
             self.assertEqual(rig.home, self.home)
             try:
-                from plugins.dashboard_auth.basic import (
-                    BasicAuthProvider,
-                    hash_password,
-                )
+                import hashlib
+                import secrets
+                from types import SimpleNamespace as N
+
                 from hermes_cli import (
                     dashboard_auth,
                     web_server_chat,
+                )
+                from hermes_cli import (
                     web_server_session_relay as mod,
                 )
                 from hermes_cli.dashboard_auth import routes
                 from hermes_cli.web_session_sockets import GATEWAY_SOCKET
-                from types import SimpleNamespace as N
-                import secrets
-                import hashlib
+                from plugins.dashboard_auth.basic import (
+                    BasicAuthProvider,
+                    hash_password,
+                )
 
                 auth = BasicAuthProvider(
                     username="owner-1",
@@ -58,8 +113,9 @@ class DashboardQueueAcceptance(base.ExactTurnFixture):
                     client=None,
                 )
                 patch.setattr(routes, "_audit", lambda *a, **kw: None)
-                from hermes_cli.private_dashboard_login import proof
                 from dataclasses import replace
+
+                from hermes_cli.private_dashboard_login import proof
 
                 assert proof(req, replace(req.state.session, user_id="wrong")) is None
                 assert (
@@ -136,17 +192,18 @@ class DashboardQueueAcceptance(base.ExactTurnFixture):
                 try:
                     calls = self.owner_calls
                     await relayed_turn(c)
-                    from gateway.session_controls import AuthorityConnection
-                    from gateway.session_local import create_local_session
-                    from gateway.run_turn_runner import TurnRunner
-                    from gateway.turn_context import TurnContext
+                    import json
+                    from types import SimpleNamespace as NS
+
                     from agent.inline_tool_executors import resolve_invoke_tool_executor
                     from agent.tool_executor import (
-                        _ToolCallRef,
                         _resolve_sequential_dispatch,
+                        _ToolCallRef,
                     )
-                    from types import SimpleNamespace as NS
-                    import json
+                    from gateway.run_turn_runner import TurnRunner
+                    from gateway.session_controls import AuthorityConnection
+                    from gateway.session_local import create_local_session
+                    from gateway.turn_context import TurnContext
 
                     async def send(*args):
                         pass
