@@ -174,6 +174,7 @@ class LiveOpenSearchCognitionTests(unittest.TestCase):
     def _check_pending_topics_before_search(self):
         from palimpsest.domains.opensearch.ingestion_topics import (
             derive_ingestion_topics,
+            rebuild_ingestion_topic_proposals,
             revalidate_ingestion_proposal,
         )
 
@@ -186,8 +187,15 @@ class LiveOpenSearchCognitionTests(unittest.TestCase):
         new = derive_ingestion_topics(self.store, fixed, enabled=True)
         self.assertEqual((new.project, new.revision), ('Birch', 2))
         self.assertTrue(revalidate_ingestion_proposal(self.store, new))
+        sibling = self.store.remember('Project: South. Relay scheduling.', 'fixture')
+        ids = [row['id'], sibling['id']]
+        proposals = rebuild_ingestion_topic_proposals(self.store, ids, enabled=True)
+        self.assertEqual([p.record_id for p in proposals], ids)
+        self.assertEqual(proposals[0], new)
         self.store.forget(row['id'], 2)
         self.assertFalse(revalidate_ingestion_proposal(self.store, new))
+        self.assertEqual(rebuild_ingestion_topic_proposals(self.store, ids, enabled=True), proposals[1:])
+        self.store.forget(sibling['id'], 1)
 
     def _check_withdrawal_after_search(self, source):
         # Withdraw the actual top hit after the authenticated response, before

@@ -27,6 +27,90 @@ class OpenSearchIngestionTopicTests(unittest.TestCase):
     def derive(self, row):
         return hints.derive_ingestion_topics(self.authority, row, enabled=True)
 
+    def rebuild(self, ids, enabled=True):
+        rebuild = getattr(hints, "rebuild_ingestion_topic_proposals", None)
+        self.assertTrue(callable(rebuild), "OpenSearch rebuild is missing")
+        return rebuild(self.authority, ids, enabled=enabled)
+
+    def test_rebuild_checks_bounds_before_io(self):
+        ident = self.accepted["id"]
+        with patch.object(self.backend, "_request") as io:
+            for ids in (
+                [],
+                [ident, ident],
+                ["bad"],
+                ident,
+                [None],
+                [f"{i:032x}" for i in range(33)],
+            ):
+                with self.subTest(ids=ids), self.assertRaises(ValueError):
+                    self.rebuild(ids)
+            self.assertEqual(self.rebuild([ident], enabled=1), ())
+            io.assert_not_called()
+
+    def test_rebuild_two_bounded_reads_ignore_stale_index_and_recheck_all_sources(self):
+        ids = [self.accepted["id"]] + [
+            self.authority.remember(
+                f"Project: Relay {i}. Antenna telemetry routing.", "fixture"
+            )["id"]
+            for i in range(31)
+        ]
+        self.backend.stale = copy.deepcopy(list(self.backend.documents.values()))
+        self.authority.correct(
+            ids[1], "Project: Birch. Corrected antenna routing.", "fixture", 1
+        )
+        self.authority.forget(ids[2], 1)
+        self.authority.set_retention(
+            ids[3], "2000-01-01T00:00:00Z", expected_revision=1
+        )
+        infer = hints._infer_proposal
+
+        def withdraw_during_last_inference(ident, initial):
+            if ident == ids[-1]:
+                self.authority.forget(ids[0], 1)
+            return infer(ident, initial)
+
+        with (
+            patch.object(
+                hints, "_infer_proposal", side_effect=withdraw_during_last_inference
+            ),
+            patch.object(
+                self.authority, "_recall_docs", wraps=self.authority._recall_docs
+            ) as reads,
+        ):
+            result = self.rebuild(ids)
+        self.assertEqual(reads.call_count, 2)
+        self.assertEqual(reads.call_args_list[0].args[0], ids)
+        self.assertEqual(reads.call_args_list[1].args[0], ids[:2] + ids[4:])
+        self.assertEqual([p.record_id for p in result], [ids[1], *ids[4:]])
+        self.assertEqual((result[0].project, result[0].revision), ("Birch", 2))
+        self.assertTrue(all(p.status == "pending" and not p.recallable for p in result))
+        self.assertEqual(self.rebuild(ids), result)
+
+    def test_rebuild_incomplete_final_read_withholds_whole_batch(self):
+        ids = [
+            self.accepted["id"],
+            self.authority.remember("Project: Birch. Antenna routing.", "fixture")[
+                "id"
+            ],
+        ]
+        self.assertEqual(len(self.rebuild(ids)), 2)
+        request = self.backend._request
+        reads = 0
+
+        def truncate(method, path, *args, **kwargs):
+            nonlocal reads
+            response = request(method, path, *args, **kwargs)
+            if path.startswith("/_mget?"):
+                reads += 1
+                if reads == 2:
+                    response["docs"].pop()
+            return response
+
+        with patch.object(self.backend, "_request", side_effect=truncate):
+            self.assertEqual(self.rebuild(ids), ())
+        self.assertEqual(reads, 2)
+
     def test_opt_in_uses_two_realtime_reads_without_search_or_writes(self):
         before = copy.deepcopy(self.backend.documents)
         with patch.object(
@@ -96,6 +180,25 @@ class OpenSearchIngestionTopicTests(unittest.TestCase):
         ):
             with self.subTest(size=len(text)):
                 self.assertIsNone(self.derive(self.authority.remember(text, "fixture")))
+
+    def test_unchanged_revision_expires_at_final_read_in_single_and_batch(self):
+        ident = self.accepted["id"]
+        deadline = "2099-01-01T00:00:00Z"
+        before = "2098-12-31T23:59:59.999999Z"
+        self.authority.set_retention(ident, deadline, expected_revision=1)
+        current = self.authority._recall_current_source(ident)
+        sibling = self.authority.remember("Project: Birch. Antenna routing.", "fixture")
+        ids = [ident, sibling["id"]]
+        with patch.object(hints, "_now", return_value=before):
+            self.assertEqual(self.derive(current).revision, 2)
+            self.assertEqual([p.record_id for p in self.rebuild(ids)], ids)
+        with patch.object(hints, "_now", side_effect=[before, deadline]) as clock:
+            self.assertIsNone(self.derive(current))
+            self.assertEqual(clock.call_count, 2)
+        with patch.object(hints, "_now", side_effect=[before, deadline]) as clock:
+            self.assertEqual([p.record_id for p in self.rebuild(ids)], [sibling["id"]])
+            self.assertEqual(clock.call_count, 2)
+        self.assertEqual(self.authority._recall_current_source(ident), current)
 
     def test_changes_during_inference_withhold_hints(self):
         original = hints._infer_proposal
