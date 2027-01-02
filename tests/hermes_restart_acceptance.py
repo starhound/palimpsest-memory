@@ -464,6 +464,7 @@ class FreshHostRestartAcceptance(unittest.TestCase):
         self.assertTrue(revoked_grant_remained_absent)
         self.assertEqual(self._exact_witness(endpoint, record_id), expected)
 
+        relay_child = None
         if os.environ.get('PALIMPSEST_ADMISSION_RELAY') == '1':
             host_commit = os.environ['PALIMPSEST_ADMISSION_HOST_COMMIT']
             transport_probe = (
@@ -484,7 +485,9 @@ class FreshHostRestartAcceptance(unittest.TestCase):
                 record_id=record_id, expected=expected, grant_before=transport_grant)
             self.assertEqual(tuple(self.authority_calls), tuple(transport['valid_authority_calls']))
             self.assertLessEqual(set(self.authority_calls), base.READS)
+            self.assertEqual(transport['phase'], 'relayed-restart')
             self.assertEqual(transport['transport'], transport_name)
+            relay_child = {'transport': transport['transport'], 'pid': transport['pid']}
             self.assertEqual(transport['witness'], expected)
             self.assertEqual(transport['valid_status'], {'state': 'available'})
             expected_denial = [
@@ -509,6 +512,7 @@ class FreshHostRestartAcceptance(unittest.TestCase):
                              'relayed child must leave the persisted grant unchanged')
             self.assertNotIn(transport['pid'], (first['pid'], second['pid'], stale['pid'], revoked['pid']))
         RESTART_ACCEPTANCE_SUMMARY = {
+            'relay_child': relay_child,
             'host_commit': os.environ['PALIMPSEST_ADMISSION_HOST_COMMIT'],
             'wheel_version': os.environ['PALIMPSEST_ADMISSION_EXPECTED_VERSION'],
             'fresh_host_processes': [first['pid'], second['pid'], stale['pid'], revoked['pid']],

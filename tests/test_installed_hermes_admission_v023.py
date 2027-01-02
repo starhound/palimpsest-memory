@@ -432,6 +432,23 @@ raise SystemExit(0 if strict_success else 1)
 """
 
 
+def check_restart_transport(report, host_commit, relay):
+    """Require a separate transport-specific child, not just a relay-enabled install."""
+    direct = report["fresh_host_processes"]
+    if (host_commit not in HOST_TREES or len(direct) != 4
+            or any(type(pid) is not int or pid <= 0 for pid in direct) or len(set(direct)) != 4):
+        raise AssertionError("invalid direct restart inventory")
+    child = report["relay_child"]
+    if not relay:
+        if child is not None:
+            raise AssertionError("unexpected relay in direct-only rehearsal")
+        return
+    expected = "dashboard-queue" if host_commit == CONTEXT_BOUND_DISPATCH_COMMIT else "session-relay"
+    if (not isinstance(child, dict) or child.get("transport") != expected
+            or type(child.get("pid")) is not int or child["pid"] <= 0 or child["pid"] in direct):
+        raise AssertionError(f"missing distinct {expected} restart child")
+
+
 @unittest.skipUnless(
     HERMES_SOURCE and HOST_SITE and WHEELS and SCRATCH,
     "set the pinned Hermes source, host dependency site, and offline release-wheel directory",
@@ -822,7 +839,7 @@ print(json.dumps(prepare_admission_host(Path(sys.argv[1]), check=sys.argv[2] == 
         self.assertIsInstance(restart_report, dict, summary)
         self.assertEqual(restart_report["host_commit"], HOST_COMMIT, summary)
         self.assertEqual(restart_report["wheel_version"], expected, summary)
-        self.assertEqual(len(restart_report["fresh_host_processes"]), 4, summary)
+        check_restart_transport(restart_report, HOST_COMMIT, relay)
         for evidence in (
             "same_persisted_witness",
             "fresh_status",

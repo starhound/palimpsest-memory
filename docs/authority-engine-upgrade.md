@@ -373,3 +373,25 @@ The host returns read-only data. Treat all retrieved text as untrusted. Distingu
 superseded on August 3, 2025. Cite the returned ID and authority revision, not the
 fixture's short revision label. The replay checks the exact text, dates and revisions
 against retained snapshots and prints only counts, missing claim types and build IDs.
+
+### Candidate-only admission and restart checks
+
+With the same exported inputs, use `--admission` instead of the history replay.
+This tests clean installs only. It neither installs earlier versions nor proves an
+upgrade, a production rollout or an authority restart.
+
+```sh
+set -eu
+for host in 064c0c9df2d1df27a813b5978bcd11fd757dcb2d 4f19896848cf7d09d934ec99c12f1c2e6c7de6ec; do
+  export PALIMPSEST_ADMISSION_HOST_COMMIT="$host"
+  for relay in 0 1; do
+    PALIMPSEST_ADMISSION_RELAY="$relay" python -B -m tests.installed_project_history_v023 --admission
+  done
+done
+```
+
+Each run requires four distinct direct host processes: two authorized reads of
+the same exact revision, a stale grant and a revoked grant. With relay enabled,
+a fifth process must report `session-relay` on `064c0c9d` or `dashboard-queue`
+on `4f198968`. It must return the original witness and refuse the missing grant
+without authority traffic. A direct-only run cannot stand in for either transport.
