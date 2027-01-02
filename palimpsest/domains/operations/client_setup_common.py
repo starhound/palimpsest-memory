@@ -320,7 +320,7 @@ def snapshot_state(state):
 
 
 def write_launcher(state=None, argv=None, expect=None, probe=False, timeout=15,
-                   expect_generation=None):
+                   expect_generation=None, *, client_guard=None):
     """Create or retarget the launcher state atomically; never touches clients.
 
     With ``probe`` the candidate runtime must complete a bounded MCP handshake
@@ -369,6 +369,8 @@ def write_launcher(state=None, argv=None, expect=None, probe=False, timeout=15,
         if snapshot_state(state) != snapshot:
             raise ValueError('launcher state changed during verification; '
                              'inspect it and retry the repair')
+        if client_guard is not None:
+            client_guard()
         if current is not None:
             _replace(state.with_name(state.name + '.previous'), current, 0o600)
         _replace(state, text)
@@ -666,6 +668,24 @@ def _receipt(path):
     return path.with_name(path.name + '.palimpsest-install.json')
 
 
+def _client_guard(path):
+    """Detect config or receipt edits across a slow probe, not a multi-file lock."""
+    def snapshot():
+        files = (path, _receipt(path))
+        if any(item.is_symlink() or (item.exists() and not item.is_file()) for item in files):
+            raise ValueError('refuse non-regular client configuration or receipt')
+        return tuple(snapshot_state(item) for item in files)
+
+    before = snapshot()
+
+    def verify():
+        if snapshot() != before:
+            raise ValueError('client configuration or receipt changed during verification; '
+                             'inspect it and retry')
+
+    return verify
+
+
 def install_json(client, parent, path, make_entry, command_from_entry, db=None,
                  namespace=DEFAULT_NAMESPACE, workspace=DEFAULT_WORKSPACE, probe=False,
                  timeout=15, state=None):
@@ -673,6 +693,7 @@ def install_json(client, parent, path, make_entry, command_from_entry, db=None,
     path = Path(path)
     if path.is_symlink(): raise ValueError('refuse symlink config')
     state = Path(state or launcher_state())
+    verify = _client_guard(path)
     old = path.read_text() if path.exists() else '{}\n'
     cmd = command(db, namespace, workspace, state); receipt = _receipt(path)
     data, _ = objects(old)
@@ -687,7 +708,8 @@ def install_json(client, parent, path, make_entry, command_from_entry, db=None,
             return path
         raise ValueError('existing Palimpsest entry differs or is not managed')
     new = edit_json(old, parent, entry); objects(new); owned = entry
-    write_launcher(state, probe=probe, timeout=timeout)
+    write_launcher(state, probe=probe, timeout=timeout, client_guard=verify)
+    verify()
     _backup(path)
     atomic(receipt, json.dumps({'version': 1, 'client': client, 'owned': owned, 'created_map': parent not in data}) + '\n')
     atomic(path, new); return path
@@ -740,6 +762,7 @@ def repair_json(client, parent, path, make_entry, command_from_entry, probe=True
 
 def _repair_entry(client, parent, path, make_entry, command_from_entry, *, probe, timeout,
                   state=None):
+    verify = _client_guard(path)
     record, argv, text = _owned_entry(client, parent, path, command_from_entry)
     state = Path(state or launcher_state())
     split = split_launcher(argv, state)
@@ -751,7 +774,8 @@ def _repair_entry(client, parent, path, make_entry, command_from_entry, *, probe
               'command': wanted, 'previous_command': argv, 'repaired': wanted != argv}
     # The launcher is retargeted (or created) before any client config is
     # rewritten, and the candidate runtime is probed first when requested.
-    report['launcher'] = write_launcher(state, probe=probe, timeout=timeout)
+    report['launcher'] = write_launcher(state, probe=probe, timeout=timeout, client_guard=verify)
+    verify()
     if not report['repaired']:
         return report
     new_entry = make_entry(wanted)
