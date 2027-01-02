@@ -1,6 +1,11 @@
 """Synthetic owner, real Basic session, ticket, gateway FIFO and provider dispatch."""
 
 import asyncio
+import hashlib
+import importlib.metadata
+import json
+import os
+import sys
 
 import hermes_bootstrap  # noqa: F401
 import pytest
@@ -11,6 +16,16 @@ from tests import hermes_relay_acceptance as relay
 
 class SessionRelayEvidence(base.ExactTurnFixture):
     """Dispatch real owner turns on the older pin's session relay, without a FIFO."""
+
+    def _assert_owner_outputs(self, outputs):
+        self.assertEqual(outputs, [{"state": "available"}, {
+            "status": "ok", "evidence": [self.expected_witness],
+            "read_only": True, "untrusted_data": True,
+            "bounds": {"max_refs": 8, "max_bytes": 4096},
+        }])
+        if os.environ.get('PALIMPSEST_RESTART_EXTERNAL') != '1':
+            self.assertIn('memory_select_retained_revision', self.calls)
+            self.assertLessEqual(set(self.calls), base.READS)
 
     def test_owner_reconnect_and_revocation(self):
         asyncio.run(self.chat())
@@ -26,7 +41,7 @@ class SessionRelayEvidence(base.ExactTurnFixture):
                 path=path,
             )
             if allowed:
-                self.assertOwnerTurn(outputs)
+                self._assert_owner_outputs(outputs)
             else:
                 self.assertUnsupportedTurn(outputs)
 
@@ -38,6 +53,7 @@ class SessionRelayEvidence(base.ExactTurnFixture):
                 first = await relay._connect(rig)
                 try:
                     first_ref = first.gateway.identity["relay_login_ref"]
+                    self.assertTrue(first_ref, 'child must establish a relayed-login connection')
                     await dispatch(first, allowed=True)
                 finally:
                     await relay._end(first)
@@ -49,6 +65,67 @@ class SessionRelayEvidence(base.ExactTurnFixture):
                     self.assertIsNone(rig.registry.verified(first_ref))
                     await dispatch(first, allowed=False)
                     await dispatch(second, allowed=True, path="sequential")
+                    from tests.hermes_restart_acceptance import (
+                        restart_child_call_cursor,
+                        restart_child_calls_since,
+                    )
+
+                    valid_calls = restart_child_calls_since(0)
+                    grant_before = self.grant_path.read_bytes()
+                    denied = []
+                    denied_call_sets = []
+                    for missing in (False, True):
+                        denied_cursor = restart_child_call_cursor()
+                        if missing:
+                            self.grant_path.unlink()
+                        else:
+                            changed = json.loads(grant_before)
+                            changed['user_id'] = 'mismatched-owner'
+                            self.grant_path.write_text(json.dumps(changed, sort_keys=True))
+                            self.grant_path.chmod(0o600)
+                        self.calls.clear()
+                        outputs, _ = await asyncio.to_thread(
+                            self.turn,
+                            second.gateway.transport,
+                            calls=self.owner_calls,
+                            session={"profile_home": str(self.home)},
+                            path="sequential",
+                        )
+                        expected_denial = [
+                            {'state': 'needs_configuration', 'reason': 'owner_grant_required'},
+                            {'status': 'needs_configuration', 'reason': 'owner_grant_required'},
+                        ]
+                        self.assertEqual(outputs, expected_denial)
+                        denied_calls = restart_child_calls_since(denied_cursor)
+                        self.assertEqual(denied_calls, ())
+                        self.assertNoAuthorityTraffic()
+                        denied.append(outputs)
+                        denied_call_sets.append(list(denied_calls))
+                        if not missing:
+                            self.grant_path.write_bytes(grant_before)
+                            self.grant_path.chmod(0o600)
+                    self.assertFalse(self.grant_path.exists())
+                    if os.environ.get('PALIMPSEST_RESTART_EXTERNAL') == '1':
+                        from tests.hermes_restart_acceptance import _emit_child_result
+
+                        _emit_child_result({
+                            'phase': 'relayed-restart',
+                            'transport': 'session-relay',
+                            'pid': os.getpid(),
+                            'prefix': sys.prefix,
+                            'wheel_version': importlib.metadata.version('palimpsest-memory'),
+                            'host_commit': os.environ['PALIMPSEST_ADMISSION_HOST_COMMIT'],
+                            'grant_before_sha256': hashlib.sha256(grant_before).hexdigest(),
+                            'witness': self.expected_witness,
+                            'valid_status': {'state': 'available'},
+                            'valid_authority_calls': list(valid_calls),
+                            'denied_status': denied[-1],
+                            'denied_statuses': denied,
+                            'denied_authority_calls': denied_call_sets[-1],
+                            'denied_authority_calls_by_case': denied_call_sets,
+                        })
+                    self.grant_path.write_bytes(grant_before)
+                    self.grant_path.chmod(0o600)
                     await asyncio.to_thread(
                         rig.browser_credential.rotate, "browser-credential-two"
                     )
@@ -60,6 +137,16 @@ class SessionRelayEvidence(base.ExactTurnFixture):
 
 
 class DashboardQueueAcceptance(base.ExactTurnFixture):
+    def _assert_owner_outputs(self, outputs):
+        self.assertEqual(outputs, [{"state": "available"}, {
+            "status": "ok", "evidence": [self.expected_witness],
+            "read_only": True, "untrusted_data": True,
+            "bounds": {"max_refs": 8, "max_bytes": 4096},
+        }])
+        if os.environ.get('PALIMPSEST_RESTART_EXTERNAL') != '1':
+            self.assertIn('memory_select_retained_revision', self.calls)
+            self.assertLessEqual(set(self.calls), base.READS)
+
     def test_ticket_to_queued_evidence_and_logout(self):
         asyncio.run(self.chat())
 
@@ -100,10 +187,17 @@ class DashboardQueueAcceptance(base.ExactTurnFixture):
                 session = auth.complete_password_login(
                     username="owner-1", password="synthetic"
                 )
-                self.grant(issuer="")
+                external_restart = os.environ.get('PALIMPSEST_RESTART_EXTERNAL') == '1'
+                if external_restart:
+                    self.assertTrue(self.grant_path.is_file(),
+                                    'fresh queue child must reopen the persisted owner grant')
+                    grant_before = self.grant_path.read_bytes()
+                else:
+                    self.grant(issuer="")
+                    grant_before = self.grant_path.read_bytes()
                 patch.setenv(
                     "HERMES_PRIVATE_DASHBOARD_GRANT",
-                    hashlib.sha256(self.grant_path.read_bytes()).hexdigest(),
+                    hashlib.sha256(grant_before).hexdigest(),
                 )
                 req = N(
                     app=N(state=N(auth_required=True)),
@@ -177,12 +271,15 @@ class DashboardQueueAcceptance(base.ExactTurnFixture):
                     )
                     if refused:
                         self.assertUnsupportedTurn(outputs)
+                        self.assertNoAuthorityTraffic()
                     else:
-                        self.assertOwnerTurn(outputs)
+                        self._assert_owner_outputs(outputs)
+                    return outputs
 
                 async def require_revoked(connection):
                     lease = connection.gateway.identity["relay_login_ref"]
-                    for _ in range(200):
+                    # Allow one full relay lease plus scheduling slack.
+                    for _ in range(1200):
                         if rig.registry.verified(lease) is None:
                             return
                         await asyncio.sleep(0.01)
@@ -288,8 +385,20 @@ class DashboardQueueAcceptance(base.ExactTurnFixture):
                         return "ok"
 
                     rig.runner._handle_message = handle
-                    for path in ("invoke", "sequential", "reconnected", "revoked"):
+                    valid_queued = None
+                    missing_queued = None
+                    missing_refusal = [
+                        {'state': 'unavailable', 'reason': 'surface_unsupported'},
+                        {'status': 'unavailable', 'reason': 'surface_unsupported'},
+                    ]
+                    denied_authority_calls = ()
+                    for path in ("invoke", "sequential", "grant-missing", "reconnected", "revoked"):
                         if path == "reconnected":
+                            self.grant_path.write_bytes(grant_before)
+                            self.grant_path.chmod(0o600)
+                        # Establish a fresh authenticated transport before removing
+                        # the grant, independently of prior tool execution time.
+                        if path in ("grant-missing", "reconnected"):
                             await conn.close()
                             previous = c
                             await relay._end(previous)
@@ -313,6 +422,22 @@ class DashboardQueueAcceptance(base.ExactTurnFixture):
                                     "params": {"session_id": ref.session_id},
                                 }
                             )
+                        if path == "grant-missing":
+                            if external_restart:
+                                from tests.hermes_restart_acceptance import (
+                                    restart_child_call_cursor,
+                                    restart_child_calls_since,
+                                )
+
+                                denied_cursor = restart_child_call_cursor()
+                            lease = c.gateway.identity["relay_login_ref"]
+                            self.assertIsNotNone(rig.registry.verified(lease))
+                            self.grant_path.unlink()
+                            self.assertFalse(self.grant_path.exists())
+                            # DashboardProof.current() binds the login itself to the
+                            # grant bytes. Wait for withdrawal before queue dispatch.
+                            self.assertIsNone(proof(req, req.state.session))
+                            await require_revoked(c)
                         if path == "revoked":
                             auth.revoke_access_session(
                                 access_token=session.access_token
@@ -335,12 +460,47 @@ class DashboardQueueAcceptance(base.ExactTurnFixture):
                             await asyncio.wait_for(task, 15)
                         if errors:
                             raise errors[0]
-                        self.assertEqual(len(results), 1)
-                        outputs = results.pop()
-                        if path == "revoked":
-                            self.assertUnsupportedTurn(outputs)
+                        if path == "grant-missing":
+                            self.assertEqual(len(results), 1)
+                            missing_queued = results.pop()
+                            self.assertFalse(self.grant_path.exists())
+                            self.assertEqual(missing_queued, missing_refusal)
+                            if external_restart:
+                                denied_authority_calls = restart_child_calls_since(denied_cursor)
+                                self.assertEqual(denied_authority_calls, ())
+                            self.assertNoAuthorityTraffic()
                         else:
-                            self.assertOwnerTurn(outputs)
+                            self.assertEqual(len(results), 1,
+                                             f'queued submission {path!r} produced {len(results)} results')
+                            outputs = results.pop()
+                            if path == "revoked":
+                                self.assertUnsupportedTurn(outputs)
+                            else:
+                                self._assert_owner_outputs(outputs)
+                                if path == "invoke":
+                                    valid_queued = outputs
+                    self.assertIsNotNone(valid_queued)
+                    self.assertIsNotNone(missing_queued)
+                    self.assertEqual(self.grant_path.read_bytes(), grant_before)
+                    if external_restart:
+                        from tests.hermes_restart_acceptance import _emit_child_result
+
+                        _emit_child_result({
+                            'phase': 'relayed-restart',
+                            'transport': 'dashboard-queue',
+                            'pid': os.getpid(),
+                            'prefix': sys.prefix,
+                            'wheel_version': importlib.metadata.version('palimpsest-memory'),
+                            'host_commit': os.environ['PALIMPSEST_ADMISSION_HOST_COMMIT'],
+                            'grant_before_sha256': hashlib.sha256(grant_before).hexdigest(),
+                            'witness': self.expected_witness,
+                            'valid_status': valid_queued[0],
+                            'valid_authority_calls': list(restart_child_calls_since(0)),
+                            'denied_status': missing_queued,
+                            'denied_statuses': [missing_queued],
+                            'denied_authority_calls': list(denied_authority_calls),
+                            'denied_authority_calls_by_case': [list(denied_authority_calls)],
+                        })
                     await conn.close()
                 finally:
                     await relay._end(c)

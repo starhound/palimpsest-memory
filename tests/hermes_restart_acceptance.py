@@ -24,6 +24,15 @@ from pathlib import Path
 from tests import hermes_admission_acceptance as base
 
 RESTART_ACCEPTANCE_SUMMARY = None
+_RESTART_CHILD_AUTHORITY_CALLS: list[str] = []
+
+
+def restart_child_call_cursor() -> int:
+    return len(_RESTART_CHILD_AUTHORITY_CALLS)
+
+
+def restart_child_calls_since(cursor: int) -> tuple[str, ...]:
+    return tuple(_RESTART_CHILD_AUTHORITY_CALLS[cursor:])
 
 
 CHILD_BOOTSTRAP = r"""
@@ -181,6 +190,56 @@ class InvalidatedOwnerProbe(base.Fixture):
         })
 
 
+class RelayChildDispatch(unittest.TestCase):
+    """Run the host pin's actual relayed transport probe inside a fresh child."""
+
+    def _run_nested_probe(self, probe: str) -> None:
+        from tests import hermes_admission_acceptance as acceptance
+
+        acceptance.ENDPOINT = os.environ['PALIMPSEST_RESTART_ENDPOINT']
+        module_name, class_name, test_name = probe.rsplit('.', 2)
+        module = importlib.import_module(module_name)
+        case = unittest.defaultTestLoader.loadTestsFromName(
+            f'{class_name}.{test_name}', module)
+        from urllib.request import OpenerDirector
+
+        _RESTART_CHILD_AUTHORITY_CALLS.clear()
+        open_real = OpenerDirector.open
+
+        def observe_open(opener, fullurl, data=None, *args, **kwargs):
+            payload = data if data is not None else getattr(fullurl, 'data', None)
+            if payload:
+                try:
+                    request = json.loads(payload)
+                    name = request.get('params', {}).get('name', request.get('method'))
+                    if isinstance(name, str):
+                        _RESTART_CHILD_AUTHORITY_CALLS.append(name)
+                except (TypeError, ValueError, AttributeError):
+                    pass
+            return open_real(opener, fullurl, data, *args, **kwargs)
+
+        OpenerDirector.open = observe_open
+        try:
+            result = unittest.TestResult()
+            case.run(result)
+        finally:
+            OpenerDirector.open = open_real
+        self.assertTrue(result.wasSuccessful(), result.failures + result.errors)
+        self.assertEqual(result.testsRun, 1)
+
+    def test_session_relay_in_fresh_host_child(self):
+        self._run_nested_probe(
+            'tests.hermes_dashboard_queue_acceptance.SessionRelayEvidence.'
+            'test_owner_reconnect_and_revocation'
+        )
+
+    def test_dashboard_queue_in_fresh_host_child(self):
+        self._run_nested_probe(
+            'tests.hermes_dashboard_queue_acceptance.DashboardQueueAcceptance.'
+            'test_ticket_to_queued_evidence_and_logout'
+        )
+
+
 class FreshHostRestartAcceptance(unittest.TestCase):
     """Keep one synthetic owner grant and authority alive across fresh host interpreters."""
 
@@ -278,7 +337,7 @@ class FreshHostRestartAcceptance(unittest.TestCase):
             'LANG': 'C.UTF-8',
             'PYTHONNOUSERSITE': '1',
             'PYTHONDONTWRITEBYTECODE': '1',
-            'PALIMPSEST_ADMISSION_RELAY': '0',
+            'PALIMPSEST_ADMISSION_RELAY': os.environ.get('PALIMPSEST_ADMISSION_RELAY', '0'),
             'PALIMPSEST_RESTART_EXTERNAL': '1',
             'PALIMPSEST_RESTART_ROOT': str(root),
             'PALIMPSEST_RESTART_HOME': str(home),
@@ -398,7 +457,54 @@ class FreshHostRestartAcceptance(unittest.TestCase):
         self.assertEqual(self.authority_calls, [], 'revoked owner must be denied before MCP I/O')
         revoked_calls = tuple(self.authority_calls)
         self.assertFalse(grant_path.exists(), 'fresh admission must not recreate a revoked grant')
+        revoked_grant_remained_absent = revoked['grant_absent'] and not grant_path.exists()
+        self.assertTrue(revoked_grant_remained_absent)
         self.assertEqual(self._exact_witness(endpoint, record_id), expected)
+
+        if os.environ.get('PALIMPSEST_ADMISSION_RELAY') == '1':
+            host_commit = os.environ['PALIMPSEST_ADMISSION_HOST_COMMIT']
+            transport_probe = (
+                'RelayChildDispatch.test_session_relay_in_fresh_host_child'
+                if host_commit == '064c0c9df2d1df27a813b5978bcd11fd757dcb2d'
+                else 'RelayChildDispatch.test_dashboard_queue_in_fresh_host_child'
+            )
+            transport_name = 'session-relay' if host_commit.startswith('064c0c9d') else 'dashboard-queue'
+            transport_grant = initial_bytes
+            if transport_name == 'dashboard-queue':
+                transport_grant = json.dumps(
+                    dict(initial_grant, issuer=''), sort_keys=True).encode()
+            grant_path.write_bytes(transport_grant)
+            grant_path.chmod(0o600)
+            self.authority_calls.clear()
+            transport = self._run_child(
+                root, probe=transport_probe, endpoint=endpoint, home=home,
+                record_id=record_id, expected=expected, grant_before=transport_grant)
+            self.assertEqual(tuple(self.authority_calls), tuple(transport['valid_authority_calls']))
+            self.assertLessEqual(set(self.authority_calls), base.READS)
+            self.assertEqual(transport['transport'], transport_name)
+            self.assertEqual(transport['witness'], expected)
+            self.assertEqual(transport['valid_status'], {'state': 'available'})
+            expected_denial = [
+                {'state': 'needs_configuration', 'reason': 'owner_grant_required'},
+                {'status': 'needs_configuration', 'reason': 'owner_grant_required'},
+            ]
+            if transport_name == 'dashboard-queue':
+                # Removing the file also revokes the dashboard login proof.
+                expected_denial = [
+                    {'state': 'unavailable', 'reason': 'surface_unsupported'},
+                    {'status': 'unavailable', 'reason': 'surface_unsupported'},
+                ]
+            self.assertEqual(transport['denied_status'], expected_denial)
+            self.assertTrue(transport['denied_statuses'])
+            self.assertTrue(all(status == expected_denial for status in transport['denied_statuses']))
+            self.assertEqual(transport['denied_authority_calls'], [])
+            self.assertTrue(transport['denied_authority_calls_by_case'])
+            self.assertTrue(all(calls == [] for calls in transport['denied_authority_calls_by_case']))
+            self.assertIn('memory_select_retained_revision', transport['valid_authority_calls'])
+            self.assertEqual(transport['grant_before_sha256'], hashlib.sha256(transport_grant).hexdigest())
+            self.assertEqual(grant_path.read_bytes(), transport_grant,
+                             'relayed child must leave the persisted grant unchanged')
+            self.assertNotIn(transport['pid'], (first['pid'], second['pid'], stale['pid'], revoked['pid']))
         RESTART_ACCEPTANCE_SUMMARY = {
             'host_commit': os.environ['PALIMPSEST_ADMISSION_HOST_COMMIT'],
             'wheel_version': os.environ['PALIMPSEST_ADMISSION_EXPECTED_VERSION'],
@@ -413,8 +519,7 @@ class FreshHostRestartAcceptance(unittest.TestCase):
                 stale['grant_sha256'] == hashlib.sha256(stale_bytes).hexdigest()
                 and not stale_calls and stale_grant_intact
             ),
-            'revoked_grant_remains_absent': revoked['grant_absent'] and not revoked_calls
-            and not grant_path.exists(),
+            'revoked_grant_remains_absent': revoked_grant_remained_absent and not revoked_calls,
             'preexisting_witness_survived_refusals': self._exact_witness(endpoint, record_id) == expected,
             'authority': 'real loopback MCP HTTP; in-memory OpenSearchFixture backend',
         }
